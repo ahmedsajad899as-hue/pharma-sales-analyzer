@@ -907,6 +907,82 @@ app.post('/api/sa/areas/:id/split-conflict', requireSuperAdmin, async (req, res)
   }
 });
 
+// POST /api/sa/areas/:id/split-by-province — اسم واحد يقع فعلاً بمحافظتين
+// (الدجيل: بغداد وصلاح الدين، هيت: صلاح الدين والأنبار). بدل منطقة واحدة عليها
+// شارة تعارض دائمة: الصف الحالي يُعاد تسميته «الاسم + محافظته» ويحتفظ بكل
+// بياناته، وتُنشأ «الاسم + محافظة التعارض» بتلك المحافظة وتأخذ صفوف المبيعات
+// التي يُثبت عمود المحافظة الخام انتماءها إليها (صفر مقبول هنا). بعدها يختار
+// المدير أيهما يعيّن للمندوب، والملفات القادمة تذهب حسب محافظتها
+// (resolveAreaByName ← خطوة «الاسم + المحافظة»).
+app.post('/api/sa/areas/:id/split-by-province', requireSuperAdmin, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ success: false, error: 'معرّف غير صالح' });
+    const area = await prisma.area.findUnique({
+      where: { id }, select: { id: true, name: true, provinceId: true, provinceConflict: true },
+    });
+    if (!area) return res.status(404).json({ success: false, error: 'منطقة غير موجودة' });
+    if (!area.provinceConflict || area.provinceId == null) {
+      return res.status(400).json({ success: false, error: 'المنطقة ليس عليها تعارض محافظة' });
+    }
+    const provinces = await prisma.province.findMany();
+    const curProv = provinces.find(p => p.id === area.provinceId);
+    const otherProv = provinces.find(p => p.name === area.provinceConflict);
+    if (!curProv || !otherProv) return res.status(404).json({ success: false, error: 'تعذّر تحديد المحافظتين' });
+
+    const baseName = area.name.trim();
+    const nameCur = `${baseName} ${curProv.name}`;
+    const nameOther = `${baseName} ${otherProv.name}`;
+    const all = await prisma.area.findMany({ where: { id: { not: id } }, select: { id: true, name: true } });
+    for (const n of [nameCur, nameOther]) {
+      if (all.some(a => normalizeArabic(a.name) === normalizeArabic(n))) {
+        return res.status(409).json({ success: false, error: `توجد منطقة باسم «${n}» مسبقاً — ادمجها أو غيّر اسمها أولاً` });
+      }
+    }
+
+    const provinceLookup = buildProvinceLookup(provinces);
+    const sales = await prisma.sale.findMany({
+      where: { areaId: id, rawData: { not: null } }, select: { id: true, rawData: true },
+    });
+    const movingIds = [];
+    for (const s of sales) {
+      let raw;
+      try { raw = JSON.parse(s.rawData); } catch { continue; }
+      if (!raw || typeof raw !== 'object') continue;
+      const provinceRaw = extractRawColumnValue(raw, PROVINCE_COLUMN_ALIASES);
+      if (!provinceRaw) continue;
+      const matched = matchProvinceName(provinceRaw, provinceLookup);
+      if (matched && matched.id === otherProv.id) movingIds.push(s.id);
+    }
+
+    const newArea = await prisma.$transaction(async tx => {
+      await tx.area.update({ where: { id }, data: { name: nameCur, provinceConflict: null } });
+      const created = await tx.area.create({
+        data: { name: nameOther, provinceId: otherProv.id, userId: null, needsReview: false },
+      });
+      if (movingIds.length) {
+        await tx.sale.updateMany({ where: { id: { in: movingIds } }, data: { areaId: created.id } });
+      }
+      // الاسم المجرد بلا محافظة (سيرفي/ملف بلا عمود محافظة) يبقى على الصف الأصلي
+      // الذي يحمل التاريخ كله؛ وجود محافظة في الملف يُحسم قبل الـalias في المحلِّل.
+      const key = normalizeAreaName(baseName);
+      await tx.areaAlias.upsert({
+        where:  { fromKey: key },
+        update: { fromName: baseName, areaId: id, confidence: 'confirmed' },
+        create: { fromKey: key, fromName: baseName, areaId: id, confidence: 'confirmed' },
+      });
+      return created;
+    });
+    invalidateAreaSnapshot();
+
+    const finalAreas = await prisma.area.findMany({ select: AREA_SA_SELECT, orderBy: { name: 'asc' } });
+    res.json({ success: true, data: finalAreas, movedSales: movingIds.length, newAreaId: newArea.id, names: [nameCur, nameOther] });
+  } catch (err) {
+    console.error('[area-split-by-province]', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // GET /api/sa/areas/review-queue — مناطق أُنشئت تلقائياً (سيرفي/ملفات مرفوعة)
 // بلا تطابق تام أو ثقة عالية كافية للربط الصامت (راجع areaResolver.js). لكل
 // منطقة اقتراحات مرشّحين (بعتبات fuzzyMatch الافتراضية الأخف — إنسان سيقرر)

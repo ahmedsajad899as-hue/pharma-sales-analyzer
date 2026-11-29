@@ -116,6 +116,22 @@ async function resolveAreaByNameSerial(rawName, provinceId = null) {
   }
   if (exact) return { area: exact, matched: 'exact' };
 
+  // 1b) اسم مقسوم حسب المحافظة («الدجيل بغداد» / «الدجيل صلاح الدين» — راجع
+  // /api/sa/areas/:id/split-by-province): الملف يكتب «الدجيل» ومعه عمود المحافظة
+  // ⇒ نسخة تلك المحافظة. يسبق الـalias لأن alias الاسم المجرد يشير لنسخة واحدة فقط.
+  if (provinceId != null) {
+    const inProv = allAreas.filter(a => a.provinceId === provinceId);
+    if (inProv.length) {
+      const province = await prisma.province.findUnique({ where: { id: provinceId } });
+      if (province) {
+        const squash = s => s.replace(/[\s\-–—_]+/g, '');
+        const wanted = new Set([...provinceNameKeys(province)].map(k => squash(norm + k)));
+        const hit = inProv.find(a => wanted.has(squash(normalizeAreaName(a.name))));
+        if (hit) return { area: hit, matched: 'exact' };
+      }
+    }
+  }
+
   // 2) ذاكرة alias محفوظة سابقاً
   const alias = await prisma.areaAlias.findUnique({ where: { fromKey: norm } });
   if (alias) {

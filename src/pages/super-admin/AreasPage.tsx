@@ -366,11 +366,12 @@ interface AreaDrawerProps {
   onSub: (id: number, subProvinceId: number | null) => void;
   onPin: (a: Area) => void;
   onSplit: (a: Area, name: string) => Promise<boolean>;
+  onSplitByProvince: (a: Area) => void;
   onMerge: (fromId: number, toId: number, fromName: string, toName: string) => void;
   onDelete: (id: number, name: string) => void;
   onConfirmReview: (id: number, name: string) => void;
 }
-function AreaDrawer({ area: a, areas, provinces, subProvinces, busy, inQueue, token, origins, onClose, onRename, onMove, onSub, onPin, onSplit, onMerge, onDelete, onConfirmReview }: AreaDrawerProps) {
+function AreaDrawer({ area: a, areas, provinces, subProvinces, busy, inQueue, token, origins, onClose, onRename, onMove, onSub, onPin, onSplit, onSplitByProvince, onMerge, onDelete, onConfirmReview }: AreaDrawerProps) {
   const [editing, setEditing] = useState(false);
   const [editName, setEditName] = useState(a.name);
   const [splitName, setSplitName] = useState<string | null>(null);
@@ -461,6 +462,11 @@ function AreaDrawer({ area: a, areas, provinces, subProvinces, busy, inQueue, to
             {conflictProvince && (
               <button className="ar-option" disabled={busy} onClick={() => onMove([a.id], conflictProvince.id, null)}>
                 <span>↔️</span><span><b>نقل إلى {a.provinceConflict}</b><small>إن كان الاسم مكاناً واحداً ومحافظته المحفوظة خطأ — تتحرك كل بياناتها.</small></span>
+              </button>
+            )}
+            {conflictProvince && a.provinceId != null && (
+              <button className="ar-option" disabled={busy} onClick={() => onSplitByProvince(a)}>
+                <span>🔀</span><span><b>منطقتان: «{a.name} {currentProvinceName}» و«{a.name} {a.provinceConflict}»</b><small>الاسم موجود فعلاً بالمحافظتين — كل نسخة بمحافظتها، وتعيّن للمندوب ما يخصه، والملفات القادمة تذهب حسب محافظتها.</small></span>
               </button>
             )}
             {splitName === null ? (
@@ -918,6 +924,24 @@ export default function AreasPage() {
   // بصفّ منطقة أخرى (مثال حقيقي: "العامرية" بغداد/الكرخ ابتلعت "عامرية
   // الفلوجة" بالأنبار). الفصل يتحقق من عمود المحافظة الخام في كل صف مبيعات
   // قبل نقل أي شيء — راجع تعليق /api/sa/areas/:id/split-conflict في السيرفر.
+  // اسم واحد يقع فعلاً بمحافظتين (الدجيل، هيت): منطقتان باسم «الاسم + المحافظة».
+  const splitByProvince = async (a: Area) => {
+    const cur = provinces.find(p => p.id === a.provinceId)?.name;
+    if (!cur || !a.provinceConflict) return;
+    if (!confirm(`تقسيم "${a.name}" إلى:\n• "${a.name} ${cur}" — تبقى عليها كل البيانات والتعيينات الحالية\n• "${a.name} ${a.provinceConflict}" — جديدة، تنتقل إليها صفوف المبيعات المثبتة من ${a.provinceConflict}\nبعدها عيّن لكل مندوب النسخة التي تخصه.`)) return;
+    setBusy(true);
+    try {
+      const r = await fetch(`/api/sa/areas/${a.id}/split-by-province`, { method: 'POST', headers: H() });
+      if (handleAuthError(r)) return;
+      const j = await r.json();
+      if (j.success) {
+        setAreas(j.data);
+        showToast(`✅ ${j.names.join(' + ')} — انتقل ${j.movedSales} صف مبيعات`);
+      } else showToast('❌ ' + j.error, '#dc2626');
+    } catch { showToast('❌ تعذّر الاتصال بالخادم', '#dc2626'); }
+    finally { setBusy(false); }
+  };
+
   const splitConflict = async (a: Area, name: string): Promise<boolean> => {
     if (!name || !a.provinceConflict) return false;
     const targetProvince = provinces.find(p => p.name === a.provinceConflict);
@@ -1420,7 +1444,7 @@ export default function AreasPage() {
           inQueue={reviewQueue.some(x => x.id === inspected.id)} token={token} origins={origins}
           onClose={closeDrawer} onRename={renameArea}
           onMove={(ids, p, s) => moveAreas(ids, p, s)} onSub={(id, s) => (s == null ? assignSubOnly([id], null) : moveAreas([id], inspected.provinceId, s))}
-          onPin={pinConflict} onSplit={splitConflict} onMerge={mergeInto} onDelete={openDelete} onConfirmReview={confirmReviewItem} />
+          onPin={pinConflict} onSplit={splitConflict} onSplitByProvince={splitByProvince} onMerge={mergeInto} onDelete={openDelete} onConfirmReview={confirmReviewItem} />
       )}
 
       {reviewOpen && (
