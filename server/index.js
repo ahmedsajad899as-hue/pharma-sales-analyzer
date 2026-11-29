@@ -35,6 +35,7 @@ import { buildNormalizationMap, areSimilar, normalizeStr, similarity } from './l
 import { normalizeItemKey, normalizeAreaName, loadCompanyContext, resolveItemName } from './lib/itemResolver.js';
 import { mergeAreaInto, mergeDuplicateAreasByName } from './lib/mergeAreas.js';
 import { invalidateAreaSnapshot, buildKnownAreaLookup } from './lib/areaResolver.js';
+import { getAreaOrigins, summarizeOrigins } from './lib/areaOrigins.js';
 import { previewMergeGroups, mergeExistingFiles } from './lib/cumulativeMerge.js';
 import {
   refreshCumulativeFile, ensureLegacyBatch, batchDateRanges, releaseBatch, reactivateBatch,
@@ -1030,6 +1031,47 @@ app.get('/api/sa/areas/:id/usage', requireSuperAdmin, async (req, res) => {
     res.json({ success: true, area, usage, total, blocking, pharmacyVisitDetails });
   } catch (err) {
     console.error('[area-usage]', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// GET /api/sa/areas/origins — مصدر كل منطقة «جديدة» (بانتظار المراجعة، أو بلا
+// محافظة، أو أُنشئت خلال آخر 60 يوماً): ميركاتو/مكتب/ارجاع/دوفايد/زيارة…،
+// والمندوب والصيدلية أو الطبيب. لا تشمل كل الجدول: المناطق القديمة الكبيرة
+// تحمل مئات آلاف صفوف المبيعات، وتفاصيلها تُطلب منفردة عند فتح اللوحة الجانبية.
+let areaOriginsCache = null; // { at, data }
+app.get('/api/sa/areas/origins', requireSuperAdmin, async (req, res) => {
+  try {
+    if (req.query.fresh !== '1' && areaOriginsCache && Date.now() - areaOriginsCache.at < 3 * 60 * 1000) {
+      return res.json({ success: true, data: areaOriginsCache.data, cached: true });
+    }
+    const since = new Date(Date.now() - 60 * 24 * 3600 * 1000);
+    const rows = await prisma.area.findMany({
+      where: { OR: [{ needsReview: true }, { provinceId: null }, { createdAt: { gte: since } }] },
+      select: { id: true }, orderBy: { id: 'desc' }, take: 600,
+    });
+    const origins = await getAreaOrigins(rows.map(r => r.id));
+    const data = {};
+    for (const { id } of rows) data[id] = summarizeOrigins(origins.get(id));
+    areaOriginsCache = { at: Date.now(), data };
+    res.json({ success: true, data });
+  } catch (err) {
+    console.error('[area-origins]', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// GET /api/sa/areas/:id/origin — كل مصادر منطقة واحدة بالتفصيل (للوحة الجانبية).
+app.get('/api/sa/areas/:id/origin', requireSuperAdmin, async (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ success: false, error: 'معرّف غير صالح' });
+    const area = await prisma.area.findUnique({ where: { id }, select: { id: true, createdAt: true } });
+    if (!area) return res.status(404).json({ success: false, error: 'منطقة غير موجودة' });
+    const origins = await getAreaOrigins([id]);
+    res.json({ success: true, createdAt: area.createdAt, groups: origins.get(id) ?? [] });
+  } catch (err) {
+    console.error('[area-origin]', err);
     res.status(500).json({ success: false, error: err.message });
   }
 });

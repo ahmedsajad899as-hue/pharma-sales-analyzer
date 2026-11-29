@@ -11,6 +11,10 @@ interface ReviewQueueItem extends Area { suggestions: { id: number; name: string
 interface PharmacyVisitDetail { repName: string | null; pharmacyName: string; visitDate: string }
 interface DeleteInfo { id: number; name: string; usage: Record<string, number>; total: number; blocking: boolean; pharmacyVisitDetails: PharmacyVisitDetail[] }
 interface UndoMove { label: string; items: { id: number; provinceId: number | null; subProvinceId: number | null }[] }
+// مصدر المنطقة — يُستنتج في السيرفر من السجلات المرتبطة بها (server/lib/areaOrigins.js).
+interface OriginSummary { kind: string; target: string; label: string; targetLabel: string; rep: string | null; place: string | null; account: string | null; first: string | null; count: number; others: string[] }
+interface NamedCount { name: string; n: number }
+interface OriginGroup { key: string; kind: string; target: string; label: string; targetLabel: string; count: number; first: string | null; last: string | null; reps: NamedCount[]; places: NamedCount[]; accounts: NamedCount[]; files: NamedCount[]; repCount: number; placeCount: number }
 
 type Sel = 'all' | 'none' | number;
 type SubTab = 'all' | 'direct' | number;
@@ -53,6 +57,44 @@ const normAr = (s: string): string =>
     .trim();
 
 const arCollator = new Intl.Collator('ar');
+
+// ألوان مصادر المناطق: [لون النص، الخلفية]
+const ORIGIN_COLORS: Record<string, [string, string]> = {
+  mercato: ['#c2410c', '#fff7ed'], office: ['#1d4ed8', '#eff6ff'], condition: ['#0e7490', '#ecfeff'],
+  returns: ['#b91c1c', '#fef2f2'], manual: ['#475569', '#f1f5f9'],
+  dofied: ['#6d28d9', '#f5f3ff'], excel: ['#0f766e', '#f0fdfa'], merged: ['#0f766e', '#f0fdfa'],
+  telegram: ['#0369a1', '#f0f9ff'], app: ['#15803d', '#f0fdf4'],
+  doctor: ['#7e22ce', '#faf5ff'], pharmacy: ['#047857', '#ecfdf5'], survey: ['#a16207', '#fefce8'],
+};
+const originColor = (kind: string) => ORIGIN_COLORS[kind] ?? ['#475569', '#f1f5f9'];
+// «ملف ميركاتو» للمبيعات؛ «دوفايد · زيارة طبيب» للزيارات — نوع الزيارة يفرق عند الدمج.
+const originTitle = (o: { label: string; target: string; targetLabel: string }) =>
+  o.target === 'doctorVisit' || o.target === 'pharmacyVisit' ? `${o.label} · ${o.targetLabel}` : o.label;
+const placeWord = (target: string, kind: string) =>
+  target === 'doctorVisit' || kind === 'doctor' ? 'الطبيب' : target === 'record' && kind === 'survey' ? '' : 'الصيدلية';
+const fmtDay = (d: string | null) => (d ? new Date(d).toLocaleDateString('ar-IQ', { year: 'numeric', month: 'short', day: 'numeric' }) : '');
+
+function originTooltip(o: OriginSummary): string {
+  const lines = [`المصدر: ${originTitle(o)}`];
+  if (o.rep) lines.push(`المندوب: ${o.rep}`);
+  if (o.place) lines.push(`${placeWord(o.target, o.kind)}: ${o.place}`);
+  if (o.account) lines.push(`الحساب: ${o.account}`);
+  if (o.first) lines.push(`أول ظهور: ${fmtDay(o.first)}`);
+  if (o.others.length) lines.push(`مصادر أخرى: ${[...new Set(o.others)].join('، ')}`);
+  return lines.join('\n');
+}
+
+// شارة صغيرة: «ميركاتو · علي حسن» — تحت اسم المنطقة في البطاقة وطابور المراجعة.
+function OriginTag({ o, big = false }: { o: OriginSummary; big?: boolean }) {
+  const [fg, bg] = originColor(o.kind);
+  const who = o.rep ?? o.place ?? o.account;
+  return (
+    <span className={`ar-origin${big ? ' is-big' : ''}`} title={originTooltip(o)}>
+      <b style={{ color: fg, background: bg }}>{originTitle(o)}</b>
+      {who && <span>{who}</span>}
+    </span>
+  );
+}
 
 // كلمات لا تميّز مكاناً عن آخر، فلا يُعدّ اشتراكها تشابهاً في «أسماء قريبة».
 const GENERIC_WORDS = new Set(['حي', 'منطقه', 'قرب', 'شارع', 'سوق', 'مدينه', 'قضاء', 'ناحيه', 'محله']);
@@ -132,6 +174,18 @@ const CSS = `
 .ar-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .ar-dot { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; }
 .ar-chip-owner { display: block; margin-top: 2px; font-size: 10.5px; color: #6366f1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar-origin { display: flex; align-items: center; gap: 4px; min-width: 0; margin-top: 3px; font-size: 10.5px; color: #475569; }
+.ar-origin b { flex-shrink: 0; padding: 0 5px; border-radius: 5px; font-weight: 700; line-height: 16px; }
+.ar-origin > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ar-origin.is-big { font-size: 12px; margin: 0 0 12px; }
+.ar-origin.is-big b { line-height: 20px; padding: 0 7px; }
+.ar-src { border: 1px solid #e2e8f0; border-radius: 10px; padding: 9px 11px; }
+.ar-src + .ar-src { margin-top: 8px; }
+.ar-src-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: #64748b; }
+.ar-src-head b { padding: 1px 7px; border-radius: 6px; font-size: 12px; }
+.ar-src-row { display: flex; gap: 6px; margin-top: 6px; font-size: 12px; line-height: 1.6; color: #1e293b; }
+.ar-src-row > span:first-child { flex-shrink: 0; width: 62px; color: #94a3b8; font-size: 11.5px; }
+.ar-src-row small { color: #94a3b8; font-size: 10.5px; }
 .ar-check { position: absolute; top: 9px; inset-inline-end: 8px; width: 18px; height: 18px; padding: 0; border-radius: 5px; border: 1.5px solid #cbd5e1; background: #fff; color: #fff; font-size: 11px; line-height: 1; cursor: pointer; opacity: 0; transition: opacity .12s; }
 .ar-chip:hover .ar-check, .ar-check:focus-visible, .ar-chips.has-selection .ar-check { opacity: 1; }
 .ar-check.is-on { background: #4f46e5; border-color: #4f46e5; opacity: 1; }
@@ -224,13 +278,13 @@ const parseTarget = (val: string): { provinceId: number | null; subProvinceId: n
 
 // ── بطاقة منطقة ───────────────────────────────────────────────────────────
 interface AreaChipProps {
-  a: Area; checked: boolean; flash: boolean;
+  a: Area; checked: boolean; flash: boolean; origin?: OriginSummary | null;
   onActivate: (id: number) => void;
   onToggle: (id: number) => void;
   onDragStart: (e: DragEvent, id: number) => void;
   onDragEnd: () => void;
 }
-const AreaChip = memo(function AreaChip({ a, checked, flash, onActivate, onToggle, onDragStart, onDragEnd }: AreaChipProps) {
+const AreaChip = memo(function AreaChip({ a, checked, flash, origin, onActivate, onToggle, onDragStart, onDragEnd }: AreaChipProps) {
   return (
     <div className={`ar-chip${checked ? ' is-checked' : ''}${flash ? ' is-flash' : ''}`} data-area-id={a.id}
       draggable onDragStart={e => onDragStart(e, a.id)} onDragEnd={onDragEnd}>
@@ -240,6 +294,7 @@ const AreaChip = memo(function AreaChip({ a, checked, flash, onActivate, onToggl
           {a.provinceConflict && <span className="ar-dot" style={{ background: '#ef4444' }} title={`تعارض محافظة: ${a.provinceConflict}`} />}
           {a.needsReview && <span className="ar-dot" style={{ background: '#3b82f6' }} title="بانتظار المراجعة" />}
         </span>
+        {origin && <OriginTag o={origin} />}
         {a.userId != null && <span className="ar-chip-owner">👤 {a.user?.username ?? `#${a.userId}`}</span>}
       </button>
       <button className={`ar-check${checked ? ' is-on' : ''}`} aria-pressed={checked} aria-label={`تحديد ${a.name}`} title="تحديد" onClick={() => onToggle(a.id)}>{checked ? '✓' : ''}</button>
@@ -247,9 +302,64 @@ const AreaChip = memo(function AreaChip({ a, checked, flash, onActivate, onToggl
   );
 });
 
+// ── «من أين جاءت؟» — كل مصادر منطقة واحدة، الأقدم أولاً (هو ما أنشأها) ─────
+function NameList({ items, total }: { items: NamedCount[]; total: number }) {
+  return (
+    <span style={{ minWidth: 0, overflowWrap: 'anywhere' }}>
+      {items.map((x, i) => <span key={x.name}>{i > 0 && '، '}{x.name} <small>({x.n})</small></span>)}
+      {total > items.length && <small> و{total - items.length} غيرهم</small>}
+    </span>
+  );
+}
+function AreaOrigin({ areaId, token }: { areaId: number; token: string | null }) {
+  const [state, setState] = useState<{ createdAt: string | null; groups: OriginGroup[] } | null | 'err'>(null);
+  useEffect(() => {
+    let live = true;
+    setState(null);
+    fetch(`/api/sa/areas/${areaId}/origin`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json())
+      .then(j => { if (live) setState(j.success ? { createdAt: j.createdAt, groups: j.groups } : 'err'); })
+      .catch(() => { if (live) setState('err'); });
+    return () => { live = false; };
+  }, [areaId, token]);
+
+  return (
+    <div className="ar-dr-sec">
+      <div className="ar-dr-title" style={{ display: 'flex', justifyContent: 'space-between' }}>
+        <span>📍 من أين جاءت المنطقة</span>
+        {state && state !== 'err' && state.createdAt && <span style={{ fontWeight: 500 }}>أُنشئت {fmtDay(state.createdAt)}</span>}
+      </div>
+      {state === null && <div style={{ fontSize: 12, color: UI.faint }}>جاري التحميل…</div>}
+      {state === 'err' && <div style={{ fontSize: 12, color: '#b91c1c' }}>تعذّر جلب المصدر</div>}
+      {state && state !== 'err' && state.groups.length === 0 && (
+        <div style={{ fontSize: 12, color: UI.faint }}>لا توجد مبيعات ولا زيارات ولا أطباء مرتبطون بها — أُضيفت يدوياً أو بقيت فارغة بعد دمج.</div>
+      )}
+      {state && state !== 'err' && state.groups.map((g, i) => {
+        const [fg, bg] = originColor(g.kind);
+        const pw = placeWord(g.target, g.kind);
+        return (
+          <div key={g.key} className="ar-src" style={i === 0 && state.groups.length > 1 ? { borderColor: fg } : undefined}>
+            <div className="ar-src-head">
+              <b style={{ color: fg, background: bg }}>{originTitle(g)}</b>
+              <span>{g.count} {g.target === 'record' ? 'سجل' : g.target === 'sale' ? 'صف' : 'زيارة'}</span>
+              {i === 0 && state.groups.length > 1 && <span style={{ color: fg, fontWeight: 700 }}>• الأصل</span>}
+              {g.first && <span style={{ marginInlineStart: 'auto' }}>{fmtDay(g.first)}{g.last && fmtDay(g.last) !== fmtDay(g.first) ? ` ← ${fmtDay(g.last)}` : ''}</span>}
+            </div>
+            {g.reps.length > 0 && <div className="ar-src-row"><span>المندوب</span><NameList items={g.reps} total={g.repCount} /></div>}
+            {g.places.length > 0 && pw && <div className="ar-src-row"><span>{pw}</span><NameList items={g.places} total={g.placeCount} /></div>}
+            {g.accounts.length > 0 && <div className="ar-src-row"><span>الحساب</span><NameList items={g.accounts} total={g.accounts.length} /></div>}
+            {g.files.length > 0 && <div className="ar-src-row"><span>الملف</span><NameList items={g.files} total={g.files.length} /></div>}
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
 // ── اللوحة الجانبية: كل إجراءات منطقة واحدة في مكان واحد ───────────────────
 interface AreaDrawerProps {
   area: Area; areas: Area[]; provinces: Province[]; subProvinces: SubProvince[]; busy: boolean; inQueue: boolean;
+  token: string | null; origins: Record<number, OriginSummary | null>;
   onClose: () => void;
   onRename: (id: number, name: string) => Promise<boolean>;
   onMove: (ids: number[], provinceId: number | null, subProvinceId: number | null) => void;
@@ -260,7 +370,7 @@ interface AreaDrawerProps {
   onDelete: (id: number, name: string) => void;
   onConfirmReview: (id: number, name: string) => void;
 }
-function AreaDrawer({ area: a, areas, provinces, subProvinces, busy, inQueue, onClose, onRename, onMove, onSub, onPin, onSplit, onMerge, onDelete, onConfirmReview }: AreaDrawerProps) {
+function AreaDrawer({ area: a, areas, provinces, subProvinces, busy, inQueue, token, origins, onClose, onRename, onMove, onSub, onPin, onSplit, onMerge, onDelete, onConfirmReview }: AreaDrawerProps) {
   const [editing, setEditing] = useState(false);
   const [editName, setEditName] = useState(a.name);
   const [splitName, setSplitName] = useState<string | null>(null);
@@ -337,6 +447,8 @@ function AreaDrawer({ area: a, areas, provinces, subProvinces, busy, inQueue, on
           </div>
         )}
 
+        <AreaOrigin areaId={a.id} token={token} />
+
         {/* حسم تعارض المحافظة — يظهر فقط إن كانت على المنطقة بشارة تعارض */}
         {a.provinceConflict && (
           <div className="ar-dr-sec" style={{ background: '#fef2f2' }}>
@@ -400,7 +512,7 @@ function AreaDrawer({ area: a, areas, provinces, subProvinces, busy, inQueue, on
           <div style={{ marginTop: 4 }}>
             {mergeResults.map(x => (
               <button key={x.id} className="ar-result" disabled={busy} onClick={() => onMerge(a.id, x.id, a.name, x.name)}>
-                <span>{x.name}</span><small>{provinceName(x.provinceId) ?? 'بلا محافظة'}</small>
+                <span style={{ minWidth: 0 }}>{x.name}{origins[x.id] && <OriginTag o={origins[x.id]!} />}</span><small>{provinceName(x.provinceId) ?? 'بلا محافظة'}</small>
               </button>
             ))}
           </div>
@@ -417,13 +529,14 @@ function AreaDrawer({ area: a, areas, provinces, subProvinces, busy, inQueue, on
 // ── مراجعة المناطق الجديدة: بطاقة بعد بطاقة بدل قائمة طويلة ────────────────
 interface ReviewDeckProps {
   queue: ReviewQueueItem[]; areas: Area[]; provinces: Province[]; subProvinces: SubProvince[]; busy: boolean;
+  origins: Record<number, OriginSummary | null>;
   onClose: () => void;
   onConfirm: (id: number, name: string) => void;
   onLink: (id: number, targetId: number, name: string, targetName: string) => void;
   onMove: (id: number, val: string) => void;
   onConfirmMany: (ids: number[]) => void;
 }
-function ReviewDeck({ queue, areas, provinces, subProvinces, busy, onClose, onConfirm, onLink, onMove, onConfirmMany }: ReviewDeckProps) {
+function ReviewDeck({ queue, areas, provinces, subProvinces, busy, origins, onClose, onConfirm, onLink, onMove, onConfirmMany }: ReviewDeckProps) {
   const [idx, setIdx] = useState(0);
   const total = useRef(queue.length);
   // ذات الاقتراحات أولاً: هي التي تحتاج قراراً فعلياً.
@@ -475,7 +588,8 @@ function ReviewDeck({ queue, areas, provinces, subProvinces, busy, onClose, onCo
             </div>
           ) : (
             <div key={item.id} style={{ animation: 'ar-fade .16s ease-out' }}>
-              <div style={{ fontSize: 20, fontWeight: 700, color: UI.ink, lineHeight: 1.45, overflowWrap: 'anywhere', marginBottom: 10 }}>{item.name}</div>
+              <div style={{ fontSize: 20, fontWeight: 700, color: UI.ink, lineHeight: 1.45, overflowWrap: 'anywhere', marginBottom: origins[item.id] ? 4 : 10 }}>{item.name}</div>
+              {origins[item.id] && <OriginTag o={origins[item.id]!} big />}
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16, fontSize: 12, color: UI.muted }}>
                 المحافظة:
                 <select className="ar-select" value={currentVal} disabled={busy} onChange={e => onMove(item.id, e.target.value)}>
@@ -489,7 +603,7 @@ function ReviewDeck({ queue, areas, provinces, subProvinces, busy, onClose, onCo
                   {item.suggestions.map((s, n) => (
                     <button key={s.id} className="ar-sug" disabled={busy} onClick={() => onLink(item.id, s.id, item.name, s.name)}>
                       <kbd>{n + 1}</kbd>
-                      <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{s.name}</span>
+                      <span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{s.name}{origins[s.id] && <OriginTag o={origins[s.id]!} />}</span>
                       <span className="ar-bar" title={`تشابه ${(s.score * 100).toFixed(0)}%`}><div style={{ width: `${s.score * 100}%` }} /></span>
                       <span style={{ fontSize: 11, color: UI.muted, width: 30, textAlign: 'left' }}>{(s.score * 100).toFixed(0)}%</span>
                     </button>
@@ -565,6 +679,7 @@ export default function AreasPage() {
   const [reviewBusy, setReviewBusy]   = useState(false);
   const [reviewOpen, setReviewOpen]   = useState(false);
 
+  const [origins, setOrigins]         = useState<Record<number, OriginSummary | null>>({});
   const [deleteInfo, setDeleteInfo]   = useState<DeleteInfo | null>(null);
   const [deleteTransferTo, setDeleteTransferTo] = useState<number | ''>('');
 
@@ -594,6 +709,16 @@ export default function AreasPage() {
       }
     } finally { setLoading(false); }
     loadReviewQueue();
+    loadOrigins();
+  };
+
+  // مصدر المناطق الجديدة (ميركاتو/مكتب/ارجاع/دوفايد/زيارة + المندوب) — لا يؤخر عرض الصفحة.
+  const loadOrigins = async (fresh = false) => {
+    try {
+      const r = await fetch(`/api/sa/areas/origins${fresh ? '?fresh=1' : ''}`, { headers: H() });
+      const j = await r.json();
+      if (j.success) setOrigins(j.data);
+    } catch { /* الشارات اختيارية */ }
   };
   useEffect(() => { load(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
 
@@ -1258,7 +1383,7 @@ export default function AreasPage() {
               )}
               <div className={`ar-chips${checked.size > 0 ? ' has-selection' : ''}`}>
                 {sec.areas.map(a => (
-                  <AreaChip key={a.id} a={a} checked={checked.has(a.id)} flash={flashId === a.id}
+                  <AreaChip key={a.id} a={a} checked={checked.has(a.id)} flash={flashId === a.id} origin={origins[a.id]}
                     onActivate={activateChip} onToggle={toggleChecked} onDragStart={chipDragStart} onDragEnd={chipDragEnd} />
                 ))}
               </div>
@@ -1292,14 +1417,14 @@ export default function AreasPage() {
 
       {inspected && (
         <AreaDrawer key={inspected.id} area={inspected} areas={areas} provinces={provincesSorted} subProvinces={subProvinces} busy={anyBusy}
-          inQueue={reviewQueue.some(x => x.id === inspected.id)}
+          inQueue={reviewQueue.some(x => x.id === inspected.id)} token={token} origins={origins}
           onClose={closeDrawer} onRename={renameArea}
           onMove={(ids, p, s) => moveAreas(ids, p, s)} onSub={(id, s) => (s == null ? assignSubOnly([id], null) : moveAreas([id], inspected.provinceId, s))}
           onPin={pinConflict} onSplit={splitConflict} onMerge={mergeInto} onDelete={openDelete} onConfirmReview={confirmReviewItem} />
       )}
 
       {reviewOpen && (
-        <ReviewDeck queue={reviewQueue} areas={areas} provinces={provincesSorted} subProvinces={subProvinces} busy={anyBusy}
+        <ReviewDeck queue={reviewQueue} areas={areas} provinces={provincesSorted} subProvinces={subProvinces} busy={anyBusy} origins={origins}
           onClose={closeReview} onConfirm={confirmReviewItem} onLink={linkReviewItem} onConfirmMany={confirmManyReview}
           onMove={(id, val) => { const t = parseTarget(val); moveAreas([id], t.provinceId, t.subProvinceId, { noUndo: true }); }} />
       )}
