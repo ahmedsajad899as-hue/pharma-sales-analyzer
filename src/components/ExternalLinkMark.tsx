@@ -64,7 +64,7 @@ export function ExternalLinkMark({ source, info, known, quiet = false }: {
     return <span title={t} aria-label={t} style={{ display: 'inline-block', width: 5, height: 5, borderRadius: '50%', background: '#f87171', marginInlineStart: 4, verticalAlign: 'middle', opacity: .85 }} />;
   }
   const title = linked
-    ? (s!.names.length ? `مربوط باسم في ${name}: ${s!.names.join('، ')}` : `مربوط بـ${name} (زياراته تُسحب من ${name})`)
+    ? (s!.names.length ? `مربوط باسم في ${name}: ${s!.names.join('، ')}` : `مربوط بـ${name} (زياراته نازلة من ملفات ${name})`)
     : `غير مربوط بأي اسم في ${name}`;
   return (
     <span

@@ -6,7 +6,7 @@
 //
 // مصادر الأسماء:
 //   • دوفايد  → جدول ExternalRepName (source='dofied')، يُملأ من عمود task-to في كل
-//               ملف دوفايد يُقرأ. ودليل إضافي: زيارات محفوظة من دفعات مصدرها دوفايد.
+//               ملف دوفايد يُقرأ. ودليل إضافي: زيارات مستوردة من ملف خلال آخر 60 يوماً.
 //   • ميركاتو → أسماء «اسم المندوب» في صفوف ملفات ميركاتو نفسها (لا تخزين إضافي).
 //
 // قاعدة «مربوط» تطابق ما يفعله كل مسار فعلاً:
@@ -26,6 +26,7 @@ export const MERCATO = 'mercato';
 
 let ctxCache = null; // { at, promise }
 const CTX_TTL_MS = 3 * 60 * 1000;
+const EVIDENCE_DAYS = 60;
 export function invalidateExternalNames() { ctxCache = null; }
 
 /** يسجّل أسماء مندوبين رآها مصدر خارجي. لا يرمي — فشل التسجيل لا يُسقط أي استيراد. */
@@ -60,10 +61,9 @@ const pushTo = (map, key, v) => {
 };
 
 async function buildContext() {
-  const [dofiedRows, mercatoFiles, dofiedBatches] = await Promise.all([
+  const [dofiedRows, mercatoFiles] = await Promise.all([
     prisma.externalRepName.findMany({ where: { source: DOFIED }, select: { name: true, nameKey: true, lastSeenAt: true, seenCount: true } }),
     prisma.uploadedFile.findMany({ where: { sourceSystem: MERCATO }, select: { id: true } }),
-    prisma.visitImportBatch.findMany({ where: { source: DOFIED, isActive: true }, select: { id: true } }),
   ]);
 
   // دوفايد: فهارس بالمفتاح الكامل والنواة والنواة المرصوصة — نفس مستويات matchRepName
@@ -97,20 +97,28 @@ async function buildContext() {
     }
   }
 
-  // دليل من الزيارات: مندوب له زيارات محفوظة من دفعات سُحبت من دوفايد ⇒ اسمه في
-  // دوفايد يُحسم إليه فعلاً، حتى قبل أن يمتلئ سجلّ الأسماء.
+  // دليل من الزيارات: مندوب له زيارات مستوردة من ملف (أي رفعة: سحب دوفايد، أو ملف
+  // دوفايد رُفع يدوياً/من تيليجرام، أو ملف قديم مستقل) خلال آخر EVIDENCE_DAYS يوماً ⇒
+  // اسمه في الملف يُحسم إليه فعلاً، حتى قبل أن يمتلئ سجلّ الأسماء.
+  // (2026-11-29: كان يكتفي بدفعات source='dofied' فظهر أغلب المندوبين «غير مربوط»
+  // مع أن زياراتهم نازلة — الرفع اليدوي يُحفظ 'excel'/'telegram'، والمكرَّر يسقط من دفعة السحب.)
   const evidence = new Map(); // repId → { visits, lastVisit }
-  if (dofiedBatches.length) {
-    const ids = dofiedBatches.map(b => b.id);
-    const q = { by: ['scientificRepId'], where: { visitImportBatchId: { in: ids }, isActive: true, scientificRepId: { not: null } }, _count: { _all: true }, _max: { visitDate: true } };
-    const [dv, pv] = await Promise.all([prisma.doctorVisit.groupBy(q), prisma.pharmacyVisit.groupBy(q)]);
-    for (const g of [...dv, ...pv]) {
-      const cur = evidence.get(g.scientificRepId) || { visits: 0, lastVisit: null };
-      cur.visits += g._count._all;
-      const d = g._max.visitDate;
-      if (d && (!cur.lastVisit || d > cur.lastVisit)) cur.lastVisit = d;
-      evidence.set(g.scientificRepId, cur);
-    }
+  const since = new Date(Date.now() - EVIDENCE_DAYS * 86400000);
+  const q = {
+    by: ['scientificRepId'],
+    where: {
+      isActive: true, scientificRepId: { not: null }, visitDate: { gte: since },
+      OR: [{ visitImportBatchId: { not: null } }, { visitImportFileId: { not: null } }],
+    },
+    _count: { _all: true }, _max: { visitDate: true },
+  };
+  const [dv, pv] = await Promise.all([prisma.doctorVisit.groupBy(q), prisma.pharmacyVisit.groupBy(q)]);
+  for (const g of [...dv, ...pv]) {
+    const cur = evidence.get(g.scientificRepId) || { visits: 0, lastVisit: null };
+    cur.visits += g._count._all;
+    const d = g._max.visitDate;
+    if (d && (!cur.lastVisit || d > cur.lastVisit)) cur.lastVisit = d;
+    evidence.set(g.scientificRepId, cur);
   }
   return { dofied, dofiedByCore, dofiedByTight, mercato, evidence };
 }

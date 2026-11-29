@@ -114,7 +114,7 @@ export default function RepExternalLinksPage() {
           </span>
         ))}
         {src === 'dofied' && s.names.length === 0 && r.dofied.visits > 0 && (
-          <span style={TAG.info} title="الاسم غير مسجَّل بعد في سجلّ أسماء دوفايد، لكن له زيارات محفوظة من سحب دوفايد">عبر السحب · {r.dofied.visits} زيارة{r.dofied.lastVisit ? ` · آخرها ${fmtDay(r.dofied.lastVisit)}` : ''}</span>
+          <span style={TAG.info} title="الاسم غير مسجَّل بعد في سجلّ أسماء دوفايد، لكن له زيارات مستوردة من ملف خلال آخر 60 يوماً">عبر الزيارات · {r.dofied.visits} زيارة{r.dofied.lastVisit ? ` · آخرها ${fmtDay(r.dofied.lastVisit)}` : ''}</span>
         )}
         {!s.linked && <span style={TAG.bad}>غير مربوط</span>}
         {isAdding ? (
