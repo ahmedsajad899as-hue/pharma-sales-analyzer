@@ -252,11 +252,13 @@ export default function HomePage({ activeFileIds, onNavigate }: Props) {
                   <button className="hp-item-row" onClick={() => setOpenId(open ? null : it.id)}>
                     <span className="hp-item-name">{it.name}</span>
                     <span className="hp-item-hist">
-                      {[[prevMonth, hasPrev, it.p], [prev2Month, hasPrev2, it.p2]].map(([ym, has, part]) => has ? (
-                        <span key={ym as string} className="hp-hist-line"
-                          title={`${monthName(ym as string)}: الشهر كامل / من يوم 1 حتى يوم ${cut ?? '—'} (نفس فترة الشهر الحالي)`}>
-                          <em>{AR_MONTHS[Number((ym as string).slice(5)) - 1]}</em>
-                          <b>{fmt(netQ(it.m[ym as string]))}</b> / {fmt(netQ((part as HomeItem['p'])?.[ym as string]))}
+                      {/* الأقدم أولاً (يمين) ثم الأحدث بجانب كمية الشهر الحالي */}
+                      {([[prev2Month, hasPrev2, it.p2], [prevMonth, hasPrev, it.p]] as const).map(([ym, has, part]) => has ? (
+                        <span key={ym} className="hp-hist-box"
+                          title={`${monthName(ym)} — من يوم 1 حتى يوم ${cut ?? '—'}: ${fmt(netQ(part?.[ym]))} · الشهر كامل: ${fmt(netQ(it.m[ym]))}`}>
+                          <span className="hp-hist-lbl">شهر {Number(ym.slice(5))}</span>
+                          <span className="hp-hist-now">{fmt(netQ(part?.[ym]))}</span>
+                          <span className="hp-hist-full">كامل <bdi dir="ltr">{fmt(netQ(it.m[ym]))}</bdi></span>
                         </span>
                       ) : null)}
                     </span>
@@ -1612,10 +1614,12 @@ function HomeStyles() {
 
 .hp-list { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius-lg); overflow: hidden; }
 .hp-item + .hp-item { border-top: 1px solid var(--c-border-light); }
-.hp-item-hist { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--c-text-muted); white-space: nowrap; text-align: left; }
-.hp-hist-line { direction: rtl; font-variant-numeric: tabular-nums; }
-.hp-hist-line em { font-style: normal; margin-left: 6px; font-size: 11px; }
-.hp-hist-line b { color: var(--c-text-secondary, var(--c-text-primary)); font-weight: 700; }
+.hp-item-hist { display: flex; gap: 6px; white-space: nowrap; }
+.hp-hist-box { display: flex; flex-direction: column; align-items: center; gap: 1px; width: 82px; padding: 4px 6px;
+  border: 1px solid var(--c-border-light); border-radius: 8px; background: var(--c-bg, transparent); line-height: 1.25; }
+.hp-hist-lbl { font-size: 10.5px; font-weight: 600; color: var(--c-text-muted); }
+.hp-hist-now { font-size: 14px; font-weight: 800; color: var(--c-text-primary); direction: ltr; unicode-bidi: isolate; font-variant-numeric: tabular-nums; }
+.hp-hist-full { font-size: 10.5px; color: var(--c-text-muted); opacity: .8; font-variant-numeric: tabular-nums; }
 .hp-item-row { width: 100%; display: grid; grid-template-columns: 1fr auto auto 64px 16px; gap: 14px; align-items: center;
   padding: 14px 18px; background: none; border: 0; cursor: pointer; font-family: inherit; text-align: right; color: var(--c-text-primary); }
 .hp-item-row:hover, .hp-item.is-open .hp-item-row { background: var(--c-accent-light); }
@@ -1952,7 +1956,7 @@ function HomeStyles() {
   .hp-head { flex-wrap: wrap; }
   .hp-search { order: 3; flex-basis: 100%; }
   .hp-item-row { gap: 6px 10px; padding: 12px 14px; grid-template-columns: 1fr auto 58px 12px; }
-  .hp-item-hist { grid-column: 1 / -1; order: 5; flex-direction: row; gap: 12px; text-align: right; }
+  .hp-item-hist { grid-column: 1 / -1; order: 5; }
   .hp-prov-row { grid-template-columns: 110px 1fr auto; }
   .hp-cmp-table th, .hp-cmp-table td { padding: 8px 10px; }
 }
