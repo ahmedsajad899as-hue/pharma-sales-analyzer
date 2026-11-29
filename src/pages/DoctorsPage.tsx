@@ -273,7 +273,7 @@ export default function DoctorsPage() {
         setVisitsImportMsg(msg);
         setTimeout(() => setVisitsImportMsg(''), 15000);
       } catch { pollDofied(); }
-    }, 3000);
+    }, 1500); // /status خفيف (ذاكرة فقط) ⇒ استطلاع أسرع يفتح نافذة التدقيق فور انتهاء السحب
   };
 
   useEffect(() => {
