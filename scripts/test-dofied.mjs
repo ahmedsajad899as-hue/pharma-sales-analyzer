@@ -83,6 +83,12 @@ check('تنبيه العطل العادي بلا إيقاف', [t2.includes('⚠�
   try {
     const r = await exportRange({}, '2026-11-01', '2026-11-03');
     check('المهلة ⇒ تقسيم يومي + إعادة اليوم المتأخّر', [r.taskRows, calls], [3, ['2026-11-01..2026-11-03', '2026-11-01..2026-11-01', '2026-11-02..2026-11-02', '2026-11-02..2026-11-02', '2026-11-03..2026-11-03']]);
+    // مدى طويل (2026-11-29): لا محاولة كاملة تضيّع 60 ثانية — يوماً بيوم من البداية، مع التقدّم
+    calls.length = 0;
+    const progress = [];
+    const r5 = await exportRange({}, '2026-11-10', '2026-11-14', { onProgress: (d, t) => progress.push(`${d}/${t}`) });
+    check('مدى 5 أيام ⇒ يوماً بيوم مباشرة', [r5.taskRows, calls.length, calls.some(c => !c.startsWith(c.slice(-10)))], [5, 5, false]);
+    check('التقدّم يُبلَّغ لكل يوم', progress, ['0/5', '1/5', '2/5', '3/5', '4/5', '5/5']);
     calls.length = 0;
     globalThis.fetch = async () => timeout();
     const e = await exportRange({}, '2026-11-05', '2026-11-05').catch(x => x);

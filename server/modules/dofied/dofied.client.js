@@ -163,19 +163,31 @@ async function exportDay(jar, day) {
   }
 }
 
+/** مدى أطول من هذا يُصدَّر يوماً بيوم مباشرة — محاولته كاملاً تنتهي بالمهلة دائماً. */
+export const MAX_WHOLE_RANGE_DAYS = 3;
+
 /**
  * يصدّر المدى كاملاً، ويقسّمه يوماً بيوم إن رفضه الموقع لكثرة السجلات أو تأخّر أكثر من
  * المهلة. قبل 2026-11-27 كان التأخّر يُفشل السحب كله: موظف المكتب يسحب من أول الشهر
  * (~27 يوماً) فينتهي أول طلب بعد 60 ثانية ثلاث مرات متتالية.
+ * 2026-11-29: المدى الأطول من MAX_WHOLE_RANGE_DAYS لا يُجرَّب كاملاً أصلاً — كانت تلك
+ * المحاولة تضيّع 60 ثانية انتظار في كل سحب قبل أن يبدأ التقسيم. onProgress(done, total).
  */
-export async function exportRange(jar, from, to) {
-  if (from === to) return mergeWorkbooks([await exportDay(jar, from)]);
-  try {
-    return mergeWorkbooks([await exportTasks(jar, from, to)]);
-  } catch (e) {
-    if (!isHeavy(e)) throw e;
+export async function exportRange(jar, from, to, { onProgress } = {}) {
+  const days = daysBetween(from, to);
+  if (days.length === 1) return mergeWorkbooks([await exportDay(jar, from)]);
+  if (days.length <= MAX_WHOLE_RANGE_DAYS) {
+    try {
+      return mergeWorkbooks([await exportTasks(jar, from, to)]);
+    } catch (e) {
+      if (!isHeavy(e)) throw e;
+    }
   }
   const parts = [];
-  for (const day of daysBetween(from, to)) parts.push(await exportDay(jar, day));
+  for (const day of days) {
+    onProgress?.(parts.length, days.length, day);
+    parts.push(await exportDay(jar, day));
+  }
+  onProgress?.(parts.length, days.length);
   return mergeWorkbooks(parts);
 }

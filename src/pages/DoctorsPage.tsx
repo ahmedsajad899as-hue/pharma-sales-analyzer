@@ -250,21 +250,28 @@ export default function DoctorsPage() {
     } catch { /* الشريط يبقى طريقاً بديلاً */ }
   };
 
+  // الاستطلاع على /status الخفيف (2026-11-29) — المسار الكامل يحسب المدى في كل طلب فيأخذ
+  // ثوانيَ ويزاحم السحب نفسه. المدى يُحدَّث مرة واحدة بعد انتهاء السحب.
+  const refreshDofiedInfo = () => {
+    fetch(`${API}/api/doctors/visits/dofied-pull`, { headers: H(), cache: 'no-store' })
+      .then(r => r.json()).then(j => { if (j.success) setDofiedInfo(j.data); }).catch(() => {});
+  };
   const pollDofied = () => {
     if (dofiedPollRef.current) window.clearTimeout(dofiedPollRef.current);
     dofiedPollRef.current = window.setTimeout(async () => {
       try {
-        const j = await (await fetch(`${API}/api/doctors/visits/dofied-pull`, { headers: H() })).json();
-        if (!j.success) return;
-        setDofiedInfo(j.data);
+        const j = await (await fetch(`${API}/api/doctors/visits/dofied-pull/status`, { headers: H(), cache: 'no-store' })).json();
+        if (!j.success) { pollDofied(); return; }
         const job = j.data.job;
         setDofiedJob(job);
         if (job?.state === 'running') { pollDofied(); return; }
+        refreshDofiedInfo();
         if (job?.state === 'done' && job.imported > 0) { openPendingVisitsImport(); return; }
-        if (job) {
-          setVisitsImportMsg(job.state === 'error' ? `⚠️ دوفايد: ${job.message}` : `☁️ ${job.message}`);
-          setTimeout(() => setVisitsImportMsg(''), 15000);
-        }
+        // السحب يعيش في ذاكرة الخادم — تحديث للخادم أثناءه يمحوه، فكان الزر يتوقّف بصمت
+        const msg = !job ? '⚠️ دوفايد: انقطع السحب لأن الخادم أُعيد تشغيله — اضغط الزر مرة أخرى'
+          : job.state === 'error' ? `⚠️ دوفايد: ${job.message}` : `☁️ ${job.message}`;
+        setVisitsImportMsg(msg);
+        setTimeout(() => setVisitsImportMsg(''), 15000);
       } catch { pollDofied(); }
     }, 3000);
   };
@@ -2306,7 +2313,10 @@ export default function DoctorsPage() {
                   cursor: dofiedRunning ? 'progress' : 'pointer', opacity: dofiedInfo?.configured === false ? 0.5 : 1,
                   border: '1px solid var(--c-accent)', background: 'var(--c-accent-light)', color: 'var(--c-accent)',
                 }}><Icon name={dofiedRunning ? 'loading' : 'export'} size={12} className={dofiedRunning ? 'animate-spin' : undefined} />
-                {dofiedRunning ? 'جارِ السحب من دوفايد…' : 'استيراد الكولات من دوفايد'}</button>}
+                {dofiedRunning
+                  ? (dofiedJob?.progress?.total ? `دوفايد: يوم ${dofiedJob.progress.done} من ${dofiedJob.progress.total}…`
+                    : /المطابقة/.test(dofiedJob?.message || '') ? 'دوفايد: جارِ المطابقة…' : 'جارِ السحب من دوفايد…')
+                  : 'استيراد الكولات من دوفايد'}</button>}
             </div>
           )}
 

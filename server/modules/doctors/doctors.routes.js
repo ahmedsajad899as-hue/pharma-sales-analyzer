@@ -34,6 +34,10 @@ const dofiedPull = () => import('../dofied/dofied.pull.js');
 router.get('/visits/dofied-pull', async (req, res, next) => {
   try { res.json({ success: true, data: await (await dofiedPull()).pullInfo(req.user.id) }); } catch (e) { next(e); }
 });
+// استطلاع خفيف أثناء السحب — حالة الذاكرة فقط بلا حساب المدى (pullStatus)
+router.get('/visits/dofied-pull/status', async (req, res, next) => {
+  try { res.set('Cache-Control', 'no-store'); res.json({ success: true, data: (await dofiedPull()).pullStatus(req.user.id) }); } catch (e) { next(e); }
+});
 router.post('/visits/dofied-pull', async (req, res, next) => {
   try {
     res.json({ success: true, data: await (await dofiedPull()).startPull(req.user.id) });

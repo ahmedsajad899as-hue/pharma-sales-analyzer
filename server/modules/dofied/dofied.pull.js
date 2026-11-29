@@ -153,8 +153,14 @@ export async function startPull(userId) {
   return job;
 }
 
+/**
+ * حالة السحب فقط — للاستطلاع كل 3 ثوانٍ أثناء السحب. كان الاستطلاع يستدعي pullInfo
+ * الكامل (نطاق المندوبين + groupBy على كل الزيارات) فيأخذ 1–12 ثانية لكل طلب ويزاحم
+ * المطابقة نفسها (2026-11-29). lost = لا سحب في الذاكرة (أُعيد تشغيل الخادم أثناءه).
+ */
 export function pullStatus(userId) {
-  return jobs.get(userId) ?? null;
+  const job = jobs.get(userId) ?? null;
+  return { job, lost: !job };
 }
 
 /**
@@ -174,20 +180,30 @@ export function keepOwnReps(data, repIds) {
 async function runPull(job, { user, repIds, officeWide, cfg }) {
   // دخول واحد لدوفايد في كل لحظة — السحب اليومي وسحوبات الحسابات الأخرى تنتظر دورها
   await dofiedLock.run(async () => {
-    job.message = `جارِ سحب الكولات من ${job.from} إلى ${job.to}…`;
+    // التقدّم في job.message يظهر على الزر نفسه — كان الزر يدور دقائق بلا أي إشارة (2026-11-29)
+    const t0 = Date.now();
+    job.message = 'جارِ تسجيل الدخول لدوفايد…';
     const jar = await login(cfg.username, decryptPassword(cfg.passwordEnc));
-    const { buffer, taskRows } = await exportRange(jar, job.from, job.to);
+    const tLogin = Date.now();
+    job.message = `جارِ سحب الكولات من ${job.from} إلى ${job.to}…`;
+    const { buffer, taskRows } = await exportRange(jar, job.from, job.to, {
+      onProgress: (done, total) => { job.progress = { done, total }; job.message = `سحب الأيام من دوفايد: ${done} من ${total}…`; },
+    });
+    const tExport = Date.now();
     job.taskRows = taskRows;
     if (!taskRows) {
       Object.assign(job, { state: 'done', imported: 0, message: `لا كولات في دوفايد من ${job.from} إلى ${job.to}`, finishedAt: Date.now() });
       return;
     }
+    job.progress = null;
     job.message = `وصل ${taskRows} سجل — جارِ المطابقة…`;
     const fileName = `دوفايد ${job.from}${job.from === job.to ? '' : ` إلى ${job.to}`}.xlsx`;
     const tmpPath = path.join(os.tmpdir(), `dofied_pull_${user.id}_${Date.now()}_${crypto.randomBytes(4).toString('hex')}.xlsx`);
     fs.writeFileSync(tmpPath, buffer);
     // extractVisitsFromExcel يحذف الملف المؤقت بنفسه، ويُسقط ما رُفع سابقاً.
     let data = await extractVisitsFromExcel({ path: tmpPath, originalname: fileName }, user);
+    const tMatch = Date.now();
+    console.log(`[dofied-pull] user ${user.id} ${job.from}..${job.to}: rows=${taskRows} login=${tLogin - t0}ms export=${tExport - tLogin}ms match=${tMatch - tExport}ms`);
     let otherReps = 0;
     if (!officeWide) ({ data, dropped: otherReps } = keepOwnReps(data, repIds));
     const docs = data.doctorRows?.length || 0;
