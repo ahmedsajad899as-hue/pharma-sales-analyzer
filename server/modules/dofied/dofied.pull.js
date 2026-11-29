@@ -23,7 +23,6 @@ import { list as listScientificReps, normalizeRepName } from '../scientific-reps
 import { extractVisitsFromExcel, pruneNameLists } from '../doctors/doctor-visits-import.js';
 import { login, exportRange } from './dofied.client.js';
 import { getConfig, baghdadNow, dofiedLock } from './dofied.sync.js';
-import { visitDayKey } from '../../lib/visitImportDedup.js';
 
 export const PULL_FEATURE = 'visits_dofied_pull';
 const MAX_DAYS = 31;
@@ -46,24 +45,31 @@ export function pullFloor(today) {
   return monthStart < weekAgo ? monthStart : weekAgo;
 }
 
+/** يوم «مسحوب» = فيه كولات مستوردة لنصف أكثر أيام العمل ازدحاماً بالمندوبين على الأقل. */
+export const COVERAGE_SHARE = 0.5;
+
 /**
- * مدى السحب يغطي كل المندوبين (2026-11-13): البداية = أقدم «آخر يوم فيه كولات» بين
- * مندوبي الحساب، لا أحدثها — مدير سحب لفريقه حتى اليوم لا يجعل موظف المكتب يتخطّى
- * مندوباً آخر متأخراً. آخر يوم نفسه يُعاد (ربما سُحب ناقصاً)؛ المكرّر يُسقط قبل المراجعة.
- * نقيّ. lastDays: Map(repId → 'YYYY-MM-DD' | null).
+ * مدى السحب = من آخر يوم سُحب فعلاً ← اليوم (2026-11-29، طلب المستخدم: «فقط الأيام التي
+ * ليس لها كولات»). قبلها كانت البداية أقدم «آخر يوم» بين كل المندوبين، فمندوب واحد في
+ * إجازة أو لا يستخدم دوفايد يُرجع كل سحب لأول الشهر (~29 يوماً و6000 كول تُعاد مطابقتها
+ * كل ضغطة، والموقع يتجمّد). الآن يُقاس اليوم بعدد مندوبي الحساب الذين لهم فيه كولات
+ * مستوردة: آخر يوم بلغ COVERAGE_SHARE من ذروة الأيام = آخر يوم مسحوب. سحب مدير لفريقه
+ * وحده (جزء صغير من مندوبي المكتب) لا يجعل اليوم «مسحوباً» للمكتب — وهو ما كانت القاعدة
+ * القديمة تحميه. اليوم المسحوب نفسه يُعاد (ربما سُحب ناقصاً)؛ المكرّر يُسقط قبل المراجعة.
+ * نقيّ. dayReps: Map('YYYY-MM-DD' → عدد المندوبين) لفترة مرجعية أطول من المدى.
  */
-export function pullWindow(repIds, lastDays, today) {
+export function pullWindow(dayReps, today) {
   const floor = pullFloor(today);
-  let from = today;
-  let lagging = 0;
-  for (const id of repIds) {
-    const d = lastDays.get(id);
-    const start = d && d >= floor ? (d <= today ? d : today) : floor;
-    if (start < today) lagging++;
-    if (start < from) from = start;
+  let peak = 0;
+  for (const n of dayReps.values()) if (n > peak) peak = n;
+  if (!peak) return { from: floor, to: today, lastPulled: null, peak: 0 };
+  const need = Math.max(1, Math.ceil(peak * COVERAGE_SHARE));
+  let lastPulled = null;
+  for (const [day, n] of dayReps) {
+    if (day <= today && n >= need && (!lastPulled || day > lastPulled)) lastPulled = day;
   }
-  if (!repIds.length) from = floor;
-  return { from, to: today, lagging };
+  const from = lastPulled && lastPulled >= floor ? lastPulled : floor;
+  return { from, to: today, lastPulled, peak };
 }
 
 const jobs = new Map(); // userId → حالة آخر سحب (ذاكرة فقط؛ إعادة تشغيل الخادم تنسى السحب الجاري)
@@ -83,26 +89,38 @@ async function scopeOf(userId) {
   return { user, repIds, windowRepIds: repIds.filter(id => activeIds.has(id)), officeWide: OFFICE_SCOPED_ROLES.has(user.role) };
 }
 
-/** آخر يوم (بغداد) فيه كولات فعّالة لكل مندوب — زيارات أطباء وصيدليات معاً. */
-async function lastVisitDays(repIds) {
+const REFERENCE_DAYS = 60; // ذروة المندوبين تُقاس على شهرين كي لا يخدعها شهر لم يُسحب بعد
+
+/**
+ * لكل يوم (بغداد) كم مندوباً من المندوبين المعطَين له كولات فعّالة مستوردة من ملف
+ * (سحب دوفايد، ملف يدوي، تيليجرام) — الكولات المسجّلة يدوياً لا تعني أن اليوم سُحب.
+ */
+async function importedRepsPerDay(repIds, today) {
   const out = new Map();
-  if (!repIds.length) return out;
-  const where = { scientificRepId: { in: repIds }, isActive: true };
-  const [d, p] = await Promise.all([
-    prisma.doctorVisit.groupBy({ by: ['scientificRepId'], where, _max: { visitDate: true } }),
-    prisma.pharmacyVisit.groupBy({ by: ['scientificRepId'], where, _max: { visitDate: true } }),
-  ]);
-  for (const g of [...d, ...p]) {
-    if (!g._max.visitDate) continue;
-    const day = visitDayKey(g._max.visitDate);
-    const cur = out.get(g.scientificRepId);
-    if (!cur || day > cur) out.set(g.scientificRepId, day);
+  const ids = repIds.map(Number).filter(Number.isInteger); // أعداد مُصفّاة ⇒ لا سطح حقن
+  if (!ids.length) return out;
+  const since = `${addDays(today, -REFERENCE_DAYS)}T00:00:00Z`;
+  const part = (table) => `
+    SELECT DISTINCT "scientificRepId" AS rep, to_char("visitDate" + interval '3 hours', 'YYYY-MM-DD') AS day
+      FROM ${table}
+     WHERE "isActive" = true AND "scientificRepId" IN (${ids.join(',')})
+       AND "visitDate" >= '${since}'::timestamp - interval '3 hours'
+       AND ("visitImportBatchId" IS NOT NULL OR "visitImportFileId" IS NOT NULL)`;
+  try {
+    const rows = await prisma.$queryRawUnsafe(
+      `SELECT day, COUNT(DISTINCT rep)::int AS n FROM (${part('doctor_visits')} UNION ${part('pharmacy_visits')}) t GROUP BY day`,
+    );
+    for (const r of rows) out.set(r.day, Number(r.n));
+  } catch (e) {
+    // الاستعلام لا يجوز أن يكسر الزر — بلا بيانات يبدأ المدى من الحد (أول الشهر)
+    console.error('[dofied-pull] window query failed:', e?.message);
   }
   return out;
 }
 
 async function windowFor(repIds) {
-  return pullWindow(repIds, await lastVisitDays(repIds), baghdadNow().date);
+  const today = baghdadNow().date;
+  return pullWindow(await importedRepsPerDay(repIds, today), today);
 }
 
 /** ما يحتاجه الزر قبل الضغط: هل الميزة متاحة، والمدى المتوقع، وحالة آخر سحب. */
@@ -143,7 +161,7 @@ export async function startPull(userId) {
   }
 
   const win = await windowFor(windowRepIds);
-  const job = { state: 'running', from: win.from, to: win.to, lagging: win.lagging, startedAt: Date.now(), message: 'جارِ الاتصال بدوفايد…' };
+  const job = { state: 'running', from: win.from, to: win.to, lastPulled: win.lastPulled, startedAt: Date.now(), message: 'جارِ الاتصال بدوفايد…' };
   jobs.set(userId, job);
 
   runPull(job, { user, repIds, officeWide, cfg }).catch(e => {
