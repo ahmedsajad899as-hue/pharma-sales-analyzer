@@ -1,4 +1,5 @@
 import prisma from '../../lib/prisma.js';
+import { recordRepRename, setUserSalesStart } from '../../lib/repPeriods.js';
 import { normalizeAreaName } from '../../lib/itemResolver.js';
 import { provinceMemberUserIds, provinceIdsByMember, provinceLeaderIds } from '../../lib/provinceScope.js';
 import { provinceByAreaName } from '../../lib/repLocation.js';
@@ -569,16 +570,27 @@ export async function updateMember(req, res, next) {
       if (name !== (before.displayName ?? '')) data.displayName = name;
     }
     if (isActive !== undefined && Boolean(isActive) !== before.isActive) data.isActive = Boolean(isActive);
+    // بداية احتساب المبيعات ('' تلقائي | 'all' | YYYY-MM-DD) — lib/repPeriods.js
+    if (req.body?.salesFrom !== undefined) {
+      try { await setUserSalesStart(targetUserId, req.body.salesFrom); }
+      catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
+    }
     if (!Object.keys(data).length) return res.json({ success: true, data: before });
 
     const user = await prisma.user.update({
       where: { id: targetUserId }, data,
       select: { id: true, username: true, displayName: true, isActive: true },
     });
+    let rename = null;
     if (data.displayName !== undefined) {
       await prisma.scientificRepresentative.updateMany({
         where: { userId: targetUserId },
         data:  { name: data.displayName },
+      });
+      // نفس المندوب ← الاسم القديم اسم بديل له؛ مندوب جديد ← الاسم القديم يبقى لأشهره السابقة.
+      rename = await recordRepRename({
+        userId: targetUserId, oldName: before.displayName || before.username, newName: data.displayName,
+        mode: req.body?.renameMode, effectiveFrom: req.body?.renameFrom, actorId: req.user.id,
       });
     }
 
@@ -590,7 +602,7 @@ export async function updateMember(req, res, next) {
           module: 'company-members',
           details: JSON.stringify({
             targetUserId,
-            ...(data.displayName !== undefined ? { oldName: before.displayName || before.username, newName: data.displayName } : {}),
+            ...(data.displayName !== undefined ? { oldName: before.displayName || before.username, newName: data.displayName, renameMode: rename?.mode, renameFrom: rename?.effectiveFrom } : {}),
             ...(data.isActive !== undefined ? { isActive: data.isActive } : {}),
           }),
         },

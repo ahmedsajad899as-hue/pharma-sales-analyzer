@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
 import prisma from '../../lib/prisma.js';
+import { recordRepRename, setUserSalesStart } from '../../lib/repPeriods.js';
 import { encryptPassword, decryptPassword } from '../../lib/passwordCrypto.js';
 import { normalizeAreaName, normalizeItemKey } from '../../lib/itemResolver.js';
 import {
@@ -364,6 +365,9 @@ export async function updateUser(req, res) {
       if (conflict) return res.status(409).json(conflict);
     }
 
+    const beforeName = displayName !== undefined
+      ? await prisma.user.findUnique({ where: { id }, select: { displayName: true, username: true } })
+      : null;
     let user = await prisma.user.update({ where: { id }, data, select: userSelect });
 
     // تغيّر الدور إلى/داخل الأدوار المكتبية، أو تغيّر المكتب نفسه لمستخدم مكتبي
@@ -382,6 +386,16 @@ export async function updateUser(req, res) {
         where: { userId: id },
         data: { name: displayName || user.username },
       });
+      // نفس المندوب أم مندوب جديد استلم الحساب؟ — lib/repPeriods.js
+      const oldName = beforeName?.displayName || beforeName?.username || '';
+      const newName = displayName || user.username;
+      if (oldName && oldName !== newName) {
+        await recordRepRename({ userId: id, oldName, newName, mode: req.body.renameMode, effectiveFrom: req.body.renameFrom, actorId: req.user?.id ?? null });
+      }
+    }
+    if (req.body.salesFrom !== undefined) {
+      try { await setUserSalesStart(id, req.body.salesFrom); }
+      catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
     }
 
     if (req.body.repKind !== undefined) {

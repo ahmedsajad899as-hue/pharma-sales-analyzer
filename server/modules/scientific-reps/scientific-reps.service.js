@@ -21,6 +21,7 @@ import { dedupCrossFile } from '../../lib/crossFileDedup.js';
 import { dateRangeWhere, dropBlockedLines, dropConditionRowsFoundInMercato, dropLinesFoundInMercato, assignProvince, isInDateRange, isLiquidationRow, isPureMercatoRow, repSaleToRows, widenDateRange } from '../../lib/repLiquidation.js';
 import { loadMarketersManagerScope } from '../../lib/marketersManagerScope.js';
 import { ensureYazenMatches, matchedOfficeSaleIds } from '../../lib/yazenOfficeMatch.js';
+import { loadRepPeriod, clampQueryStart, historyNameWindows, nameForRange, periodJson } from '../../lib/repPeriods.js';
 
 /** ScientificCompany.pharmacyExclusionSource: طريقة «بدون الفارمسي» بمطابقة اليزن. */
 export const PHARMACY_EXCLUSION_YAZEN = 'yazen';
@@ -1447,6 +1448,10 @@ async function blockOwnerIds(fileOwners, viewerId) {
 
 async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   const rep = await assertExists(id);
+  // بداية احتساب المندوب (حساب جديد) + أسماء أصحاب الحساب السابقين — lib/repPeriods.js.
+  // ignoreRepStart: مسارات الاستبعاد (صفوف تُطرح من غيره) واللكوديشن الذي يقصّ المدى بنفسه.
+  const repPeriod = await loadRepPeriod(id);
+  if (!query.ignoreRepStart) query = clampQueryStart(query, repPeriod.start);
   const pharmacyMode = isPharmacyRep(rep);
   const pharmacyMembers = pharmacyMode ? await resolvePharmacyMembers(rep) : [];
 
@@ -1568,6 +1573,17 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   let mercatoNameMatchIds = teamNameKeys.size > 0
     ? await scopeRepIdsToFiles(mercatoNameMatchCandidates, mercatoFileIds)
     : nameMatchIds;
+
+  // أسماء أصحاب الحساب السابقين («مندوب جديد» استلم الحساب): صف ميركاتو باسم سابق يُنسب
+  // للحساب داخل فترة ذلك الاسم وحدها.
+  const historyMercatoConds = [];
+  if (mercatoFileIds.length > 0) {
+    for (const w of historyNameWindows(repPeriod.history)) {
+      if (acceptedNameKeys.has(w.nameKey)) continue;
+      const ids = allMedReps.filter(r => _normalizeAr(r.name) === w.nameKey).map(r => r.id);
+      if (ids.length) historyMercatoConds.push({ representativeId: { in: ids }, saleDate: { ...(w.from ? { gte: w.from } : {}), lt: w.to } });
+    }
+  }
 
   // ── Globally-blocked commercial reps / areas / items / customer-info names ──
   // A company manager can globally block commercial reps, areas, items, or
@@ -1807,8 +1823,11 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
 
     // (ب) ملفات ميركاتو — مطابقة اسم المندوب العلمي وحده، أو + مندوبي فريقه إن
     // كان تيم ليدر (mercatoNameMatchIds — راجع teamNameKeys أعلاه).
-    if (mercatoFileIds.length > 0 && mercatoNameMatchIds.length > 0) {
-      const mercato = { uploadedFileId: { in: mercatoFileIds }, representativeId: { in: mercatoNameMatchIds } };
+    if (mercatoFileIds.length > 0 && (mercatoNameMatchIds.length > 0 || historyMercatoConds.length > 0)) {
+      // بأسماء سابقة: AND صريح كي لا يطغى saleDate الفترة على مدى التقرير عند نشر الشرط.
+      const mercato = historyMercatoConds.length
+        ? { AND: [{ uploadedFileId: { in: mercatoFileIds } }, { OR: [...(mercatoNameMatchIds.length ? [{ representativeId: { in: mercatoNameMatchIds } }] : []), ...historyMercatoConds] }] }
+        : { uploadedFileId: { in: mercatoFileIds }, representativeId: { in: mercatoNameMatchIds } };
       // الفارمسي: ايتمات كل عضو داخل فرعه (أعلاه)، فقيد ايتماته هو يخصّ فرع ميركاتو وحده.
       sourceConds.push(pharmacyMode && hasItems ? { AND: [mercato, { itemId: { in: itemIds } }] } : mercato);
     }
@@ -2147,7 +2166,7 @@ async function computeMarketersTeamSaleIds(userId, fileIds) {
   const repIds = [...new Set(subs.filter(u => isPharmacyRep(u.linkedRep)).map(u => u.linkedRepId))];
   const ids = new Set();
   for (const repId of repIds) {
-    const { rawSales } = await resolveSciRepSales(repId, { fileIds }, { ...REPORT_SALES_SELECT, id: true }, userId);
+    const { rawSales } = await resolveSciRepSales(repId, { fileIds, ignoreRepStart: true }, { ...REPORT_SALES_SELECT, id: true }, userId);
     // ايتم ثانوي «خارج المجموع» لا يدخل رقم الفريق؛ صف يحسبه مسوّق آخر يبقى عبره.
     for (const s of rawSales) if (s.id != null && !s.tierUncounted) ids.add(s.id);
   }
@@ -2258,12 +2277,14 @@ export async function liquidationProvinces(sales, rows, ownerOf, { extraUserIds 
  * الصفوف تُجلب بنافذة أوسع للمطابقة فقط، ولا يُعرض منها إلا المدى المطلوب.
  */
 async function resolveLiquidationSales(id, query, select, viewerId) {
+  // حساب جديد: المدى المعروض يبدأ من بداية احتسابه؛ نافذة المطابقة الأوسع تبقى بلا قيد.
+  query = clampQueryStart(query, (await loadRepPeriod(id)).start);
   const range = { startDate: query.startDate, endDate: query.endDate };
   const wantsSales = query.recordType !== 'return';
   const wide = wantsSales ? widenDateRange(range) : {};
   // مندوب فريق المحافظة: صف ميركاتو باسمه له أياً كان الايتم، فهو من أرسل الطلبية.
   const ignoreRepItems = (await provinceSenderRepIds([id])).has(id);
-  const resolved = await resolveSciRepSales(id, { ...query, ...wide, ignoreRepItems }, {
+  const resolved = await resolveSciRepSales(id, { ...query, ...wide, ignoreRepItems, ignoreRepStart: true }, {
     ...select,
     area: { select: { id: true, name: true, province: { select: { name: true } } } },
     customer: select.customer ?? { select: { name: true } },
@@ -2587,7 +2608,7 @@ export async function resolvePharmacyOfficeSaleIds(fileIds, viewerId = null, { b
     });
     const ids = new Set();
     for (const repId of [...new Set(marketers.map(u => u.linkedRepId))]) {
-      const { rawSales } = await resolveSciRepSales(repId, { fileIds, skipItemTiers: true, officeByLabels: byLabels }, { id: true, quantity: true, recordType: true, saleDate: true, areaId: true, uploadedFileId: true,
+      const { rawSales } = await resolveSciRepSales(repId, { fileIds, skipItemTiers: true, officeByLabels: byLabels, ignoreRepStart: true }, { id: true, quantity: true, recordType: true, saleDate: true, areaId: true, uploadedFileId: true,
         item: { select: { name: true } }, customer: { select: { name: true } }, representative: { select: { name: true } }, uploadedFile: { select: { sourceSystem: true } } }, viewerId);
       for (const s of rawSales) if (s.id != null && s.uploadedFile?.sourceSystem !== 'mercato') ids.add(s.id);
     }
@@ -2679,11 +2700,18 @@ async function buildReport(resolved, query) {
     const linkedUserRow = await prisma.user.findUnique({ where: { id: rep.userId }, select: { displayName: true, username: true } });
     if (linkedUserRow) displayName = linkedUserRow.displayName || linkedUserRow.username;
   }
+  // حساب استلمه مندوب جديد: اسم صاحب الحساب في المدى المعروض (شهر قديم = الاسم القديم).
+  const repPeriod = rep.id ? await loadRepPeriod(rep.id) : null;
+  const named = repPeriod ? nameForRange(displayName, repPeriod.history, query.startDate, query.endDate) : null;
+  if (named) displayName = named.name;
+  const period = repPeriod && (repPeriod.start || repPeriod.history.length)
+    ? { ...periodJson(repPeriod), formerNames: named?.formerNames ?? [] }
+    : null;
 
   // تقرير اللكوديشن قد يحوي مبيعات مؤكدة بلا أي ملف مفعّل.
   if ((!fileIds || fileIds.length === 0) && rawSales.length === 0) {
     return {
-      scientificRep: { id: rep.id, name: displayName, isActive: rep.isActive },
+      scientificRep: { id: rep.id, name: displayName, isActive: rep.isActive, period },
       assignedCommercialReps: commercialLinks.map(l => l.commercialRep),
       assignedAreas: areaLinks.map(l => l.area),
       assignedItems: itemLinks.map(l => l.item),
@@ -2798,7 +2826,7 @@ async function buildReport(resolved, query) {
   }
 
   return {
-    scientificRep: { id: rep.id, name: displayName, isActive: rep.isActive },
+    scientificRep: { id: rep.id, name: displayName, isActive: rep.isActive, period },
     assignedCommercialReps: commercialLinks.map(l => l.commercialRep),
     assignedAreas: areaLinks.map(l => l.area),
     assignedItems: itemLinks.map(l => l.item),

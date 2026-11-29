@@ -12,6 +12,7 @@ import {
 import { previewUsersImport, commitUsersImport } from './admin-users-import.js';
 import { createProvinceSeats, createProvinceMarketers, saveProvinceRepSeats, saveProvinceSeatSplit, provinceSeatOptions } from './province-seats.js';
 import { requireSuperAdmin } from '../../middleware/superAdminMiddleware.js';
+import { userSalesStart } from '../../lib/repPeriods.js';
 
 const router = express.Router();
 const upload = multer({ dest: 'uploads/' });
@@ -35,6 +36,9 @@ router.post('/import/commit',  commitUsersImport);
 // قبل '/:id' كي لا يُفسَّر "bulk-features" كمعرّف مستخدم
 router.put('/bulk-features', bulkSetUserFeature);
 router.put('/marketers/office-source', setMarketersOfficeSource); // «مبيع المكتب» للمسوقين — سوبر أدمن فقط
+router.get('/:id/sales-start', async (req, res, next) => {
+  try { res.json({ success: true, data: await userSalesStart(Number(req.params.id)) }); } catch (err) { next(err); }
+}); // بداية احتساب المبيعات — lib/repPeriods.js
 router.get('/:id',         getUser);
 router.post('/',           createUser);
 router.put('/:id',         updateUser);

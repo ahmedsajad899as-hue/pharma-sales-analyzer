@@ -6,6 +6,7 @@ import { loadMarketersManagerScope } from '../../lib/marketersManagerScope.js';
 import { canResolveRepNames } from '../../lib/repNameResolver.js';
 import prisma from '../../lib/prisma.js';
 import { externalLinksForReps, loadExternalContext, sourceSummary } from '../../lib/externalRepNames.js';
+import { loadRepPeriods, periodJson, userSalesStart } from '../../lib/repPeriods.js';
 
 // ── شريحة الشهر ──────────────────────────────────────────────────────────────
 // الواجهة ترسل `month` (2026-09 | none | all)، ونترجمه هنا إلى نفس مدى
@@ -497,5 +498,25 @@ export async function getExternalLinks(req, res, next) {
     const byUser = {};
     for (const u of users) byUser[u.id] = u.linkedRepId ? (reps[u.linkedRepId] ?? null) : null;
     res.json({ success: true, data: { reps, users: byUser, sources: sourceSummary(ctx) } });
+  } catch (err) { next(err); }
+}
+
+// GET /api/scientific-reps/periods — بداية احتساب كل مندوب (حساب جديد) وأسماء أصحاب الحساب السابقين.
+// قائمة صغيرة (من لهم قيد أو تاريخ أسماء فقط) — الواجهة تعرض بها اسم المندوب حسب الشهر.
+// GET /api/scientific-reps/user-period/:userId — بداية الاحتساب لحساب (نموذج تعديل الحساب).
+export async function getUserPeriod(req, res, next) {
+  try {
+    const userId = Number(req.params.userId);
+    if (!Number.isInteger(userId) || userId <= 0) return res.status(400).json({ error: 'معرّف غير صالح' });
+    res.json({ success: true, data: await userSalesStart(userId) });
+  } catch (err) { next(err); }
+}
+
+export async function getRepPeriods(req, res, next) {
+  try {
+    const map = await loadRepPeriods(null);
+    const reps = {};
+    for (const [id, p] of map) if (p.start || p.history.length) reps[id] = periodJson(p);
+    res.json({ success: true, data: { reps } });
   } catch (err) { next(err); }
 }

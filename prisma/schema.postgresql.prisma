@@ -593,6 +593,8 @@ model ScientificRepresentative {
   customerInfoLabels String? // JSON: قيم «معلومات الزبون» المطبَّعة؛ فارغ = كل ما فيه فارم/pharm
   // مصدر «Office» للمسوّق: null = ملف المكتب بـ«معلومات الزبون»؛ 'warehouse' = ميركاتو المرسَل لمذخر اليزن (lib/pharmacyRep.js)
   officeSource       String?
+  // بداية احتساب المبيعات: null = تلقائي (تاريخ إنشاء الحساب إن أُنشئ بعد 2026-11-01)، 1970-01-01 = كل المبيعات — lib/repPeriods.js
+  activeFrom         DateTime?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
@@ -614,6 +616,7 @@ model ScientificRepresentative {
   sharedFiles          UploadedFile[]                     @relation("FileSharedWithRep")
   nameLinks            SciRepNameLink[]
   smartPlans           SmartPlan[]
+  nameHistory          SciRepNameHistory[]
 
   @@unique([name, userId])
   @@index([userId])
@@ -810,6 +813,25 @@ model SciRepNameLink {
   @@unique([userId, fromKey])
   @@index([scientificRepId])
   @@map("sci_rep_name_links")
+}
+
+// أسماء أصحاب الحساب السابقين: حين يستلم مندوب جديد حساب مندوب آخر («مندوب جديد» عند تغيير الاسم).
+// الصف = اسم كان يحمله الحساب حتى endsAt (أول يوم للمالك التالي). isAlias = اسم بديل في الملفات
+// (رابط SciRepNameLink سابق) لا يُعرض، لكنه يطابق صفوف ميركاتو قبل endsAt — lib/repPeriods.js.
+model SciRepNameHistory {
+  id              Int      @id @default(autoincrement())
+  scientificRepId Int
+  name            String
+  nameKey         String
+  isAlias         Boolean  @default(false)
+  endsAt          DateTime
+  createdById     Int?
+  createdAt       DateTime @default(now())
+
+  scientificRep ScientificRepresentative @relation(fields: [scientificRepId], references: [id], onDelete: Cascade)
+
+  @@index([scientificRepId])
+  @@map("sci_rep_name_history")
 }
 
 // أسماء المندوبين كما وردت في ملفات دوفايد (عمود task-to) — سجلّ يُملأ عند كل

@@ -13,6 +13,7 @@ import IraqRepsMap from '../components/IraqRepsMap';
 import AllProvincesLiquidation from '../components/AllProvincesLiquidation';
 import WarehouseGapImportModal from '../components/WarehouseGapImportModal';
 import { useExternalRepLinks, ExternalLinkMark } from '../components/ExternalLinkMark';
+import { useRepPeriods, periodName, startsAfter, RepPeriodNote, type RepPeriod } from '../components/RepPeriods';
 import MonthChips, { useSalesMonths, monthDateRange, MONTH_CUSTOM } from '../components/MonthChips';
 
 /* Normalise Arabic area/name text so spelling variants collapse: unify alef/teh-marbuta,
@@ -910,6 +911,8 @@ interface SciReport {
   byItemTier?: { modes: string[]; main: TierCell; secondary: TierCell } | null;
   // تقرير المحافظات: أسطر مكررة بين مبيعات المندوبين وميركاتو واللكوديشن فلم تُحسب مرتين.
   repSaleDuplicates?: number;
+  // بداية احتساب المندوب + أسماء أصحاب الحساب السابقين (server/lib/repPeriods.js)
+  period?: (RepPeriod & { formerNames?: string[] }) | null;
 }
 type TierCell = { totalQty: number; totalValue: number; orderCount: number };
 
@@ -979,6 +982,7 @@ function parseSciReport(d: any): SciReport {
       (['scientific', 'commercial', 'pharmacy', 'other'] as const).map(k => [k, parseClassCell(d.byCustomerClass[k])]),
     ) as SciReport['byCustomerClass'] : null,
     repSaleDuplicates: d.repSaleDuplicates ?? 0,
+    period: d.scientificRep?.period ?? null,
   };
 }
 
@@ -1285,6 +1289,13 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
   };
   const monthsState  = useSalesMonths(monthFileIds, token, syncDatesToMonth);
   const { month: selMonth, applyTo: applyMonth, ready: monthsReady } = monthsState;
+  // اسم المندوب حسب الفترة المعروضة (حساب استلمه مندوب جديد) + بداية احتساب الحسابات الجديدة.
+  const repPeriods = useRepPeriods();
+  const repLabel = (r: { id: number | string; name: string }) => periodName(r.name, repPeriods[Number(r.id)], toDate || null);
+  const repTitle = (r: { id: number | string }) => {
+    const p = repPeriods[Number(r.id)];
+    return startsAfter(p, toDate || null) ? `حساب جديد — مبيعه يُحسب من ${p!.start}` : undefined;
+  };
   const [showDatePop, setShowDatePop] = useState(false);
   const [quickCompany, setQuickCompany] = useState<string | null>(null);
   const [overallFilesOpen, setOverallFilesOpen] = useState(false);
@@ -4699,14 +4710,14 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                   <div key={idx} style={{ display: 'flex', alignItems: 'flex-start', gap: 10, paddingTop: 4, borderTop: idx ? '1px dashed #eef2f7' : 'none' }}>
                     <div style={{ minWidth: 170, flexShrink: 0 }}>
                       {ln.leader
-                        ? <button type="button" style={faint(String(ln.leader.id) === sciRepId, true)} onClick={() => pick(ln.leader!)}>{ln.leader.name}<ExternalLinkMark source="mercato" info={mercatoLinks.byId[ln.leader.id]} known={mercatoLinks.known('mercato')} quiet /></button>
+                        ? <button type="button" style={faint(String(ln.leader.id) === sciRepId, true)} onClick={() => pick(ln.leader!)} title={repTitle(ln.leader)}>{repLabel(ln.leader)}<ExternalLinkMark source="mercato" info={mercatoLinks.byId[ln.leader.id]} known={mercatoLinks.known('mercato')} quiet /></button>
                         : <span style={{ fontSize: 11.5, color: '#94a3b8' }}>بلا تيم ليدر</span>}
                     </div>
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 1, minWidth: 0 }}>
                       {memberRows.map((row, ri) => (
                         <div key={ri} style={{ display: 'flex', flexWrap: 'wrap', gap: '0 12px' }}>
                           {row.map(m => (
-                            <button key={m.id} type="button" style={faint(String(m.id) === sciRepId)} onClick={() => pick(m)}>{m.name}<ExternalLinkMark source="mercato" info={mercatoLinks.byId[m.id]} known={mercatoLinks.known('mercato')} quiet /></button>
+                            <button key={m.id} type="button" style={faint(String(m.id) === sciRepId)} onClick={() => pick(m)} title={repTitle(m)}>{repLabel(m)}<ExternalLinkMark source="mercato" info={mercatoLinks.byId[m.id]} known={mercatoLinks.known('mercato')} quiet /></button>
                           ))}
                         </div>
                       ))}
@@ -5919,6 +5930,9 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
       })()}
 
       {/* ─── Scientific Rep Report ─── */}
+      {repMode === 'scientific' && sciReport?.period && !isGroupId(sciRepId) && (
+        <RepPeriodNote period={sciReport.period} name={sciReport.repName} />
+      )}
       {repMode === 'scientific' && sciReport && (() => {
         const viewData    = reportView === 'returns' ? sciReturnsReport! : sciReport;
         const netValTotal = (sciReport?.totalValue ?? 0) - (sciReturnsReport?.totalValue ?? 0);

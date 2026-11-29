@@ -3,6 +3,7 @@ import { useBackHandler } from '../hooks/useBackHandler';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { ProvinceScopeSwitch, useProvinceRepScope } from '../components/ProvinceRepsToggle';
+import { RenameModeDialog, SalesStartField, type RenameChoice } from '../components/RepPeriods';
 
 // «إضافة مستخدم» لإدارة المكتب — تُحمَّل عند الفتح فقط (تسحب مكوّنات نموذج السوبر أدمن)
 const OfficeNewUserModal = lazy(() => import('../components/OfficeNewUserModal'));
@@ -282,6 +283,10 @@ export default function UsersPage() {
   const [accName, setAccName]                     = useState('');
   const [accActive, setAccActive]                 = useState(true);
   const [accSaving, setAccSaving]                 = useState(false);
+  // بداية احتساب المبيعات (null = ليس حساب مندوب / لم يُحمَّل) + سؤال «نفس المندوب أم جديد؟» عند تغيير الاسم
+  const [accSalesFrom, setAccSalesFrom]           = useState<string | null>(null);
+  const [accSalesFromOrig, setAccSalesFromOrig]   = useState<string | null>(null);
+  const [renameAsk, setRenameAsk]                 = useState<{ oldName: string; newName: string } | null>(null);
 
   // Back button: close open modals in priority order
   useBackHandler([
@@ -519,12 +524,17 @@ export default function UsersPage() {
     setAccountMember(member);
     setAccName(member.displayName || member.username);
     setAccActive(member.isActive);
+    setAccSalesFrom(null); setAccSalesFromOrig(null); setRenameAsk(null);
   };
 
-  const saveAccount = async () => {
+  const saveAccount = async (choice?: RenameChoice) => {
     if (!accountMember) return;
     const name = accName.replace(/\s+/g, ' ').trim();
     if (!name) return alert('الاسم لا يمكن أن يكون فارغاً.');
+    const oldName = accountMember.displayName || accountMember.username;
+    // حساب مندوب تغيّر اسمه: نسأل أولاً — نفس المندوب أم مندوب جديد استلم الحساب؟
+    if (!choice && name !== oldName && accSalesFromOrig !== null) { setRenameAsk({ oldName, newName: name }); return; }
+    setRenameAsk(null);
     if (!accActive && accountMember.isActive &&
         !confirm(`تعطيل حساب «${name}»؟\nلن يستطيع تسجيل الدخول، ويُسجَّل خروجه خلال دقيقة إن كان متصلاً.`)) return;
     setAccSaving(true);
@@ -532,7 +542,11 @@ export default function UsersPage() {
       const r = await fetch(`/api/company-members/${accountMember.id}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', ...authH() },
-        body: JSON.stringify({ displayName: name, isActive: accActive }),
+        body: JSON.stringify({
+          displayName: name, isActive: accActive,
+          ...(choice ? { renameMode: choice.mode, renameFrom: choice.from } : {}),
+          ...(accSalesFrom !== null && accSalesFrom !== accSalesFromOrig ? { salesFrom: accSalesFrom } : {}),
+        }),
       });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || 'فشل حفظ الحساب');
@@ -810,6 +824,10 @@ export default function UsersPage() {
           </>
         )}
 
+        {renameAsk && (
+          <RenameModeDialog oldName={renameAsk.oldName} newName={renameAsk.newName}
+            onCancel={() => setRenameAsk(null)} onConfirm={c => saveAccount(c)} />
+        )}
         {/* ── Account Modal: الاسم + التفعيل ── */}
         {accountMember && (
           <div className="modal-overlay" onClick={() => setAccountMember(null)}>
@@ -825,6 +843,11 @@ export default function UsersPage() {
                   <small style={{ color: '#64748b', fontSize: 12 }}>
                     يتغيّر الاسم عند السوبر أدمن وفي كل الحسابات والتقارير. اسم الدخول ({accountMember.username}) لا يتغيّر.
                   </small>
+                </div>
+                <div className="form-group">
+                  <label className="form-label">بداية احتساب المبيعات</label>
+                  <SalesStartField userId={accountMember.id} value={accSalesFrom} onChange={setAccSalesFrom}
+                    onLoaded={v => { setAccSalesFrom(v); setAccSalesFromOrig(v); }} />
                 </div>
                 <div className="form-group">
                   <label className="form-label">حالة الحساب</label>
@@ -845,7 +868,7 @@ export default function UsersPage() {
               </div>
               <div className="modal-footer">
                 <button className="btn btn--secondary" onClick={() => setAccountMember(null)}>إلغاء</button>
-                <button className="btn btn--primary" onClick={saveAccount} disabled={accSaving}>
+                <button className="btn btn--primary" onClick={() => saveAccount()} disabled={accSaving}>
                   {accSaving ? '⏳ جاري الحفظ...' : '💾 حفظ'}
                 </button>
               </div>

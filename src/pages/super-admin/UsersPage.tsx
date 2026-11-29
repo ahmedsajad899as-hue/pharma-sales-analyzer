@@ -8,6 +8,7 @@ import BulkFeatureToggleModal from './BulkFeatureToggleModal';
 import NewUserAssignments from './NewUserAssignments';
 import UserItemTiersTab from './UserItemTiersTab';
 import UsersDirectory from './UsersDirectory';
+import { RenameModeDialog, SalesStartField, type RenameChoice } from '../../components/RepPeriods';
 import type { ProvSeat } from './ProvinceSeatsPanel';
 import type { ProvMarketer, ProvMarketerManager } from './ProvinceMarketersPanel';
 import { ROLES, PHARMACY_FORM_ROLES, PHARMACY_ROLE_OF, OFFICE_SCOPED_ROLES, isMarketer, formRoleOf, roleLabelOf } from './usersCommon';
@@ -97,6 +98,11 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
   // الحساب الذي يحجز اسم المستخدم عند خطأ 409 — يُعرض مع زر ينقل إليه في القائمة،
   // لأنه غالباً في مكتب آخر أو معطّل فلا يظهر أمام الأدمن الذي يظن أنه حذفه.
   const [conflict,  setConflict]  = useState<any>(null);
+  const [renameAsk, setRenameAsk] = useState<{ oldName: string; newName: string } | null>(null);
+  const renameDialog = renameAsk && (
+    <RenameModeDialog oldName={renameAsk.oldName} newName={renameAsk.newName}
+      onCancel={() => setRenameAsk(null)} onConfirm={c => saveUser(c)} />
+  );
   const [tab,       setTab]       = useState<'info'|'companies'|'lines'|'items'|'tiers'|'stockScope'|'areas'|'managers'|'employees'|'features'>(() => {
     const saved = localStorage.getItem('sa_user_tab');
     return (saved as any) || 'info';
@@ -515,15 +521,23 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
     });
   };
 
-  const saveUser = async () => {
+  const saveUser = async (choice?: RenameChoice) => {
     if (!form?.username?.trim()) { setError('اسم المستخدم مطلوب'); return; }
     if (!form.id && !form.password?.trim()) { setError('كلمة المرور مطلوبة'); return; }
+    // حساب مندوب تغيّر اسمه: نفس المندوب أم مندوب جديد استلم الحساب؟ (_salesFromOrig ≠ null = له سجل مندوب)
+    const newShown = String(form.displayName || form.username || '').replace(/s+/g, ' ').trim();
+    if (form.id && !choice && form._salesFromOrig != null && form._origName && newShown !== form._origName) {
+      setRenameAsk({ oldName: form._origName, newName: newShown }); return;
+    }
+    setRenameAsk(null);
     setSaving(true); setError(''); setConflict(null);
     const isEdit = Boolean(form.id);
     const realRole = PHARMACY_FORM_ROLES[form.role] || form.role;
     const payload: any = { username: form.username, displayName: form.displayName, role: realRole, phone: form.phone, officeId: form.officeId || null };
     if (realRole in PHARMACY_ROLE_OF) payload.repKind = PHARMACY_FORM_ROLES[form.role] ? 'pharmacy' : 'scientific';
     if (form.password) payload.password = form.password;
+    if (choice) { payload.renameMode = choice.mode; payload.renameFrom = choice.from; }
+    if (isEdit && form.salesFrom != null && form.salesFrom !== form._salesFromOrig) payload.salesFrom = form.salesFrom;
     const res = await fetch(isEdit ? `/api/sa/users/${form.id}` : '/api/sa/users', {
       method: isEdit ? 'PUT' : 'POST', headers: H(), body: JSON.stringify(payload),
     });
@@ -1151,7 +1165,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
             <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>👤 {detail.displayName || detail.username}</h2>
             <span style={{ fontSize: 12, color: '#64748b' }}>{detail.username} · {roleLabelOf(detail)} · {detail.office?.name || '—'}</span>
           </div>
-          <button onClick={() => setForm({ ...detail, role: formRoleOf(detail), password: '' })} style={btnStyle('#3b82f6', true)}>تعديل البيانات</button>
+          <button onClick={() => setForm({ ...detail, role: formRoleOf(detail), password: '', _origName: detail.displayName || detail.username })} style={btnStyle('#3b82f6', true)}>تعديل البيانات</button>
         </div>
 
         <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap', padding: 8, background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 14 }}>
@@ -2779,12 +2793,13 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
         {form && (
           <Modal onClose={() => { setForm(null); setError(''); setConflict(null); }} title="تعديل المستخدم">
             <UserFormFields form={form} setForm={setForm} offices={offices} companies={companies} isEdit token={token} />
+            {renameDialog}
             {error && <ErrBox msg={error} />}
           {conflict && <ConflictBox existing={conflict} onGo={() => { setForm(null); setError(''); setConflict(null); setSearch(conflict.username); }} />}
             {conflict && <ConflictBox existing={conflict} onGo={() => { setForm(null); setError(''); setConflict(null); setDetail(null); setSearch(conflict.username); }} />}
             <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
               <button onClick={() => { setForm(null); setError(''); setConflict(null); }} style={btnStyle('#6b7280', true)}>إلغاء</button>
-              <button onClick={saveUser} disabled={saving} style={btnStyle('#0f172a', true)}>{saving ? '...' : 'حفظ'}</button>
+              <button onClick={() => saveUser()} disabled={saving} style={btnStyle('#0f172a', true)}>{saving ? '...' : 'حفظ'}</button>
             </div>
           </Modal>
         )}
@@ -2820,7 +2835,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
         modalOpen={!!form || showBulkImport || showBulkFeature}
         onOpenProfile={id => loadDetail(id)}
         onImpersonate={viewAsUser}
-        onEdit={u => setForm({ ...u, role: formRoleOf(u), password: '' })}
+        onEdit={u => setForm({ ...u, role: formRoleOf(u), password: '', _origName: u.displayName || u.username })}
         onToggle={toggleUser}
         onDelete={delUser}
         onAdd={() => setForm({ username: '', password: '', displayName: '', role: 'scientific_rep', officeId: '', phone: '' })}
@@ -2837,10 +2852,11 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
         const actions = (
           <>
             {error && <ErrBox msg={error} />}
+            {renameDialog}
             {conflict && <ConflictBox existing={conflict} onGo={() => { setForm(null); setError(''); setConflict(null); setSearch(conflict.username); }} />}
             <div style={{ display: 'flex', gap: 10, justifyContent: 'flex-end' }}>
               <button onClick={close} style={btnStyle('#6b7280', true)}>إلغاء</button>
-              <button onClick={saveUser} disabled={saving} style={btnStyle('#0f172a', true)}>{saving ? '...' : 'حفظ'}</button>
+              <button onClick={() => saveUser()} disabled={saving} style={btnStyle('#0f172a', true)}>{saving ? '...' : 'حفظ'}</button>
             </div>
           </>
         );
@@ -2964,6 +2980,14 @@ function UserFormFields({ form, setForm, offices, companies, provinces = [], use
       )}
       <Field label={isEdit ? 'كلمة مرور جديدة (اتركها فارغة للإبقاء)' : 'كلمة المرور *'} value={form.password || ''} onChange={v => setForm((f: any) => ({ ...f, password: v }))} type="password" />
       <Field label="الاسم الظاهر" value={form.displayName || ''} onChange={v => setForm((f: any) => ({ ...f, displayName: v }))} />
+      {isEdit && form.id && (
+        <div style={{ marginBottom: 14, display: form._salesFromOrig === null ? 'none' : undefined }}>
+          <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#374151', marginBottom: 5 }}>بداية احتساب المبيعات</label>
+          <SalesStartField userId={form.id} url={`/api/sa/users/${form.id}/sales-start`} token={token}
+            value={form.salesFrom ?? null} onChange={v => setForm((f: any) => ({ ...f, salesFrom: v }))}
+            onLoaded={v => setForm((f: any) => ({ ...f, salesFrom: v, _salesFromOrig: v }))} />
+        </div>
+      )}
       <Field label="الهاتف" value={form.phone || ''} onChange={v => setForm((f: any) => ({ ...f, phone: v }))} />
       <div style={{ marginBottom: 14 }}>
         <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#374151', marginBottom: 5 }}>الدور</label>
