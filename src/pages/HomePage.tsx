@@ -144,6 +144,8 @@ export default function HomePage({ activeFileIds, onNavigate }: Props) {
   const hasPrev = months.includes(prevMonth);
   const prev2Month = prevMonth ? prevYm(prevMonth) : '';
   const hasPrev2 = months.includes(prev2Month);
+  /** الأشهر السابقة المعروضة كحقول — الأقدم أولاً */
+  const histMonths = [hasPrev2 ? prev2Month : '', hasPrev ? prevMonth : ''].filter(Boolean);
 
   const itemsById = useMemo(() => new Map((data?.items ?? []).map(i => [i.id, i])), [data]);
   // الترتيب المعروض دائماً أبجدي (طلب صريح) — لا حسب الكمية. الكمية تُستعمل فقط
@@ -172,6 +174,10 @@ export default function HomePage({ activeFileIds, onNavigate }: Props) {
   const shown = searching ? matches : watched;
 
   const cut = data?.cutDay?.[activeMonth];
+  /** عدد أيام الشهر YYYY-MM */
+  const daysIn = (ym: string) => { const [y, m] = ym.split('-').map(Number); return new Date(y, m, 0).getDate(); };
+  /** «يوم/شهر» لآخر يوم بيانات بالشهر الحالي، مقصوصاً على طول الشهر المعني (31 → 30 في أيلول) */
+  const dm = (ym: string) => cut ? `${Math.min(cut, daysIn(ym))}/${Number(ym.slice(5))}` : '';
 
   // ════════════════════════════════════════════════════════════════════════
   if (!fileKey) {
@@ -244,6 +250,15 @@ export default function HomePage({ activeFileIds, onNavigate }: Props) {
               month={activeMonth} prevMonth={prevMonth} cut={cut} />
           ) : (
           <div className="hp-list">
+            {/* عناوين الأشهر مرة واحدة أعلى القائمة — نفس شبكة الصفوف تحتها */}
+            <div className="hp-item-row hp-list-head">
+              <span />
+              <span className="hp-item-hist">
+                {histMonths.map(ym => <span key={ym} className="hp-mcell">شهر {Number(ym.slice(5))}</span>)}
+              </span>
+              <span className="hp-mcell is-cur">شهر {Number(activeMonth.slice(5))}</span>
+              <span /><span />
+            </div>
             {[...shown, ...(showRest && !searching ? rest : [])].map((it, i) => {
               const c = it.m[activeMonth];
               const open = openId === it.id;
@@ -253,16 +268,23 @@ export default function HomePage({ activeFileIds, onNavigate }: Props) {
                     <span className="hp-item-name">{it.name}</span>
                     <span className="hp-item-hist">
                       {/* الأقدم أولاً (يمين) ثم الأحدث بجانب كمية الشهر الحالي */}
-                      {([[prev2Month, hasPrev2, it.p2], [prevMonth, hasPrev, it.p]] as const).map(([ym, has, part]) => has ? (
-                        <span key={ym} className="hp-hist-box"
-                          title={`${monthName(ym)} — من يوم 1 حتى يوم ${cut ?? '—'}: ${fmt(netQ(part?.[ym]))} · الشهر كامل: ${fmt(netQ(it.m[ym]))}`}>
-                          <span className="hp-hist-lbl">شهر {Number(ym.slice(5))}</span>
-                          <span className="hp-hist-now">{fmt(netQ(part?.[ym]))}</span>
-                          <span className="hp-hist-full">كامل <bdi dir="ltr">{fmt(netQ(it.m[ym]))}</bdi></span>
-                        </span>
-                      ) : null)}
+                      {histMonths.map(ym => {
+                        const part = ym === prevMonth ? it.p : it.p2;
+                        return (
+                          <span key={ym} className="hp-mcell"
+                            title={`${monthName(ym)} — من يوم 1 حتى ${dm(ym)}: ${fmt(netQ(part?.[ym]))} · الشهر كامل (${daysIn(ym)} يوم): ${fmt(netQ(it.m[ym]))}`}>
+                            <span className="hp-mlbl">شهر {Number(ym.slice(5))}</span>
+                            <span className="hp-mnow"><bdi dir="ltr">{fmt(netQ(part?.[ym]))}</bdi><small>{dm(ym)}</small></span>
+                            <span className="hp-mfull"><bdi dir="ltr">{fmt(netQ(it.m[ym]))}</bdi><small>{daysIn(ym)} D</small></span>
+                          </span>
+                        );
+                      })}
                     </span>
-                    <span className="hp-item-val">{fmt(netQ(c))} <small>قطعة</small></span>
+                    <span className="hp-mcell is-cur" title={`${monthName(activeMonth)} — حتى ${dm(activeMonth)}`}>
+                      <span className="hp-mlbl">شهر {Number(activeMonth.slice(5))}</span>
+                      <span className="hp-mnow"><bdi dir="ltr">{fmt(netQ(c))}</bdi><small>{dm(activeMonth)}</small></span>
+                      <span className="hp-mfull">قطعة</span>
+                    </span>
                     <span className="hp-item-delta">{hasPrev ? <Delta now={netQ(c)} prev={netQ(it.p?.[prevMonth])} /> : null}</span>
                     <span className="hp-chev">{open ? '▴' : '▾'}</span>
                   </button>
@@ -1614,12 +1636,21 @@ function HomeStyles() {
 
 .hp-list { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius-lg); overflow: hidden; }
 .hp-item + .hp-item { border-top: 1px solid var(--c-border-light); }
-.hp-item-hist { display: flex; gap: 6px; white-space: nowrap; }
-.hp-hist-box { display: flex; flex-direction: column; align-items: center; gap: 1px; width: 82px; padding: 4px 6px;
-  border: 1px solid var(--c-border-light); border-radius: 8px; background: var(--c-bg, transparent); line-height: 1.25; }
-.hp-hist-lbl { font-size: 10.5px; font-weight: 600; color: var(--c-text-muted); }
-.hp-hist-now { font-size: 14px; font-weight: 800; color: var(--c-text-primary); direction: ltr; unicode-bidi: isolate; font-variant-numeric: tabular-nums; }
-.hp-hist-full { font-size: 10.5px; color: var(--c-text-muted); opacity: .8; font-variant-numeric: tabular-nums; }
+/* حقول الأشهر: عرض ثابت حتى تصطفّ الأعمدة بين الصفوف، وخط فاصل بين كل شهر وآخر */
+.hp-item-hist { display: flex; white-space: nowrap; align-self: stretch; }
+.hp-mcell { display: flex; flex-direction: column; justify-content: center; gap: 2px; width: 112px; padding: 0 10px;
+  border-inline-start: 1px solid var(--c-border); line-height: 1.25; font-variant-numeric: tabular-nums; align-self: stretch; }
+.hp-mcell.is-cur { border-inline-end: 1px solid var(--c-border); }
+.hp-mlbl { display: none; font-size: 10.5px; font-weight: 600; color: var(--c-text-muted); }
+.hp-mnow { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; font-size: 14px; font-weight: 800; color: var(--c-text-primary); }
+.hp-mcell.is-cur .hp-mnow { font-size: 15.5px; }
+.hp-mnow small { font-size: 10.5px; font-weight: 600; color: var(--c-accent, var(--c-text-muted)); }
+.hp-mfull { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; font-size: 11px; color: var(--c-text-muted); opacity: .8; }
+.hp-mfull small { font-size: 10px; }
+.hp-list-head { cursor: default; padding-top: 8px; padding-bottom: 8px; background: var(--c-bg, transparent);
+  border-bottom: 1px solid var(--c-border); font-size: 12px; font-weight: 700; color: var(--c-text-muted); }
+.hp-list-head:hover { background: var(--c-bg, transparent); }
+.hp-list-head .hp-mcell { text-align: center; }
 .hp-item-row { width: 100%; display: grid; grid-template-columns: 1fr auto auto 64px 16px; gap: 14px; align-items: center;
   padding: 14px 18px; background: none; border: 0; cursor: pointer; font-family: inherit; text-align: right; color: var(--c-text-primary); }
 .hp-item-row:hover, .hp-item.is-open .hp-item-row { background: var(--c-accent-light); }
@@ -1956,7 +1987,10 @@ function HomeStyles() {
   .hp-head { flex-wrap: wrap; }
   .hp-search { order: 3; flex-basis: 100%; }
   .hp-item-row { gap: 6px 10px; padding: 12px 14px; grid-template-columns: 1fr auto 58px 12px; }
+  .hp-list-head { display: none; }
+  .hp-mlbl { display: block; }
   .hp-item-hist { grid-column: 1 / -1; order: 5; }
+  .hp-mcell { width: auto; flex: 1; }
   .hp-prov-row { grid-template-columns: 110px 1fr auto; }
   .hp-cmp-table th, .hp-cmp-table td { padding: 8px 10px; }
 }
