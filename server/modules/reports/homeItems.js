@@ -119,7 +119,8 @@ const roundCell = (c) => [Math.round(c[0]), r2(c[1]), Math.round(c[2]), r2(c[3])
  * GET /api/reports/home-items?fileIds=1,2&source=office|mercato
  * → { months, cutDay: { 'YYYY-MM': آخر يوم فيه بيانات },
  *     items: [{ id, name, company, m: { 'YYYY-MM': [sq, sv, rq, rv] },
- *               p: { 'YYYY-MM': نفس الخلية لكن حتى cutDay للشهر التالي فقط } }], ...fileMeta }
+ *               p: { 'YYYY-MM': نفس الخلية لكن حتى cutDay للشهر التالي فقط },
+ *               p2: { 'YYYY-MM': نفس الخلية لكن حتى cutDay للشهر بعد التالي } }], ...fileMeta }
  */
 export async function getHomeItems(req, res) {
   try {
@@ -148,27 +149,33 @@ export async function getHomeItems(req, res) {
        WHERE ${Prisma.join(scope.conds, ' AND ')}
        GROUP BY 1`;
     const cutDay = Object.fromEntries(cutRows.map(r => [r.ym, Number(r.d)]));
-    const partialRows = await prisma.$queryRaw`
-      WITH cut AS (
-        SELECT to_char(date_trunc('month', s."saleDate" AT TIME ZONE 'UTC') - INTERVAL '1 month', 'YYYY-MM') AS pym,
-               MAX(${dayOf}) AS d
+    // off=1 → `p` (الشهر السابق لـN حتى cutDay[N])، off=2 → `p2` (الشهر قبل السابق
+    // لـN حتى cutDay[N] أيضاً) — كلاهما مفتاحه شهر الصفوف نفسه (N−off).
+    const partialByOffset = async (off) => {
+      const rows2 = await prisma.$queryRaw`
+        WITH cut AS (
+          SELECT to_char(date_trunc('month', s."saleDate" AT TIME ZONE 'UTC') - (INTERVAL '1 month' * ${off}::int), 'YYYY-MM') AS pym,
+                 MAX(${dayOf}) AS d
+            FROM sales s
+           WHERE ${Prisma.join(scope.conds, ' AND ')}
+           GROUP BY 1
+        )
+        SELECT s."itemId" AS "itemId", s."uploadedFileId" AS "fileId", s."recordType" AS "recordType",
+               ${ymOf} AS ym, SUM(s.quantity)::float AS qty, SUM(s."totalValue")::float AS val
           FROM sales s
-         WHERE ${Prisma.join(scope.conds, ' AND ')}
-         GROUP BY 1
-      )
-      SELECT s."itemId" AS "itemId", s."uploadedFileId" AS "fileId", s."recordType" AS "recordType",
-             ${ymOf} AS ym, SUM(s.quantity)::float AS qty, SUM(s."totalValue")::float AS val
-        FROM sales s
-        JOIN cut ON cut.pym = ${ymOf}
-       WHERE ${Prisma.join(scope.conds, ' AND ')} AND ${dayOf} <= cut.d
-       GROUP BY 1, 2, 3, 4`;
-    const partialByItem = new Map();
-    for (const row of partialRows) {
-      if (!partialByItem.has(row.itemId)) partialByItem.set(row.itemId, {});
-      const m = partialByItem.get(row.itemId);
-      if (!m[row.ym]) m[row.ym] = [0, 0, 0, 0];
-      addRow(m[row.ym], row, scope.rateByFile.get(row.fileId) || 1);
-    }
+          JOIN cut ON cut.pym = ${ymOf}
+         WHERE ${Prisma.join(scope.conds, ' AND ')} AND ${dayOf} <= cut.d
+         GROUP BY 1, 2, 3, 4`;
+      const out = new Map();
+      for (const row of rows2) {
+        if (!out.has(row.itemId)) out.set(row.itemId, {});
+        const m = out.get(row.itemId);
+        if (!m[row.ym]) m[row.ym] = [0, 0, 0, 0];
+        addRow(m[row.ym], row, scope.rateByFile.get(row.fileId) || 1);
+      }
+      return out;
+    };
+    const [partialByItem, partial2ByItem] = await Promise.all([partialByOffset(1), partialByOffset(2)]);
 
     const byItem = new Map();
     const monthSet = new Set();
@@ -189,7 +196,9 @@ export async function getHomeItems(req, res) {
       for (const k of Object.keys(m)) m[k] = roundCell(m[k]);
       const p = partialByItem.get(it.id) ?? {};
       for (const k of Object.keys(p)) p[k] = roundCell(p[k]);
-      return { id: it.id, name: it.name, company: it.scientificCompany?.name ?? it.company?.name ?? null, m, p };
+      const p2 = partial2ByItem.get(it.id) ?? {};
+      for (const k of Object.keys(p2)) p2[k] = roundCell(p2[k]);
+      return { id: it.id, name: it.name, company: it.scientificCompany?.name ?? it.company?.name ?? null, m, p, p2 };
     });
 
     res.json({ success: true, data: { months: [...monthSet].sort(), cutDay, items, ...fileMeta(scope) } });

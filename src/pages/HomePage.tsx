@@ -27,6 +27,8 @@ interface HomeItem {
   id: number; name: string; company: string | null; m: Record<string, Cell>;
   /** الشهر P حتى آخر يوم بيانات في الشهر التالي له فقط — أساس مقارنة «نفس الفترة» */
   p?: Record<string, Cell>;
+  /** الشهر P حتى آخر يوم بيانات في الشهر بعد التالي (P+2) — للشهر قبل السابق */
+  p2?: Record<string, Cell>;
 }
 interface HomeData {
   months: string[];
@@ -140,6 +142,8 @@ export default function HomePage({ activeFileIds, onNavigate }: Props) {
   const activeMonth = month && months.includes(month) ? month : (months[months.length - 1] ?? '');
   const prevMonth = activeMonth ? prevYm(activeMonth) : '';
   const hasPrev = months.includes(prevMonth);
+  const prev2Month = prevMonth ? prevYm(prevMonth) : '';
+  const hasPrev2 = months.includes(prev2Month);
 
   const itemsById = useMemo(() => new Map((data?.items ?? []).map(i => [i.id, i])), [data]);
   // الترتيب المعروض دائماً أبجدي (طلب صريح) — لا حسب الكمية. الكمية تُستعمل فقط
@@ -247,6 +251,15 @@ export default function HomePage({ activeFileIds, onNavigate }: Props) {
                 <div key={it.id} className={`hp-item ${open ? 'is-open' : ''} ${!searching && i === watched.length ? 'is-rest-start' : ''}`}>
                   <button className="hp-item-row" onClick={() => setOpenId(open ? null : it.id)}>
                     <span className="hp-item-name">{it.name}</span>
+                    <span className="hp-item-hist">
+                      {[[prevMonth, hasPrev, it.p], [prev2Month, hasPrev2, it.p2]].map(([ym, has, part]) => has ? (
+                        <span key={ym as string} className="hp-hist-line"
+                          title={`${monthName(ym as string)}: الشهر كامل / من يوم 1 حتى يوم ${cut ?? '—'} (نفس فترة الشهر الحالي)`}>
+                          <em>{AR_MONTHS[Number((ym as string).slice(5)) - 1]}</em>
+                          <b>{fmt(netQ(it.m[ym as string]))}</b> / {fmt(netQ((part as HomeItem['p'])?.[ym as string]))}
+                        </span>
+                      ) : null)}
+                    </span>
                     <span className="hp-item-val">{fmt(netQ(c))} <small>قطعة</small></span>
                     <span className="hp-item-delta">{hasPrev ? <Delta now={netQ(c)} prev={netQ(it.p?.[prevMonth])} /> : null}</span>
                     <span className="hp-chev">{open ? '▴' : '▾'}</span>
@@ -1599,7 +1612,11 @@ function HomeStyles() {
 
 .hp-list { background: var(--c-surface); border: 1px solid var(--c-border); border-radius: var(--radius-lg); overflow: hidden; }
 .hp-item + .hp-item { border-top: 1px solid var(--c-border-light); }
-.hp-item-row { width: 100%; display: grid; grid-template-columns: 1fr auto 64px 16px; gap: 14px; align-items: center;
+.hp-item-hist { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--c-text-muted); white-space: nowrap; text-align: left; }
+.hp-hist-line { direction: rtl; font-variant-numeric: tabular-nums; }
+.hp-hist-line em { font-style: normal; margin-left: 6px; font-size: 11px; }
+.hp-hist-line b { color: var(--c-text-secondary, var(--c-text-primary)); font-weight: 700; }
+.hp-item-row { width: 100%; display: grid; grid-template-columns: 1fr auto auto 64px 16px; gap: 14px; align-items: center;
   padding: 14px 18px; background: none; border: 0; cursor: pointer; font-family: inherit; text-align: right; color: var(--c-text-primary); }
 .hp-item-row:hover, .hp-item.is-open .hp-item-row { background: var(--c-accent-light); }
 .hp-item-name { font-weight: 700; font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -1934,7 +1951,8 @@ function HomeStyles() {
 @media (max-width: 600px) {
   .hp-head { flex-wrap: wrap; }
   .hp-search { order: 3; flex-basis: 100%; }
-  .hp-item-row { gap: 10px; padding: 12px 14px; grid-template-columns: 1fr auto 58px 12px; }
+  .hp-item-row { gap: 6px 10px; padding: 12px 14px; grid-template-columns: 1fr auto 58px 12px; }
+  .hp-item-hist { grid-column: 1 / -1; order: 5; flex-direction: row; gap: 12px; text-align: right; }
   .hp-prov-row { grid-template-columns: 110px 1fr auto; }
   .hp-cmp-table th, .hp-cmp-table td { padding: 8px 10px; }
 }
