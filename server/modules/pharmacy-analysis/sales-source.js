@@ -1,0 +1,103 @@
+/**
+ * sales-source.js — «ملفات تحليل المبيعات» كمصدر إضافي لصفحة Pharmacy Net.
+ *
+ * طلب المستخدم (2026-11-30): تُكمَّل بيانات الصفحة من الملفات المفعّلة في «تحليل
+ * المبيعات» نفسها — مبيع وارجاع المكتب + ميركاتو + ملف اللكوديشن — بلا تكرار:
+ *   • صفوف ميركاتو المرسلة لمذخر اليزن لا تُحسب: اليزن مذخر المكتب، فطلبيته موجودة
+ *     أصلاً في ملف مبيع المكتب (نفس كاشف isOfficeWarehouseRow، بصيغة SQL).
+ *   • صف اللكوديشن الموجود في ميركاتو يُسقط وميركاتو يُحسب — نفس قاعدة اللكوديشن
+ *     (dropConditionRowsFoundInMercato)، وصفوف اليزن «تمتصّ» ما يطابقها دون أن تُحسب.
+ *   • تداخل ملف الفارمسي نت مع ملف المكتب (نفس التصدير) يطويه dedupCrossFile في كل
+ *     endpoint كما كان.
+ *
+ * الملفات = User.activeFileIds (ما فعّله الحساب في صفحة الرفع، يحفظه PUT /api/active-files)
+ * ∪ ملفات الفارمسي نت المختارة، بعد التحقق من الصلاحية (مالك أو مُشارَك معه).
+ */
+
+import prisma from '../../lib/prisma.js';
+import { CONDITION_VARIANT, fileVariant } from '../../lib/saleFingerprint.js';
+import { OFFICE_WAREHOUSE_SQL } from '../../lib/pharmacyRep.js';
+
+const HIDDEN_TYPES = new Set(['filter_page', 'pharmacy_net']);
+
+const parseIds = (v) => [...new Set(String(v || '').split(',').map(Number).filter(n => Number.isInteger(n) && n > 0))];
+
+function parseActive(json) {
+  try { const a = JSON.parse(json || '[]'); return Array.isArray(a) ? a.map(Number).filter(Number.isInteger) : []; }
+  catch { return []; }
+}
+
+/** نوع الملف كما يُعرض في شريط المصادر. */
+export function fileKind(f) {
+  if (f.fileType === 'pharmacy_net') return 'pharmacyNet';
+  if (f.sourceSystem === 'mercato') return fileVariant(f) === CONDITION_VARIANT ? 'condition' : 'mercato';
+  return 'office';
+}
+
+/**
+ * @returns {Promise<{where: object, files: Array}>} where = شرط Sale؛ files = الملفات المتحقَّق منها
+ */
+export async function resolveSalesSourceScope(userId, fileIds) {
+  const pnIds = parseIds(fileIds);
+  const user = await prisma.user.findUnique({ where: { id: userId }, select: { activeFileIds: true } });
+  const activeIds = parseActive(user?.activeFileIds);
+  const ids = [...new Set([...pnIds, ...activeIds])];
+  if (!ids.length) return { where: { id: -1 }, files: [] };
+
+  const accessible = await prisma.uploadedFile.findMany({
+    where: { id: { in: ids }, OR: [{ userId }, { fileShares: { some: { userId } } }] },
+    select: { id: true, originalName: true, fileType: true, sourceSystem: true, mergeGroup: true, rowCount: true },
+  });
+  const pnSet = new Set(pnIds);
+  const activeSet = new Set(activeIds);
+  // ملف الفارمسي نت يدخل باختياره في الصفحة؛ ملف تحليل المبيعات بتفعيله هناك.
+  const files = accessible.filter(f => (HIDDEN_TYPES.has(f.fileType) ? pnSet.has(f.id) && f.fileType === 'pharmacy_net' : activeSet.has(f.id)));
+  if (!files.length) return { where: { id: -1 }, files: [] };
+  return { where: { uploadedFileId: { in: files.map(f => f.id) } }, files };
+}
+
+/**
+ * يُسقط صفوف اليزن وصفوف اللكوديشن المكررة في ميركاتو. يعمل على صفوف getScopedSales الخام
+ * (قبل الحقول المشتقة) ويحتاج خرائط الأسماء التي جلبها.
+ *
+ * @returns {Promise<{sales: Array, yazenDropped: number, conditionDropped: number}>}
+ */
+export async function dropSalesSourceDuplicates(sales, files, { items, customers, areas }) {
+  const fileById = new Map(files.map(f => [f.id, f]));
+  const mercatoIds = files.filter(f => f.sourceSystem === 'mercato').map(f => f.id);
+  if (!mercatoIds.length) return { sales, yazenDropped: 0, conditionDropped: 0 };
+
+  const yazenRows = await prisma.$queryRawUnsafe(
+    `SELECT id FROM sales WHERE "uploadedFileId" IN (${mercatoIds.join(',')}) AND "isHidden" = false AND ${OFFICE_WAREHOUSE_SQL}`);
+  const yazenIds = new Set(yazenRows.map(r => Number(r.id)));
+
+  // اللكوديشن مقابل ميركاتو: يحتاج rawData (المذخر/رقم الفاتورة/البونص) لصفوف الملفين فقط.
+  const conditionIds = new Set(files.filter(f => fileKind(f) === 'condition').map(f => f.id));
+  const droppedCondition = new Set();
+  if (conditionIds.size && sales.some(s => conditionIds.has(s.uploadedFileId))) {
+    const scoped = sales.filter(s => mercatoIds.includes(s.uploadedFileId));
+    const raw = await prisma.sale.findMany({ where: { id: { in: scoped.map(s => s.id) } }, select: { id: true, rawData: true } });
+    const rawById = new Map(raw.map(r => [r.id, r.rawData]));
+    const asRow = (s) => ({
+      id: s.id, itemId: s.itemId, quantity: s.quantity, recordType: s.recordType, saleDate: s.saleDate,
+      rawData: rawById.get(s.id) ?? null,
+      item: { name: items.get(s.itemId) ?? '' },
+      customer: { name: customers.get(s.customerId) ?? '' },
+      area: { name: areas.get(s.areaId) ?? '' },
+      uploadedFile: fileById.get(s.uploadedFileId),
+    });
+    const rows = scoped.filter(s => !yazenIds.has(s.id)).map(asRow);
+    const absorbers = scoped.filter(s => yazenIds.has(s.id) && !conditionIds.has(s.uploadedFileId)).map(asRow);
+    // استيراد عند الاستدعاء: repLiquidation → manualDuplicateCheck → sales.service سلسلة ثقيلة.
+    const { dropConditionRowsFoundInMercato } = await import('../../lib/repLiquidation.js');
+    const { dropped } = dropConditionRowsFoundInMercato(rows, new Set(), absorbers);
+    for (const r of dropped) droppedCondition.add(r.id);
+  }
+
+  let yazenDropped = 0;
+  const kept = sales.filter(s => {
+    if (yazenIds.has(s.id)) { yazenDropped++; return false; }
+    return !droppedCondition.has(s.id);
+  });
+  return { sales: kept, yazenDropped, conditionDropped: droppedCondition.size };
+}

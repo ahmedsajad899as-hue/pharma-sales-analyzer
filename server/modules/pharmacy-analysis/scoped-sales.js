@@ -12,6 +12,10 @@ import { buildItemScopeFilter, resolveEffectiveItemIds } from '../../lib/itemSco
 import { resolveFileScope } from '../../lib/fileScope.js';
 import { pharmacyKey } from '../../lib/pharmacyKey.js';
 import { loadPharmacyAliasMap } from '../../lib/pharmacyResolver.js';
+import { resolveSalesSourceScope, dropSalesSourceDuplicates, fileKind } from './sales-source.js';
+
+/** خيارات النطاق من الاستعلام: withSales=1 يضيف ملفات «تحليل المبيعات» المفعّلة. */
+export const scopeOpts = (req) => ({ withSales: req.query.withSales === '1' });
 
 /** تطبيع عربي للمطابقة الضبابية. */
 export function norm(s = '') {
@@ -70,21 +74,22 @@ export function clearSalesCache() { salesCache.clear(); }
  * إعادة حسابها لكل صف في كل مسار استهلاك: التطبيع (norm) ست استبدالات regex،
  * ومفتاح اليوم إنشاء Date + تنسيق ISO — أي مئات الآلاف من العمليات لكل طلب.
  */
-export async function getScopedSales(userId, fileIds) {
-  const key = `${userId}|${fileIds || ''}`;
+export async function getScopedSales(userId, fileIds, { withSales = false } = {}) {
+  const key = `${userId}|${fileIds || ''}|${withSales ? 'S' : ''}`;
   const hit = salesCache.get(key);
   if (hit && hit.expiresAt > Date.now()) return hit.promise;
 
   const promise = (async () => {
     const t0 = Date.now();
-    const [itemScope, fileScope] = await Promise.all([
+    const [itemScope, fileScope, source] = await Promise.all([
       buildItemScopeFilter(userId),
-      resolveFileScope(userId, fileIds),
+      withSales ? null : resolveFileScope(userId, fileIds),
+      withSales ? resolveSalesSourceScope(userId, fileIds) : null,
     ]);
     const tScope = Date.now();
 
-    const where = { isHidden: false, ...fileScope, ...itemScope };
-    const sales = await prisma.sale.findMany({
+    const where = { isHidden: false, ...(source ? source.where : fileScope), ...itemScope };
+    let sales = await prisma.sale.findMany({
       where,
       select: SALE_SCALAR_SELECT,
       orderBy: { saleDate: 'desc' },
@@ -104,6 +109,20 @@ export async function getScopedSales(userId, fileIds) {
       loadPharmacyAliasMap(userId),
     ]);
     const fileById = new Map(files.map(f => [f.id, f]));
+
+    // ملفات تحليل المبيعات: بلا صفوف اليزن، وبلا لكوديشن مكرر في ميركاتو (sales-source.js)
+    let sourceStats = null;
+    if (source) {
+      const before = sales.length;
+      const r = await dropSalesSourceDuplicates(sales, source.files, { items, customers, areas });
+      sales = r.sales;
+      const rowsByFile = new Map();
+      for (const s of sales) rowsByFile.set(s.uploadedFileId, (rowsByFile.get(s.uploadedFileId) || 0) + 1);
+      sourceStats = {
+        files: source.files.map(f => ({ id: f.id, name: f.originalName, kind: fileKind(f), rows: rowsByFile.get(f.id) || 0 })),
+        yazenDropped: r.yazenDropped, conditionDropped: r.conditionDropped, rowsBefore: before, rows: sales.length,
+      };
+    }
     const tLookup = Date.now();
 
     // rawData = صف الإكسل الأصلي كاملاً كـJSON لكل صف. على ملف بـ48 ألف صف هو
@@ -142,6 +161,10 @@ export async function getScopedSales(userId, fileIds) {
       // مصدر الطلبية: ملف ميركاتو/المذخر أو ملف مبيعات المكتب (علامة على الملف كله)
       s._source     = fileById.get(s.uploadedFileId)?.sourceSystem === 'mercato' ? 'mercato' : 'office';
       s._isReturn   = s.recordType === 'return';
+      // مفتاح القيمة في dedupCrossFile: مع ملفات تحليل المبيعات قد يكون ملف الفارمسي نت
+      // وملف المكتب التصدير نفسه بعملتين (USD/IQD) فلا تتطابق القيمة — فيُطابَق بالمصدر
+      // بدلها، كي لا يُطوى مكتب على ميركاتو. null = المفتاح القديم بالقيمة.
+      s._valKey     = withSales ? s._source : null;
       // مقارنات التواريخ في حلقات التجميع كانت تُنشئ كائنَي Date لكل صف
       // (‏new Date(a) > new Date(b)‎) — أي عشرات آلاف الكائنات لكل طلب.
       s._ts         = s.saleDate ? s.saleDate.getTime() : 0;
@@ -180,7 +203,8 @@ export async function getScopedSales(userId, fileIds) {
     }
     const tDerive = Date.now();
 
-    console.log(`[pharmacy-net] scope=${tScope - t0}ms fetch=${tFetch - tScope}ms lookups=${tLookup - tFetch}ms derive=${tDerive - tLookup}ms rows=${sales.length}`);
+    console.log(`[pharmacy-net] scope=${tScope - t0}ms fetch=${tFetch - tScope}ms lookups=${tLookup - tFetch}ms derive=${tDerive - tLookup}ms rows=${sales.length}${sourceStats ? ` withSales yazen-=${sourceStats.yazenDropped} cond-=${sourceStats.conditionDropped}` : ''}`);
+    sales.sourceStats = sourceStats; // للشريط في الواجهة (GET /sources)؛ الفلاتر تُنشئ مصفوفات جديدة بدونه
     return sales;
   })();
 

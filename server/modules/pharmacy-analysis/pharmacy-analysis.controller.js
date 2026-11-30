@@ -2,7 +2,7 @@ import { getManagerRoster } from '../../lib/managerRoster.js';
 import { computePharmacyAlerts } from './pharmacy-alerts.service.js';
 import {
   norm, dedupCrossFile, getScopedSales, clearSalesCache,
-  resolveCompanyItemScope, resolveRepAreaScopeIds, applyRosterFilters,
+  resolveCompanyItemScope, resolveRepAreaScopeIds, applyRosterFilters, scopeOpts,
 } from './scoped-sales.js';
 import { pharmacyKey } from '../../lib/pharmacyKey.js';
 import {
@@ -134,7 +134,7 @@ export async function listPharmacies(req, res, next) {
 
     const tStart = Date.now();
     const [sales0, searchCandidates] = await Promise.all([
-      getScopedSales(userId, fileIds),
+      getScopedSales(userId, fileIds, scopeOpts(req)),
       resolveSearchCandidates(req.query.search, req.user),
     ]);
     const tLoad = Date.now();
@@ -148,7 +148,7 @@ export async function listPharmacies(req, res, next) {
     // لا محصوراً بنتيجة البحث الحالية.
     const deduped = dedupCrossFile(
       sales.filter(s => s._pharmaName),
-      s => [s._normPharma, s._normItem, s._day, s.quantity, s.totalValue, s.recordType || 'sale'].join('|'),
+      s => [s._normPharma, s._normItem, s._day, s.quantity, s._valKey ?? s.totalValue, s.recordType || 'sale'].join('|'),
     );
     const tDedup = Date.now();
 
@@ -264,7 +264,7 @@ export async function pharmacyDetail(req, res, next) {
     const repId       = req.query.repId ? Number(req.query.repId) : null;
     const repUserId   = req.query.repUserId ? Number(req.query.repUserId) : null;
 
-    let sales = await getScopedSales(userId, fileIds);
+    let sales = await getScopedSales(userId, fileIds, scopeOpts(req));
     sales = await applyRosterFilters(sales, { companyId, repId, repUserId });
 
     const matching = sales.filter(s => {
@@ -275,7 +275,7 @@ export async function pharmacyDetail(req, res, next) {
 
     const dedupedRows = dedupCrossFile(
       matching,
-      s => [s._normPharma, s._normItem, s._day, s.quantity, Math.round(s._iqd), s.recordType, s._normRep].join('|'),
+      s => [s._normPharma, s._normItem, s._day, s.quantity, s._valKey ?? Math.round(s._iqd), s.recordType, s._normRep].join('|'),
     ).map(s => ({
       id: s.id,
       pharmaName: s._pharmaName,
@@ -335,7 +335,7 @@ export async function getPharmacyMatches(req, res, next) {
   try {
     const userId  = req.user.id;
     const fileIds = req.query.fileIds || null;
-    const sales   = await getScopedSales(userId, fileIds);
+    const sales   = await getScopedSales(userId, fileIds, scopeOpts(req));
 
     const groups = new Map();
     for (const s of sales) {
@@ -390,13 +390,13 @@ export async function listItems(req, res, next) {
     const repId     = req.query.repId ? Number(req.query.repId) : null;
     const repUserId = req.query.repUserId ? Number(req.query.repUserId) : null;
 
-    const sales0 = await getScopedSales(userId, fileIds);
+    const sales0 = await getScopedSales(userId, fileIds, scopeOpts(req));
     const sales  = await applyRosterFilters(sales0, { companyId, repId, repUserId });
 
     const map = new Map(); // itemName → { pharmacies, totalQty, totalValue, ... }
     const deduped = dedupCrossFile(
       sales,
-      s => [s._normItem, s._normPharma, s._day, s.quantity, s.totalValue].join('|'),
+      s => [s._normItem, s._normPharma, s._day, s.quantity, s._valKey ?? s.totalValue].join('|'),
     );
     for (const s of deduped) {
       const iName = s._itemName || 'غير محدد';
@@ -442,14 +442,14 @@ export async function itemDetail(req, res, next) {
     const repId      = req.query.repId ? Number(req.query.repId) : null;
     const repUserId  = req.query.repUserId ? Number(req.query.repUserId) : null;
 
-    const sales0 = await getScopedSales(userId, fileIds);
+    const sales0 = await getScopedSales(userId, fileIds, scopeOpts(req));
     const sales  = await applyRosterFilters(sales0, { companyId, repId, repUserId });
 
     const filteredRows = sales.filter(s => s._normItem.includes(itemQuery));
 
     const rows = dedupCrossFile(
       filteredRows,
-      s => [s._normItem, s._normPharma, s._day, s.quantity, s.totalValue, s.recordType, s._normRep].join('|'),
+      s => [s._normItem, s._normPharma, s._day, s.quantity, s._valKey ?? s.totalValue, s.recordType, s._normRep].join('|'),
     );
 
     // Group by pharmacy
@@ -514,11 +514,23 @@ export async function getAlerts(req, res, next) {
     const thresholdDays = parseInt(req.query.days || '30');
     const alerts = await computePharmacyAlerts(req.user.id, {
       fileIds: req.query.fileIds || null,
+      withSales: req.query.withSales === '1',
       thresholdDays,
       companyId: req.query.companyId ? Number(req.query.companyId) : null,
       repId:     req.query.repId ? Number(req.query.repId) : null,
       repUserId: req.query.repUserId ? Number(req.query.repUserId) : null,
     });
     res.json({ alerts, threshold: thresholdDays, total: alerts.length });
+  } catch (e) { next(e); }
+}
+
+// ── GET /api/pharmacy-analysis/sources ────────────────────────
+// ملفات «تحليل المبيعات» الداخلة في الصفحة (withSales=1) + ما أُسقط منها (اليزن،
+// اللكوديشن المكرر في ميركاتو). نفس المُحمِّل المخزَّن مؤقتاً، فلا استعلام إضافي.
+export async function getSources(req, res, next) {
+  try {
+    if (req.query.withSales !== '1') return res.json({ enabled: false });
+    const sales = await getScopedSales(req.user.id, req.query.fileIds || null, { withSales: true });
+    res.json({ enabled: true, ...(sales.sourceStats || {}) });
   } catch (e) { next(e); }
 }

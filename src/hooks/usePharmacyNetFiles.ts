@@ -8,12 +8,28 @@ export interface UpFile { id: number; originalName: string; uploadedAt: string; 
  * إدارة ملفات سياق `pharmacy_net` (رفع/اختيار/حذف) — مشتركة بين صفحة Pharmacy Net
  * وصفحة تحليل الإيتم المستقلة، فكلتاهما تحلّل نفس مجموعة الملفات المرفوعة.
  */
-export function usePharmacyNetFiles(token: string | null, userId?: number | null) {
+export function usePharmacyNetFiles(token: string | null, userId?: number | null, opts: { salesSource?: boolean } = {}) {
   const headers = { Authorization: `Bearer ${token}` };
   // تحديد الملفات يُحفظ لكل مستخدم على حدة، ويبقى كما هو عبر الريفرش/الخروج من
   // الصفحة/تسجيل الخروج والدخول، إلى أن يغيّره المستخدم بنفسه.
   const selKey   = `pharmacyNetSelFiles_${userId ?? 'anon'}`;
   const knownKey = `pharmacyNetKnownFiles_${userId ?? 'anon'}`;
+
+  // «+ ملفات تحليل المبيعات» (صفحة Pharmacy Net وحدها): الملفات المفعّلة هناك — مكتب +
+  // ميركاتو بلا اليزن + اللكوديشن — تُضاف لملفات الصفحة بلا تكرار (الخادم: sales-source.js).
+  // الافتراضي مُفعَّل؛ الاختيار يُحفظ لكل مستخدم.
+  const salesKey = `pharmacyNetWithSales_${userId ?? 'anon'}`;
+  const [withSalesRaw, setWithSalesRaw] = useState<boolean>(() => {
+    try { return localStorage.getItem(salesKey) !== '0'; } catch { return true; }
+  });
+  useEffect(() => {
+    try { setWithSalesRaw(localStorage.getItem(salesKey) !== '0'); } catch {}
+  }, [salesKey]);
+  const withSales = !!opts.salesSource && withSalesRaw;
+  const setWithSales = useCallback((v: boolean) => {
+    setWithSalesRaw(v);
+    try { localStorage.setItem(salesKey, v ? '1' : '0'); } catch {}
+  }, [salesKey]);
 
   const [files, setFiles]               = useState<UpFile[]>([]);
   const [selFiles, setSelFilesRaw]      = useState<Set<number>>(new Set());
@@ -118,7 +134,7 @@ export function usePharmacyNetFiles(token: string | null, userId?: number | null
   const selectNone = () => setSelFiles(new Set());
 
   const fileIdsParam = [...selFiles].join(',');
-  const fileQuery    = fileIdsParam ? `?fileIds=${fileIdsParam}` : '?';
+  const fileQuery    = (fileIdsParam ? `?fileIds=${fileIdsParam}` : '?') + (withSales ? '&withSales=1' : '');
 
   useEffect(() => {
     setFilesLoading(true);
@@ -149,6 +165,7 @@ export function usePharmacyNetFiles(token: string | null, userId?: number | null
 
   return {
     files, selFiles, filesLoading, fileIdsParam, fileQuery,
+    withSales, setWithSales,
     toggleFile, selectAll, selectNone,
     uploading, uploadMsg, dragOver, setDragOver, showUpload, setShowUpload,
     requestUpload, uploadFile, handleDrop, uploadInputRef,

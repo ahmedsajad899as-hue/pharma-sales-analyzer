@@ -29,12 +29,12 @@ export function alertKeyOf(pharmaName, itemName) {
  * @returns {Promise<Array>} مرتبة تنازلياً حسب الأيام منذ آخر طلبية
  */
 export async function computePharmacyAlerts(userId, opts = {}) {
-  const { fileIds = null, thresholdDays = 30, companyId = null, repId = null, repUserId = null } = opts;
+  const { fileIds = null, withSales = false, thresholdDays = 30, companyId = null, repId = null, repUserId = null } = opts;
 
   // نفس المُحمِّل المشترك مع تبويبَي الصيدليات والايتمات: استعلام واحد مخزَّن
   // مؤقتاً للنطاق بدل استعلام ثالث مستقل (كان يجلب rawData لكل صف أيضاً).
   const tStart = Date.now();
-  const sales0 = await getScopedSales(userId, fileIds);
+  const sales0 = await getScopedSales(userId, fileIds, { withSales });
   // نفس فلترة «الشركة الرئيسية»/المندوب المستعملة في تبويبَي الصيدليات
   // والايتمات — شريط الاختيار واحد في الواجهة يخدم التبويبات الثلاثة كلها.
   const sales = await applyRosterFilters(sales0, { companyId, repId, repUserId });
@@ -45,7 +45,7 @@ export async function computePharmacyAlerts(userId, opts = {}) {
   // «عدد الطلبيات» في التنبيهات كما كان يحدث في تبويب الصيدليات.
   const deduped = dedupCrossFile(
     sales.filter(s => s._pharmaName),
-    s => [s._normPharma, s._normItem, s._day, s.quantity, s.totalValue].join('|'),
+    s => [s._normPharma, s._normItem, s._day, s.quantity, s._valKey ?? s.totalValue].join('|'),
   );
 
   const tDedup = Date.now();

@@ -93,14 +93,31 @@ export default function PharmacyAnalysisPage() {
   const headers = { Authorization: `Bearer ${token}` };
 
   const {
-    files, selFiles, filesLoading, fileIdsParam, fileQuery,
+    files, selFiles, filesLoading, fileIdsParam: pnFileIdsParam, fileQuery,
+    withSales, setWithSales,
     toggleFile, selectAll, selectNone,
     uploading, uploadMsg, dragOver, setDragOver, showUpload, setShowUpload,
     requestUpload, uploadFile, handleDrop, uploadInputRef,
     pendingFile, setPendingFile, preCurrency, setPreCurrency, preRate, setPreRate,
     clearing, showClearConfirm, setShowClearConfirm, clearAllData: pnClearAllData,
     confirmDeleteFileId, setConfirmDeleteFileId, deletingFileId, deleteOneFile: pnDeleteOneFile,
-  } = usePharmacyNetFiles(token, user?.id);
+  } = usePharmacyNetFiles(token, user?.id, { salesSource: true });
+  // مفتاح إعادة التحميل: الملفات المختارة + مصدر «تحليل المبيعات» (يغيّر البيانات أيضاً)
+  const fileIdsParam = pnFileIdsParam + (withSales ? '|S' : '');
+
+  // ملفات «تحليل المبيعات» الداخلة في الصفحة + ما أُسقط منها (اليزن / لكوديشن مكرر)
+  interface SourceFile { id: number; name: string; kind: 'office' | 'mercato' | 'condition' | 'pharmacyNet'; rows: number; }
+  const [sourceInfo, setSourceInfo] = useState<{ files: SourceFile[]; yazenDropped: number; conditionDropped: number } | null>(null);
+  useEffect(() => {
+    if (!withSales) { setSourceInfo(null); return; }
+    let cancelled = false;
+    fetch(`${API}/api/pharmacy-analysis/sources${fileQuery}`, { headers })
+      .then(r => r.json())
+      .then(d => { if (!cancelled && d?.enabled) setSourceInfo({ files: d.files || [], yazenDropped: d.yazenDropped || 0, conditionDropped: d.conditionDropped || 0 }); })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fileIdsParam, token]);
 
   const [tab, setTab]               = useState<Tab>(() => {
     const s = sessionStorage.getItem('pharma_page_tab');
@@ -682,6 +699,42 @@ export default function PharmacyAnalysisPage() {
             {files.length === 0 && <span style={{ fontSize: 12, color: 'var(--c-text-muted)' }}>لا توجد ملفات</span>}
           </div>
         )}
+
+        {/* مصدر إضافي: الملفات المفعّلة في «تحليل المبيعات» */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
+          <button
+            onClick={() => setWithSales(!withSales)}
+            title="مبيع وارجاع المكتب + ميركاتو (بدون المرسل لمذخر اليزن) + ملف اللكوديشن — من الملفات المفعّلة في صفحة تحليل المبيعات، بلا تكرار"
+            style={{
+              ...PILL_BTN(withSales ? 'var(--c-success-bg)' : 'var(--c-bg)', withSales ? 'var(--c-success)' : 'var(--c-text-secondary)'),
+              border: `1.5px solid ${withSales ? 'var(--c-success-border)' : 'var(--c-border)'}`,
+              display: 'inline-flex', alignItems: 'center', gap: 4,
+            }}
+          >
+            <Icon name={withSales ? 'checkCircle' : 'add'} size={12} /> ملفات تحليل المبيعات
+          </button>
+          {withSales && sourceInfo && (() => {
+            const KIND: Record<string, string> = { office: 'المكتب', mercato: 'ميركاتو', condition: 'اللكوديشن' };
+            const sf = sourceInfo.files.filter(f => f.kind !== 'pharmacyNet');
+            if (sf.length === 0) return <span style={{ fontSize: 11.5, color: 'var(--c-warning)' }}>لا توجد ملفات مفعّلة في صفحة تحليل المبيعات</span>;
+            return (
+              <>
+                {sf.map(f => (
+                  <span key={f.id} title={f.name} style={{ fontSize: 11.5, padding: '3px 8px', borderRadius: 6, background: 'var(--c-bg)', color: 'var(--c-text-secondary)', border: '1px solid var(--c-border)', maxWidth: 260, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    <b style={{ color: 'var(--c-text-primary)' }}>{KIND[f.kind]}</b> · {f.name} <span style={{ opacity: .6 }}>({fmt(f.rows)})</span>
+                  </span>
+                ))}
+                {(sourceInfo.yazenDropped > 0 || sourceInfo.conditionDropped > 0) && (
+                  <span style={{ fontSize: 11, color: 'var(--c-text-muted)' }}>
+                    مستبعد: {sourceInfo.yazenDropped > 0 && <>{fmt(sourceInfo.yazenDropped)} صف ميركاتو لمذخر اليزن</>}
+                    {sourceInfo.yazenDropped > 0 && sourceInfo.conditionDropped > 0 && ' · '}
+                    {sourceInfo.conditionDropped > 0 && <>{fmt(sourceInfo.conditionDropped)} صف لكوديشن موجود في ميركاتو</>}
+                  </span>
+                )}
+              </>
+            );
+          })()}
+        </div>
 
         {/* Upload row */}
         <div style={{ borderTop: '1px solid var(--c-bg)', marginTop: 10, paddingTop: 8 }}>
