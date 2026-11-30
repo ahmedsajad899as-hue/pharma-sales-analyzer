@@ -1230,10 +1230,20 @@ export default function PharmacyAnalysisPage() {
                         )}
                       </div>
                     </div>
-                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                    {/* عرض أعمدة ثابت: كل جداول الايتمات تصطف عمودياً مهما اختلف محتواها
+                        (مكتب بلا اسم مذخر / ميركاتو باسم مذخر طويل) */}
+                    <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, tableLayout: 'fixed' }}>
+                      <colgroup>
+                        <col style={{ width: '13%' }} />
+                        <col style={{ width: '9%' }} />
+                        <col style={{ width: '13%' }} />
+                        <col style={{ width: '24%' }} />
+                        <col style={{ width: '31%' }} />
+                        <col style={{ width: '10%' }} />
+                      </colgroup>
                       <thead>
                         <tr style={{ background: 'var(--c-bg)' }}>
-                          {['التاريخ','الكمية',`القيمة (${currLabel})`,'المندوب','المصدر','النوع'].map(h => <th key={h} style={TH2}>{h}</th>)}
+                          {['التاريخ','الكمية',`القيمة (${currLabel})`,'المندوب','المصدر','النوع'].map(h => <th key={h} style={{ ...TH2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{h}</th>)}
                         </tr>
                       </thead>
                       <tbody>
@@ -1242,16 +1252,16 @@ export default function PharmacyAnalysisPage() {
                             <td style={TD2}>{fmtDate(o.date)}</td>
                             <td style={{ ...TD2, textAlign: 'right' }}>{fmt(o.qty)}</td>
                             <td style={{ ...TD2, textAlign: 'right', color: '#047857' }}>{fmtV(o.value)}</td>
-                            <td style={TD2}>{o.rep || '—'}</td>
-                            <td style={TD2}>
+                            <td style={{ ...TD2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }} title={o.rep || ''}>{o.rep || '—'}</td>
+                            <td style={{ ...TD2, overflow: 'hidden' }}>
                               {(() => {
                                 // مصدر الطلبية: مكتب / ميركاتو / لكوديشن (يحدده ملفها على الخادم)
                                 const k = SOURCE_BADGE[o.kind as string] ?? SOURCE_BADGE[o.source as string] ?? SOURCE_BADGE.office;
                                 return (
-                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
-                                    <span title={k.title} style={{ background: k.bg, color: k.color, borderRadius: 4, padding: '1px 7px', fontSize: 10, fontWeight: 700 }}>{k.label}</span>
+                                  <span style={{ display: 'flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap', maxWidth: '100%' }}>
+                                    <span title={k.title} style={{ background: k.bg, color: k.color, borderRadius: 4, padding: '1px 7px', fontSize: 10, fontWeight: 700, flexShrink: 0 }}>{k.label}</span>
                                     {o.warehouse && (
-                                      <span title={`المذخر: ${o.warehouse}`} style={{ fontSize: 10.5, color: 'var(--c-text-muted)', maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                      <span title={`المذخر: ${o.warehouse}`} style={{ fontSize: 10.5, color: 'var(--c-text-muted)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis' }}>
                                         {o.warehouse}
                                       </span>
                                     )}
