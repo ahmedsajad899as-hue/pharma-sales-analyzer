@@ -63,6 +63,7 @@ export async function computePharmacyAlerts(userId, opts = {}) {
         areaName: s._areaName, areaId: s.areaId ?? null,
         lastOrder: s.saleDate, lastOrderTs: s._ts, lastOrderQty: s.quantity, orderCount: 0,
         isWarehouse: !!s._isWarehouse,
+        lastKind: s._kind,
       };
       map.set(key, e);
     }
@@ -71,6 +72,7 @@ export async function computePharmacyAlerts(userId, opts = {}) {
       e.lastOrder    = s.saleDate;
       e.lastOrderTs  = s._ts;
       e.lastOrderQty = s.quantity;
+      e.lastKind     = s._kind;
       if (s.areaId) { e.areaId = s.areaId; e.areaName = s._areaName || e.areaName; }
     }
   }
@@ -88,6 +90,7 @@ export async function computePharmacyAlerts(userId, opts = {}) {
       totalQty: e.lastOrderQty,
       daysSinceLast,
       isWarehouse: e.isWarehouse,
+      lastKind: e.lastKind, // مصدر آخر طلبية: office | mercato | condition
     });
   }
   out.sort((a, b) => b.daysSinceLast - a.daysSinceLast);

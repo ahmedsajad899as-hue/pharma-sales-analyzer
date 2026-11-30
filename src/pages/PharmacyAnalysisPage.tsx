@@ -27,6 +27,7 @@ interface Alert {
   pharmaName: string; itemName: string; areaName: string;
   lastOrder: string; daysSinceLast: number; totalQty: number; orderCount: number;
   isWarehouse?: boolean;
+  lastKind?: 'office' | 'mercato' | 'condition';
 }
 
 interface PharmacyOrder {
@@ -1509,6 +1510,7 @@ export default function PharmacyAnalysisPage() {
                   { header: 'عدد الطلبيات',    value: a => a.orderCount },
                   { header: 'آخر طلبية',       value: a => a.lastOrder ? new Date(a.lastOrder).toISOString().slice(0, 10) : '' },
                   { header: 'الأيام منذ آخر طلبية', value: a => a.daysSinceLast },
+                  { header: 'مصدر آخر طلبية', value: a => a.lastKind === 'condition' ? 'لكوديشن' : a.lastKind === 'mercato' ? 'مذخر (ميركاتو)' : 'مكتب' },
                 ],
                 'التنبيهات',
                 `تنبيهات-تجاوزت-${alertDays}-يوم`,
@@ -1523,7 +1525,11 @@ export default function PharmacyAnalysisPage() {
               title="إعدادات التنبيهات التلقائية"
               style={{ padding: '5px 12px', border: '1px solid var(--c-accent)', borderRadius: 6, background: showAlertSettings ? 'var(--c-accent)' : '#fff', color: showAlertSettings ? '#fff' : 'var(--c-accent)', cursor: 'pointer', fontSize: 12, fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}
             ><Icon name="settings" size={13} /> تلقائي{alertSettings?.enabled ? <Icon name="check" size={12} /> : ''}</button>
-            <span style={{ fontSize: 11, color: 'var(--c-text-muted)' }}>{filteredAlerts.length} تنبيه</span>
+            <span style={{ fontSize: 11, color: 'var(--c-text-muted)', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--c-accent)' }} />مكتب</span>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><span style={{ width: 8, height: 8, borderRadius: '50%', background: 'var(--c-danger)' }} />مذخر / لكوديشن</span>
+              <span>{filteredAlerts.length} تنبيه</span>
+            </span>
           </div>
 
           {/* ── إعدادات التنبيهات التلقائية ── */}
@@ -1638,7 +1644,15 @@ export default function PharmacyAnalysisPage() {
                     const dc = dayColor(a.daysSinceLast);
                     return (
                       <tr key={i} style={{ background: i % 2 === 0 ? '#fff' : 'var(--c-bg)' }}>
-                        <td style={{ ...TD, fontWeight: 600, color: 'var(--c-text-primary)', textAlign: 'right' }}>{a.pharmaName}</td>
+                        <td style={{ ...TD, fontWeight: 600, color: 'var(--c-text-primary)', textAlign: 'right' }}>
+                          {/* نقطة مصدر آخر طلبية: زرقاء = مكتب، حمراء = مذخر (ميركاتو) / لكوديشن */}
+                          <span
+                            title={a.lastKind === 'office' || !a.lastKind ? 'آخر طلبية: مكتب' : a.lastKind === 'condition' ? 'آخر طلبية: لكوديشن' : 'آخر طلبية: مذخر (ميركاتو)'}
+                            style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', marginLeft: 7, verticalAlign: 'middle',
+                              background: a.lastKind === 'office' || !a.lastKind ? 'var(--c-accent)' : 'var(--c-danger)' }}
+                          />
+                          {a.pharmaName}
+                        </td>
                         <td style={TD}>{a.itemName}</td>
                         <td style={{ ...TD, color: 'var(--c-text-secondary)' }}>{a.areaName || '—'}</td>
                         <td style={{ ...TD, textAlign: 'center' }}>{fmt(a.totalQty)}</td>
