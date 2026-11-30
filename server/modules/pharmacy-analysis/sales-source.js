@@ -67,15 +67,49 @@ export async function dropSalesSourceDuplicates(sales, files, { items, customers
   const mercatoIds = files.filter(f => f.sourceSystem === 'mercato').map(f => f.id);
   if (!mercatoIds.length) return { sales, yazenDropped: 0, conditionDropped: 0 };
 
+  const t0 = Date.now();
   const yazenRows = await prisma.$queryRawUnsafe(
     `SELECT id FROM sales WHERE "uploadedFileId" IN (${mercatoIds.join(',')}) AND "isHidden" = false AND ${OFFICE_WAREHOUSE_SQL}`);
   const yazenIds = new Set(yazenRows.map(r => Number(r.id)));
+  const tYazen = Date.now();
 
   // اللكوديشن مقابل ميركاتو: يحتاج rawData (المذخر/رقم الفاتورة/البونص) لصفوف الملفين فقط.
   const conditionIds = new Set(files.filter(f => fileKind(f) === 'condition').map(f => f.id));
   const droppedCondition = new Set();
   if (conditionIds.size && sales.some(s => conditionIds.has(s.uploadedFileId))) {
-    const scoped = sales.filter(s => mercatoIds.includes(s.uploadedFileId));
+    // مقارنة كل صف لكوديشن بكل ميركاتو (آلاف × مئات، بمطابقة أسماء ضبابية) أخذت ~18 ثانية
+    // على الإنتاج. صف ميركاتو لا يطابق إلا بايتم مشابه وتاريخ ضمن النافذة (أو رقم فاتورة،
+    // وهذا أيضاً لا يتجاوز الايتم) — فيُصفّى المرشحون قبل المطابقة.
+    const { normalizeItemKey } = await import('../../lib/itemResolver.js');
+    const { areSimilar } = await import('../../lib/fuzzyMatch.js');
+    const mercatoSet = new Set(mercatoIds);
+    const condSales = sales.filter(s => conditionIds.has(s.uploadedFileId));
+    const condItemIds = new Set(condSales.map(s => s.itemId).filter(v => v != null));
+    const condKeys = [...new Set(condSales.map(s => normalizeItemKey(items.get(s.itemId) ?? '')).filter(Boolean))];
+    const itemOk = new Map(); // itemId → مشابه لايتم لكوديشن؟
+    const similarItem = (itemId) => {
+      if (condItemIds.has(itemId)) return true;
+      let v = itemOk.get(itemId);
+      if (v === undefined) {
+        const k = normalizeItemKey(items.get(itemId) ?? '');
+        v = !!k && condKeys.some(c => c === k || areSimilar(c, k));
+        itemOk.set(itemId, v);
+      }
+      return v;
+    };
+    const DAY = 86400000, PAD = 8 * DAY;
+    const condTs = condSales.map(s => (s.saleDate ? s.saleDate.getTime() : null));
+    const hasUndated = condTs.some(t => t == null);
+    const dated = condTs.filter(t => t != null);
+    const minTs = dated.length ? Math.min(...dated) - PAD : -Infinity;
+    const maxTs = dated.length ? Math.max(...dated) + PAD : Infinity;
+    const scoped = sales.filter(s => {
+      if (!mercatoSet.has(s.uploadedFileId)) return false;
+      if (conditionIds.has(s.uploadedFileId)) return true;
+      if (!similarItem(s.itemId)) return false;
+      const t = s.saleDate ? s.saleDate.getTime() : null;
+      return hasUndated || t == null || (t >= minTs && t <= maxTs);
+    });
     const raw = await prisma.sale.findMany({ where: { id: { in: scoped.map(s => s.id) } }, select: { id: true, rawData: true } });
     const rawById = new Map(raw.map(r => [r.id, r.rawData]));
     const asRow = (s) => ({
@@ -92,6 +126,7 @@ export async function dropSalesSourceDuplicates(sales, files, { items, customers
     const { dropConditionRowsFoundInMercato } = await import('../../lib/repLiquidation.js');
     const { dropped } = dropConditionRowsFoundInMercato(rows, new Set(), absorbers);
     for (const r of dropped) droppedCondition.add(r.id);
+    console.log(`[pharmacy-net] condition dedup: ${condSales.length} condition vs ${scoped.length - condSales.length} mercato candidates → dropped ${droppedCondition.size} (yazen sql ${tYazen - t0}ms, match ${Date.now() - tYazen}ms)`);
   }
 
   let yazenDropped = 0;

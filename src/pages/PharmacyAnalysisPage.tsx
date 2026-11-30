@@ -104,6 +104,8 @@ export default function PharmacyAnalysisPage() {
   } = usePharmacyNetFiles(token, user?.id, { salesSource: true });
   // مفتاح إعادة التحميل: الملفات المختارة + مصدر «تحليل المبيعات» (يغيّر البيانات أيضاً)
   const fileIdsParam = pnFileIdsParam + (withSales ? '|S' : '');
+  // لا مصدر بيانات: لا ملف فارمسي نت مختار ولا «ملفات تحليل المبيعات» — كلٌّ منهما يكفي وحده
+  const noSource = selFiles.size === 0 && !withSales;
 
   // ملفات «تحليل المبيعات» الداخلة في الصفحة + ما أُسقط منها (اليزن / لكوديشن مكرر)
   interface SourceFile { id: number; name: string; kind: 'office' | 'mercato' | 'condition' | 'pharmacyNet'; rows: number; }
@@ -255,7 +257,7 @@ export default function PharmacyAnalysisPage() {
     (selectedRepUserId != null ? `&repUserId=${selectedRepUserId}` : '');
 
   const loadPharmacies = useCallback((search = pharmaSearch) => {
-    if (selFiles.size === 0) { setPharmacies([]); setPharmaLoading(false); return; }
+    if (noSource) { setPharmacies([]); setPharmaLoading(false); return; }
     sendEngagementPing(search ? 'search' : 'calculate', 'pharmacy-analysis');
     setPharmaLoading(true);
     const q = fileQuery + (search ? `&search=${encodeURIComponent(search)}` : '') + rosterFilterQuery;
@@ -275,7 +277,7 @@ export default function PharmacyAnalysisPage() {
   }, [token]);
 
   const loadItems = useCallback((search = itemSearch) => {
-    if (selFiles.size === 0) { setItems([]); setItemsLoading(false); return; }
+    if (noSource) { setItems([]); setItemsLoading(false); return; }
     sendEngagementPing(search ? 'search' : 'calculate', 'pharmacy-analysis');
     setItemsLoading(true);
     const q = fileQuery + (search ? `&search=${encodeURIComponent(search)}` : '') + rosterFilterQuery;
@@ -329,7 +331,7 @@ export default function PharmacyAnalysisPage() {
   };
 
   const loadAlerts = useCallback(() => {
-    if (selFiles.size === 0) { setAlerts([]); setAlertsLoading(false); return; }
+    if (noSource) { setAlerts([]); setAlertsLoading(false); return; }
     sendEngagementPing('calculate', 'pharmacy-analysis');
     setAlertsLoading(true);
     fetch(`${API}/api/pharmacy-analysis/alerts${fileQuery}&days=${alertDays}${rosterFilterQuery}`, { headers })
@@ -867,7 +869,7 @@ export default function PharmacyAnalysisPage() {
       {/* ════════ PHARMACIES TAB ════════ */}
       {tab === 'pharmacies' && !selectedPharma && (
         <div>
-          {selFiles.size === 0 ? (
+          {noSource ? (
             <div style={{ textAlign: 'center', padding: '60px 20px', color: 'var(--c-text-muted)' }}>
               <div style={{ fontSize: 40, marginBottom: 12, display: 'flex', justifyContent: 'center' }}><Icon name="folder" size={40} /></div>
               <div style={{ fontWeight: 700, fontSize: 15, color: 'var(--c-text-secondary)', marginBottom: 6 }}>لا توجد ملفات محددة</div>
@@ -1130,7 +1132,7 @@ export default function PharmacyAnalysisPage() {
       {/* ════════ ITEMS TAB ════════ */}
       {tab === 'items' && !selectedItem && (
         <div>
-          {selFiles.size === 0 ? (
+          {noSource ? (
             <div style={{ textAlign: 'center', padding: '60px 20px', color: 'var(--c-text-muted)' }}>
               <div style={{ fontSize: 40, marginBottom: 12, display: 'flex', justifyContent: 'center' }}><Icon name="folder" size={40} /></div>
               <div style={{ fontWeight: 700, fontSize: 15, color: 'var(--c-text-secondary)', marginBottom: 6 }}>لا توجد ملفات محددة</div>
@@ -1258,7 +1260,7 @@ export default function PharmacyAnalysisPage() {
       {/* ════════ ALERTS TAB ════════ */}
       {tab === 'alerts' && (
         <div>
-          {selFiles.size === 0 ? (
+          {noSource ? (
             <div style={{ textAlign: 'center', padding: '60px 20px', color: 'var(--c-text-muted)' }}>
               <div style={{ fontSize: 40, marginBottom: 12, display: 'flex', justifyContent: 'center' }}><Icon name="folder" size={40} /></div>
               <div style={{ fontWeight: 700, fontSize: 15, color: 'var(--c-text-secondary)', marginBottom: 6 }}>لا توجد ملفات محددة</div>
