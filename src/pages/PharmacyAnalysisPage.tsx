@@ -178,6 +178,8 @@ export default function PharmacyAnalysisPage() {
   const [rosterReps, setRosterReps]               = useState<RosterRep[]>([]);
   const [rosterCompanies, setRosterCompanies]     = useState<RosterCompany[]>([]);
   const [selectedCompanyId, setSelectedCompanyId] = useState<number | null>(null);
+  // زر المصدر: الكل ← المكتب فقط ← مذاخر (ميركاتو) + لكوديشن ← الكل
+  const [srcMode, setSrcMode] = useState<'all' | 'office' | 'warehouse'>('all');
   const [selectedRepId, setSelectedRepId]         = useState<number | null>(null);
   // معرّف حساب المندوب المُختار (لا سجل ScientificRepresentative) — يُستعمل
   // فقط حين لا توجد شركات (حسابات بلا هيكل مكتب) كنطاق ايتمات احتياطي.
@@ -290,6 +292,7 @@ export default function PharmacyAnalysisPage() {
   // ايتمات/تنبيهات، قائمة وتفاصيل) كي يتّسق نطاق الايتمات بينها (راجع
   // applyRosterFilters في الخادم).
   const rosterFilterQuery =
+    (srcMode !== 'all' ? `&src=${srcMode}` : '') +
     (selectedCompanyId != null ? `&companyId=${selectedCompanyId}` : '') +
     (selectedRepId     != null ? `&repId=${selectedRepId}`         : '') +
     (selectedRepUserId != null ? `&repUserId=${selectedRepUserId}` : '');
@@ -954,6 +957,30 @@ export default function PharmacyAnalysisPage() {
               title="تعديل سعر الصرف"
             ><Icon name="edit" size={11} /> {dispRate}</button>
           )}
+          {(() => {
+            const SRC = {
+              all:       { label: 'الكل',            icon: 'file',     title: 'كل البيانات — اضغط: المكتب فقط',                  bg: '#fff',                  color: 'var(--c-text-secondary)', border: 'var(--c-border)' },
+              office:    { label: 'مكتب',            icon: 'home',     title: 'المكتب فقط — اضغط: مذاخر (ميركاتو) + لكوديشن',    bg: 'var(--c-accent-light)', color: 'var(--c-accent)',         border: 'var(--c-accent)' },
+              warehouse: { label: 'مذاخر + لكوديشن', icon: 'transfer', title: 'ميركاتو + اللكوديشن — اضغط: الكل',                bg: 'var(--c-warning-bg)',   color: 'var(--c-warning)',        border: 'var(--c-warning)' },
+            } as const;
+            const cur = SRC[srcMode];
+            return (
+              <button
+                onClick={() => {
+                  setSrcMode(m => m === 'all' ? 'office' : m === 'office' ? 'warehouse' : 'all');
+                  setSelectedPharma(null); setSelectedItem(null);
+                }}
+                title={cur.title}
+                style={{
+                  display: 'inline-flex', alignItems: 'center', gap: 5, height: 30, padding: '0 10px', borderRadius: 6,
+                  border: `1.5px solid ${cur.border}`, background: cur.bg, color: cur.color,
+                  fontSize: 12, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap',
+                }}
+              >
+                <Icon name={cur.icon as any} size={13} /> {cur.label}
+              </button>
+            );
+          })()}
           <button
             onClick={() => setDispCurrency(v => v === 'IQD' ? 'USD' : 'IQD')}
             style={{

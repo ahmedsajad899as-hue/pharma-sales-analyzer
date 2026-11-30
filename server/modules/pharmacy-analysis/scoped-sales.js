@@ -325,7 +325,10 @@ export async function rosterMarketerUserIds(reps) {
  * @param {Array} sales
  * @param {{companyId?: number|null, repId?: number|null, repUserId?: number|null}} opts
  */
-export async function applyRosterFilters(sales, { companyId, repId, repUserId, user = null }) {
+export async function applyRosterFilters(sales, { companyId, repId, repUserId, user = null, src = null }) {
+  // زر المصدر في الصفحة: office = ملف المكتب وحده؛ warehouse = ميركاتو + اللكوديشن معاً
+  if (src === 'office') sales = sales.filter(s => s._kind === 'office');
+  else if (src === 'warehouse') sales = sales.filter(s => s._kind === 'mercato' || s._kind === 'condition');
   let allowedItemIds = null; // null = بلا تقييد
   if (companyId === MARKETERS_GROUP.id) {
     // «مسوقين»: نفس مبيعات المسوّق في «التقارير» (resolveSciRepSales) — لا ايتمات×مناطق.

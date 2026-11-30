@@ -198,7 +198,7 @@ export async function listPharmacies(req, res, next) {
     ]);
     const tLoad = Date.now();
 
-    const sales = await applyRosterFilters(sales0, { companyId, repId, repUserId, user: req.user });
+    const sales = await applyRosterFilters(sales0, { companyId, repId, repUserId, user: req.user, src: req.query.src });
 
     // Group by pharmacy name (from customer or rawData)
     const map = new Map(); // pharmacyName → { ... }
@@ -324,7 +324,7 @@ export async function pharmacyDetail(req, res, next) {
     const repUserId   = req.query.repUserId ? Number(req.query.repUserId) : null;
 
     let sales = await getScopedSales(userId, fileIds, scopeOpts(req));
-    sales = await applyRosterFilters(sales, { companyId, repId, repUserId, user: req.user });
+    sales = await applyRosterFilters(sales, { companyId, repId, repUserId, user: req.user, src: req.query.src });
 
     const matching = sales.filter(s => {
       if (!s._pharmaName || s._normPharma !== pharmaQuery) return false;
@@ -451,7 +451,7 @@ export async function listItems(req, res, next) {
     const repUserId = req.query.repUserId ? Number(req.query.repUserId) : null;
 
     const sales0 = await getScopedSales(userId, fileIds, scopeOpts(req));
-    const sales  = await applyRosterFilters(sales0, { companyId, repId, repUserId, user: req.user });
+    const sales  = await applyRosterFilters(sales0, { companyId, repId, repUserId, user: req.user, src: req.query.src });
 
     const map = new Map(); // itemName → { pharmacies, totalQty, totalValue, ... }
     const deduped = dedupCrossFile(
@@ -503,7 +503,7 @@ export async function itemDetail(req, res, next) {
     const repUserId  = req.query.repUserId ? Number(req.query.repUserId) : null;
 
     const sales0 = await getScopedSales(userId, fileIds, scopeOpts(req));
-    const sales  = await applyRosterFilters(sales0, { companyId, repId, repUserId, user: req.user });
+    const sales  = await applyRosterFilters(sales0, { companyId, repId, repUserId, user: req.user, src: req.query.src });
 
     const filteredRows = sales.filter(s => s._normItem.includes(itemQuery));
 
@@ -576,6 +576,7 @@ export async function getAlerts(req, res, next) {
       fileIds: req.query.fileIds || null,
       withSales: req.query.withSales === '1',
       user: req.user,
+      src: req.query.src,
       thresholdDays,
       companyId: req.query.companyId ? Number(req.query.companyId) : null,
       repId:     req.query.repId ? Number(req.query.repId) : null,
