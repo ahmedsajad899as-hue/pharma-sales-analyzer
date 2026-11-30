@@ -262,6 +262,20 @@ export async function resolveRepAreaScopeIds(repId) {
   return areaIdSet;
 }
 
+/** خيار «مسوقين» في شريط الشركات — معرّف حارس سالب، لا شركة حقيقية. */
+export const MARKETERS_GROUP = Object.freeze({ id: -1, name: 'مسوقين' });
+
+/** حسابات الفريق التي هي مسوقون (linkedRep.repKind='pharmacy'). */
+export async function rosterMarketerUserIds(reps) {
+  const repIds = reps.map(r => r.linkedRepId).filter(Boolean);
+  if (!repIds.length) return new Set();
+  const rows = await prisma.scientificRepresentative.findMany({
+    where: { id: { in: repIds }, repKind: 'pharmacy' }, select: { id: true },
+  });
+  const ph = new Set(rows.map(r => r.id));
+  return new Set(reps.filter(r => r.linkedRepId && ph.has(r.linkedRepId)).map(r => r.userId));
+}
+
 /**
  * فلترة «الشركة الرئيسية»/«المندوب» على صفوف Sale المُحمَّلة مسبقاً (getScopedSales).
  *
@@ -276,9 +290,26 @@ export async function resolveRepAreaScopeIds(repId) {
  * @param {Array} sales
  * @param {{companyId?: number|null, repId?: number|null, repUserId?: number|null}} opts
  */
-export async function applyRosterFilters(sales, { companyId, repId, repUserId }) {
+export async function applyRosterFilters(sales, { companyId, repId, repUserId, user = null }) {
   let allowedItemIds = null; // null = بلا تقييد
-  if (companyId) {
+  if (companyId === MARKETERS_GROUP.id) {
+    // «مسوقين»: مسوّق بعينه = ايتماته ومناطقه؛ كلهم = اتحاد ايتمات ومناطق مسوقي الفريق.
+    if (repUserId) {
+      allowedItemIds = await resolveEffectiveItemIds(repUserId);
+    } else {
+      if (!user) return [];
+      const { getManagerRoster } = await import('../../lib/managerRoster.js');
+      const { reps } = await getManagerRoster(user);
+      const mIds = await rosterMarketerUserIds(reps);
+      const marketers = reps.filter(r => mIds.has(r.userId));
+      if (!marketers.length) return [];
+      const itemSets = await Promise.all(marketers.map(m => resolveEffectiveItemIds(m.userId)));
+      if (!itemSets.some(x => x == null)) allowedItemIds = [...new Set(itemSets.flat())];
+      const areaSets = await Promise.all(marketers.filter(m => m.linkedRepId).map(m => resolveRepAreaScopeIds(m.linkedRepId)));
+      const areaIds = new Set(areaSets.flatMap(a => [...a]));
+      if (areaIds.size) sales = sales.filter(s => areaIds.has(s.areaId));
+    }
+  } else if (companyId) {
     const scope = await resolveCompanyItemScope(companyId);
     if (!scope.valid) return []; // شركة بلا مدير قابل للتحديد — لا نُظهر بيانات غير موثوقة النطاق
     allowedItemIds = scope.itemIds;

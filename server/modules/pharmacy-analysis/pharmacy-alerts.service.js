@@ -29,7 +29,7 @@ export function alertKeyOf(pharmaName, itemName) {
  * @returns {Promise<Array>} مرتبة تنازلياً حسب الأيام منذ آخر طلبية
  */
 export async function computePharmacyAlerts(userId, opts = {}) {
-  const { fileIds = null, withSales = false, thresholdDays = 30, companyId = null, repId = null, repUserId = null } = opts;
+  const { fileIds = null, withSales = false, thresholdDays = 30, companyId = null, repId = null, repUserId = null, user = null } = opts;
 
   // نفس المُحمِّل المشترك مع تبويبَي الصيدليات والايتمات: استعلام واحد مخزَّن
   // مؤقتاً للنطاق بدل استعلام ثالث مستقل (كان يجلب rawData لكل صف أيضاً).
@@ -37,7 +37,7 @@ export async function computePharmacyAlerts(userId, opts = {}) {
   const sales0 = await getScopedSales(userId, fileIds, { withSales });
   // نفس فلترة «الشركة الرئيسية»/المندوب المستعملة في تبويبَي الصيدليات
   // والايتمات — شريط الاختيار واحد في الواجهة يخدم التبويبات الثلاثة كلها.
-  const sales = await applyRosterFilters(sales0, { companyId, repId, repUserId });
+  const sales = await applyRosterFilters(sales0, { companyId, repId, repUserId, user });
   const tLoad = Date.now();
 
   // التكرار يُطوى عبر الملفات المتداخلة فقط — كانت النسخة السابقة تُسقط أي

@@ -859,7 +859,7 @@ export default function PharmacyAnalysisPage() {
                   title="الشركة الرئيسية"
                 >
                   <option value="">🏢 كل الشركات</option>
-                  {rosterCompanies.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  {rosterCompanies.map(c => <option key={c.id} value={c.id}>{c.id === -1 ? `🏪 ${c.name}` : c.name}</option>)}
                 </select>
               )}
               {rosterReps.length > 0 && (rosterCompanies.length === 0 || selectedCompanyId !== null) && (

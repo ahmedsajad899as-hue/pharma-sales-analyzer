@@ -3,6 +3,7 @@ import { computePharmacyAlerts } from './pharmacy-alerts.service.js';
 import {
   norm, dedupCrossFile, getScopedSales, clearSalesCache,
   resolveCompanyItemScope, resolveRepAreaScopeIds, applyRosterFilters, scopeOpts,
+  MARKETERS_GROUP, rosterMarketerUserIds,
 } from './scoped-sales.js';
 import { pharmacyKey } from '../../lib/pharmacyKey.js';
 import {
@@ -18,6 +19,14 @@ import { salesSourceVersion } from './sales-source.js';
 export async function getRoster(req, res, next) {
   try {
     const roster = await getManagerRoster(req.user);
+    // المسوقون لا ينتمون لأي شركة (كل الشركات «رئيسية» لهم فكانوا يقعون تحت أولها) —
+    // يُجمَعون في خيار مستقل «مسوقين» (feedback_pharma_marketers_no_company).
+    const marketerIds = await rosterMarketerUserIds(roster.reps);
+    if (marketerIds.size) {
+      for (const r of roster.reps) if (marketerIds.has(r.userId)) r.company = MARKETERS_GROUP;
+      const ids = new Set(roster.reps.filter(r => r.company && r.company.id !== MARKETERS_GROUP.id).map(r => r.company.id));
+      roster.companies = [...roster.companies.filter(c => ids.has(c.id)), MARKETERS_GROUP];
+    }
     res.json(roster);
   } catch (e) { next(e); }
 }
@@ -140,7 +149,7 @@ export async function listPharmacies(req, res, next) {
     ]);
     const tLoad = Date.now();
 
-    const sales = await applyRosterFilters(sales0, { companyId, repId, repUserId });
+    const sales = await applyRosterFilters(sales0, { companyId, repId, repUserId, user: req.user });
 
     // Group by pharmacy name (from customer or rawData)
     const map = new Map(); // pharmacyName → { ... }
@@ -266,7 +275,7 @@ export async function pharmacyDetail(req, res, next) {
     const repUserId   = req.query.repUserId ? Number(req.query.repUserId) : null;
 
     let sales = await getScopedSales(userId, fileIds, scopeOpts(req));
-    sales = await applyRosterFilters(sales, { companyId, repId, repUserId });
+    sales = await applyRosterFilters(sales, { companyId, repId, repUserId, user: req.user });
 
     const matching = sales.filter(s => {
       if (!s._pharmaName || s._normPharma !== pharmaQuery) return false;
@@ -393,7 +402,7 @@ export async function listItems(req, res, next) {
     const repUserId = req.query.repUserId ? Number(req.query.repUserId) : null;
 
     const sales0 = await getScopedSales(userId, fileIds, scopeOpts(req));
-    const sales  = await applyRosterFilters(sales0, { companyId, repId, repUserId });
+    const sales  = await applyRosterFilters(sales0, { companyId, repId, repUserId, user: req.user });
 
     const map = new Map(); // itemName → { pharmacies, totalQty, totalValue, ... }
     const deduped = dedupCrossFile(
@@ -445,7 +454,7 @@ export async function itemDetail(req, res, next) {
     const repUserId  = req.query.repUserId ? Number(req.query.repUserId) : null;
 
     const sales0 = await getScopedSales(userId, fileIds, scopeOpts(req));
-    const sales  = await applyRosterFilters(sales0, { companyId, repId, repUserId });
+    const sales  = await applyRosterFilters(sales0, { companyId, repId, repUserId, user: req.user });
 
     const filteredRows = sales.filter(s => s._normItem.includes(itemQuery));
 
@@ -517,6 +526,7 @@ export async function getAlerts(req, res, next) {
     const alerts = await computePharmacyAlerts(req.user.id, {
       fileIds: req.query.fileIds || null,
       withSales: req.query.withSales === '1',
+      user: req.user,
       thresholdDays,
       companyId: req.query.companyId ? Number(req.query.companyId) : null,
       repId:     req.query.repId ? Number(req.query.repId) : null,
