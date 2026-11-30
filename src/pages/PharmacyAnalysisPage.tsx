@@ -109,13 +109,13 @@ export default function PharmacyAnalysisPage() {
 
   // ملفات «تحليل المبيعات» الداخلة في الصفحة + ما أُسقط منها (اليزن / لكوديشن مكرر)
   interface SourceFile { id: number; name: string; kind: 'office' | 'mercato' | 'condition' | 'pharmacyNet'; rows: number; }
-  const [sourceInfo, setSourceInfo] = useState<{ files: SourceFile[]; yazenDropped: number; conditionDropped: number } | null>(null);
+  const [sourceInfo, setSourceInfo] = useState<{ files: SourceFile[]; yazenDropped: number; conditionDropped: number; undatedDropped: number } | null>(null);
   useEffect(() => {
     if (!withSales) { setSourceInfo(null); return; }
     let cancelled = false;
     fetch(`${API}/api/pharmacy-analysis/sources${fileQuery}`, { headers })
       .then(r => r.json())
-      .then(d => { if (!cancelled && d?.enabled) setSourceInfo({ files: d.files || [], yazenDropped: d.yazenDropped || 0, conditionDropped: d.conditionDropped || 0 }); })
+      .then(d => { if (!cancelled && d?.enabled) setSourceInfo({ files: d.files || [], yazenDropped: d.yazenDropped || 0, conditionDropped: d.conditionDropped || 0, undatedDropped: d.undatedDropped || 0 }); })
       .catch(() => {});
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -726,13 +726,14 @@ export default function PharmacyAnalysisPage() {
                     <b style={{ color: 'var(--c-text-primary)' }}>{KIND[f.kind]}</b> · {f.name} <span style={{ opacity: .6 }}>({fmt(f.rows)})</span>
                   </span>
                 ))}
-                {(sourceInfo.yazenDropped > 0 || sourceInfo.conditionDropped > 0) && (
-                  <span style={{ fontSize: 11, color: 'var(--c-text-muted)' }}>
-                    مستبعد: {sourceInfo.yazenDropped > 0 && <>{fmt(sourceInfo.yazenDropped)} صف ميركاتو لمذخر اليزن</>}
-                    {sourceInfo.yazenDropped > 0 && sourceInfo.conditionDropped > 0 && ' · '}
-                    {sourceInfo.conditionDropped > 0 && <>{fmt(sourceInfo.conditionDropped)} صف لكوديشن موجود في ميركاتو</>}
-                  </span>
-                )}
+                {(() => {
+                  const parts = [
+                    sourceInfo.yazenDropped > 0 && `${fmt(sourceInfo.yazenDropped)} صف ميركاتو لمذخر اليزن`,
+                    sourceInfo.conditionDropped > 0 && `${fmt(sourceInfo.conditionDropped)} صف لكوديشن موجود في ميركاتو`,
+                    sourceInfo.undatedDropped > 0 && `${fmt(sourceInfo.undatedDropped)} صف بلا تاريخ في الإكسل`,
+                  ].filter(Boolean);
+                  return parts.length > 0 && <span style={{ fontSize: 11, color: 'var(--c-text-muted)' }}>مستبعد: {parts.join(' · ')}</span>;
+                })()}
               </>
             );
           })()}

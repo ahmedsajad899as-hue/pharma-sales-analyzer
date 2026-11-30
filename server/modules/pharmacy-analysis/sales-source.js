@@ -124,8 +124,41 @@ export async function dropSalesSourceDuplicates(sales, files, { items, customers
     const absorbers = scoped.filter(s => yazenIds.has(s.id) && !conditionIds.has(s.uploadedFileId)).map(asRow);
     // استيراد عند الاستدعاء: repLiquidation → manualDuplicateCheck → sales.service سلسلة ثقيلة.
     const { dropConditionRowsFoundInMercato } = await import('../../lib/repLiquidation.js');
-    const { dropped } = dropConditionRowsFoundInMercato(rows, new Set(), absorbers);
-    for (const r of dropped) droppedCondition.add(r.id);
+    // مجموعة لكل ايتم لكوديشن: صفوفه + صفوف ميركاتو بايتم مشابه فقط. المطابقة الكاملة دفعة
+    // واحدة كانت 783×4172 مقارنة ضبابية (~14 ثانية). used مشتركة فلا يُستعمل صف ميركاتو مرتين.
+    const keyOfItem = new Map();
+    const itemKey = (id) => {
+      let k = keyOfItem.get(id);
+      if (k === undefined) { k = normalizeItemKey(items.get(id) ?? ''); keyOfItem.set(id, k); }
+      return k;
+    };
+    const simMemo = new Map();
+    const itemsSimilar = (a, b) => {
+      if (a === b) return true;
+      const ka = itemKey(a), kb = itemKey(b);
+      if (!ka || !kb) return false;
+      if (ka === kb) return true;
+      const mk = a < b ? `${a}|${b}` : `${b}|${a}`;
+      let v = simMemo.get(mk);
+      if (v === undefined) { v = areSimilar(ka, kb); simMemo.set(mk, v); }
+      return v;
+    };
+    const condByItem = new Map();
+    const others = [];
+    for (const r of rows) {
+      if (conditionIds.has(r.uploadedFile?.id)) {
+        if (!condByItem.has(r.itemId)) condByItem.set(r.itemId, []);
+        condByItem.get(r.itemId).push(r);
+      } else others.push(r);
+    }
+    const used = new Set();
+    for (const [itemId, condRows] of condByItem) {
+      const pool = others.filter(m => itemsSimilar(itemId, m.itemId));
+      const abs = absorbers.filter(m => itemsSimilar(itemId, m.itemId));
+      if (!pool.length && !abs.length) continue;
+      const { dropped } = dropConditionRowsFoundInMercato([...condRows, ...pool], used, abs);
+      for (const r of dropped) droppedCondition.add(r.id);
+    }
     console.log(`[pharmacy-net] condition dedup: ${condSales.length} condition vs ${scoped.length - condSales.length} mercato candidates → dropped ${droppedCondition.size} (yazen sql ${tYazen - t0}ms, match ${Date.now() - tYazen}ms)`);
   }
 

@@ -12,6 +12,7 @@ import { buildItemScopeFilter, resolveEffectiveItemIds } from '../../lib/itemSco
 import { resolveFileScope } from '../../lib/fileScope.js';
 import { pharmacyKey } from '../../lib/pharmacyKey.js';
 import { loadPharmacyAliasMap } from '../../lib/pharmacyResolver.js';
+import { isUndatedDate } from '../../lib/salesMonths.js';
 import { resolveSalesSourceScope, dropSalesSourceDuplicates, fileKind } from './sales-source.js';
 
 /** خيارات النطاق من الاستعلام: withSales=1 يضيف ملفات «تحليل المبيعات» المفعّلة. */
@@ -94,6 +95,11 @@ export async function getScopedSales(userId, fileIds, { withSales = false } = {}
       select: SALE_SCALAR_SELECT,
       orderBy: { saleDate: 'desc' },
     });
+    // صف بلا تاريخ في الإكسل يُخزَّن في الملفات التراكمية بعلامة 1970-01-01 (UNDATED_SENTINEL).
+    // هذه الصفحة كلها «متى آخر طلبية»، فكان يظهر في التنبيهات «20787 يوم» — يُستبعد ويُعدّ.
+    const datedCount = sales.length;
+    sales = sales.filter(s => !isUndatedDate(s.saleDate));
+    const undatedDropped = datedCount - sales.length;
     const tFetch = Date.now();
 
     const ids = (pick) => [...new Set(sales.map(pick).filter(v => v != null))];
@@ -120,7 +126,7 @@ export async function getScopedSales(userId, fileIds, { withSales = false } = {}
       for (const s of sales) rowsByFile.set(s.uploadedFileId, (rowsByFile.get(s.uploadedFileId) || 0) + 1);
       sourceStats = {
         files: source.files.map(f => ({ id: f.id, name: f.originalName, kind: fileKind(f), rows: rowsByFile.get(f.id) || 0 })),
-        yazenDropped: r.yazenDropped, conditionDropped: r.conditionDropped, rowsBefore: before, rows: sales.length,
+        yazenDropped: r.yazenDropped, conditionDropped: r.conditionDropped, undatedDropped, rowsBefore: before, rows: sales.length,
       };
     }
     const tLookup = Date.now();
