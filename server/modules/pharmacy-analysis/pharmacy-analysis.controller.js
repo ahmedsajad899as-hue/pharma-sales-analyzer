@@ -288,6 +288,7 @@ export async function pharmacyDetail(req, res, next) {
       recordType: s.recordType,
       uploadedFileId: s.uploadedFileId,
       source: s._source,
+      kind: s._kind,
     }));
 
     // إجمالي كل مصدر (مكتب/ميركاتو) — لشريط التقسيم في الواجهة. الصافي للمبيع
@@ -305,7 +306,7 @@ export async function pharmacyDetail(req, res, next) {
     for (const r of dedupedRows) {
       if (!byItem.has(r.itemName)) byItem.set(r.itemName, { name: r.itemName, orders: [], totalQty: 0, totalValue: 0 });
       const b = byItem.get(r.itemName);
-      b.orders.push({ date: r.saleDate, qty: r.quantity, value: r.totalValue, rep: r.repName, type: r.recordType, source: r.source });
+      b.orders.push({ date: r.saleDate, qty: r.quantity, value: r.totalValue, rep: r.repName, type: r.recordType, source: r.source, kind: r.kind });
       b.totalQty   += r.quantity;
       b.totalValue += r.totalValue;
     }
@@ -479,7 +480,7 @@ export async function itemDetail(req, res, next) {
       const p = byPharma.get(pharmaName);
       const iqd2 = Math.round(s._iqd);
       const isReturn = s._isReturn;
-      p.orders.push({ date: s.saleDate, qty: s.quantity, value: iqd2, rep: s._repName, type: s.recordType });
+      p.orders.push({ date: s.saleDate, qty: s.quantity, value: iqd2, rep: s._repName, type: s.recordType, kind: s._kind });
       p.totalQty   += s.quantity;
       if (!p.areaName && s._areaName) p.areaName = s._areaName;
       if (!p.repName && s._repName) p.repName = s._repName;

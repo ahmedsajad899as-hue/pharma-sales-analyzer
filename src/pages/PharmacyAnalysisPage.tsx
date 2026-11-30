@@ -79,6 +79,12 @@ function dayColor(d: number): { bg: string; color: string } {
   if (d < 60)  return { bg: 'var(--c-warning-bg)', color: 'var(--c-warning)' };
   return              { bg: 'var(--c-danger-bg)', color: 'var(--c-danger)' };
 }
+// شارة مصدر الطلبية في جدول طلبيات الصيدلية
+const SOURCE_BADGE: Record<string, { label: string; title: string; bg: string; color: string }> = {
+  office:    { label: 'مكتب',     title: 'ملف مبيعات المكتب',                 bg: 'var(--c-accent-light)', color: 'var(--c-accent)' },
+  mercato:   { label: 'ميركاتو',  title: 'ملف ميركاتو (مذخر عام)',            bg: '#f3e8ff',               color: '#7e22ce' },
+  condition: { label: 'لكوديشن', title: 'ملف اللكوديشن (طلبيات البوت/المذاخر)', bg: 'var(--c-warning-bg)',  color: 'var(--c-warning)' },
+};
 const TABS = [
   { id: 'pharmacies',   label: 'الصيدليات',  icon: 'pharmacy' },
   { id: 'items',        label: 'الايتمات',   icon: 'drug' },
@@ -1102,7 +1108,7 @@ export default function PharmacyAnalysisPage() {
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                       <thead>
                         <tr style={{ background: 'var(--c-bg)' }}>
-                          {['التاريخ','الكمية',`القيمة (${currLabel})`,'المندوب','النوع'].map(h => <th key={h} style={TH2}>{h}</th>)}
+                          {['التاريخ','الكمية',`القيمة (${currLabel})`,'المندوب','المصدر','النوع'].map(h => <th key={h} style={TH2}>{h}</th>)}
                         </tr>
                       </thead>
                       <tbody>
@@ -1112,6 +1118,13 @@ export default function PharmacyAnalysisPage() {
                             <td style={{ ...TD2, textAlign: 'right' }}>{fmt(o.qty)}</td>
                             <td style={{ ...TD2, textAlign: 'right', color: '#047857' }}>{fmtV(o.value)}</td>
                             <td style={TD2}>{o.rep || '—'}</td>
+                            <td style={TD2}>
+                              {(() => {
+                                // مصدر الطلبية: مكتب / ميركاتو / لكوديشن (يحدده ملفها على الخادم)
+                                const k = SOURCE_BADGE[o.kind as string] ?? SOURCE_BADGE[o.source as string] ?? SOURCE_BADGE.office;
+                                return <span title={k.title} style={{ background: k.bg, color: k.color, borderRadius: 4, padding: '1px 7px', fontSize: 10, fontWeight: 700, whiteSpace: 'nowrap' }}>{k.label}</span>;
+                              })()}
+                            </td>
                             <td style={TD2}>
                               <span style={{ background: o.type === 'return' ? 'var(--c-danger-bg)' : '#dcfce7', color: o.type === 'return' ? 'var(--c-danger)' : '#15803d', borderRadius: 4, padding: '1px 7px', fontSize: 10, fontWeight: 700 }}>
                                 {o.type === 'return' ? 'مرتجع' : 'بيع'}

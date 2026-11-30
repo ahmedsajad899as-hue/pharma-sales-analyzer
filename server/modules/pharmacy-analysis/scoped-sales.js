@@ -110,7 +110,7 @@ export async function getScopedSales(userId, fileIds, { withSales = false } = {}
       nameMap(prisma.medicalRepresentative, ids(s => s.representativeId)),
       prisma.uploadedFile.findMany({
         where:  { id: { in: ids(s => s.uploadedFileId) } },
-        select: { id: true, currencyMode: true, exchangeRate: true, detectedCurrency: true, sourceSystem: true },
+        select: { id: true, currencyMode: true, exchangeRate: true, detectedCurrency: true, sourceSystem: true, mergeGroup: true, fileType: true },
       }),
       loadPharmacyAliasMap(userId),
     ]);
@@ -167,6 +167,8 @@ export async function getScopedSales(userId, fileIds, { withSales = false } = {}
       // مصدر الطلبية: ملف ميركاتو/المذخر أو ملف مبيعات المكتب (علامة على الملف كله)
       s._source     = fileById.get(s.uploadedFileId)?.sourceSystem === 'mercato' ? 'mercato' : 'office';
       s._isReturn   = s.recordType === 'return';
+      // للعرض لكل طلبية: مكتب / ميركاتو / لكوديشن (ملف الفارمسي نت = تصدير المكتب)
+      { const f = fileById.get(s.uploadedFileId); const k = f ? fileKind(f) : 'office'; s._kind = k === 'pharmacyNet' ? 'office' : k; }
       // مفتاح القيمة في dedupCrossFile: مع ملفات تحليل المبيعات قد يكون ملف الفارمسي نت
       // وملف المكتب التصدير نفسه بعملتين (USD/IQD) فلا تتطابق القيمة — فيُطابَق بالمصدر
       // بدلها، كي لا يُطوى مكتب على ميركاتو. null = المفتاح القديم بالقيمة.
