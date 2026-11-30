@@ -929,7 +929,26 @@ export default function PharmacyAnalysisPage() {
                           </optgroup>
                         ));
                       })()
-                    : visibleReps.map(r => <option key={r.userId} value={r.userId}>{r.province ? `${r.name} — ${r.province}` : r.name}</option>)}
+                    : (() => {
+                        // العلميون: الكرخ ثم الرصافة ثم بقية بغداد ثم المحافظات (أبجدياً) ثم بلا محافظة
+                        const rank = (p?: string) => !p ? 4 : /كرخ/.test(p) ? 0 : /رصاف/.test(p) ? 1 : p.startsWith('بغداد') ? 2 : 3;
+                        const LABEL = ['بغداد / الكرخ', 'بغداد / الرصافة', 'بغداد', 'المحافظات', 'بلا محافظة'];
+                        const sorted = [...visibleReps].sort((a, b) =>
+                          rank(a.province) - rank(b.province)
+                          || (a.province || '').localeCompare(b.province || '', 'ar')
+                          || a.name.localeCompare(b.name, 'ar'));
+                        const groups: { label: string; reps: RosterRep[] }[] = [];
+                        for (const r of sorted) {
+                          const label = LABEL[rank(r.province)];
+                          if (groups[groups.length - 1]?.label !== label) groups.push({ label, reps: [] });
+                          groups[groups.length - 1].reps.push(r);
+                        }
+                        return groups.map(g => (
+                          <optgroup key={g.label} label={g.label}>
+                            {g.reps.map(r => <option key={r.userId} value={r.userId}>{r.province ? `${r.name} — ${r.province}` : r.name}</option>)}
+                          </optgroup>
+                        ));
+                      })()}
                 </select>
               )}
             </div>
