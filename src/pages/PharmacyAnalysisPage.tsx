@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import { usePharmacyNetFiles } from '../hooks/usePharmacyNetFiles';
 import * as XLSX from 'xlsx';
 import { Icon } from '../config/icons';
+import { usePageActive } from '../context/PageActiveContext';
 import { sendEngagementPing } from '../lib/engagementPing';
 
 const API = import.meta.env.VITE_API_URL || '';
@@ -109,7 +110,35 @@ export default function PharmacyAnalysisPage() {
     confirmDeleteFileId, setConfirmDeleteFileId, deletingFileId, deleteOneFile: pnDeleteOneFile,
   } = usePharmacyNetFiles(token, user?.id, { salesSource: true });
   // مفتاح إعادة التحميل: الملفات المختارة + مصدر «تحليل المبيعات» (يغيّر البيانات أيضاً)
-  const fileIdsParam = pnFileIdsParam + (withSales ? '|S' : '');
+  // dataTick: يزيد حين تتغيّر ملفات «تحليل المبيعات» (رفعة جديدة/تفعيل) فتُعاد التحميلات
+  const [dataTick, setDataTick] = useState(0);
+  const fileIdsParam = pnFileIdsParam + (withSales ? `|S${dataTick}` : '');
+
+  // تحديث تلقائي: الصفحة تبقى مركّبة مخفية، فعند العودة إليها (أو إلى التبويب) تُسأل بصمة
+  // المصدر الرخيصة — وتُعاد التحميلات فقط إن رُفع ملف أو تغيّر التفعيل في تحليل المبيعات.
+  const pageActive = usePageActive();
+  const sourceVersionRef = useRef<string | null>(null);
+  useEffect(() => { sourceVersionRef.current = null; }, [pnFileIdsParam, withSales]);
+  useEffect(() => {
+    if (!withSales || !token) return;
+    const check = () => {
+      if (document.visibilityState !== 'visible' || !pageActive) return;
+      fetch(`${API}/api/pharmacy-analysis/sources-version${fileQuery}`, { headers })
+        .then(r => r.json())
+        .then(d => {
+          const v = d?.version ?? null;
+          if (sourceVersionRef.current !== null && v !== sourceVersionRef.current) setDataTick(t => t + 1);
+          sourceVersionRef.current = v;
+        })
+        .catch(() => {});
+    };
+    check();
+    document.addEventListener('visibilitychange', check);
+    window.addEventListener('report-data-changed', check);
+    return () => { document.removeEventListener('visibilitychange', check); window.removeEventListener('report-data-changed', check); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pageActive, withSales, pnFileIdsParam, token]);
+  const [showSourceFiles, setShowSourceFiles] = useState(false);
   // لا مصدر بيانات: لا ملف فارمسي نت مختار ولا «ملفات تحليل المبيعات» — كلٌّ منهما يكفي وحده
   const noSource = selFiles.size === 0 && !withSales;
 
@@ -720,8 +749,25 @@ export default function PharmacyAnalysisPage() {
             }}
           >
             <Icon name={withSales ? 'checkCircle' : 'add'} size={12} /> ملفات تحليل المبيعات
+            {withSales && sourceInfo && <span style={{ opacity: .7 }}>({sourceInfo.files.filter(f => f.kind !== 'pharmacyNet').length})</span>}
           </button>
-          {withSales && sourceInfo && (() => {
+          {withSales && (
+            <button
+              onClick={() => setShowSourceFiles(v => !v)}
+              title={showSourceFiles ? 'إخفاء الملفات' : 'عرض الملفات الداخلة'}
+              aria-expanded={showSourceFiles}
+              style={{ ...PILL_BTN('var(--c-bg)', 'var(--c-text-secondary)'), padding: '4px 8px', display: 'inline-flex', alignItems: 'center' }}
+            >
+              <span style={{ display: 'inline-flex', transform: showSourceFiles ? 'rotate(-90deg)' : 'none', transition: 'transform .15s' }}>
+                <Icon name="chevronLeft" size={12} />
+              </span>
+            </button>
+          )}
+        </div>
+        {withSales && showSourceFiles && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', marginTop: 6 }}>
+          {!sourceInfo && <span style={{ fontSize: 11.5, color: 'var(--c-text-muted)' }}>جاري التحميل...</span>}
+          {sourceInfo && (() => {
             const KIND: Record<string, string> = { office: 'المكتب', mercato: 'ميركاتو', condition: 'اللكوديشن' };
             const sf = sourceInfo.files.filter(f => f.kind !== 'pharmacyNet');
             if (sf.length === 0) return <span style={{ fontSize: 11.5, color: 'var(--c-warning)' }}>لا توجد ملفات مفعّلة في صفحة تحليل المبيعات</span>;
@@ -738,12 +784,13 @@ export default function PharmacyAnalysisPage() {
                     sourceInfo.conditionDropped > 0 && `${fmt(sourceInfo.conditionDropped)} صف لكوديشن موجود في ميركاتو`,
                     sourceInfo.undatedDropped > 0 && `${fmt(sourceInfo.undatedDropped)} صف بلا تاريخ في الإكسل`,
                   ].filter(Boolean);
-                  return parts.length > 0 && <span style={{ fontSize: 11, color: 'var(--c-text-muted)' }}>مستبعد: {parts.join(' · ')}</span>;
+                  return parts.length > 0 && <div style={{ flexBasis: '100%', fontSize: 11, color: 'var(--c-text-muted)' }}>مستبعد: {parts.join(' · ')}</div>;
                 })()}
               </>
             );
           })()}
         </div>
+        )}
 
         {/* Upload row */}
         <div style={{ borderTop: '1px solid var(--c-bg)', marginTop: 10, paddingTop: 8 }}>

@@ -8,6 +8,7 @@ const router = Router();
 // GET /api/pharmacy-analysis/pharmacies  — list all pharmacies with summary
 router.get('/pharmacies', ctrl.listPharmacies);
 router.get('/sources', ctrl.getSources);
+router.get('/sources-version', ctrl.getSourcesVersion);
 
 // GET /api/pharmacy-analysis/roster — manager's own team, grouped by main company
 router.get('/roster', ctrl.getRoster);

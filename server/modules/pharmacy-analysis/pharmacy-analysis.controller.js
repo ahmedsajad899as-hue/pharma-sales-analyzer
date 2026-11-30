@@ -9,6 +9,7 @@ import {
   mergePharmacyAlias, removePharmacyAlias, suggestPharmacyMerges,
 } from '../../lib/pharmacyResolver.js';
 import prisma from '../../lib/prisma.js';
+import { salesSourceVersion } from './sales-source.js';
 
 // ── GET /api/pharmacy-analysis/roster ──────────────────────────
 // «الشركة الرئيسية ← المندوب» — نفس فريق المدير المعروض في تحليل الكولات
@@ -533,5 +534,20 @@ export async function getSources(req, res, next) {
     if (req.query.withSales !== '1') return res.json({ enabled: false });
     const sales = await getScopedSales(req.user.id, req.query.fileIds || null, { withSales: true });
     res.json({ enabled: true, ...(sales.sourceStats || {}) });
+  } catch (e) { next(e); }
+}
+
+// ── GET /api/pharmacy-analysis/sources-version ────────────────
+// بصمة المصدر بلا تحميل الصفوف. تغيّرت ⇒ الكاش القصير لهذا المستخدم قديم فيُرمى.
+const lastVersion = new Map(); // userId → version
+export async function getSourcesVersion(req, res, next) {
+  try {
+    if (req.query.withSales !== '1') return res.json({ version: null });
+    const version = await salesSourceVersion(req.user.id, req.query.fileIds || null);
+    const key = `${req.user.id}|${req.query.fileIds || ''}`;
+    if (lastVersion.has(key) && lastVersion.get(key) !== version) clearSalesCache();
+    lastVersion.set(key, version);
+    if (lastVersion.size > 200) lastVersion.delete(lastVersion.keys().next().value);
+    res.json({ version });
   } catch (e) { next(e); }
 }

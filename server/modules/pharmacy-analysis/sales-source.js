@@ -169,3 +169,14 @@ export async function dropSalesSourceDuplicates(sales, files, { items, customers
   });
   return { sales: kept, yazenDropped, conditionDropped: droppedCondition.size };
 }
+
+/**
+ * بصمة رخيصة لمحتوى المصدر (الملفات + عدد صفوفها + أعلى معرّف) — الصفحة تسألها حين يعود
+ * المستخدم إليها، فتعيد التحميل فقط إن رُفع شيء أو تغيّر التفعيل في «تحليل المبيعات».
+ */
+export async function salesSourceVersion(userId, fileIds) {
+  const { where, files } = await resolveSalesSourceScope(userId, fileIds);
+  if (!files.length) return 'none';
+  const agg = await prisma.sale.aggregate({ where: { ...where, isHidden: false }, _count: { _all: true }, _max: { id: true } });
+  return `${files.map(f => f.id).sort((a, b) => a - b).join(',')}|${agg._count._all}|${agg._max.id ?? 0}`;
+}
