@@ -922,7 +922,7 @@ export default function PharmacyAnalysisPage() {
                           </optgroup>
                         ));
                       })()
-                    : visibleReps.map(r => <option key={r.userId} value={r.userId}>{r.name}</option>)}
+                    : visibleReps.map(r => <option key={r.userId} value={r.userId}>{r.province ? `${r.name} — ${r.province}` : r.name}</option>)}
                 </select>
               )}
             </div>

@@ -66,6 +66,16 @@ export async function getRoster(req, res, next) {
       const ids = new Set(roster.reps.filter(r => r.company && r.company.id !== MARKETERS_GROUP.id).map(r => r.company.id));
       roster.companies = [...roster.companies.filter(c => ids.has(c.id)), MARKETERS_GROUP];
     }
+    // محافظة كل مندوب علمي بجانب اسمه — نفس loadRepLocations المستعمل في مندوبي المحافظات
+    const sci = roster.reps.filter(r => !marketerIds.has(r.userId));
+    if (sci.length) {
+      const { loadRepLocations } = await import('../../lib/repLocation.js');
+      const locs = await loadRepLocations(sci.map(r => r.userId)).catch(() => new Map());
+      for (const r of sci) {
+        const l = locs.get(r.userId);
+        if (l?.province) r.province = l.side ? `${l.province} / ${l.side}` : l.province;
+      }
+    }
     res.json(roster);
   } catch (e) { next(e); }
 }

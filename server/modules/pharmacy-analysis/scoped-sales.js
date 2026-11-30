@@ -342,7 +342,26 @@ export async function applyRosterFilters(sales, { companyId, repId, repUserId, u
   if (repId) {
     const areaIdSet = await resolveRepAreaScopeIds(repId);
     sales = sales.filter(s => areaIdSet.has(s.areaId));
+    // طلب المستخدم (2026-12-01): مبيع المكتب لمذخر ليس مبيعاً للمندوب العلمي — صيدليات فقط.
+    sales = await dropWarehouseCustomers(sales);
   }
 
   return sales;
+}
+
+// زبون «مذخر»: اسمه فيه مذخر/مذاخر، أو خلية تصنيف في صف الإكسل قيمتها «مذخر» بالضبط
+// (نفس isWarehouseSaleRow في orderKey.js — عمود «صنف» في بعض الملفات)، بـSQL كي لا يُحمَّل rawData.
+const WAREHOUSE_NAME_RE = /مذخر|مذاخر/;
+const WAREHOUSE_CELL_SQL = `"rawData" ~ ':[[:space:]]*"[[:space:]]*(ال)?مذخر[0-9]*[[:space:]]*"'`;
+async function dropWarehouseCustomers(sales) {
+  const byName = sales.filter(s => !WAREHOUSE_NAME_RE.test(s._rawPharma || ''));
+  if (!byName.length) return byName;
+  const ids = byName.map(s => s.id);
+  const hits = new Set();
+  for (let i = 0; i < ids.length; i += 5000) {
+    const chunk = ids.slice(i, i + 5000);
+    const rows = await prisma.$queryRawUnsafe(`SELECT id FROM sales WHERE id IN (${chunk.join(',')}) AND ${WAREHOUSE_CELL_SQL}`);
+    for (const r of rows) hits.add(Number(r.id));
+  }
+  return hits.size ? byName.filter(s => !hits.has(s.id)) : byName;
 }
