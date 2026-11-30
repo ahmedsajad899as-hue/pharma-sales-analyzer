@@ -350,6 +350,16 @@ export async function pharmacyDetail(req, res, next) {
       kind: s._kind,
     }));
 
+    // اسم المذخر لكل طلبية ميركاتو/لكوديشن — من صف الإكسل (rawData) لهذه الصفوف القليلة فقط.
+    // صفوف المكتب لا: عمود «المخزن» فيها تصنيف داخلي (الرئيسي/الثانوي) لا هوية مذخر.
+    const whIds = dedupedRows.filter(r => r.kind === 'mercato' || r.kind === 'condition').map(r => r.id);
+    if (whIds.length) {
+      const { warehouseNameFromRawData } = await import('../../lib/orderKey.js');
+      const raws = await prisma.sale.findMany({ where: { id: { in: whIds } }, select: { id: true, rawData: true } });
+      const whById = new Map(raws.map(r => [r.id, warehouseNameFromRawData(r.rawData)]));
+      for (const r of dedupedRows) if (whById.get(r.id)) r.warehouse = whById.get(r.id);
+    }
+
     // إجمالي كل مصدر (مكتب/ميركاتو) — لشريط التقسيم في الواجهة. الصافي للمبيع
     // والارجاع يُفصل بنوع الصف نفسه، فيبقى المجموع مطابقاً لـ totalValue أعلاه.
     const sourceTotals = { office: { orders: 0, sales: 0, returns: 0 }, mercato: { orders: 0, sales: 0, returns: 0 } };
@@ -365,7 +375,7 @@ export async function pharmacyDetail(req, res, next) {
     for (const r of dedupedRows) {
       if (!byItem.has(r.itemName)) byItem.set(r.itemName, { name: r.itemName, orders: [], totalQty: 0, totalValue: 0 });
       const b = byItem.get(r.itemName);
-      b.orders.push({ date: r.saleDate, qty: r.quantity, value: r.totalValue, rep: r.repName, type: r.recordType, source: r.source, kind: r.kind });
+      b.orders.push({ date: r.saleDate, qty: r.quantity, value: r.totalValue, rep: r.repName, type: r.recordType, source: r.source, kind: r.kind, warehouse: r.warehouse ?? null });
       b.totalQty   += r.quantity;
       b.totalValue += r.totalValue;
     }

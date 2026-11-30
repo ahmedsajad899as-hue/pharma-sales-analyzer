@@ -1247,7 +1247,16 @@ export default function PharmacyAnalysisPage() {
                               {(() => {
                                 // مصدر الطلبية: مكتب / ميركاتو / لكوديشن (يحدده ملفها على الخادم)
                                 const k = SOURCE_BADGE[o.kind as string] ?? SOURCE_BADGE[o.source as string] ?? SOURCE_BADGE.office;
-                                return <span title={k.title} style={{ background: k.bg, color: k.color, borderRadius: 4, padding: '1px 7px', fontSize: 10, fontWeight: 700, whiteSpace: 'nowrap' }}>{k.label}</span>;
+                                return (
+                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' }}>
+                                    <span title={k.title} style={{ background: k.bg, color: k.color, borderRadius: 4, padding: '1px 7px', fontSize: 10, fontWeight: 700 }}>{k.label}</span>
+                                    {o.warehouse && (
+                                      <span title={`المذخر: ${o.warehouse}`} style={{ fontSize: 10.5, color: 'var(--c-text-muted)', maxWidth: 160, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                        {o.warehouse}
+                                      </span>
+                                    )}
+                                  </span>
+                                );
                               })()}
                             </td>
                             <td style={TD2}>
