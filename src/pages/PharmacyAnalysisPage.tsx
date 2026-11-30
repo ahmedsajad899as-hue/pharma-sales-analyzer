@@ -26,6 +26,7 @@ interface ItemSummary {
 interface Alert {
   pharmaName: string; itemName: string; areaName: string;
   lastOrder: string; daysSinceLast: number; totalQty: number; orderCount: number;
+  isWarehouse?: boolean;
 }
 
 interface PharmacyOrder {
@@ -508,6 +509,9 @@ export default function PharmacyAnalysisPage() {
     };
     add('item', a => a.itemName);
     add('pharma', a => a.pharmaName);
+    // زبون مذخر يُعلَّم «مذخر» لا «صيدلية» (الخادم يعرف أسماء المذاخر من ميركاتو والستوك)
+    const whNames = new Set(alerts.filter(a => a.isWarehouse).map(a => a.pharmaName));
+    for (const o of out) if (o.kind === 'pharma' && whNames.has(o.value)) (o as any).warehouse = true;
     add('area', a => a.areaName || '');
     return out.slice(0, 12);
   })();
@@ -1418,9 +1422,9 @@ export default function PharmacyAnalysisPage() {
                       style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', borderRadius: 6, cursor: 'pointer', fontSize: 12 }}
                     >
                       <span style={{ fontSize: 10, fontWeight: 700, borderRadius: 4, padding: '1px 6px', whiteSpace: 'nowrap',
-                        background: sg.kind === 'item' ? 'var(--c-accent-light)' : sg.kind === 'pharma' ? 'var(--c-success-bg)' : 'var(--c-bg)',
-                        color: sg.kind === 'item' ? 'var(--c-accent)' : sg.kind === 'pharma' ? 'var(--c-success)' : 'var(--c-text-secondary)' }}>
-                        {sg.kind === 'item' ? 'ايتم' : sg.kind === 'pharma' ? 'صيدلية' : 'منطقة'}
+                        background: (sg as any).warehouse ? 'var(--c-warning-bg)' : sg.kind === 'item' ? 'var(--c-accent-light)' : sg.kind === 'pharma' ? 'var(--c-success-bg)' : 'var(--c-bg)',
+                        color: (sg as any).warehouse ? 'var(--c-warning)' : sg.kind === 'item' ? 'var(--c-accent)' : sg.kind === 'pharma' ? 'var(--c-success)' : 'var(--c-text-secondary)' }}>
+                        {(sg as any).warehouse ? 'مذخر' : sg.kind === 'item' ? 'ايتم' : sg.kind === 'pharma' ? 'صيدلية' : 'منطقة'}
                       </span>
                       <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--c-text-primary)' }}>{sg.value}</span>
                       <span style={{ fontSize: 11, color: 'var(--c-text-muted)' }}>{fmt(sg.count)}</span>

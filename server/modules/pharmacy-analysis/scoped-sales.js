@@ -13,6 +13,7 @@ import { resolveFileScope } from '../../lib/fileScope.js';
 import { pharmacyKey } from '../../lib/pharmacyKey.js';
 import { loadPharmacyAliasMap } from '../../lib/pharmacyResolver.js';
 import { isUndatedDate } from '../../lib/salesMonths.js';
+import { loadWarehouseKeys, makeWarehouseMatcher } from './warehouse-names.js';
 import { resolveSalesSourceScope, dropSalesSourceDuplicates, fileKind } from './sales-source.js';
 
 /** خيارات النطاق من الاستعلام: withSales=1 يضيف ملفات «تحليل المبيعات» المفعّلة. */
@@ -204,10 +205,13 @@ export async function getScopedSales(userId, fileIds, { withSales = false } = {}
       displayOf.set(canon, [...names].sort((a, b) => b[1] - a[1])[0][0]);
     }
     for (const a of aliasMap.values()) if (!displayOf.has(a.toKey)) displayOf.set(a.toKey, a.toName);
+    // زبون مذخر لا صيدلية (warehouse-names.js) — للوسم في البحث ولاستبعاده عن المندوب العلمي
+    const isWarehouse = makeWarehouseMatcher(await loadWarehouseKeys().catch(() => new Set()));
     for (const s of sales) {
-      if (!s._rawPharma) { s._pharmaName = null; s._normPharma = ''; continue; }
+      if (!s._rawPharma) { s._pharmaName = null; s._normPharma = ''; s._isWarehouse = false; continue; }
       s._pharmaName = displayOf.get(s._pharmKey) ?? s._rawPharma;
       s._normPharma = s._pharmKey;
+      s._isWarehouse = isWarehouse(s._pharmaName) || isWarehouse(s._rawPharma);
     }
     const tDerive = Date.now();
 
@@ -354,7 +358,7 @@ export async function applyRosterFilters(sales, { companyId, repId, repUserId, u
 const WAREHOUSE_NAME_RE = /مذخر|مذاخر/;
 const WAREHOUSE_CELL_SQL = `"rawData" ~ ':[[:space:]]*"[[:space:]]*(ال)?مذخر[0-9]*[[:space:]]*"'`;
 async function dropWarehouseCustomers(sales) {
-  const byName = sales.filter(s => !WAREHOUSE_NAME_RE.test(s._rawPharma || ''));
+  const byName = sales.filter(s => !s._isWarehouse && !WAREHOUSE_NAME_RE.test(s._rawPharma || ''));
   if (!byName.length) return byName;
   const ids = byName.map(s => s.id);
   const hits = new Set();

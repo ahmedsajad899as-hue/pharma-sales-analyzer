@@ -62,6 +62,7 @@ export async function computePharmacyAlerts(userId, opts = {}) {
         pharmaName, itemName: iName,
         areaName: s._areaName, areaId: s.areaId ?? null,
         lastOrder: s.saleDate, lastOrderTs: s._ts, lastOrderQty: s.quantity, orderCount: 0,
+        isWarehouse: !!s._isWarehouse,
       };
       map.set(key, e);
     }
@@ -86,6 +87,7 @@ export async function computePharmacyAlerts(userId, opts = {}) {
       lastOrder: e.lastOrder, lastOrderQty: e.lastOrderQty, orderCount: e.orderCount,
       totalQty: e.lastOrderQty,
       daysSinceLast,
+      isWarehouse: e.isWarehouse,
     });
   }
   out.sort((a, b) => b.daysSinceLast - a.daysSinceLast);
