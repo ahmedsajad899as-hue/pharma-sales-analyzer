@@ -1166,7 +1166,7 @@ export default function PharmacyAnalysisPage() {
                     </>
                   ))}
                   {pharmacies.length === 0 && (
-                    <tr><td colSpan={11} style={{ textAlign: 'center', padding: 40, color: 'var(--c-text-muted)', fontSize: 13 }}>لا توجد بيانات. ارفع ملفات مبيعات أولاً.</td></tr>
+                    <tr><td colSpan={11} style={{ textAlign: 'center', padding: 40, color: 'var(--c-text-muted)', fontSize: 13 }}>{pharmaSearch.trim() ? 'لا توجد صيدلية تطابق البحث.' : 'لا توجد بيانات. ارفع ملفات مبيعات أولاً.'}</td></tr>
                   )}
                   {pharmacies.length > 0 && groupBy === 'item' && grouped.length === 0 && (
                     <tr><td colSpan={11} style={{ textAlign: 'center', padding: 30, color: 'var(--c-text-muted)', fontSize: 13 }}>

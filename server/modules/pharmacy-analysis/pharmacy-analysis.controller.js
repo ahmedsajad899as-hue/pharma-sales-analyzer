@@ -114,7 +114,9 @@ async function resolveTermsList(rawTerms, user) {
       areaIds = areaIds ? new Set([...areaIds, ...ids]) : ids;
     }
 
-    return { term, itemIds, areaIds };
+    // مفتاح الصيدلية بلا «ال» وبلا «صيدلية» (pharmacyKey) — «البصمه» يجب أن يجد «بصمه»
+    const pharmTerm = pharmacyKey(term) || term;
+    return { term, pharmTerm, itemIds, areaIds };
   }));
 }
 
@@ -162,8 +164,9 @@ async function resolveSearchCandidates(rawSearch, user) {
 function rowMatchesSearch(s, searchTerms) {
   if (searchTerms.length === 0) return true;
   const normArea = norm(s._areaName);
-  return searchTerms.some(({ term, itemIds, areaIds }) => {
-    if (s._normPharma.includes(term)) return true;
+  return searchTerms.some(({ term, pharmTerm, itemIds, areaIds }) => {
+    if (s._normPharma.includes(term) || (pharmTerm && s._normPharma.includes(pharmTerm))) return true;
+    if (s._pharmaName && norm(s._pharmaName).includes(term)) return true;
     if (normArea.includes(term)) return true;
     if (s._normItem.includes(term)) return true;
     if (s._normRep.includes(term)) return true;
