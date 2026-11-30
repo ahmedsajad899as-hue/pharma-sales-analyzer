@@ -173,7 +173,7 @@ export default function PharmacyAnalysisPage() {
   // تقتصر الصيدليات المعروضة على ايتمات الشركة المختارة، وعند اختيار مندوب
   // أيضاً على مناطقه المُعيَّنة فقط (بلا عرض أسماء المناطق في الواجهة).
   interface RosterCompany { id: number; name: string; }
-  interface RosterRep { userId: number; name: string; linkedRepId: number | null; company: RosterCompany | null; }
+  interface RosterRep { userId: number; name: string; linkedRepId: number | null; company: RosterCompany | null; marketerGroup?: string; province?: string; }
   const [rosterReps, setRosterReps]               = useState<RosterRep[]>([]);
   const [rosterCompanies, setRosterCompanies]     = useState<RosterCompany[]>([]);
   const [selectedCompanyId, setSelectedCompanyId] = useState<number | null>(null);
@@ -902,8 +902,27 @@ export default function PharmacyAnalysisPage() {
                   style={compactSelect}
                   title="المندوب"
                 >
-                  <option value="">👤 كل المندوبين</option>
-                  {visibleReps.map(r => <option key={r.userId} value={r.userId}>{r.name}</option>)}
+                  <option value="">{selectedCompanyId === -1 ? '🏪 كل المسوقين' : '👤 كل المندوبين'}</option>
+                  {selectedCompanyId === -1
+                    ? (() => {
+                        // مثل «التقارير»: بغداد حسب الليدر، ثم مسوقو المحافظات مع اسم المحافظة
+                        const groups = new Map<string, RosterRep[]>();
+                        for (const r of visibleReps) {
+                          const g = r.marketerGroup || 'بغداد';
+                          if (!groups.has(g)) groups.set(g, []);
+                          groups.get(g)!.push(r);
+                        }
+                        const order = [...groups.keys()].sort((a, b) =>
+                          (a === 'مسوقو المحافظات' ? 1 : 0) - (b === 'مسوقو المحافظات' ? 1 : 0) || a.localeCompare(b, 'ar'));
+                        return order.map(g => (
+                          <optgroup key={g} label={g}>
+                            {groups.get(g)!.sort((a, b) => (a.province || '').localeCompare(b.province || '', 'ar') || a.name.localeCompare(b.name, 'ar')).map(r => (
+                              <option key={r.userId} value={r.userId}>{r.province ? `${r.name} — ${r.province}` : r.name}</option>
+                            ))}
+                          </optgroup>
+                        ));
+                      })()
+                    : visibleReps.map(r => <option key={r.userId} value={r.userId}>{r.name}</option>)}
                 </select>
               )}
             </div>

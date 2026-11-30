@@ -262,6 +262,37 @@ export async function resolveRepAreaScopeIds(repId) {
   return areaIdSet;
 }
 
+/**
+ * صفوف المسوّق (أو كل مسوقي الفريق) كما يحسبها تقريره: مكتب (بالتصنيف أو اليزن) + ميركاتو
+ * باسمه + اللكوديشن. صف يزن أُسقط من الصفحة (طلبيته في ملف المكتب) يُستبدل بصف المكتب
+ * المطابق له (YazenOfficeMatch) كي لا يضيع مبيع مكتب المسوّق على طريقة «المذخر».
+ */
+async function filterToMarketerSales(sales, { repId, user }) {
+  let repIds;
+  if (repId) repIds = [repId];
+  else {
+    if (!user) return [];
+    const { getManagerRoster } = await import('../../lib/managerRoster.js');
+    const { reps } = await getManagerRoster(user);
+    const mIds = await rosterMarketerUserIds(reps);
+    repIds = [...new Set(reps.filter(r => mIds.has(r.userId) && r.linkedRepId).map(r => r.linkedRepId))];
+  }
+  if (!repIds.length) return [];
+  const fileIds = [...new Set(sales.map(s => s.uploadedFileId).filter(v => v != null))];
+  const { resolveRepSaleIds } = await import('../scientific-reps/scientific-reps.service.js');
+  const ids = new Set();
+  for (const rid of repIds) {
+    for (const id of await resolveRepSaleIds(rid, fileIds, user?.id ?? null)) ids.add(id);
+  }
+  if (ids.size) {
+    const matches = await prisma.yazenOfficeMatch.findMany({
+      where: { mercatoSaleId: { in: [...ids] } }, select: { officeSaleId: true },
+    }).catch(() => []);
+    for (const m of matches) ids.add(m.officeSaleId);
+  }
+  return sales.filter(s => ids.has(s.id));
+}
+
 /** خيار «مسوقين» في شريط الشركات — معرّف حارس سالب، لا شركة حقيقية. */
 export const MARKETERS_GROUP = Object.freeze({ id: -1, name: 'مسوقين' });
 
@@ -293,22 +324,8 @@ export async function rosterMarketerUserIds(reps) {
 export async function applyRosterFilters(sales, { companyId, repId, repUserId, user = null }) {
   let allowedItemIds = null; // null = بلا تقييد
   if (companyId === MARKETERS_GROUP.id) {
-    // «مسوقين»: مسوّق بعينه = ايتماته ومناطقه؛ كلهم = اتحاد ايتمات ومناطق مسوقي الفريق.
-    if (repUserId) {
-      allowedItemIds = await resolveEffectiveItemIds(repUserId);
-    } else {
-      if (!user) return [];
-      const { getManagerRoster } = await import('../../lib/managerRoster.js');
-      const { reps } = await getManagerRoster(user);
-      const mIds = await rosterMarketerUserIds(reps);
-      const marketers = reps.filter(r => mIds.has(r.userId));
-      if (!marketers.length) return [];
-      const itemSets = await Promise.all(marketers.map(m => resolveEffectiveItemIds(m.userId)));
-      if (!itemSets.some(x => x == null)) allowedItemIds = [...new Set(itemSets.flat())];
-      const areaSets = await Promise.all(marketers.filter(m => m.linkedRepId).map(m => resolveRepAreaScopeIds(m.linkedRepId)));
-      const areaIds = new Set(areaSets.flatMap(a => [...a]));
-      if (areaIds.size) sales = sales.filter(s => areaIds.has(s.areaId));
-    }
+    // «مسوقين»: نفس مبيعات المسوّق في «التقارير» (resolveSciRepSales) — لا ايتمات×مناطق.
+    return filterToMarketerSales(sales, { repId, user });
   } else if (companyId) {
     const scope = await resolveCompanyItemScope(companyId);
     if (!scope.valid) return []; // شركة بلا مدير قابل للتحديد — لا نُظهر بيانات غير موثوقة النطاق

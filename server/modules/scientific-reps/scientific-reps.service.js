@@ -3134,3 +3134,30 @@ export async function getRawSalesForExport(id, query = {}, viewerId = null) {
   const onlyItems = await managerItemsForProvinceRep(id, viewerId);
   return onlyItems ? rows.filter(s => onlyItems.has(s.itemId)) : rows;
 }
+
+/**
+ * معرّفات صفوف Sale المنسوبة لمندوب/مسوّق — نفس resolveSciRepSales الذي يبني تقريره في
+ * «التقارير» (مكتب بالتصنيف أو اليزن، ميركاتو باسمه، اللكوديشن). يستعمله Pharmacy Net كي
+ * تكون صيدليات المسوّق هي نفسها مبيعاته في التقرير. مخزَّن 3 دقائق ببصمة الملفات.
+ * @returns {Promise<Set<number>>}
+ */
+const repSaleIdsCache = new Map(); // key → { at, fp, promise }
+export async function resolveRepSaleIds(repId, fileIds, viewerId = null) {
+  const ids = [...new Set((fileIds || []).map(Number).filter(Number.isInteger))].sort((a, b) => a - b);
+  if (!ids.length) return new Set();
+  const key = `${repId}|${viewerId ?? ''}|${ids.join(',')}`;
+  const agg = await prisma.sale.aggregate({ where: { uploadedFileId: { in: ids } }, _count: { _all: true }, _max: { id: true } });
+  const fp = `${agg._count._all}|${agg._max.id ?? 0}`;
+  const hit = repSaleIdsCache.get(key);
+  if (hit && hit.fp === fp && Date.now() - hit.at < MARKETERS_TEAM_TTL_MS) return hit.promise;
+  const promise = (async () => {
+    const { rawSales } = await resolveSciRepSales(repId, { fileIds: ids, ignoreRepStart: true }, { ...REPORT_SALES_SELECT, id: true }, viewerId);
+    const out = new Set();
+    for (const s of rawSales) if (s.id != null && !s.tierUncounted) out.add(s.id);
+    return out;
+  })();
+  repSaleIdsCache.set(key, { at: Date.now(), fp, promise });
+  promise.catch(() => repSaleIdsCache.delete(key));
+  if (repSaleIdsCache.size > 200) repSaleIdsCache.delete(repSaleIdsCache.keys().next().value);
+  return promise;
+}

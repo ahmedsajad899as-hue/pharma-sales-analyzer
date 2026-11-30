@@ -11,6 +11,38 @@ import {
 } from '../../lib/pharmacyResolver.js';
 import prisma from '../../lib/prisma.js';
 import { salesSourceVersion } from './sales-source.js';
+import { PROVINCE_MARKETER_WHERE, PROVINCE_MARKETER_PROVINCES_SELECT, marketerProvinceIdsOf } from '../../lib/provinceScope.js';
+
+/**
+ * مجموعة كل مسوّق في القائمة كما في «التقارير»: مسوق محافظة → «مسوقو المحافظات» + اسم
+ * محافظته؛ مسوق بغداد → «بغداد — <ليدره>» (قائد فريق المسوقين المدير له).
+ * @returns {Promise<Map<number, {group: string, province?: string}>>}
+ */
+async function marketerGroupLabels(userIds) {
+  const out = new Map();
+  if (!userIds.length) return out;
+  const [provRows, leaderRows, provinces] = await Promise.all([
+    prisma.user.findMany({
+      where: { id: { in: userIds }, ...PROVINCE_MARKETER_WHERE },
+      select: { id: true, ...PROVINCE_MARKETER_PROVINCES_SELECT },
+    }),
+    prisma.userManagerAssignment.findMany({
+      where: { userId: { in: userIds }, manager: { role: 'team_leader', isActive: true } },
+      select: { userId: true, manager: { select: { displayName: true, username: true } } },
+    }),
+    prisma.province.findMany({ select: { id: true, name: true } }),
+  ]);
+  const provName = new Map(provinces.map(p => [p.id, p.name]));
+  for (const r of provRows) {
+    const names = marketerProvinceIdsOf(r).map(id => provName.get(id)).filter(Boolean);
+    out.set(r.id, { group: 'مسوقو المحافظات', province: names.join(' / ') || 'بلا محافظة محددة' });
+  }
+  for (const l of leaderRows) {
+    if (out.has(l.userId)) continue;
+    out.set(l.userId, { group: `بغداد — ${l.manager.displayName || l.manager.username}` });
+  }
+  return out;
+}
 
 // ── GET /api/pharmacy-analysis/roster ──────────────────────────
 // «الشركة الرئيسية ← المندوب» — نفس فريق المدير المعروض في تحليل الكولات
@@ -23,7 +55,14 @@ export async function getRoster(req, res, next) {
     // يُجمَعون في خيار مستقل «مسوقين» (feedback_pharma_marketers_no_company).
     const marketerIds = await rosterMarketerUserIds(roster.reps);
     if (marketerIds.size) {
-      for (const r of roster.reps) if (marketerIds.has(r.userId)) r.company = MARKETERS_GROUP;
+      const labels = await marketerGroupLabels([...marketerIds]);
+      for (const r of roster.reps) {
+        if (!marketerIds.has(r.userId)) continue;
+        r.company = MARKETERS_GROUP;
+        const l = labels.get(r.userId);
+        r.marketerGroup = l?.group ?? 'بغداد';
+        if (l?.province) r.province = l.province;
+      }
       const ids = new Set(roster.reps.filter(r => r.company && r.company.id !== MARKETERS_GROUP.id).map(r => r.company.id));
       roster.companies = [...roster.companies.filter(c => ids.has(c.id)), MARKETERS_GROUP];
     }
