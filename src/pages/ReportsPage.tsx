@@ -1334,6 +1334,8 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
   // رقم تسلسلي لكل طلب «تحليل شامل» — نتيجة طلب أقدم تُهمَل إن كان طلب أحدث قد
   // انطلق بعده (طلبان متزامنان بنطاقين مختلفين كان أبطأهما يفوز على الشاشة).
   const overallReqSeq = useRef(0);
+  // الطلب الجاري الآن (مفتاح معاملاته + رقمه التسلسلي) — لمنع إطلاق نفس الطلب مرتين معاً.
+  const overallInflight = useRef<{ key: string; seq: number }>({ key: '', seq: 0 });
   // Remembers the last AUTO-populated date range so we can tell it apart from dates the
   // user typed. Auto dates must NOT be sent as a hard filter (they'd re-exclude a file
   // whose rows are all date-defaulted); only user-chosen dates filter the result.
@@ -1950,11 +1952,16 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
   };
 
   // تبديل وضع «تحليل كامل» يعيد التحليل فوراً — الزر بلا أثر مرئي لولا ذلك.
-  // نتخطّى أول تشغيل كي لا يسبق التحميل التلقائي الأول.
-  const rawToggleFirst = useRef(true);
+  // ⚠️ يُعاد التحميل عند **تغيّر** القيمة فقط (مقارنة بآخر قيمة رآها)، لا بعلامة «أول تشغيل»:
+  // React (StrictMode) يُشغّل الـeffect مرتين عند التركيب بنفس المراجع، فكانت العلامة تُستهلك
+  // في المرة الأولى ويُطلق التشغيل الثاني تحليلاً قبل حسم الملفات والشهر — بكل الملفات المفعّلة
+  // (مكتب + ميركاتو + اللكوديشن) وبلا شهر، فيظهر مبيع كل الأشهر مضاعفاً تحت شريحة شهر واحد.
+  // ولا يُطلَق قبل حسم مجموعة الملفات الافتراضية والشهر — نفس بوابتَي التشغيل التلقائي أدناه.
+  const rawSeen = useRef(overallRaw);
   useEffect(() => {
-    if (rawToggleFirst.current) { rawToggleFirst.current = false; return; }
-    if (mode !== 'overall') return;
+    if (rawSeen.current === overallRaw) return;
+    rawSeen.current = overallRaw;
+    if (mode !== 'overall' || !overallFilesReady.current || !monthsReady) return;
     const ids = overallFileIds.length > 0 ? overallFileIds : activeFileIds;
     if (ids.length === 0) return;
     loadOverallReport();
@@ -1973,8 +1980,30 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
     // Selected files (multi). Fall back to all active files when none explicitly picked.
     const fileIds = overallFileIds.length > 0 ? overallFileIds : activeFileIds;
     if (fileIds.length === 0) { setError('يرجى اختيار ملف للتحليل'); return; }
+    // Only send dates the USER chose. Auto-populated dates (matching the ref) are
+    // treated as "no filter" so the backend's per-file detection runs and every
+    // selected file is included (a file whose rows are all date-defaulted would
+    // otherwise be re-excluded by its own auto-detected range).
+    const datesAreAuto = !!overallAutoDatesRef.current
+      && overallAutoDatesRef.current.from === fromDate
+      && overallAutoDatesRef.current.to === toDate;
+    const useUserDates = (!!fromDate || !!toDate) && !datesAreAuto;
+    const params = new URLSearchParams();
+    if (useUserDates && fromDate) params.set('startDate', fromDate);
+    if (useUserDates && toDate)   params.set('endDate', toDate);
+    // Scope to all selected files — the backend sums matching areas/items/companies.
+    params.set('fileIds', fileIds.join(','));
+    applyMonth(params);
+    if (overallRaw) params.set('raw', '1');
+    const activeTeamId = teamOverride !== undefined ? teamOverride : overallTeamId;
+    if (activeTeamId) params.set('teamManagerId', String(activeTeamId));
+    const cacheKey = `${user?.id ?? ''}|${params}`;
+    // نفس الطلب بالمعاملات نفسها جارٍ الآن (تشغيل تلقائي + أمر المساعد أو زر «تحليل»
+    // معاً) — نتيجته ستصل؛ لا نُطلقه مرتين على سيرفر بمعالج واحد. معاملات مختلفة تمرّ.
+    if (overallInflight.current.key === cacheKey) return;
     // حارس تسلسل: استجابة طلب أقدم يجب ألا تكتب فوق نتيجة طلب أحدث سبقها وصولاً.
     const myReq = ++overallReqSeq.current;
+    overallInflight.current = { key: cacheKey, seq: myReq };
     setError(''); setShowOverallTargets(false); setTargetData([]);
     try {
       const parseOverall = (d: any): OverallReport => ({
@@ -1994,24 +2023,6 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
         recordCount: d.recordCount ?? null,
         undatedExcluded: d.undatedExcluded ?? 0,
       });
-      // Only send dates the USER chose. Auto-populated dates (matching the ref) are
-      // treated as "no filter" so the backend's per-file detection runs and every
-      // selected file is included (a file whose rows are all date-defaulted would
-      // otherwise be re-excluded by its own auto-detected range).
-      const datesAreAuto = !!overallAutoDatesRef.current
-        && overallAutoDatesRef.current.from === fromDate
-        && overallAutoDatesRef.current.to === toDate;
-      const useUserDates = (!!fromDate || !!toDate) && !datesAreAuto;
-      const params = new URLSearchParams();
-      if (useUserDates && fromDate) params.set('startDate', fromDate);
-      if (useUserDates && toDate)   params.set('endDate', toDate);
-      // Scope to all selected files — the backend sums matching areas/items/companies.
-      params.set('fileIds', fileIds.join(','));
-      applyMonth(params);
-      if (overallRaw) params.set('raw', '1');
-      const activeTeamId = teamOverride !== undefined ? teamOverride : overallTeamId;
-      if (activeTeamId) params.set('teamManagerId', String(activeTeamId));
-      const cacheKey = `${user?.id ?? ''}|${params}`;
       const cached = OVERALL_CACHE.get(cacheKey);
       if (cached) {
         // عرض فوري لآخر نتيجة، والطلب أدناه يحدّثها بلا شاشة تحميل.
@@ -2057,7 +2068,10 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
       OVERALL_CACHE.set(cacheKey, { sales: parsedSales, returns: parsedReturns, rawBlocked: !!salesData.rawRequested && !salesData.rawApplied, from: nf, to: nt });
       if (OVERALL_CACHE.size > 30) OVERALL_CACHE.delete(OVERALL_CACHE.keys().next().value!);
     } catch (err: any) { if (myReq === overallReqSeq.current) setError(err.message); }
-    finally { if (myReq === overallReqSeq.current) setLoading(false); }
+    finally {
+      if (myReq === overallReqSeq.current) setLoading(false);
+      if (overallInflight.current.seq === myReq) overallInflight.current = { key: '', seq: 0 };
+    }
   };
 
   // ── تشغيل «التحليل الشامل» تلقائياً بمجرد دخول التبويب ──────────────────
@@ -2081,7 +2095,10 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
     const key = `${[...ids].sort((a, b) => a - b).join(',')}|${overallTeamId ?? ''}|${selMonth}`;
     if (overallAutoRan.current === key) return;
     overallAutoRan.current = key;
-    if (loading) return; // طلب جارٍ بالفعل — لا تُعده
+    // لا «if (loading) return» هنا: كان يُعلِّم المفتاح الجديد «تمّ» ثم يتخطّاه لأن طلباً
+    // أقدم جارٍ، فتبقى نتيجة ذلك الطلب القديم (ملفات/شهر مختلفان) على الشاشة تحت الشريحة
+    // الجديدة بلا أي إعادة. تكرار نفس الطلب يمنعه overallInflight داخل loadOverallReport،
+    // والطلب الأحدث بمعاملات مختلفة يفوز بحارس التسلسل.
     loadOverallReport();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, overallFileIds.join(','), activeFileIds.join(','), overallTeamId, overallTeamReady, selMonth, monthsReady]);
