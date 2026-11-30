@@ -141,6 +141,15 @@ export default function PharmacyAnalysisPage() {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pageActive, withSales, pnFileIdsParam, token]);
   const [showSourceFiles, setShowSourceFiles] = useState(false);
+  // بطاقة الملفات مطويّة افتراضياً (تُحفظ لكل مستخدم). الطيّ عرض فقط — التفعيل لا يتغيّر.
+  const foldKey = `pharmacyNetFilesOpen_${user?.id ?? 'anon'}`;
+  const [filesOpen, setFilesOpenRaw] = useState<boolean>(() => {
+    try { return localStorage.getItem(foldKey) === '1'; } catch { return false; }
+  });
+  const setFilesOpen = (v: boolean) => {
+    setFilesOpenRaw(v);
+    try { localStorage.setItem(foldKey, v ? '1' : '0'); } catch {}
+  };
   // لا مصدر بيانات: لا ملف فارمسي نت مختار ولا «ملفات تحليل المبيعات» — كلٌّ منهما يكفي وحده
   const noSource = selFiles.size === 0 && !withSales;
 
@@ -712,14 +721,36 @@ export default function PharmacyAnalysisPage() {
             </div>
           </div>
         )}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10, flexWrap: 'wrap' }}>
-          <span style={{ fontSize: 12, fontWeight: 700, color: 'var(--c-text-primary)' }}>الملفات:</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: filesOpen ? 10 : 0, flexWrap: 'wrap' }}>
+          <button
+            onClick={() => setFilesOpen(!filesOpen)}
+            aria-expanded={filesOpen}
+            title={filesOpen ? 'طيّ الملفات' : 'عرض الملفات وإدارتها'}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6, border: 'none', background: 'transparent', cursor: 'pointer', padding: 0, fontSize: 12, fontWeight: 700, color: 'var(--c-text-primary)' }}
+          >
+            <span style={{ display: 'inline-flex', transform: filesOpen ? 'rotate(-90deg)' : 'none', transition: 'transform .15s', color: 'var(--c-text-muted)' }}>
+              <Icon name="chevronLeft" size={13} />
+            </span>
+            الملفات:
+          </button>
+          {!filesOpen && (
+            <span onClick={() => setFilesOpen(true)} style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 11.5, color: 'var(--c-text-secondary)', cursor: 'pointer' }}>
+              <span>{selFiles.size} / {files.length} ملف مفعّل</span>
+              {withSales && (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: 'var(--c-success)', background: 'var(--c-success-bg)', border: '1px solid var(--c-success-border)', borderRadius: 6, padding: '1px 8px', fontWeight: 600 }}>
+                  <Icon name="checkCircle" size={11} /> ملفات تحليل المبيعات{sourceInfo ? ` (${sourceInfo.files.filter(f => f.kind !== 'pharmacyNet').length})` : ''}
+                </span>
+              )}
+            </span>
+          )}
+          {filesOpen && <>
           <button onClick={selectAll}  style={PILL_BTN('var(--c-accent-light)','var(--c-accent)')}>تحديد الكل</button>
           <button onClick={selectNone} style={PILL_BTN('var(--c-bg)','var(--c-text-secondary)')}>إلغاء الكل</button>
           {files.length > 0 && (
             <button onClick={() => setShowClearConfirm(true)} style={{ ...PILL_BTN('var(--c-danger-bg)','var(--c-danger)'), border: '1px solid var(--c-danger-border)', display: 'inline-flex', alignItems: 'center', gap: 4 }}><Icon name="delete" size={12} /> مسح كل البيانات</button>
           )}
           <span style={{ marginRight: 'auto', fontSize: 11, color: 'var(--c-text-muted)' }}>{selFiles.size} / {files.length} ملف</span>
+          </>}
         </div>
         {/* Confirm single-file delete dialog */}
         {confirmDeleteFileId !== null && (() => {
@@ -741,6 +772,7 @@ export default function PharmacyAnalysisPage() {
           );
         })()}
 
+        {filesOpen && <>
         {filesLoading ? <span style={{ fontSize: 12, color: 'var(--c-text-muted)' }}>جاري التحميل...</span> : (
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
             {files.map(f => (
@@ -852,6 +884,7 @@ export default function PharmacyAnalysisPage() {
             </div>
           )}
         </div>
+        </>}
       </div>
 
       {/* ── Tabs ───────────────────────────────────────────── */}
