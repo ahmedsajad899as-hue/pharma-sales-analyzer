@@ -216,6 +216,8 @@ export default function PharmacyAnalysisPage() {
   const [alertsLoading, setAlertsLoading] = useState(false);
   const [alertDays, setAlertDays]       = useState(30);
   const [alertSearch, setAlertSearch]   = useState('');
+  const [alertPick, setAlertPick]       = useState<{ kind: 'item' | 'pharma' | 'area'; value: string } | null>(null);
+  const [alertSuggestOpen, setAlertSuggestOpen] = useState(false);
   // إعدادات التنبيهات التلقائية (المُجدوِل في السيرفر يقرأها)
   // التنبيهات تُحسب لكل زوج (صيدلية × ايتم)، فتبلغ عشرات الآلاف على ملف كبير
   // (24,725 زوجاً ⇒ 19,541 تنبيهاً). رسمها كلها دفعةً واحدة يعني ~160 ألف عنصر
@@ -404,7 +406,7 @@ export default function PharmacyAnalysisPage() {
   }, [groupBy, items.length]);
 
   // أي تغيير في البحث/الترتيب/المدة يبدأ العرض من أول صفحة
-  useEffect(() => { setAlertsShown(ALERTS_PAGE); }, [alertSearch, alertSortCol, alertSortDir, alertDays, fileIdsParam]);
+  useEffect(() => { setAlertsShown(ALERTS_PAGE); }, [alertSearch, alertPick, alertSortCol, alertSortDir, alertDays, fileIdsParam]);
 
   // تغيّر اختيار الملفات أو الشركة/المندوب ⇒ الصفوف المحمّلة لكل ايتم لم تعد
   // صالحة. تُطوى المجموعات أيضاً وإلا بقيت مجموعة مفتوحة بلا صفوف ولا إعادة جلب.
@@ -477,15 +479,41 @@ export default function PharmacyAnalysisPage() {
   };
   const toggleRow   = (key: string) => setExpandedRows(prev => { const s = new Set(prev); s.has(key) ? s.delete(key) : s.add(key); return s; });
 
+  // البحث: كل كلمة يجب أن توجد (بأي ترتيب) في الصيدلية/الايتم/المنطقة — «amoklavin 1000»
+  // يطابق «AMOKLAVIN BID 1000MG». اختيار اقتراح يجعل المطابقة تامة على ذلك الحقل.
+  const alertWords = alertSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const filteredAlerts = alerts.filter(a => {
-    if (!alertSearch) return true;
-    const q = alertSearch.toLowerCase();
-    return (
-      a.pharmaName.toLowerCase().includes(q) ||
-      a.itemName.toLowerCase().includes(q) ||
-      (a.areaName || '').toLowerCase().includes(q)
-    );
+    if (alertPick) {
+      const v = alertPick.kind === 'item' ? a.itemName : alertPick.kind === 'pharma' ? a.pharmaName : (a.areaName || '');
+      return v === alertPick.value;
+    }
+    if (!alertWords.length) return true;
+    const hay = `${a.pharmaName} ${a.itemName} ${a.areaName || ''}`.toLowerCase();
+    return alertWords.every(w => hay.includes(w));
   });
+  // اقتراحات أثناء الكتابة: الايتمات أولاً ثم الصيدليات ثم المناطق، مع عدد التنبيهات لكلٍّ
+  type AlertPickKind = 'item' | 'pharma' | 'area';
+  const alertSuggestions = (() => {
+    if (!alertWords.length || alertPick) return [];
+    const out: { kind: AlertPickKind; value: string; count: number }[] = [];
+    const add = (kind: AlertPickKind, pick: (a: any) => string) => {
+      const m = new Map<string, number>();
+      for (const a of alerts) {
+        const v = pick(a);
+        if (!v) continue;
+        const low = v.toLowerCase();
+        if (alertWords.every(w => low.includes(w))) m.set(v, (m.get(v) || 0) + 1);
+      }
+      for (const [value, count] of [...m].sort((x, y) => y[1] - x[1]).slice(0, 8)) out.push({ kind, value, count });
+    };
+    add('item', a => a.itemName);
+    add('pharma', a => a.pharmaName);
+    add('area', a => a.areaName || '');
+    return out.slice(0, 12);
+  })();
+  const pickAlertSuggestion = (sg: { kind: AlertPickKind; value: string }) => {
+    setAlertSearch(sg.value); setAlertPick({ kind: sg.kind, value: sg.value }); setAlertSuggestOpen(false);
+  };
 
   // ── Sort handlers ─────────────────────────────────────────────
   const handlePharmaSort = (col: string) => {
@@ -825,8 +853,8 @@ export default function PharmacyAnalysisPage() {
             <button key={t.id} className={`tab${tab === t.id ? ' tab--active' : ''}`} onClick={() => { setTab(t.id); setSelectedPharma(null); setSelectedItem(null); }} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               <Icon name={t.icon} size={16} />
               {t.label}
-              {t.id === 'alerts' && alerts.length > 0 && (
-                <span style={{ background: 'var(--c-danger)', color: '#fff', borderRadius: 10, padding: '0 6px', fontSize: 10, fontWeight: 700, marginRight: 5 }}>{alerts.length}</span>
+              {t.id === 'alerts' && filteredAlerts.length > 0 && (
+                <span style={{ background: 'var(--c-danger)', color: '#fff', borderRadius: 10, padding: '0 6px', fontSize: 10, fontWeight: 700, marginRight: 5 }}>{fmt(filteredAlerts.length)}</span>
               )}
             </button>
           ))}
@@ -1341,8 +1369,47 @@ export default function PharmacyAnalysisPage() {
             ))}
             <input type="number" value={alertDays} min={1} max={365} onChange={e => setAlertDays(Number(e.target.value))}
               style={{ width: 64, padding: '4px 8px', borderRadius: 6, border: '1px solid var(--c-border)', fontSize: 12, textAlign: 'center' }} />
-            <input value={alertSearch} onChange={e => setAlertSearch(e.target.value)} placeholder="بحث..."
-              style={{ padding: '4px 10px', borderRadius: 6, border: '1px solid var(--c-border)', fontSize: 12, marginRight: 'auto' }} />
+            <div style={{ position: 'relative', marginRight: 'auto' }}>
+              <input
+                value={alertSearch}
+                onChange={e => { setAlertSearch(e.target.value); setAlertPick(null); setAlertSuggestOpen(true); }}
+                onFocus={() => setAlertSuggestOpen(true)}
+                onBlur={() => setTimeout(() => setAlertSuggestOpen(false), 150)}
+                onKeyDown={e => {
+                  if (e.key === 'Escape') setAlertSuggestOpen(false);
+                  if (e.key === 'Enter' && alertSuggestions[0]) pickAlertSuggestion(alertSuggestions[0]);
+                }}
+                placeholder="بحث: ايتم، صيدلية، منطقة..."
+                style={{ padding: '4px 10px', paddingLeft: alertSearch ? 24 : 10, borderRadius: 6, border: `1px solid ${alertPick ? 'var(--c-accent)' : 'var(--c-border)'}`, fontSize: 12, width: 220, maxWidth: '100%', boxSizing: 'border-box' }}
+              />
+              {alertSearch && (
+                <button onMouseDown={e => e.preventDefault()} onClick={() => { setAlertSearch(''); setAlertPick(null); }} title="مسح"
+                  style={{ position: 'absolute', left: 4, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'transparent', cursor: 'pointer', color: 'var(--c-text-muted)', padding: 2, display: 'inline-flex' }}>
+                  <Icon name="close" size={11} />
+                </button>
+              )}
+              {alertSuggestOpen && alertSuggestions.length > 0 && (
+                <div style={{ position: 'absolute', top: '100%', right: 0, marginTop: 4, zIndex: 50, background: '#fff', border: '1px solid var(--c-border)', borderRadius: 8, boxShadow: '0 6px 20px rgba(0,0,0,.12)', minWidth: 280, maxWidth: 'min(420px, 90vw)', maxHeight: 320, overflowY: 'auto', padding: 4 }}>
+                  {alertSuggestions.map(sg => (
+                    <div key={sg.kind + sg.value}
+                      onMouseDown={e => e.preventDefault()}
+                      onClick={() => pickAlertSuggestion(sg)}
+                      onMouseEnter={e => (e.currentTarget.style.background = 'var(--c-bg)')}
+                      onMouseLeave={e => (e.currentTarget.style.background = 'transparent')}
+                      style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', borderRadius: 6, cursor: 'pointer', fontSize: 12 }}
+                    >
+                      <span style={{ fontSize: 10, fontWeight: 700, borderRadius: 4, padding: '1px 6px', whiteSpace: 'nowrap',
+                        background: sg.kind === 'item' ? 'var(--c-accent-light)' : sg.kind === 'pharma' ? 'var(--c-success-bg)' : 'var(--c-bg)',
+                        color: sg.kind === 'item' ? 'var(--c-accent)' : sg.kind === 'pharma' ? 'var(--c-success)' : 'var(--c-text-secondary)' }}>
+                        {sg.kind === 'item' ? 'ايتم' : sg.kind === 'pharma' ? 'صيدلية' : 'منطقة'}
+                      </span>
+                      <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: 'var(--c-text-primary)' }}>{sg.value}</span>
+                      <span style={{ fontSize: 11, color: 'var(--c-text-muted)' }}>{fmt(sg.count)}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
             <button
               onClick={() => exportRowsToExcel(
                 sortedAlerts,
