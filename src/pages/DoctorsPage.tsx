@@ -1046,43 +1046,70 @@ export default function DoctorsPage() {
     return { rows, colTotals, grandTotal };
   };
 
-  // تصدير ملخص كل المندوبين إلى Excel: شيت ملخص لكل مندوب + شيتان محوريان
-  // (يوم الشهر × مندوب) لزيارات الأطباء والصيدليات كلٌّ على حدة.
-  const exportRepsSummaryToExcel = () => {
+  // تصدير ملخص كل المندوبين إلى Excel بنفس شكل الجدول المعروض في التطبيق:
+  // شيت واحد فقط (#، المندوب، الشركة، المحافظة، زيارات الأطباء، زيارات
+  // الصيدليات، نسبة التغطية بقسمين أطباء/صيدليات) — مع تنسيق الألوان والحدود.
+  const exportRepsSummaryToExcel = async () => {
     if (!repsSummaryData || repsSummaryData.length === 0) return;
     const { cols } = getOrderedRepsSummaryColumns(repsSummaryData, repsSummaryCompanyFilter);
     if (cols.length === 0) return;
-    const wb = XLSX.utils.book_new();
-
-    // الهدف الشهري يأتي من معايير المكتب، وقد يُستثنى مندوب برقم خاص — فالعنوان
-    // يذكر الرقم فقط حين يكون موحّداً للكل، وإلا أشار إلى أنه متغيّر لكل مندوب.
+    const XS = await import('xlsx-js-style');
     const docT = cols[0]?.doctorTarget ?? 140, phT = cols[0]?.pharmacyTarget ?? 200;
-    const header1 = isMarketer
-      ? ['#', 'الشركة', 'المندوب', 'المحافظة', 'زيارات الصيدليات', `تغطية الصيدليات % (من ${phT})`, 'إجمالي الصيدليات']
-      : ['#', 'الشركة', 'المندوب', 'المحافظة', 'زيارات الأطباء', 'زيارات الصيدليات', `تغطية الأطباء % (من ${docT})`, `تغطية الصيدليات % (من ${phT})`, 'إجمالي الأطباء', 'أطباء تمت زيارتهم', 'إجمالي الصيدليات'];
-    const body1 = cols.map((r, i) => isMarketer
-      ? [i + 1, r.company?.name || '', r.name, r.provinceName || '', r.pharmacyVisitCount, r.pharmacyCoveragePct ?? '', r.totalPharmacies]
-      : [
-          i + 1, r.company?.name || '', r.name, r.provinceName || '', r.doctorVisitCount, r.pharmacyVisitCount,
-          r.doctorCoveragePct ?? r.coveragePct, r.pharmacyCoveragePct ?? '', r.totalDoctors, r.visitedDoctors, r.totalPharmacies,
-        ]);
-    const ws1 = XLSX.utils.aoa_to_sheet([header1, ...body1]);
-    ws1['!cols'] = (isMarketer ? [5, 18, 22, 14, 15, 18, 14] : [5, 18, 22, 14, 14, 15, 18, 18, 12, 16, 14]).map(w => ({ wch: w }));
-    XLSX.utils.book_append_sheet(wb, ws1, 'ملخص المندوبين');
 
-    const buildPivotSheet = (metric: 'doctors' | 'pharmacies', name: string) => {
-      const { rows, colTotals, grandTotal } = buildRepsDayPivot(cols, metric);
-      const header = ['اليوم', ...cols.map(c => c.name), 'الإجمالي'];
-      const body = rows.map(r => [`يوم ${r.name}${r.weekday ? ' - ' + r.weekday : ''}`, ...r.cells, r.total]);
-      const footer = ['الإجمالي الكلي', ...colTotals, grandTotal];
-      const ws = XLSX.utils.aoa_to_sheet([header, ...body, footer]);
-      ws['!cols'] = [12, ...cols.map(() => 12), 14].map(w => ({ wch: w }));
-      XLSX.utils.book_append_sheet(wb, ws, name);
+    const border = { style: 'thin', color: { rgb: 'CBD5E1' } };
+    const borders = { top: border, bottom: border, left: border, right: border };
+    const thS = { font: { bold: true, color: { rgb: '111827' } }, fill: { fgColor: { rgb: 'F1F5F9' } }, alignment: { horizontal: 'center', vertical: 'center', wrapText: true }, border: borders };
+    const cellS = (bg: string, extra: Record<string, unknown> = {}) => ({ fill: { fgColor: { rgb: bg } }, alignment: { horizontal: 'center', vertical: 'center' }, border: borders, ...extra });
+    const covStyle = (p: number) => {
+      const [fg, bg] = p >= 100 ? ['047857', 'D1FAE5'] : p >= 60 ? ['1E40AF', 'DBEAFE'] : ['B91C1C', 'FEE2E2'];
+      return cellS(bg, { font: { bold: true, color: { rgb: fg } } });
     };
-    if (!isMarketer) buildPivotSheet('doctors', 'أيام الشهر × مندوب (أطباء)');
-    buildPivotSheet('pharmacies', 'أيام الشهر × مندوب (صيدليات)');
 
-    XLSX.writeFile(wb, `ملخص_زيارات_المندوبين_${new Date().toISOString().slice(0, 10)}.xlsx`);
+    // رأس بسطرين كما في التطبيق: «نسبة التغطية» مدموجة فوق «أطباء» و«صيدليات»
+    const top = isMarketer
+      ? ['#', 'المندوب', 'الشركة', 'المحافظة', 'زيارات الصيدليات']
+      : ['#', 'المندوب', 'الشركة', 'المحافظة', 'زيارات الأطباء', 'زيارات الصيدليات', 'نسبة التغطية', ''];
+    const sub = isMarketer ? null : ['', '', '', '', '', '', `أطباء (من ${docT})`, `صيدليات (من ${phT})`];
+    const aoa: (string | number)[][] = sub ? [top, sub] : [top];
+    for (const [i, r] of cols.entries()) {
+      const dPct = r.doctorCoveragePct ?? r.coveragePct, pPct = r.pharmacyCoveragePct ?? 0;
+      aoa.push(isMarketer
+        ? [i + 1, r.name, r.company?.name || '', r.provinceName || '', r.pharmacyVisitCount || '']
+        : [i + 1, r.name, r.company?.name || '', r.provinceName || '', r.doctorVisitCount || '', r.pharmacyVisitCount || '',
+           `${dPct}%  (${r.doctorVisitCount}/${docT})`, `${pPct}%  (${r.pharmacyVisitCount}/${phT})`]);
+    }
+    const ws = XS.utils.aoa_to_sheet(aoa);
+    const headRows = sub ? 2 : 1;
+    const nCols = top.length;
+    if (sub) {
+      ws['!merges'] = [
+        ...[0, 1, 2, 3, 4, 5].map(c => ({ s: { r: 0, c }, e: { r: 1, c } })),
+        { s: { r: 0, c: 6 }, e: { r: 0, c: 7 } },
+      ];
+    }
+    for (let R = 0; R < aoa.length; R++) {
+      const rowBg = R < headRows ? '' : ((R - headRows) % 2 === 0 ? 'FFFFFF' : 'F8FAFC');
+      for (let C = 0; C < nCols; C++) {
+        const ref = XS.utils.encode_cell({ r: R, c: C });
+        if (!ws[ref]) ws[ref] = { t: 's', v: '' };
+        if (R < headRows) { ws[ref].s = thS; continue; }
+        const r = cols[R - headRows];
+        if (!isMarketer && C === 6) ws[ref].s = covStyle(r.doctorCoveragePct ?? r.coveragePct);
+        else if (!isMarketer && C === 7) ws[ref].s = covStyle(r.pharmacyCoveragePct ?? 0);
+        else if (C === 1) ws[ref].s = cellS(rowBg, { font: { bold: true, color: { rgb: '111827' } }, alignment: { horizontal: 'right', vertical: 'center' } });
+        else if (C === 0) ws[ref].s = cellS(rowBg, { font: { color: { rgb: '64748B' } } });
+        else if (C === 3) ws[ref].s = cellS(rowBg, { font: { color: { rgb: '94A3B8' } } });
+        else if (C === 2) ws[ref].s = cellS(rowBg, { font: { sz: 10, color: { rgb: '334155' } } });
+        else ws[ref].s = cellS(rowBg, { font: { bold: true, color: { rgb: '111827' } } });
+      }
+    }
+    ws['!cols'] = (isMarketer ? [5, 24, 14, 14, 16] : [5, 24, 14, 14, 14, 16, 20, 20]).map(w => ({ wch: w }));
+    ws['!rows'] = Array.from({ length: aoa.length }, () => ({ hpt: 22 }));
+    const wb = XS.utils.book_new();
+    XS.utils.book_append_sheet(wb, ws, 'ملخص المندوبين');
+    // اتجاه الشيت من اليمين لليسار كما في التطبيق
+    (wb as unknown as { Workbook: { Views: { RTL: boolean }[] } }).Workbook = { Views: [{ RTL: true }] };
+    XS.writeFile(wb, `ملخص_زيارات_المندوبين_${new Date().toISOString().slice(0, 10)}.xlsx`);
   };
 
   // إعادة التحميل عند فتح المودال أو تغيير فلتر الشركات — لا عند تغيير
