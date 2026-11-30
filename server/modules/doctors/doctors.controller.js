@@ -1805,8 +1805,22 @@ export async function computeRepsVisitsSummary(user, {
       // أيام فيها زيارة واحدة على الأقل (أي نوع) — مقام «الأيام الصفرية».
       const activeDays = days.filter(d => (d.doctorVisitCount + d.pharmacyVisitCount) > 0).length;
 
+      // تغطية «ملخص زيارات كل المندوبين» بقسمين بأهداف شهرية ثابتة طلبها
+      // المستخدم: 140 كول أطباء و200 زيارة صيدليات. coveragePct القديم باقٍ
+      // كما هو لمن يستهلكه (صفحة المتابعة).
+      const DOCTOR_MONTHLY_TARGET = 140, PHARMACY_MONTHLY_TARGET = 200;
+      const doctorCoveragePct   = Math.round((doctorVisitCount / DOCTOR_MONTHLY_TARGET) * 100);
+      const pharmacyCoveragePct = Math.round((pharmacyVisitCount / PHARMACY_MONTHLY_TARGET) * 100);
+      // اسم المحافظة للعرض: عضو فريق محافظة → محافظاته، وإلا بغداد.
+      const provinceName = (r.provinces ?? []).length
+        ? r.provinces.map(p => p.name).join('، ')
+        : (r.isProvinceMember ? null : 'بغداد');
+
       return {
         userId: r.userId, name: r.name, company: r.company,
+        provinceName,
+        doctorTarget: DOCTOR_MONTHLY_TARGET, pharmacyTarget: PHARMACY_MONTHLY_TARGET,
+        doctorCoveragePct, pharmacyCoveragePct,
         repId: r.repId ?? null,
         totalDoctors, visitedDoctors, doctorVisitCount,
         totalPharmacies, pharmacyVisitCount, visitedPharmacies,

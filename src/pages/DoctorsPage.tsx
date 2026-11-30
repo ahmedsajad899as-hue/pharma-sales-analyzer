@@ -479,6 +479,10 @@ export default function DoctorsPage() {
     /** المتوقَّع الشهري من معايير المكتب (زيارات/يوم × أيام العمل) — كان 150 مزروعاً */
     expectedDoctorVisits?: number;
     visitedPharmacies?: number; activeDays?: number; repId?: number | null;
+    provinceName?: string | null;
+    /** تغطية بقسمين بأهداف ثابتة: أطباء ÷ 140، صيدليات ÷ 200 */
+    doctorTarget?: number; pharmacyTarget?: number;
+    doctorCoveragePct?: number; pharmacyCoveragePct?: number;
     areas: RepVisitsAreaRow[]; days: RepVisitsDayRow[];
   }
   const [showRepsSummaryModal, setShowRepsSummaryModal]           = useState(false);
@@ -1052,19 +1056,18 @@ export default function DoctorsPage() {
 
     // الهدف الشهري يأتي من معايير المكتب، وقد يُستثنى مندوب برقم خاص — فالعنوان
     // يذكر الرقم فقط حين يكون موحّداً للكل، وإلا أشار إلى أنه متغيّر لكل مندوب.
-    const expectedSet = new Set(cols.map(c => c.expectedDoctorVisits ?? 150));
-    const targetLabel = expectedSet.size === 1 ? `هدف ${[...expectedSet][0]} زيارة/شهر` : 'هدف خاص لكل مندوب';
+    const docT = cols[0]?.doctorTarget ?? 140, phT = cols[0]?.pharmacyTarget ?? 200;
     const header1 = isMarketer
-      ? ['#', 'الشركة', 'المندوب', 'زيارات الصيدليات', 'إجمالي الصيدليات']
-      : ['#', 'الشركة', 'المندوب', 'زيارات الأطباء', 'زيارات الصيدليات', `نسبة التغطية % (${targetLabel})`, 'إجمالي الأطباء', 'أطباء تمت زيارتهم', 'إجمالي الصيدليات'];
+      ? ['#', 'الشركة', 'المندوب', 'المحافظة', 'زيارات الصيدليات', `تغطية الصيدليات % (من ${phT})`, 'إجمالي الصيدليات']
+      : ['#', 'الشركة', 'المندوب', 'المحافظة', 'زيارات الأطباء', 'زيارات الصيدليات', `تغطية الأطباء % (من ${docT})`, `تغطية الصيدليات % (من ${phT})`, 'إجمالي الأطباء', 'أطباء تمت زيارتهم', 'إجمالي الصيدليات'];
     const body1 = cols.map((r, i) => isMarketer
-      ? [i + 1, r.company?.name || '', r.name, r.pharmacyVisitCount, r.totalPharmacies]
+      ? [i + 1, r.company?.name || '', r.name, r.provinceName || '', r.pharmacyVisitCount, r.pharmacyCoveragePct ?? '', r.totalPharmacies]
       : [
-          i + 1, r.company?.name || '', r.name, r.doctorVisitCount, r.pharmacyVisitCount,
-          r.coveragePct, r.totalDoctors, r.visitedDoctors, r.totalPharmacies,
+          i + 1, r.company?.name || '', r.name, r.provinceName || '', r.doctorVisitCount, r.pharmacyVisitCount,
+          r.doctorCoveragePct ?? r.coveragePct, r.pharmacyCoveragePct ?? '', r.totalDoctors, r.visitedDoctors, r.totalPharmacies,
         ]);
     const ws1 = XLSX.utils.aoa_to_sheet([header1, ...body1]);
-    ws1['!cols'] = (isMarketer ? [5, 18, 22, 15, 14] : [5, 18, 22, 14, 15, 20, 12, 16, 14]).map(w => ({ wch: w }));
+    ws1['!cols'] = (isMarketer ? [5, 18, 22, 14, 15, 18, 14] : [5, 18, 22, 14, 14, 15, 18, 18, 12, 16, 14]).map(w => ({ wch: w }));
     XLSX.utils.book_append_sheet(wb, ws1, 'ملخص المندوبين');
 
     const buildPivotSheet = (metric: 'doctors' | 'pharmacies', name: string) => {
@@ -5347,8 +5350,13 @@ export default function DoctorsPage() {
                       <tbody>
                         {cols.map((r, i) => {
                           const isExpanded = expandedRepsSummaryUserId === r.userId;
-                          const coverageColor = r.coveragePct >= 100 ? '#047857' : r.coveragePct >= 60 ? '#1e40af' : '#b91c1c';
-                          const coverageBg = r.coveragePct >= 100 ? 'rgba(16, 185, 129, 0.14)' : r.coveragePct >= 60 ? 'rgba(59, 130, 246, 0.12)' : 'rgba(239, 68, 68, 0.14)';
+                          const covColor = (p: number) => p >= 100 ? '#047857' : p >= 60 ? '#1e40af' : '#b91c1c';
+                          const covBg = (p: number) => p >= 100 ? 'rgba(16, 185, 129, 0.14)' : p >= 60 ? 'rgba(59, 130, 246, 0.12)' : 'rgba(239, 68, 68, 0.14)';
+                          // تغطية بقسمين داخل نفس الخانة: أطباء (من 140) ثم صيدليات (من 200)
+                          const covParts = [
+                            { label: 'أطباء', pct: r.doctorCoveragePct ?? r.coveragePct, done: r.doctorVisitCount, target: r.doctorTarget ?? 140 },
+                            { label: 'صيدليات', pct: r.pharmacyCoveragePct ?? 0, done: r.pharmacyVisitCount, target: r.pharmacyTarget ?? 200 },
+                          ];
                           const rowBg = i % 2 === 0 ? '#fff' : '#f8fafc';
                           return (
                             <Fragment key={r.userId}>
@@ -5357,13 +5365,21 @@ export default function DoctorsPage() {
                                 <td style={{ ...listTd, textAlign: 'right', fontWeight: 700, background: rowBg }}>
                                   {r.name}
                                   {r.company && <span style={{ marginRight: 6, fontSize: 10, fontWeight: 700, background: '#f1f5f9', color: '#334155', border: listBorder, borderRadius: 4, padding: '1px 8px' }}>{r.company.name}</span>}
+                                  {r.provinceName && <div style={{ fontSize: 10.5, fontWeight: 500, color: '#94a3b8', marginTop: 2 }}>{r.provinceName}</div>}
                                 </td>
                                 {!isMarketer && <td style={{ ...listTd, fontWeight: 700, background: rowBg }}>{r.doctorVisitCount || ''}</td>}
                                 <td style={{ ...listTd, fontWeight: 700, background: rowBg }}>{r.pharmacyVisitCount || ''}</td>
                                 {!isMarketer && (
-                                  <td style={{ ...listTd, background: rowBg }}>
-                                    <span style={{ background: coverageBg, color: coverageColor, borderRadius: 4, padding: '2px 10px', fontWeight: 800 }}>{r.coveragePct}%</span>
-                                    <div style={{ fontSize: 10, color: '#64748b', marginTop: 2 }}>{r.doctorVisitCount}/{r.expectedDoctorVisits ?? 150}</div>
+                                  <td style={{ ...listTd, background: rowBg, padding: '6px 8px' }}>
+                                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 6 }}>
+                                      {covParts.map(c => (
+                                        <div key={c.label} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 2 }}>
+                                          <span style={{ fontSize: 9.5, color: '#64748b', fontWeight: 600 }}>{c.label}</span>
+                                          <span style={{ background: covBg(c.pct), color: covColor(c.pct), borderRadius: 4, padding: '1px 8px', fontWeight: 800, fontSize: 12 }}>{c.pct}%</span>
+                                          <span style={{ fontSize: 9.5, color: '#94a3b8' }}>{c.done}/{c.target}</span>
+                                        </div>
+                                      ))}
+                                    </div>
                                   </td>
                                 )}
                                 <td style={{ ...listTd, color: '#94a3b8', fontSize: 11, background: rowBg }}>{isExpanded ? '▲' : '▼'}</td>
