@@ -14,7 +14,7 @@ import {
   extractCompanyFromCode, loadCompanyMatchContext, resolveCompanyName,
 } from '../../lib/companyResolver.js';
 import { mergeItems } from '../sales/sales.repository.js';
-import { syncOfficeScopedUsersForOffice } from '../../lib/officeScope.js';
+import { syncOfficeScopedUsersForOffice, autoAssignNewCatalogItems } from '../../lib/officeScope.js';
 
 /** يقرأ سعراً من خلية قد تحمل "IQD 1,200" أو رقماً أو فراغاً. */
 function parsePrice(v) {
@@ -177,6 +177,7 @@ export async function commitCatalogImport(req, res) {
     const groups = Array.isArray(req.body?.companies) ? req.body.companies : [];
     if (!Number.isInteger(officeId)) return res.status(400).json({ error: 'officeId مطلوب' });
 
+    const newCatalogItemIds = [];
     const summary = {
       companiesCreated: 0, companiesMatched: 0, aliasesSaved: 0,
       itemsCreated: 0, itemsPromoted: 0, itemsLinked: 0, itemsPriceUpdated: 0,
@@ -278,6 +279,7 @@ export async function commitCatalogImport(req, res) {
                 where: { id: tempId },
                 data:  { scientificCompanyId: companyId, isTemp: false, ...(price != null ? { price } : {}) },
               });
+              newCatalogItemIds.push(tempId);
               summary.itemsPromoted++;
               if (price != null) summary.itemsPriceUpdated++;
             }
@@ -296,9 +298,10 @@ export async function commitCatalogImport(req, res) {
               if (price != null) { await prisma.item.update({ where: { id: exact.id }, data: { price } }); summary.itemsPriceUpdated++; }
               summary.itemsLinked++;
             } else {
-              await prisma.item.create({
+              const createdItem = await prisma.item.create({
                 data: { name, price, scientificCompanyId: companyId, isTemp: false },
               });
+              newCatalogItemIds.push(createdItem.id);
               summary.itemsCreated++;
             }
             continue;
@@ -312,6 +315,7 @@ export async function commitCatalogImport(req, res) {
     }
 
     if (summary.companiesCreated > 0) await syncOfficeScopedUsersForOffice(officeId);
+    await autoAssignNewCatalogItems(newCatalogItemIds);
 
     res.json({ success: true, summary });
   } catch (err) {

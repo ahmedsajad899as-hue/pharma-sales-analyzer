@@ -370,7 +370,7 @@ export async function commitUsersImport(req, res) {
           skipDuplicates: true,
         });
       }
-      if (!isOfficeScopedRole(resolvedRole) && Array.isArray(itemIds) && itemIds.length) {
+      if (Array.isArray(itemIds) && itemIds.length) {
         await prisma.userItemAssignment.createMany({
           data: itemIds.map(itemId => ({ userId: user.id, itemId })),
           skipDuplicates: true,

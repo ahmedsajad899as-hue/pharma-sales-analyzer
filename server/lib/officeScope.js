@@ -55,10 +55,6 @@ export async function syncOfficeScopedCompanies(userId, officeId) {
   const ids = companies.map(c => c.id);
 
   await prisma.$transaction([
-    // الايتمات تتبع نفس القاعدة: لا قائمة يدوية لهذه الأدوار. القائمة الفارغة =
-    // كل ايتمات شركاته (itemScope.js)، فأي ايتم جديد لشركة جديدة أو قائمة يظهر
-    // له فوراً بلا إعادة تعيين — مثل المناطق والشركات.
-    prisma.userItemAssignment.deleteMany({ where: { userId } }),
     prisma.userCompanyAssignment.deleteMany({ where: { userId } }),
     ...(ids.length ? [prisma.userCompanyAssignment.createMany({
       data: ids.map(companyId => ({ userId, companyId, isPrimary: true })),
@@ -80,4 +76,50 @@ export async function syncOfficeScopedUsersForOffice(officeId) {
     select: { id: true },
   });
   for (const u of users) await syncOfficeScopedCompanies(u.id, officeId);
+}
+
+/**
+ * ايتم كتالوج جديد (أو ايتم مؤقت رُقّي للكتالوج) يُحدَّد تلقائياً لحسابات إدارة
+ * المكتب التي لديها قائمة ايتمات مختارة — فيظهر عندهم مع بياناته فوراً، ويبقى
+ * بإمكان السوبر أدمن إلغاؤه يدوياً بعدها. الحساب بلا اختيار (= كل الايتمات) لا
+ * يحتاج شيئاً. يشمل: الأدوار المكتبية في مكتب الشركة + مدير المنتج المعيَّن لها.
+ * لا يرمي أبداً — فشل هنا لا يجب أن يُسقط إنشاء الايتم.
+ * @param {number[]} itemIds
+ */
+export async function autoAssignNewCatalogItems(itemIds) {
+  try {
+    const ids = [...new Set((itemIds || []).filter(Number.isInteger))];
+    if (!ids.length) return;
+    const items = await prisma.item.findMany({
+      where:  { id: { in: ids }, isTemp: false, scientificCompanyId: { not: null } },
+      select: { id: true, scientificCompanyId: true, scientificCompany: { select: { officeId: true } } },
+    });
+    if (!items.length) return;
+    const companyIds = [...new Set(items.map(i => i.scientificCompanyId))];
+    const officeIds  = [...new Set(items.map(i => i.scientificCompany?.officeId).filter(Boolean))];
+
+    const users = await prisma.user.findMany({
+      where: {
+        itemAssignments: { some: {} },
+        OR: [
+          ...(officeIds.length ? [{ role: { in: [...OFFICE_SCOPED_ROLES] }, officeId: { in: officeIds } }] : []),
+          { role: 'product_manager', companyAssignments: { some: { companyId: { in: companyIds } } } },
+        ],
+      },
+      select: { id: true, role: true, officeId: true, companyAssignments: { select: { companyId: true } } },
+    });
+
+    for (const u of users) {
+      const mine = OFFICE_SCOPED_ROLES.has(u.role)
+        ? items.filter(i => i.scientificCompany?.officeId === u.officeId)
+        : items.filter(i => u.companyAssignments.some(c => c.companyId === i.scientificCompanyId));
+      if (!mine.length) continue;
+      await prisma.userItemAssignment.createMany({
+        data: mine.map(i => ({ userId: u.id, itemId: i.id })),
+        skipDuplicates: true,
+      });
+    }
+  } catch (e) {
+    console.warn('[autoAssignNewCatalogItems] failed (non-fatal):', e.message);
+  }
 }

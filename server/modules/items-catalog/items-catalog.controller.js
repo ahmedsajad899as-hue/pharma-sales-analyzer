@@ -17,7 +17,7 @@
 import prisma from '../../lib/prisma.js';
 import { normalizeItemKey } from '../../lib/itemResolver.js';
 import { userFeatureOn } from '../../lib/userFeatures.js';
-import { isOfficeWideRosterRole } from '../../lib/officeScope.js';
+import { isOfficeWideRosterRole, autoAssignNewCatalogItems } from '../../lib/officeScope.js';
 
 export const FEATURE_KEY = 'items_catalog';
 export const EDIT_ROLES = new Set([
@@ -258,6 +258,7 @@ export async function createItem(req, res, next) {
     if (scope.itemIds) {
       await prisma.userItemAssignment.create({ data: { userId: u.id, itemId: item.id } }).catch(() => {});
     }
+    await autoAssignNewCatalogItems([item.id]);
 
     await logChange(u.id, 'item_catalog_create', {
       itemId: item.id, itemName: item.name, companyId,

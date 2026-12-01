@@ -3,7 +3,7 @@ import XLSX from 'xlsx';
 import { normalizeItemKey, loadCompanyContext, resolveItemName } from '../../lib/itemResolver.js';
 import { mergeItems } from '../sales/sales.repository.js';
 import { areSimilar, similarity } from '../../lib/fuzzyMatch.js';
-import { syncOfficeScopedUsersForOffice } from '../../lib/officeScope.js';
+import { syncOfficeScopedUsersForOffice, autoAssignNewCatalogItems } from '../../lib/officeScope.js';
 import { syncProvinceLeadersForOffice } from '../../lib/provinceScope.js';
 
 // ── List companies (optionally filtered by officeId) ──────────────────────
@@ -104,6 +104,7 @@ export async function createCompanyItem(req, res) {
       scientificCompanyId: companyId,
     },
   });
+  await autoAssignNewCatalogItems([item.id]);
   res.status(201).json({ success: true, data: item });
 }
 
@@ -349,6 +350,7 @@ export async function resolveReviewItem(req, res) {
     }
     // ترقية نفس السجل → يحافظ على المبيعات المرتبطة، ويصبح ايتماً قانونياً
     await prisma.item.update({ where: { id: temp.id }, data: { scientificCompanyId: destCompanyId, isTemp: false } });
+    await autoAssignNewCatalogItems([temp.id]);
     await mergeSiblingTemps(key, { id: temp.id, name: temp.name });
     return res.json({ success: true, action: 'add', companyId: destCompanyId });
   }
@@ -545,6 +547,12 @@ export async function importCompanyItemsJson(req, res) {
     }));
 
   const result = await prisma.item.createMany({ data, skipDuplicates: true });
+  if (data.length) {
+    const created = await prisma.item.findMany({
+      where: { scientificCompanyId: companyId, name: { in: data.map(d => d.name) } }, select: { id: true },
+    });
+    await autoAssignNewCatalogItems(created.map(i => i.id));
+  }
   const skipped = items.length - result.count;
   res.json({ success: true, data: { inserted: result.count, skipped } });
 }
@@ -587,6 +595,7 @@ export async function importCompanyItems(req, res) {
 
   let inserted = 0, skipped = 0;
   const errors = [];
+  const newIds = [];
 
   for (const raw of rows) {
     const r = mapRow(raw);
@@ -598,7 +607,7 @@ export async function importCompanyItems(req, res) {
     if (existing) { skipped++; continue; }
 
     try {
-      await prisma.item.create({
+      const createdItem = await prisma.item.create({
         data: {
           name:              r.name,
           scientificName:    r.scientificName    || null,
@@ -609,12 +618,14 @@ export async function importCompanyItems(req, res) {
           scientificCompanyId: companyId,
         },
       });
+      newIds.push(createdItem.id);
       inserted++;
     } catch (e) {
       errors.push({ name: r.name, error: e.message });
     }
   }
 
+  await autoAssignNewCatalogItems(newIds);
   res.json({ success: true, data: { inserted, skipped, errors } });
 }
 
