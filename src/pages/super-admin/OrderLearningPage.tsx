@@ -19,7 +19,11 @@ const FIELD: Record<string, string> = {
   area: 'المنطقة', pharmacy: 'الصيدلية', pharmacyArea: 'منطقة الصيدلية', warehouse: 'المذخر', rep: 'المندوب',
 };
 const fmt = (iso: string | null) => (iso ? new Date(iso).toLocaleString('ar-IQ', { dateStyle: 'medium', timeStyle: 'short' }) : '—');
-type Tab = 'lessons' | 'items' | 'cases';
+type Tab = 'lessons' | 'items' | 'cases' | 'senders';
+interface Sender {
+  key: string; phone: string | null; shownName: string | null; manualName: string | null;
+  count: number; lastAt: string | null; groups: string[];
+}
 
 // «ذاكرة التصحيحات» — ما تعلّمه التطبيق من تصحيحات مراجعي طلبيات البوت (يُطبَّق من أول
 // تصحيح بشارة 🧠)، ورسائل غيّر فيها المراجعون الأسطر/الكميات لإصلاح المحلّل نفسه.
@@ -32,6 +36,25 @@ export default function OrderLearningPage() {
   const [tab, setTab] = useState<Tab>('lessons');
   const [q, setQ] = useState('');
   const [caseStatus, setCaseStatus] = useState<'open' | 'fixed'>('open');
+  const [senders, setSenders] = useState<Sender[] | null>(null);
+  const [edit, setEdit] = useState<Record<string, string>>({});
+
+  const loadSenders = useCallback(() => {
+    fetch('/api/sa/order-learning/senders', { headers: H() }).then(r => r.json())
+      .then(d => (d.success ? setSenders(d.data) : setError(d.error || 'تعذّر تحميل المرسلين')))
+      .catch(() => setError('تعذّر الاتصال بالسيرفر'));
+  }, [H]);
+  useEffect(() => { if (tab === 'senders' && !senders) loadSenders(); }, [tab, senders, loadSenders]);
+
+  const saveSender = async (s: Sender, name: string) => {
+    setError(''); setNotice('');
+    const res = await fetch('/api/sa/order-learning/senders', { method: 'PUT', headers: H(), body: JSON.stringify({ key: s.key, name }) }).catch(() => null);
+    const d = await res?.json().catch(() => ({}));
+    if (!res?.ok || d?.success === false) { setError(d?.error || 'فشل الحفظ'); return; }
+    setNotice(name.trim() ? `صار «${name.trim()}»${d.data?.pendingIds?.length ? ` — وتصحّحت ${d.data.pendingIds.length} طلبية معلّقة` : ''}` : 'مُسح الاسم اليدوي');
+    setEdit(e => { const n = { ...e }; delete n[s.key]; return n; });
+    loadSenders();
+  };
 
   const load = useCallback(() => {
     fetch('/api/sa/order-learning', { headers: H() }).then(r => r.json())
@@ -53,6 +76,7 @@ export default function OrderLearningPage() {
   const hit = (...xs: (string | null | undefined)[]) => !needle || xs.some(x => String(x ?? '').toLowerCase().includes(needle));
   const lessons = useMemo(() => (data?.lessons ?? []).filter(l => hit(l.fromName, l.toName, l.scopeName, FIELD[l.field])), [data, needle]); // eslint-disable-line react-hooks/exhaustive-deps
   const itemRules = useMemo(() => (data?.itemRules ?? []).filter(r => hit(r.fromName, r.toName, r.company)), [data, needle]); // eslint-disable-line react-hooks/exhaustive-deps
+  const senderRows = useMemo(() => (senders ?? []).filter(x => hit(x.shownName, x.manualName, x.phone, ...x.groups)), [senders, needle]); // eslint-disable-line react-hooks/exhaustive-deps
   const cases = useMemo(() => (data?.cases ?? []).filter(c => c.status === caseStatus && hit(c.sourceText, c.chatTitle, c.senderName, c.reasons)), [data, needle, caseStatus]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!data && !error) return <Spinner />;
@@ -78,7 +102,7 @@ export default function OrderLearningPage() {
 
       <Bar end={<input style={{ ...inputSm, width: 220 }} placeholder="بحث…" value={q} onChange={e => setQ(e.target.value)} />}>
         <Seg<Tab> value={tab} onChange={setTab} options={[
-          ['lessons', 'دروس الخانات'], ['items', 'الأصناف'], ['cases', 'رسائل صحّحها المراجعون'],
+          ['lessons', 'دروس الخانات'], ['items', 'الأصناف'], ['cases', 'رسائل صحّحها المراجعون'], ['senders', 'أسماء المرسلين'],
         ]} />
       </Bar>
 
@@ -136,6 +160,51 @@ export default function OrderLearningPage() {
                       </td>
                     </tr>
                   ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </Section>
+      )}
+
+      {tab === 'senders' && (
+        <Section title="من يكتب في كروبات المندوبين — الاسم الذي يظهر بالمراجعة" count={senderRows.length} flush
+          end={<button style={ghost()} onClick={loadSenders}>تحديث</button>}>
+          <div style={{ padding: '8px 12px', fontSize: 12, color: UI.muted, borderBottom: `1px solid ${UI.line}` }}>
+            الاسم يأتي من جهات اتصال الهاتف المربوط، وإلا كما كتبه المندوب لنفسه. المندوب الذي يستعمل معرّف واتساب بلا رقم
+            لا يمكن حفظه بالهاتف — اكتب اسمه هنا (أو من ✎ في بطاقة المراجعة) فيظهر به في كل الكروبات.
+          </div>
+          {!senders ? <Spinner /> : !senderRows.length ? <Empty text="لا مرسلين بعد" /> : (
+            <div style={{ overflowX: 'auto' }}>
+              <table style={{ width: '100%', borderCollapse: 'collapse' }}>
+                <thead><tr>
+                  <th style={th}>الاسم الظاهر الآن</th><th style={th}>الرقم</th><th style={th}>الكروبات</th>
+                  <th style={th}>رسائل</th><th style={th}>آخر رسالة</th><th style={th}>الاسم اليدوي</th>
+                </tr></thead>
+                <tbody>
+                  {senderRows.map(x => {
+                    const val = edit[x.key] ?? x.manualName ?? '';
+                    const dirty = val.trim() !== (x.manualName ?? '');
+                    return (
+                      <tr key={x.key}>
+                        <td style={{ ...td, fontWeight: 700 }}>{x.shownName || '—'}{x.manualName && <span style={{ ...TAG.info, marginInlineStart: 6 }}>يدوي</span>}</td>
+                        <td style={{ ...td, direction: 'ltr', textAlign: 'right', whiteSpace: 'nowrap' }}>
+                          {x.phone ? `+${x.phone}` : <span style={TAG.warn}>معرّف بلا رقم</span>}
+                        </td>
+                        <td style={{ ...td, fontSize: 12, color: UI.muted, maxWidth: 260 }}>{x.groups.join('، ') || '—'}</td>
+                        <td style={td}>{x.count}</td>
+                        <td style={{ ...td, whiteSpace: 'nowrap', color: UI.muted }}>{fmt(x.lastAt)}</td>
+                        <td style={{ ...td, whiteSpace: 'nowrap' }}>
+                          <input style={{ ...inputSm, width: 160 }} placeholder="اكتب الاسم…" value={val}
+                            onChange={e => setEdit(m => ({ ...m, [x.key]: e.target.value }))}
+                            onKeyDown={e => { if (e.key === 'Enter' && dirty) saveSender(x, val); }} />
+                          {dirty && <button style={{ ...ghost('#15803d'), marginInlineStart: 4 }} onClick={() => saveSender(x, val)}>حفظ</button>}
+                          {!dirty && x.manualName && <button style={{ ...ghost('#b91c1c'), marginInlineStart: 4 }}
+                            onClick={() => confirm(`مسح الاسم اليدوي «${x.manualName}»؟ رسائله القادمة تعود لاسم جهة الاتصال/واتساب.`) && saveSender(x, '')}>مسح</button>}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

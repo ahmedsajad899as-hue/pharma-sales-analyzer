@@ -4,6 +4,7 @@
 import { Router } from 'express';
 import prisma from '../../lib/prisma.js';
 import { requireMasterAdmin } from '../../middleware/superAdminMiddleware.js';
+import { listGroupSenders, setSenderName } from '../wa-groups/sender-names.js';
 
 const router = Router();
 router.use(requireMasterAdmin);
@@ -77,6 +78,18 @@ router.delete('/cases/:id', async (req, res, next) => {
   try {
     await prisma.orderCorrectionCase.deleteMany({ where: { id: Number(req.params.id) } });
     res.json({ success: true });
+  } catch (e) { next(e); }
+});
+
+// «أسماء المرسلين» — من كتب في كروبات المندوبين واسمه اليدوي (2026-12-01): المندوب بمعرّف
+// واتساب بلا رقم لا يُحفَظ بجهات اتصال الهاتف، فيُسمّى هنا أو من ✎ في بطاقة المراجعة.
+router.get('/senders', async (_req, res, next) => {
+  try { res.json({ success: true, data: await listGroupSenders() }); } catch (e) { next(e); }
+});
+
+router.put('/senders', async (req, res, next) => {
+  try {
+    res.json({ success: true, data: await setSenderName({ key: req.body?.key, name: req.body?.name, userId: null }) });
   } catch (e) { next(e); }
 });
 

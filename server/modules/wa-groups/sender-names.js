@@ -36,23 +36,20 @@ function keysNamed(knownSenders, name) {
 }
 
 /**
- * يسمّي مرسل طلبية كروب: يحدّد معرّفه من knownSenders لكروب الطلبية بالاسم الظاهر،
- * يحفظ الاسم، ثم يصحّح الاسم في قوائم الكروبات وفي الطلبيات المعلّقة له.
- * @param {{ userId:number, order:{ id:number, chatId:string, senderName:string|null } , name:string }} p
- * @returns {{ name:string, key:string, pendingIds:number[] }}
+ * يحفظ (أو يمسح بـname فارغ) الاسم اليدوي لمفتاح مرسل، ويصحّح الاسم في قوائم «الأشخاص»
+ * لكل كروب كتب فيه، وفي الطلبيات المعلّقة منه. كروب فيه شخص آخر بنفس الاسم القديم
+ * لا تُمسّ طلبياته (لا نعرف أيّهما كتبها).
+ * @returns {{ name:string|null, key:string, pendingIds:number[] }}
  */
-export async function renameGroupSender({ userId, order, name }) {
+export async function setSenderName({ key, name, userId = null, extraOldNames = [] }) {
+  key = String(key || '').trim();
+  if (!key) throw new AppError('معرّف المرسل مفقود.', 400, 'NO_KEY');
   const clean = String(name || '').trim().replace(/\s+/g, ' ').slice(0, 80);
-  if (!clean) throw new AppError('اكتب الاسم.', 400, 'NAME_REQUIRED');
-  const oldName = String(order.senderName || '').trim();
-  if (!oldName) throw new AppError('الطلبية بلا اسم مرسل.', 400, 'NO_SENDER');
-
-  const link = await prisma.waGroupLink.findUnique({ where: { jid: order.chatId }, select: { knownSenders: true } });
-  const keys = keysNamed(link?.knownSenders, oldName);
-  if (!keys.length) throw new AppError('لم أجد معرّف هذا المرسل في الكروب — سيُعرف بعد رسالته القادمة.', 409, 'SENDER_UNKNOWN');
-  if (keys.length > 1) throw new AppError(`في الكروب أكثر من شخص باسم «${oldName}» — لا يمكن تمييزه.`, 409, 'SENDER_AMBIGUOUS');
-  const key = keys[0];
-
+  if (!clean) {
+    await prisma.waSenderName.deleteMany({ where: { key } });
+    cache = null;
+    return { name: null, key, pendingIds: [] };
+  }
   await prisma.waSenderName.upsert({
     where: { key },
     create: { key, name: clean, updatedById: userId },
@@ -60,32 +57,74 @@ export async function renameGroupSender({ userId, order, name }) {
   });
   cache = null;
 
-  // الاسم في قوائم «الأشخاص» لكل كروب كتب فيه، والطلبيات المعلّقة منه في تلك الكروبات.
-  // كروب فيه شخص آخر بنفس الاسم القديم لا تُمسّ طلبياته (لا نعرف أيّهما كتبها).
   const links = await prisma.waGroupLink.findMany({ select: { jid: true, knownSenders: true } });
-  const safeJids = [];
+  const pendingIds = [];
   for (const l of links) {
     const ks = l.knownSenders;
-    if (!ks || typeof ks !== 'object' || !ks[key]) continue;
+    if (!ks || typeof ks !== 'object' || Array.isArray(ks) || !ks[key]) continue;
     const prevName = ks[key].name;
-    if (keysNamed(ks, prevName).length === 1) safeJids.push({ jid: l.jid, prevName });
     if (prevName !== clean) {
       await prisma.waGroupLink.update({ where: { jid: l.jid }, data: { knownSenders: { ...ks, [key]: { ...ks[key], name: clean } } } }).catch(() => {});
     }
-  }
-  const pendingIds = [];
-  for (const { jid, prevName } of safeJids) {
-    const names = [...new Set([prevName, oldName].filter(Boolean))];
+    const names = [...new Set([prevName, ...extraOldNames].filter(Boolean))].filter(n => keysNamed(ks, n).length === 1);
+    if (!names.length) continue;
     const rows = await prisma.pendingBotOrder.findMany({
-      where: { source: 'wa_group', chatId: jid, senderName: { in: names } }, select: { id: true },
+      where: { source: 'wa_group', chatId: l.jid, senderName: { in: names } }, select: { id: true },
     });
     if (!rows.length) continue;
     await prisma.pendingBotOrder.updateMany({ where: { id: { in: rows.map(r => r.id) } }, data: { senderName: clean } });
     pendingIds.push(...rows.map(r => r.id));
   }
-  if (!pendingIds.includes(order.id)) {
-    await prisma.pendingBotOrder.update({ where: { id: order.id }, data: { senderName: clean } }).catch(() => {});
-    pendingIds.push(order.id);
-  }
   return { name: clean, key, pendingIds };
+}
+
+/**
+ * يسمّي مرسل طلبية كروب من بطاقة المراجعة: يحدّد معرّفه من knownSenders لكروب الطلبية
+ * بالاسم الظاهر ثم setSenderName.
+ * @param {{ userId:number, order:{ id:number, chatId:string, senderName:string|null }, name:string }} p
+ */
+export async function renameGroupSender({ userId, order, name }) {
+  if (!String(name || '').trim()) throw new AppError('اكتب الاسم.', 400, 'NAME_REQUIRED');
+  const oldName = String(order.senderName || '').trim();
+  if (!oldName) throw new AppError('الطلبية بلا اسم مرسل.', 400, 'NO_SENDER');
+  const link = await prisma.waGroupLink.findUnique({ where: { jid: order.chatId }, select: { knownSenders: true } });
+  const keys = keysNamed(link?.knownSenders, oldName);
+  if (!keys.length) throw new AppError('لم أجد معرّف هذا المرسل في الكروب — سيُعرف بعد رسالته القادمة.', 409, 'SENDER_UNKNOWN');
+  if (keys.length > 1) throw new AppError(`في الكروب أكثر من شخص باسم «${oldName}» — لا يمكن تمييزه.`, 409, 'SENDER_AMBIGUOUS');
+  const r = await setSenderName({ key: keys[0], name, userId, extraOldNames: [oldName] });
+  if (!r.pendingIds.includes(order.id)) {
+    await prisma.pendingBotOrder.update({ where: { id: order.id }, data: { senderName: r.name } }).catch(() => {});
+    r.pendingIds.push(order.id);
+  }
+  return r;
+}
+
+/** كل من كتب في كروبات المندوبين (من knownSenders) مع اسمه اليدوي — لصفحة الماستر. */
+export async function listGroupSenders() {
+  const [links, manual] = await Promise.all([
+    prisma.waGroupLink.findMany({ select: { jid: true, name: true, knownSenders: true } }),
+    prisma.waSenderName.findMany({ select: { key: true, name: true, updatedAt: true } }),
+  ]);
+  const manualBy = new Map(manual.map(m => [m.key, m]));
+  const byKey = new Map();
+  for (const l of links) {
+    const ks = l.knownSenders;
+    if (!ks || typeof ks !== 'object' || Array.isArray(ks)) continue;
+    for (const [key, v] of Object.entries(ks)) {
+      const e = byKey.get(key) || { key, shownName: null, lastAt: null, count: 0, groups: [] };
+      e.count += Number(v?.count) || 0;
+      if (!e.lastAt || String(v?.lastAt || '') > e.lastAt) { e.lastAt = v?.lastAt || e.lastAt; e.shownName = v?.name || e.shownName; }
+      e.groups.push(l.name || l.jid);
+      byKey.set(key, e);
+    }
+  }
+  for (const m of manual) if (!byKey.has(m.key)) byKey.set(m.key, { key: m.key, shownName: m.name, lastAt: null, count: 0, groups: [] });
+  return [...byKey.values()]
+    .map(e => ({
+      ...e,
+      phone: e.key.startsWith('lid:') ? null : e.key,
+      manualName: manualBy.get(e.key)?.name || null,
+      manualAt: manualBy.get(e.key)?.updatedAt || null,
+    }))
+    .sort((a, b) => String(b.lastAt || '').localeCompare(String(a.lastAt || '')));
 }
