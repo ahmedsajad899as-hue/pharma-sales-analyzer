@@ -49,6 +49,7 @@ const state = { status: 'starting', me: null, qr: null, pairingCode: null, error
 let sock = null;
 let reconnectTimer = null;
 let failStreak = 0;
+let contactsResynced = false;
 let lastCloseLog = '';
 
 // ─── الكروبات المعنيّة (مذاخر مربوطة) ────────────────────────────────────────
@@ -167,6 +168,42 @@ async function currentWaVersion() {
   return waVersion;
 }
 
+// ─── أسماء جهات الاتصال المحفوظة ─────────────────────────────────────────────
+// pushName = الاسم الذي كتبه المندوب لنفسه («ياسر»)، والكروب على الهاتف يعرض الاسم المحفوظ
+// في جهات اتصال الرقم المربوط («ياسر سالم»). المكتب يعدّل الأسماء في جهات الاتصال (2026-12-01)
+// فالمحفوظ يتقدّم. تصل من مزامنة واتساب (contactAction) بالرقم وبالـLID معاً، وتُحفظ على القرص
+// لأن المزامنة بعد إعادة الاتصال تأتي بالتغييرات فقط لا بالقائمة كلها.
+const CONTACTS_FILE = path.join(AUTH_DIR, 'contact-names.json');
+let contactNames = new Map();
+try { contactNames = new Map(Object.entries(JSON.parse(fs.readFileSync(CONTACTS_FILE, 'utf8')))); } catch {}
+let needContactSnapshot = contactNames.size === 0;
+let contactsSaveTimer = null;
+function saveContactsSoon() {
+  clearTimeout(contactsSaveTimer);
+  contactsSaveTimer = setTimeout(() => {
+    try { fs.writeFileSync(CONTACTS_FILE, JSON.stringify(Object.fromEntries(contactNames))); } catch (e) { console.error('[wa-groups] حفظ الأسماء:', e.message); }
+  }, 2000);
+}
+const userKey = (jid) => { try { return jid ? jidNormalizedUser(jid) : null; } catch { return null; } };
+function onContacts(list) {
+  let changed = 0;
+  for (const c of list || []) {
+    const name = String(c?.name || '').trim();
+    for (const k of [c?.id, c?.lid, c?.phoneNumber].map(userKey).filter(Boolean)) {
+      if (!name) { if (contactNames.delete(k)) changed++; continue; }
+      if (contactNames.get(k) !== name) { contactNames.set(k, name); changed++; }
+    }
+  }
+  if (changed) saveContactsSoon();
+}
+/** الاسم المحفوظ للمرسل إن وُجد، وإلا اسم ملفه الشخصي */
+function senderNameOf(key, pushName) {
+  for (const k of [key?.participantAlt, key?.participant].map(userKey)) {
+    if (k && contactNames.get(k)) return contactNames.get(k);
+  }
+  return pushName || null;
+}
+
 async function connect() {
   clearTimeout(reconnectTimer);
   fs.mkdirSync(AUTH_DIR, { recursive: true });
@@ -183,6 +220,9 @@ async function connect() {
   });
   sock = me;
   sock.ev.on('creds.update', saveCreds);
+  sock.ev.on('contacts.upsert', onContacts);
+  sock.ev.on('contacts.update', onContacts);
+  sock.ev.on('messaging-history.set', ({ contacts }) => onContacts(contacts));
 
   // حارس الاتصال العالق: بعد 503 من واتساب فُتح اتصال جديد وبقي 6 ساعات بلا open ولا close
   // (2026-12-01) فلم تُعَد المحاولة أبداً. إن لم يكتمل خلال 90 ثانية نُنهيه فيُطلق close فيُعاد.
@@ -203,6 +243,19 @@ async function connect() {
       Object.assign(state, { status: 'connected', qr: null, pairingCode: null, error: null, me: sock.user?.id || null, since: new Date().toISOString() });
       console.log('[wa-groups] متصل:', state.me);
       refreshKnownJids();
+      // أول تشغيل بلا ملف أسماء: نطلب لقطة جهات الاتصال كاملة (حذف نسخة المزامنة يجعل
+      // واتساب يرسل اللقطة لا الفروق فقط)
+      if (needContactSnapshot && !contactsResynced) {
+        contactsResynced = true;
+        setTimeout(async () => {
+          try {
+            await auth.keys.set({ 'app-state-sync-version': { critical_unblock_low: null } });
+            await me.resyncAppState(['critical_unblock_low'], true);
+            needContactSnapshot = contactNames.size === 0;
+            console.log('[wa-groups] أسماء جهات الاتصال:', contactNames.size);
+          } catch (e) { console.error('[wa-groups] مزامنة الأسماء:', e.message); }
+        }, 5000);
+      }
     }
     if (u.connection === 'close') {
       clearTimeout(watchdog);
@@ -215,6 +268,7 @@ async function connect() {
         fs.rmSync(AUTH_DIR, { recursive: true, force: true });
         polls = {};
         seen.clear();
+        contactNames.clear(); needContactSnapshot = true; contactsResynced = false;
         Object.assign(state, { status: 'logged_out', me: null, error: 'فُصل الرقم من واتساب — اربطه من جديد' });
       } else {
         state.status = 'reconnecting';
@@ -309,7 +363,7 @@ async function onPollVote(msg) {
   const option = decodeVote(msg, upd, poll);
   if (option === undefined) { console.warn('[wa-groups] تعذّر فكّ صوت على', pollId); return; }
   await forward({
-    jid, msgId: msg.key.id, sender: msg.key.participantAlt || msg.key.participant || null, senderName: msg.pushName || null,
+    jid, msgId: msg.key.id, sender: msg.key.participantAlt || msg.key.participant || null, senderName: senderNameOf(msg.key, msg.pushName),
     pollVote: { pollId, option },
   });
 }
@@ -351,7 +405,7 @@ async function onMessage(msg, type = 'notify') {
     }
     delivered = await forward({
       // participantAlt = صيغة الهاتف حين يكون الكروب بوضع LID — التطبيق يربط المندوب برقمه
-      jid, msgId, sender: msg.key.participantAlt || msg.key.participant || null, senderName: msg.pushName || null,
+      jid, msgId, sender: msg.key.participantAlt || msg.key.participant || null, senderName: senderNameOf(msg.key, msg.pushName),
       text, quotedId: ctx?.stanzaId || null,
       // نصّ الرسالة المقتبسة: ردّ المذخر على رسالة طلبية أُرسلت يدوياً يعرّفها بلا ذكاء
       quotedText: quotedTextOf(ctx?.quotedMessage),
@@ -389,7 +443,7 @@ async function onEdit(key, pushName, ed) {
   try {
     delivered = await forward({
       jid, msgId: seenKey, editOf: ed.originalId,
-      sender: key.participantAlt || key.participant || null, senderName: pushName || orig?.pushName || null,
+      sender: key.participantAlt || key.participant || null, senderName: senderNameOf(key, pushName || orig?.pushName),
       text, quotedId: ctx?.stanzaId || null, quotedText: quotedTextOf(ctx?.quotedMessage),
     });
   } finally {
