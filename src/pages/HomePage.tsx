@@ -83,7 +83,7 @@ export default function HomePage({ activeFileIds, onNavigate }: Props) {
   // نافذة «اللكوديشن اليومي» للمحافظات
   const [liqOpen, setLiqOpen] = useState(false);
   const liqBtn = (
-    <button className="btn hp-liq-btn" onClick={() => setLiqOpen(true)} title="مبيع اللكوديشن اليومي للمحافظات">
+    <button className="btn hp-hbtn hp-liq-btn" onClick={() => setLiqOpen(true)} title="مبيع اللكوديشن اليومي للمحافظات">
       <span className="hp-liq-dot" />اللكوديشن اليومي
     </button>
   );
@@ -207,13 +207,16 @@ export default function HomePage({ activeFileIds, onNavigate }: Props) {
           <>
             <input className="form-input hp-search" type="search" placeholder="🔍 بحث عن ايتم أو شركة…"
               value={query} onChange={e => { setQuery(e.target.value); setOpenId(null); }} />
-            <button className={`btn ${compare ? 'btn-primary' : ''}`} onClick={() => setCompare(v => !v)}
-              title="جدول مقارنة كمية هذا الشهر بالشهر السابق">⇄ مقارنة</button>
-            <button className="btn" onClick={() => setShowPicker(true)}>⭐ اختيار الايتمات</button>
+            {/* أدوات القائمة مجمّعة في شريط واحد مدمج */}
+            <div className="hp-seg">
+              <button className={`hp-hbtn ${compare ? 'is-on' : ''}`} onClick={() => setCompare(v => !v)}
+                title="جدول مقارنة كمية هذا الشهر بالشهر السابق">⇄ مقارنة</button>
+              <button className="hp-hbtn" onClick={() => setShowPicker(true)} title="اختيار الايتمات المعروضة">⭐ اختيار الايتمات</button>
+            </div>
             {liqBtn}
           </>
         ) : <><span style={{ flex: 1 }} />{liqBtn}<div className="hp-tab-slot" ref={setTabSlot} /></>}
-        <button className="btn hp-view-btn" onClick={toggleView} title="التبديل بين القائمة واللوحة الإعلانية">
+        <button className="btn hp-hbtn hp-view-btn" onClick={toggleView} title="التبديل بين القائمة واللوحة الإعلانية">
           {view === 'board' ? '☰ قائمة' : '🖥️ لوحة'}
         </button>
       </div>
@@ -1625,9 +1628,21 @@ function HomeStyles() {
 .hp { display: flex; flex-direction: column; gap: 14px; max-width: 820px; margin: 0 auto; width: 100%; }
 .hp-muted { color: var(--c-text-muted); font-size: 13px; }
 .hp-center { text-align: center; padding: 8px; }
-.hp-head { display: flex; gap: 10px; align-items: center; justify-content: space-between; }
-.hp-month { max-width: 200px; font-weight: 700; }
-.hp-search { flex: 1; min-width: 0; }
+.hp-head { display: flex; gap: 8px; align-items: center; }
+.hp-month { width: 150px; flex: none; font-weight: 700; }
+.hp-search { flex: 1; min-width: 140px; }
+/* رأس مدمج: كل العناصر بارتفاع 32px وخط 12.5px */
+.hp .hp-head .hp-month, .hp .hp-head .hp-search { height: 32px; padding: 0 10px; font-size: 12.5px; border-radius: 8px; }
+.hp .hp-hbtn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 32px; padding: 0 12px;
+  font-size: 12.5px; font-weight: 700; font-family: inherit; white-space: nowrap; border-radius: 8px; cursor: pointer;
+  border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text-primary); line-height: 1; }
+.hp .hp-hbtn:hover { background: var(--c-accent-light); color: var(--c-accent); }
+.hp-seg { display: inline-flex; flex: none; border: 1px solid var(--c-border); border-radius: 8px; overflow: hidden; background: var(--c-surface); }
+.hp .hp-seg .hp-hbtn { border: 0; border-radius: 0; height: 30px; }
+.hp .hp-seg .hp-hbtn + .hp-hbtn { border-inline-start: 1px solid var(--c-border); }
+.hp .hp-seg .hp-hbtn.is-on { background: var(--c-accent); color: #fff; }
+.hp .hp-liq-btn { border-radius: 999px; flex: none; }
+.hp .hp-view-btn { flex: none; }
 
 
 .hp-delta { display: inline-block; font-size: 12px; font-weight: 700; padding: 2px 8px; border-radius: 999px; direction: ltr; white-space: nowrap; }
