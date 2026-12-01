@@ -22,6 +22,10 @@ router.patch('/blocking-enabled',         ctrl.setBlockingEnabled);
 router.get('/exclude-warehouse-sales',    ctrl.getExcludeWarehouseSales);
 router.patch('/exclude-warehouse-sales',  ctrl.setExcludeWarehouseSales);
 
+// «المندوب العام»: إظهار مبيعه لمدراء الشركات في التحليل الشامل
+router.get('/show-general-rep',           ctrl.getShowGeneralRep);
+router.patch('/show-general-rep',         ctrl.setShowGeneralRep);
+
 router.get('/blocked-commercials',        ctrl.listBlockedCommercials);
 router.post('/blocked-commercials',       ctrl.addBlockedCommercial);
 router.patch('/blocked-commercials/:blockId',  ctrl.setBlockedCommercialEnabled); // {enabled} — تعليق/استئناف بلا حذف

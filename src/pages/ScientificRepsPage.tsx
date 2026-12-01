@@ -198,6 +198,10 @@ export default function ScientificRepsPage({ activeFileIds = [] }: { activeFileI
   // نطاق الاستبعاد: أسماء الشركات المشمولة (فارغ = كل الشركات).
   const [excludeWarehouseCompanies, setExcludeWarehouseCompanies] = useState<string[]>([]);
   const [whScopeOpen, setWhScopeOpen] = useState(false);
+  // إظهار «المندوب العام» لمدراء الشركات في التحليل الشامل — مطفأ افتراضياً (مخفي).
+  const [showGeneralRep, setShowGeneralRep] = useState(false);
+  const [showGeneralRepToggling, setShowGeneralRepToggling] = useState(false);
+  const [showGeneralRepReady, setShowGeneralRepReady] = useState(false);
   // الشركات الرئيسية لمدراء الشركات (null = لم تصل → تُعرض كل شركات المندوبين).
   const [whPrimaryCompanies, setWhPrimaryCompanies] = useState<string[] | null>(null);
   const whScopeRef = useRef<HTMLDivElement>(null);
@@ -308,6 +312,17 @@ export default function ScientificRepsPage({ activeFileIds = [] }: { activeFileI
   }, [token]);
 
   useEffect(() => {
+    let alive = true;
+    fetch(`${API}/api/scientific-reps/show-general-rep`, { headers: authH() })
+      .then(r => r.json())
+      .then(j => { if (alive && typeof j?.data?.enabled === 'boolean') setShowGeneralRep(j.data.enabled); })
+      .catch(() => {})
+      .finally(() => { if (alive) setShowGeneralRepReady(true); });
+    return () => { alive = false; };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
+
+  useEffect(() => {
     if (!whScopeOpen) return;
     const h = (e: MouseEvent) => { if (whScopeRef.current && !whScopeRef.current.contains(e.target as Node)) setWhScopeOpen(false); };
     document.addEventListener('mousedown', h);
@@ -352,6 +367,23 @@ export default function ScientificRepsPage({ activeFileIds = [] }: { activeFileI
     } finally { setExcludeWarehouseToggling(false); }
   };
   const toggleExcludeWarehouse = () => saveExcludeWarehouse(!excludeWarehouse);
+
+  // «المندوب العام»: إظهار مبيعه وارجاعه لمدراء الشركات في التحليل الشامل — مطفأ افتراضياً.
+  const toggleShowGeneralRep = async () => {
+    const next = !showGeneralRep;
+    setShowGeneralRepToggling(true);
+    setShowGeneralRep(next); // optimistic
+    try {
+      const r = await fetch(`${API}/api/scientific-reps/show-general-rep`, {
+        method: 'PATCH', headers: { 'Content-Type': 'application/json', ...authH() }, body: JSON.stringify({ enabled: next }),
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error('فشل');
+      if (typeof j?.data?.enabled === 'boolean') setShowGeneralRep(j.data.enabled);
+      window.dispatchEvent(new CustomEvent('report-data-changed'));
+    } catch { setShowGeneralRep(!next); }
+    finally { setShowGeneralRepToggling(false); }
+  };
   const WH_MARKETERS = '__marketers__';
   const whLabel = (c: string) => c === WH_MARKETERS ? 'المسوقين' : c;
   const toggleWhCompany = (name: string) => {
@@ -883,6 +915,23 @@ export default function ScientificRepsPage({ activeFileIds = [] }: { activeFileI
             );
           })()}
           </div>
+          <button onClick={toggleShowGeneralRep} disabled={showGeneralRepToggling || !showGeneralRepReady}
+            title={showGeneralRep
+              ? 'مبيع وارجاع «المندوب العام» ظاهر لمدراء الشركات في التحليل الشامل — اضغط للإخفاء'
+              : 'مبيع وارجاع «المندوب العام» مخفي عن مدراء الشركات في التحليل الشامل — اضغط للإظهار'}
+            style={{
+              display: 'flex', alignItems: 'center', gap: 6, padding: '7px 12px', borderRadius: 20,
+              cursor: showGeneralRepToggling || !showGeneralRepReady ? 'default' : 'pointer', fontSize: 12, fontWeight: 700,
+              border: `1.5px solid ${showGeneralRep ? '#2563eb' : '#cbd5e1'}`,
+              background: showGeneralRep ? '#dbeafe' : '#f1f5f9',
+              color: showGeneralRep ? '#1e40af' : '#64748b',
+              opacity: showGeneralRepToggling || !showGeneralRepReady ? 0.6 : 1,
+            }}>
+            <span style={{ width: 30, height: 16, borderRadius: 10, background: showGeneralRep ? '#2563eb' : '#cbd5e1', position: 'relative', flexShrink: 0 }}>
+              <span style={{ position: 'absolute', top: 2, left: showGeneralRep ? 16 : 2, width: 12, height: 12, borderRadius: '50%', background: '#fff', transition: 'left .15s' }} />
+            </span>
+            👤 إظهار مبيع المندوب العام للمدراء
+          </button>
           {(() => {
             const totalBlocked = Object.values(blockedLists).reduce((sum, list) => sum + list.length, 0);
             return !blockPanelOpen ? (

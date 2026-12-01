@@ -7,6 +7,7 @@ import { canResolveRepNames } from '../../lib/repNameResolver.js';
 import prisma from '../../lib/prisma.js';
 import { externalLinksForReps, loadExternalContext, sourceSummary } from '../../lib/externalRepNames.js';
 import { loadRepPeriods, periodJson, userSalesStart } from '../../lib/repPeriods.js';
+import { getShowGeneralRepSales, setShowGeneralRepSales } from '../../lib/generalRepFilter.js';
 
 // ── شريحة الشهر ──────────────────────────────────────────────────────────────
 // الواجهة ترسل `month` (2026-09 | none | all)، ونترجمه هنا إلى نفس مدى
@@ -241,6 +242,17 @@ export async function setExcludeWarehouseSales(req, res, next) {
     const result = await svc.setExcludeWarehouseSales(req.user.id, !!req.body?.enabled, companies);
     res.json({ success: true, data: result });
   } catch (err) { next(err); }
+}
+
+// ── «المندوب العام»: إظهار مبيعه لمدراء الشركات في التحليل الشامل (مطفأ افتراضياً) ──
+export async function getShowGeneralRep(req, res, next) {
+  try { res.json({ success: true, data: { enabled: await getShowGeneralRepSales(req.user.id) } }); }
+  catch (err) { next(err); }
+}
+
+export async function setShowGeneralRep(req, res, next) {
+  try { res.json({ success: true, data: { enabled: await setShowGeneralRepSales(req.user.id, !!req.body?.enabled) } }); }
+  catch (err) { next(err); }
 }
 
 // ── Globally-blocked commercial reps ────────────────────────────────────────

@@ -17,6 +17,7 @@ import { normalizeItemKey } from '../../lib/itemResolver.js';
 import { PROVINCE_COLUMN_ALIASES, extractRawColumnValue, buildProvinceLookup, matchProvinceName } from '../../lib/provinces.js';
 import { isWarehouseSaleRow, pharmacyNameFromRawData } from '../../lib/orderKey.js';
 import { buildMonthFilter, UNDATED_CUTOFF } from '../../lib/salesMonths.js';
+import { generalRepIdsToExclude } from '../../lib/generalRepFilter.js';
 import { getHomeItems, getHomeItemProvinces, getHomeProvinces } from './homeItems.js';
 import { itemDocUpload, listItemDocs, addItemDoc, deleteItemDoc, getItemInfo, saveItemInfo } from './itemDocs.js';
 
@@ -432,9 +433,15 @@ router.get('/overall', async (req, res) => {
     // أحدهما بصمت. نفس السبب يمنع استعمال `OR` هنا (محجوز لـnoDateFileFilter).
     // تيم مطلوب بالاسم لكنه غير موجود ضمن officeTeams (مدير بلا ايتمات مُسنَدة)
     // = لا صفوف، لا «بلا فلتر» — وإلا يرى مدير الشركة مبيع المكتب كله في خريطته.
-    const teamCompanyFilter = selectedTeam
-      ? { AND: [{ itemId: { in: selectedTeam.itemIds } }] }
-      : mgrId ? { AND: [{ itemId: { in: [] } }] } : {};
+    // «المندوب العام» يُخفى عن مدراء الشركات ما لم يُفعّل صاحب الملف إظهاره (صفحة
+    // المندوبين العلميين) — مبيعه وارجاعه معاً. lib/generalRepFilter.js. يُضاف داخل
+    // نفس AND (المفتاح محجوز أدناه) فلا يُلغي فلتر الشريحة.
+    const generalRepIds = await generalRepIdsToExclude(parsedFileIds, userId, userRole);
+    const teamAnd = selectedTeam
+      ? [{ itemId: { in: selectedTeam.itemIds } }]
+      : mgrId ? [{ itemId: { in: [] } }] : [];
+    if (generalRepIds.length) teamAnd.push({ representativeId: { notIn: generalRepIds } });
+    const teamCompanyFilter = teamAnd.length ? { AND: teamAnd } : {};
     const baseWhere = {
       isHidden: false,
       ...fileFilter,
