@@ -721,6 +721,14 @@ export async function setUserItems(req, res) {
   const userId = parseInt(req.params.id);
   if (!Number.isInteger(userId)) return res.status(400).json({ error: 'معرّف مستخدم غير صالح' });
 
+  // الأدوار المكتبية: ايتماتها تلقائية (كل ايتمات شركات المكتب) — لا قائمة يدوية،
+  // فأي ايتم جديد (لشركة جديدة أو قائمة) يصلها فوراً كالمناطق والشركات.
+  const target = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
+  if (target && isOfficeScopedRole(target.role)) {
+    await prisma.userItemAssignment.deleteMany({ where: { userId } });
+    return res.json({ success: true, data: [], dropped: [], autoManaged: true });
+  }
+
   const raw = Array.isArray(req.body?.itemIds) ? req.body.itemIds : [];
   const requested = [...new Set(raw.map(id => parseInt(id)).filter(Number.isInteger))];
 
@@ -1062,7 +1070,8 @@ export async function syncManagerScopeToSubordinates(req, res) {
           })] : []),
         );
       }
-      ops.push(
+      // الأدوار المكتبية: ايتماتها تلقائية — لا تُنسخ إليها قائمة يدوية
+      if (!isOfficeScopedRole(t.role)) ops.push(
         prisma.userItemAssignment.deleteMany({ where: { userId: t.id } }),
         ...(itemIds.length ? [prisma.userItemAssignment.createMany({
           data: itemIds.map(iid => ({ userId: t.id, itemId: iid })),

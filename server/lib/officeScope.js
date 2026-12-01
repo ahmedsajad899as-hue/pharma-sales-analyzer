@@ -55,6 +55,10 @@ export async function syncOfficeScopedCompanies(userId, officeId) {
   const ids = companies.map(c => c.id);
 
   await prisma.$transaction([
+    // الايتمات تتبع نفس القاعدة: لا قائمة يدوية لهذه الأدوار. القائمة الفارغة =
+    // كل ايتمات شركاته (itemScope.js)، فأي ايتم جديد لشركة جديدة أو قائمة يظهر
+    // له فوراً بلا إعادة تعيين — مثل المناطق والشركات.
+    prisma.userItemAssignment.deleteMany({ where: { userId } }),
     prisma.userCompanyAssignment.deleteMany({ where: { userId } }),
     ...(ids.length ? [prisma.userCompanyAssignment.createMany({
       data: ids.map(companyId => ({ userId, companyId, isPrimary: true })),

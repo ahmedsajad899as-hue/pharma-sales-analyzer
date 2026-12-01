@@ -1388,7 +1388,15 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
             </div>
             );
           })()}
-          {tab === 'items' && (
+          {tab === 'items' && OFFICE_SCOPED_ROLES.has(detail.role) && (
+            <div>
+              <SectionHead icon="💊" title="الايتمات" hint="هذا الدور يعمل على مستوى المكتب كله." />
+              <Note>
+                ℹ️ كل ايتمات شركات مكتبه معيَّنة له تلقائياً ولا يمكن اختيارها يدوياً. أي ايتم جديد يُضاف لشركة موجودة أو لشركة جديدة يظهر له فوراً.
+              </Note>
+            </div>
+          )}
+          {tab === 'items' && !OFFICE_SCOPED_ROLES.has(detail.role) && (
             <div>
               {provLeaderIds.has(detail.id) && provLeaderScopeBox}
               <SectionHead
