@@ -102,12 +102,14 @@ export async function listSalesMonths(prisma, fileIds, recordType = null) {
     ? `AND "recordType" = '${recordType}'`
     : '';
   const rows = await prisma.$queryRawUnsafe(
-    `SELECT to_char(date_trunc('month', "saleDate" AT TIME ZONE 'UTC'), 'YYYY-MM') AS ym,
-            COUNT(*)::int AS count
-       FROM sales
-      WHERE "uploadedFileId" IN (${ids.join(',')})
-        AND "isHidden" = false
-        ${typeClause}
+    `SELECT to_char(date_trunc('month', s."saleDate" AT TIME ZONE 'UTC'), 'YYYY-MM') AS ym,
+            COUNT(*)::int AS count,
+            COUNT(*) FILTER (WHERE f."sourceSystem" IS NULL AND s."recordType" = 'sale')::int AS "officeSales"
+       FROM sales s
+       JOIN uploaded_files f ON f.id = s."uploadedFileId"
+      WHERE s."uploadedFileId" IN (${ids.join(',')})
+        AND s."isHidden" = false
+        ${typeClause.replace('"recordType"', 's."recordType"')}
       GROUP BY 1
       ORDER BY 1 ASC`,
   );
@@ -119,7 +121,14 @@ export async function listSalesMonths(prisma, fileIds, recordType = null) {
     if (!ym || ym < '2000-01') { undatedCount += Number(row.count) || 0; continue; }
     months.push({ ...monthLabel(ym), count: Number(row.count) || 0 });
   }
-  const latest = months.length > 0 ? months[months.length - 1].ym : null;
+  // الشهر الافتراضي = آخر شهر في **ملف مبيع المكتب** (لا ميركاتو ولا إرجاع):
+  // ميركاتو يصل يومياً فيسبق ملف المكتب بشهر، فكانت الصفحة تفتح أول الشهر على
+  // شهر جديد شبه فارغ عند المندوبين (12-01). بلا ملف مكتب → آخر شهر في الكل.
+  let latestOffice = null;
+  for (const row of rows) {
+    if (row.ym && row.ym >= '2000-01' && Number(row.officeSales) > 0) latestOffice = row.ym;
+  }
+  const latest = latestOffice ?? (months.length > 0 ? months[months.length - 1].ym : null);
   return { months, undatedCount, latest };
 }
 
