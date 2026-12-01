@@ -917,8 +917,8 @@ export default function ScientificRepsPage({ activeFileIds = [] }: { activeFileI
           </div>
           <button onClick={toggleShowGeneralRep} disabled={showGeneralRepToggling || !showGeneralRepReady}
             title={showGeneralRep
-              ? 'مبيع وارجاع «المندوب العام» ظاهر للجميع في التحليل الشامل — اضغط للإخفاء'
-              : 'مبيع وارجاع «المندوب العام» مخفي عن الجميع (المدراء وموظفي المكتب) في التحليل الشامل — اضغط للإظهار'}
+              ? 'مبيع وارجاع «المندوب العام» يُحسب ضمن شركات المدراء في التحليل الشامل — اضغط للإيقاف'
+              : '«المندوب العام» لا يُحسب لأي شركة: يظهر في «الكل» وفي «باقي الايتمات» بتبويب المحافظات فقط — اضغط لاحتسابه للشركات'}
             style={{
               display: 'flex', alignItems: 'center', gap: 6, padding: '7px 12px', borderRadius: 20,
               cursor: showGeneralRepToggling || !showGeneralRepReady ? 'default' : 'pointer', fontSize: 12, fontWeight: 700,
@@ -930,7 +930,7 @@ export default function ScientificRepsPage({ activeFileIds = [] }: { activeFileI
             <span style={{ width: 30, height: 16, borderRadius: 10, background: showGeneralRep ? '#2563eb' : '#cbd5e1', position: 'relative', flexShrink: 0 }}>
               <span style={{ position: 'absolute', top: 2, left: showGeneralRep ? 16 : 2, width: 12, height: 12, borderRadius: '50%', background: '#fff', transition: 'left .15s' }} />
             </span>
-            👤 إظهار مبيع المندوب العام
+            👤 احتساب المندوب العام للشركات
           </button>
           {(() => {
             const totalBlocked = Object.values(blockedLists).reduce((sum, list) => sum + list.length, 0);

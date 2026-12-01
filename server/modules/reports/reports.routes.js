@@ -433,14 +433,16 @@ router.get('/overall', async (req, res) => {
     // أحدهما بصمت. نفس السبب يمنع استعمال `OR` هنا (محجوز لـnoDateFileFilter).
     // تيم مطلوب بالاسم لكنه غير موجود ضمن officeTeams (مدير بلا ايتمات مُسنَدة)
     // = لا صفوف، لا «بلا فلتر» — وإلا يرى مدير الشركة مبيع المكتب كله في خريطته.
-    // «المندوب العام» يُخفى عن الجميع (المدراء وموظفي المكتب) ما لم يُفعّل صاحب الملف إظهاره (صفحة
-    // المندوبين العلميين) — مبيعه وارجاعه معاً. lib/generalRepFilter.js. يُضاف داخل
-    // نفس AND (المفتاح محجوز أدناه) فلا يُلغي فلتر الشريحة.
-    const generalRepIds = await generalRepIdsToExclude(parsedFileIds, userId, userRole);
+    // «المندوب العام» لا يُنسَب لأي مدير شركة ما لم يُفعّل صاحب الملف إظهاره (صفحة
+    // المندوبين العلميين) — يُعامَل كايتم غير مُسنَد: يُستبعد من شريحة أي شركة (لكل
+    // المُشاهِدين)، ويبقى في «الكل»، ويذهب لعمود «باقي الايتمات» في تبويب المحافظات.
+    // lib/generalRepFilter.js. يُضاف داخل نفس AND (المفتاح محجوز أدناه).
+    const generalRepIds = await generalRepIdsToExclude(parsedFileIds);
+    const generalRepIdSet = new Set(generalRepIds);
     const teamAnd = selectedTeam
       ? [{ itemId: { in: selectedTeam.itemIds } }]
       : mgrId ? [{ itemId: { in: [] } }] : [];
-    if (generalRepIds.length) teamAnd.push({ representativeId: { notIn: generalRepIds } });
+    if (generalRepIds.length && teamAnd.length) teamAnd.push({ representativeId: { notIn: generalRepIds } });
     const teamCompanyFilter = teamAnd.length ? { AND: teamAnd } : {};
     const baseWhere = {
       isHidden: false,
@@ -660,8 +662,9 @@ router.get('/overall', async (req, res) => {
       // لأي مدير يُستبعَد بالكامل من هذا التبويب — بطلب صريح: لا عمود/قيمة
       // «غير مصنّف» ولا ضمن إجمالي المحافظة. استبعاد مقصود يخصّ تبويب المحافظة
       // وحده؛ لا يمسّ byItem/byArea/byCompany أعلاه.
-      const teamName = (s.item?.id != null ? itemIdToTeamName.get(s.item.id) : null)
-        ?? UNASSIGNED_COMPANY;
+      const teamName = generalRepIdSet.has(s.representative?.id)
+        ? UNASSIGNED_COMPANY
+        : (s.item?.id != null ? itemIdToTeamName.get(s.item.id) : null) ?? UNASSIGNED_COMPANY;
 
       if (provinceName && teamName !== UNASSIGNED_COMPANY) {
         if (!provinceMap.has(provinceName)) provinceMap.set(provinceName, { provinceName, totalQuantity: 0, totalValue: 0 });
