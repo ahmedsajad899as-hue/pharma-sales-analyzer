@@ -1002,6 +1002,25 @@ export default function ViberImportPanel({ api, token, warehouses, reps, canSend
    * (2026-11-24). الآن: آخر بطاقة للطلبية ⇒ تُحذف الطلبية من الطابور، وآخر بطاقة في
    * اللوحة ⇒ تُغلق اللوحة.
    */
+  // مندوب بمعرّف واتساب بلا رقم لا يُحفَظ بجهات اتصال الهاتف المربوط ⇒ يُسمّى هنا مرة
+  // واحدة، والاسم يسري على طلبياته المعلّقة وكل رسائله القادمة بكل الكروبات (2026-12-01).
+  const renameSender = async (d: Draft) => {
+    if (!d.bot || !d.sender) return;
+    const name = window.prompt(`اسم المرسل «${d.sender}» كما تريده أن يظهر (لكل طلبياته القادمة):`, d.sender)?.trim();
+    if (!name || name === d.sender) return;
+    try {
+      const res = await fetch(`${API}/api/orders/pending/${d.bot.orderId}/sender-name`, {
+        method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ name }),
+      });
+      const j = await res.json().catch(() => null);
+      if (!res.ok || !j?.success) throw new Error(j?.error || j?.message || 'تعذّر حفظ الاسم');
+      const ids = new Set<number>(j.data?.pendingIds || [d.bot.orderId]);
+      setDrafts(ds => ds.map(x => (x.bot && ids.has(x.bot.orderId) ? { ...x, sender: j.data.name } : x)));
+    } catch (e: any) {
+      window.alert(e?.message || 'تعذّر حفظ الاسم');
+    }
+  };
+
   const removeDraft = async (d: Draft) => {
     const lastOfOrder = d.bot && !drafts.some(x => x.key !== d.key && x.bot?.orderId === d.bot!.orderId);
     if (lastOfOrder && onBotCancel) {
@@ -1110,6 +1129,11 @@ export default function ViberImportPanel({ api, token, warehouses, reps, canSend
                   {/* الرسالة كاملة دائماً بلا طيّ، والرأس = المرسل فقط + اسم الكروب كاملاً (طلب صاحب المشروع 2026-11-24) */}
                   {!d.manual && <div className="vi-src">
                     <div className="vi-src__head"><MessageSquareText size={12} /> {d.sender || 'الرسالة'}
+                      {d.bot?.source === 'wa_group' && d.sender && (
+                        <button type="button" className="vi-src__rename" title="تسمية المرسل — لمن يظهر بمعرّف واتساب بلا رقم محفوظ" onClick={e => { e.stopPropagation(); renameSender(d); }}>
+                          <Pencil size={11} />
+                        </button>
+                      )}
                       {d.bot?.chat && <span className="vi-src__chat" title={`الكروب: ${d.bot.chat}`}>{d.bot.chat}</span>}
                     </div>
                     {d.bot && (botImages[d.bot.orderId]?.length ?? 0) > 0 && (

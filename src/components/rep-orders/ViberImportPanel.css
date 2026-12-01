@@ -65,6 +65,8 @@
 .vi-chip { border: 1px solid var(--c-border); background: var(--c-surface); color: var(--c-text-primary); border-radius: 999px; padding: 2px 10px; font: inherit; font-size: 12px; cursor: pointer; }
 .vi-chip.is-on { border-color: var(--c-accent); background: var(--c-accent-light); color: var(--c-accent); font-weight: 700; }
 /* اسم كروب الواتساب كاملاً بخط أصغر على اليسار (نهاية السطر في RTL)؛ يلتفّ لسطر ثانٍ إن طال */
+.vi-src__rename { display: inline-flex; align-items: center; padding: 2px; border: 0; background: none; color: #94a3b8; cursor: pointer; border-radius: 4px; }
+.vi-src__rename:hover { color: #7360f2; background: rgba(115, 96, 242, .1); }
 .vi-src__chat { margin-inline-start: auto; min-width: 0; max-width: 100%; font-size: 9.5px; font-weight: 600; line-height: 1.3; color: #128c4a; overflow-wrap: anywhere; unicode-bidi: plaintext; }
 .vi-src pre { margin: 0; font-family: inherit; font-size: 12px; line-height: 1.55; white-space: pre-wrap; word-break: break-word; color: var(--c-text-primary); }
 .vi-form { order: 1; display: flex; flex-direction: column; gap: 14px; min-width: 0; }

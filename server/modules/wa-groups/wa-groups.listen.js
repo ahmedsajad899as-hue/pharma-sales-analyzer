@@ -22,6 +22,7 @@ import { handleIncomingOrderMessage } from '../orders/bot-order-flow.js';
 import { countPendingOrders, MAX_PENDING_SILENT_PER_USER, findPendingByMessage } from '../orders/orders.service.js';
 import { retryable, shouldDeferForFullQueue, QUEUE_FULL_CODE } from './listen-retry.js';
 import { effectiveImageMode } from '../orders/order-extract.js';
+import { senderAliasFor } from './sender-names.js';
 
 export const LISTEN_SOURCE = 'wa_group';
 
@@ -253,6 +254,9 @@ async function runEntry(key, entry, link) {
 /** @param {{ jid, msgId, sender, senderName, text, imageBase64 }} m */
 export async function handleListenGroupMessage(m, link) {
   const sKey = senderKey(m.sender);
+  // اسم سمّاه المراجِع يدوياً (مندوب بمعرّف بلا رقم) يتقدّم على جهات الاتصال وpushName
+  const alias = await senderAliasFor(sKey).catch(() => null);
+  if (alias) m = { ...m, senderName: alias };
   const allowed = senderAllowed(link, sKey);
   // قائمة المرسلين تُقرأ طازجة (لا من الكاش) — وإلا رسائل متتالية تمسح بعضها
   const fresh = sKey

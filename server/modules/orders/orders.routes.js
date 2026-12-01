@@ -16,6 +16,7 @@ router.get   ('/pending',                ctrl.listPending);
 router.post  ('/pending/cancel-many',    ctrl.deletePendingMany);
 router.get   ('/pending/:id',            ctrl.getPending);
 router.get   ('/pending/:id/image/:idx', ctrl.getPendingImage);
+router.post  ('/pending/:id/sender-name', ctrl.renamePendingSenderCtrl);
 router.delete('/pending/:id',            ctrl.deletePending);
 
 export default router;

@@ -1878,6 +1878,15 @@ export async function getPendingOrderImagePath(userId, id, index) {
 }
 
 /** إلغاء طلبية معلَّقة بلا حفظ أي شيء منها. */
+/** يسمّي مرسل طلبية كروب (مندوب بمعرّف بلا رقم) — راجع wa-groups/sender-names.js */
+export async function renamePendingSender(userId, id, name) {
+  const row = await findVisiblePending(userId, id, { id: true, source: true, chatId: true, senderName: true });
+  if (!row) throw new AppError('الطلبية غير موجودة — ربما حُفظت أو أُلغيت.', 404, 'ORDER_NOT_FOUND');
+  if (row.source !== 'wa_group') throw new AppError('تسمية المرسل متاحة لطلبيات كروبات واتساب فقط.', 400, 'NOT_WA_GROUP');
+  const { renameGroupSender } = await import('../wa-groups/sender-names.js');
+  return renameGroupSender({ userId, order: row, name });
+}
+
 export async function deletePendingOrder(userId, id) {
   const row = await findVisiblePending(userId, id, { id: true, imageFiles: true, payload: true });
   if (!row) throw new AppError('الطلبية غير موجودة — ربما حُفظت أو أُلغيت.', 404, 'ORDER_NOT_FOUND');

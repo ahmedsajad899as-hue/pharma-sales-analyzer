@@ -2235,6 +2235,18 @@ model WaGroupLink {
   @@map("wa_group_links")
 }
 
+// اسم يدوي لمرسل في كروبات المندوبين (2026-12-01): بعض المندوبين يظهرون بمعرّف (username)
+// بلا رقم فلا يُحفَظون في جهات اتصال الهاتف المربوط. يتقدّم على الاسم المحفوظ وعلى pushName،
+// وعالمي (نفس الشخص بكل الكروبات)، ويبقى بعد إعادة ربط الرقم.
+model WaSenderName {
+  key         String   @id // senderKey: "9647…" أو "lid:…"
+  name        String
+  updatedById Int?
+  updatedAt   DateTime @updatedAt
+
+  @@map("wa_sender_names")
+}
+
 // ─── ملف زيارات أطباء مرفوع من تلكرام بانتظار مراجعة المستخدم بالتطبيق ──
 // (استُخرج فقط عبر extractVisitsFromExcel، لم يُحفَظ بعد — لا مطابقة/قبول تلقائي)
 model PendingVisitsImport {

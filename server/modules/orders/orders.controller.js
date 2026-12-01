@@ -7,7 +7,7 @@ import fs from 'fs';
 import prisma from '../../lib/prisma.js';
 import { recordLessons, recordCorrectionCase } from '../../lib/orderLearning.js';
 import {
-  listPendingOrders, getPendingOrder, deletePendingOrder,
+  listPendingOrders, getPendingOrder, deletePendingOrder, renamePendingSender,
   countVisiblePendingOrders, getPendingOrderImagePath, listOfficeScientificReps,
   refreshReviewRow, catalogSuggestions, listReviewHelpers, setReviewHelpers,
 } from './orders.service.js';
@@ -69,6 +69,13 @@ export async function getPendingImage(req, res, next) {
       else res.destroy();
     });
     stream.pipe(res);
+  } catch (e) { next(e); }
+}
+
+// ── POST /api/orders/pending/:id/sender-name { name } — تسمية مرسل كروب واتساب ──
+export async function renamePendingSenderCtrl(req, res, next) {
+  try {
+    res.json({ success: true, data: await renamePendingSender(req.user.id, req.params.id, req.body?.name) });
   } catch (e) { next(e); }
 }
 
