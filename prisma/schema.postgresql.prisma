@@ -2246,6 +2246,19 @@ model PendingVisitsImport {
   @@map("pending_visits_imports")
 }
 
+// مساعدو مراجعة طلبيات البوت (2026-12-01): helper يرى طابور owner كاملاً (ما يراه owner)
+// ويعدّل/يحفظ/يلغي. الحجز payload.claim يمنع الحفظ مرتين. يختارهم owner من مكتبه.
+model OrderReviewHelper {
+  id        Int      @id @default(autoincrement())
+  ownerId   Int
+  helperId  Int
+  createdAt DateTime @default(now())
+
+  @@unique([ownerId, helperId])
+  @@index([helperId])
+  @@map("order_review_helpers")
+}
+
 // ─── طلبية صيدلية وصلت عبر بوت (تلكرام/فايبر) بانتظار مراجعة المستخدم بالتطبيق ─
 // استُخرجت بـGemini فقط ولم تُحفَظ كمبيعات. الحفظ النهائي يمرّ حصراً بمسار الإدخال
 // اليدوي القائم (insertManualSales عبر POST /api/sales/manual) بعد تأكيد المستخدم —

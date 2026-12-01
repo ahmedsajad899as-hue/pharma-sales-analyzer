@@ -9,6 +9,8 @@ router.get   ('/scientific-reps',        ctrl.listScientificReps);
 router.get   ('/catalog-suggest',        ctrl.catalogSuggest);
 router.post  ('/refresh-row',            ctrl.refreshRow);
 router.post  ('/learn',                  ctrl.learnFromReview);
+router.get   ('/helpers',                ctrl.getHelpers);
+router.put   ('/helpers',                ctrl.putHelpers);
 router.get   ('/pending/count',          ctrl.getPendingCount);
 router.get   ('/pending',                ctrl.listPending);
 router.post  ('/pending/cancel-many',    ctrl.deletePendingMany);

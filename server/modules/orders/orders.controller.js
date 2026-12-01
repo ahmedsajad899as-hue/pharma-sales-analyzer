@@ -9,8 +9,16 @@ import { recordLessons, recordCorrectionCase } from '../../lib/orderLearning.js'
 import {
   listPendingOrders, getPendingOrder, deletePendingOrder,
   countVisiblePendingOrders, getPendingOrderImagePath, listOfficeScientificReps,
-  refreshReviewRow, catalogSuggestions,
+  refreshReviewRow, catalogSuggestions, listReviewHelpers, setReviewHelpers,
 } from './orders.service.js';
+
+// ── GET/PUT /api/orders/helpers — مساعدو مراجعة الطلبيات (2026-12-01) ─────────
+export async function getHelpers(req, res, next) {
+  try { res.json({ success: true, data: await listReviewHelpers(req.user.id) }); } catch (e) { next(e); }
+}
+export async function putHelpers(req, res, next) {
+  try { res.json({ success: true, data: await setReviewHelpers(req.user.id, req.body?.helperIds) }); } catch (e) { next(e); }
+}
 
 // ── POST /api/orders/refresh-row — إعادة تخمين صفّ بعد تغيير مادته/منطقته ────
 export async function refreshRow(req, res, next) {

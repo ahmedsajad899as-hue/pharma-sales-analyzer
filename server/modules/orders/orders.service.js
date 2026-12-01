@@ -1139,16 +1139,67 @@ export async function countPendingOrders(userId) {
 // و claimPendingOrders يمنع حفظه مرتين حين يضغطان «حفظ» معاً.
 const OFFICE_REVIEW_ROLES = new Set(['office_employee']);
 
-/** شرط Prisma للطلبيات التي يراها المستخدم: طلبياته + (موظف المكتب) المحوَّلة لمدراء مكتبه. */
-export async function pendingVisibleWhere(userId) {
+/** ما يراه المستخدم بنفسه: طلبياته + (موظف المكتب) المحوَّلة لمدراء مكتبه. */
+async function ownVisibleConds(userId) {
   const me = await prisma.user.findUnique({ where: { id: userId }, select: { role: true, officeId: true } });
-  if (!me?.officeId || !OFFICE_REVIEW_ROLES.has(me.role)) return { userId };
+  if (!me?.officeId || !OFFICE_REVIEW_ROLES.has(me.role)) return [{ userId }];
+  return [
+    { userId },
+    { user: { officeId: me.officeId }, payload: { path: ['originUserId'], gt: 0 } },
+  ];
+}
+
+/**
+ * شرط Prisma للطلبيات التي يراها المستخدم: ما يراه بنفسه + طابور كل من جعله «مساعداً»
+ * (OrderReviewHelper، 2026-12-01) — المساعد يرى ما يراه صاحب الطابور تماماً، مستوى واحد
+ * (مساعد المساعد لا يرث). كل مسارات العرض/الحفظ/الإلغاء/الحجز تمرّ من هنا.
+ */
+export async function pendingVisibleWhere(userId) {
+  const owners = await prisma.orderReviewHelper.findMany({ where: { helperId: userId }, select: { ownerId: true } })
+    .catch(() => []); // الجدول قبل db push — لا يُسقط الطابور
+  const conds = await ownVisibleConds(userId);
+  for (const { ownerId } of owners) {
+    if (ownerId !== userId) conds.push(...await ownVisibleConds(ownerId));
+  }
+  return conds.length === 1 ? conds[0] : { OR: conds };
+}
+
+// ─── مساعدو المراجعة: صاحب الطابور يختار من مكتبه (2026-12-01) ────────────────
+const HELPER_ROLES = ['office_employee', 'office_manager', 'office_hr', 'company_manager', 'product_manager', 'supervisor', 'manager', 'admin'];
+
+/** المساعدون الحاليون + المرشّحون (حسابات فعّالة في نفس المكتب)، ومن أنا مساعد عندهم. */
+export async function listReviewHelpers(userId) {
+  const me = await prisma.user.findUnique({ where: { id: userId }, select: { officeId: true } });
+  const [mine, helpingFor] = await Promise.all([
+    prisma.orderReviewHelper.findMany({ where: { ownerId: userId }, select: { helperId: true } }),
+    prisma.orderReviewHelper.findMany({ where: { helperId: userId }, select: { ownerId: true } }),
+  ]);
+  const candidates = me?.officeId ? await prisma.user.findMany({
+    where: { officeId: me.officeId, isActive: true, role: { in: HELPER_ROLES }, id: { not: userId } },
+    select: { id: true, username: true, displayName: true, role: true },
+    orderBy: { id: 'asc' },
+  }) : [];
+  const ownerIds = helpingFor.map(h => h.ownerId);
+  const owners = ownerIds.length ? await prisma.user.findMany({ where: { id: { in: ownerIds } }, select: { id: true, username: true, displayName: true } }) : [];
   return {
-    OR: [
-      { userId },
-      { user: { officeId: me.officeId }, payload: { path: ['originUserId'], gt: 0 } },
-    ],
+    helperIds: mine.map(h => h.helperId),
+    candidates: candidates.map(u => ({ id: u.id, name: u.displayName || u.username, role: u.role })),
+    helpingFor: owners.map(u => ({ id: u.id, name: u.displayName || u.username })),
   };
+}
+
+/** يستبدل قائمة مساعدي المستخدم — المرشّحون من مكتبه فقط. */
+export async function setReviewHelpers(userId, ids) {
+  const { candidates } = await listReviewHelpers(userId);
+  const allowed = new Set(candidates.map(c => c.id));
+  const want = [...new Set((Array.isArray(ids) ? ids : []).map(Number))].filter(id => allowed.has(id));
+  await prisma.$transaction([
+    prisma.orderReviewHelper.deleteMany({ where: { ownerId: userId, helperId: { notIn: want } } }),
+    ...want.map(helperId => prisma.orderReviewHelper.upsert({
+      where: { ownerId_helperId: { ownerId: userId, helperId } }, create: { ownerId: userId, helperId }, update: {},
+    })),
+  ]);
+  return listReviewHelpers(userId);
 }
 
 async function findVisiblePending(userId, id, select) {
@@ -1635,9 +1686,10 @@ export async function loadOrderOrigins(reviewerId, ids) {
   const list = [...new Set((ids || []).map(Number).filter(Number.isFinite))];
   if (!reviewerId || !list.length) return new Map();
   const rows = await prisma.pendingBotOrder.findMany({
-    where: { AND: [await pendingVisibleWhere(reviewerId), { id: { in: list } }] }, select: { id: true, payload: true },
+    where: { AND: [await pendingVisibleWhere(reviewerId), { id: { in: list } }] }, select: { id: true, userId: true, payload: true },
   });
-  return new Map(rows.map(r => [r.id, Number(r.payload?.originUserId) || reviewerId]));
+  // غير المحوَّلة تُحفَظ باسم صاحبها (المساعد يحفظ طلبية وليد ⇒ ملف وليد/مكتبه لا ملف المساعد).
+  return new Map(rows.map(r => [r.id, Number(r.payload?.originUserId) || r.userId || reviewerId]));
 }
 
 /**
@@ -1689,6 +1741,9 @@ export async function listPendingOrders(userId) {
 
   // صفوف تخصّ ايتمات مدراء الشركات تُحوَّل لهم قبل العرض (مرة لكل طلبية).
   await routeQueuedOrders(userId);
+  // المساعد يفتح الطابور قبل صاحبه: نفس التحويل لطابور صاحبه (وإلا رأى صفوفاً قبل توزيعها).
+  const owners = await prisma.orderReviewHelper.findMany({ where: { helperId: userId }, select: { ownerId: true } }).catch(() => []);
+  for (const { ownerId } of owners) await routeQueuedOrders(ownerId).catch(() => {});
 
   const rows = await prisma.pendingBotOrder.findMany({
     where: await pendingVisibleWhere(userId),

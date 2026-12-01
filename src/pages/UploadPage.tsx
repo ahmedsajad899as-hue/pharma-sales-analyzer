@@ -116,7 +116,13 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
 
   // Manual / invoice-image sales entry
   const [showManualModal, setShowManualModal] = useState(false);
-  const ordersFeature = hasFeature('bot_orders_review');
+  // مساعدو مراجعة الطلبيات (2026-12-01): من جعله غيره «مساعداً» يرى طابوره ولو بلا الميزة.
+  type HelpInfo = { helperIds: number[]; candidates: { id: number; name: string; role: string }[]; helpingFor: { id: number; name: string }[] };
+  const [helpInfo, setHelpInfo] = useState<HelpInfo | null>(null);
+  const [helpersOpen, setHelpersOpen] = useState(false);
+  const [helpersDraft, setHelpersDraft] = useState<Set<number>>(new Set());
+  const ownOrdersFeature = hasFeature('bot_orders_review');
+  const ordersFeature = ownOrdersFeature || (helpInfo?.helpingFor.length ?? 0) > 0;
   // مرجع للعدّ كي يقرأه مؤقّت الاستقصاء بلا أن يُعاد بناؤه عند كل تغيّر بالقائمة.
   const pendingOrdersCountRef = useRef(0);
   // مبيعات مذاخر ناقصة من ميركاتو (نموذج إكسل مخصّص لمدير الشركة/قائد الفريق)
@@ -282,6 +288,19 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
     setBotPanel(false);
   }, [token]);
   const cancelPendingOrder = useCallback((id: number) => cancelPendingOrders([id]), [cancelPendingOrders]);
+  useEffect(() => {
+    if (!token) return;
+    fetch(`${API}/api/orders/helpers`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => r.json()).then(j => { if (j?.success) setHelpInfo(j.data); }).catch(() => { /* اختياري */ });
+  }, [token]);
+  const saveHelpers = useCallback(async () => {
+    const r = await fetch(`${API}/api/orders/helpers`, {
+      method: 'PUT', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ helperIds: [...helpersDraft] }),
+    }).then(x => x.json()).catch(() => null);
+    if (r?.success) { setHelpInfo(r.data); setHelpersOpen(false); } else window.alert('تعذّر الحفظ — حاول مرة أخرى.');
+  }, [helpersDraft, token]);
+
   // «إلغاء الكل» (2026-12-01): طلب واحد للسيرفر بدل مئات الطلبات المتوازية.
   const [cancellingAll, setCancellingAll] = useState(false);
   const cancelAllPending = useCallback(async () => {
@@ -1265,7 +1284,41 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
                 {cancellingAll ? '⏳ جاري الإلغاء…' : `🗑️ إلغاء الكل (${pendingOrders.length})`}
               </button>
             )}
+            {ownOrdersFeature && (helpInfo?.candidates.length ?? 0) > 0 && (
+              <button onClick={() => { setHelpersDraft(new Set(helpInfo!.helperIds)); setHelpersOpen(true); }}
+                title="موظفون من مكتبك يرون هذه الطلبيات ويعدّلون ويحفظون ويلغون مثلك"
+                style={{ padding: '7px 12px', background: '#fff', color: '#4338ca', border: '1px solid #c7d2fe', borderRadius: 8, fontWeight: 800, fontSize: 12.5, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                👥 مساعدون{helpInfo!.helperIds.length ? ` (${helpInfo!.helperIds.length})` : ''}
+              </button>
+            )}
           </div>
+          {(helpInfo?.helpingFor.length ?? 0) > 0 && (
+            <div style={{ fontSize: 11.5, color: '#4338ca', marginTop: -4, marginBottom: 8 }}>
+              👥 تساعد في مراجعة طلبيات: {helpInfo!.helpingFor.map(h => h.name).join('، ')}
+            </div>
+          )}
+          {helpersOpen && helpInfo && (
+            <div onClick={() => setHelpersOpen(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,.45)', zIndex: 1000, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }}>
+              <div onClick={e => e.stopPropagation()} dir="rtl" style={{ background: '#fff', borderRadius: 12, padding: 18, width: 'min(420px, 100%)', maxHeight: '80vh', overflow: 'auto', boxShadow: '0 20px 50px rgba(0,0,0,.25)' }}>
+                <div style={{ fontWeight: 800, fontSize: 15, marginBottom: 4 }}>👥 مساعدو مراجعة الطلبيات</div>
+                <div style={{ fontSize: 12, color: '#64748b', marginBottom: 12 }}>
+                  من تختاره يرى كل طلبياتك المحلَّلة ويعدّل ويحفظ ويلغي مثلك. من يحفظ أولاً تختفي الطلبية عند الباقين.
+                </div>
+                {helpInfo.candidates.map(c => (
+                  <label key={c.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '7px 4px', borderBottom: '1px solid #f1f5f9', cursor: 'pointer', fontSize: 13 }}>
+                    <input type="checkbox" checked={helpersDraft.has(c.id)} onChange={e => {
+                      const n = new Set(helpersDraft); if (e.target.checked) n.add(c.id); else n.delete(c.id); setHelpersDraft(n);
+                    }} />
+                    <span style={{ fontWeight: 700 }}>{c.name}</span>
+                  </label>
+                ))}
+                <div style={{ display: 'flex', gap: 8, marginTop: 14, justifyContent: 'flex-end' }}>
+                  <button onClick={() => setHelpersOpen(false)} style={{ padding: '7px 14px', background: '#fff', border: '1px solid #e2e8f0', borderRadius: 8, cursor: 'pointer' }}>إلغاء</button>
+                  <button onClick={saveHelpers} style={{ padding: '7px 16px', background: '#4338ca', color: '#fff', border: 'none', borderRadius: 8, fontWeight: 800, cursor: 'pointer' }}>حفظ</button>
+                </div>
+              </div>
+            </div>
+          )}
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {pendingOrders.map(o => (
               <div key={o.id} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', background: '#fff', border: '1px solid #fde68a', borderRadius: 8, padding: '7px 10px' }}>
