@@ -1,8 +1,8 @@
-// ─── «المندوب العام» — إخفاء مبيعه وارجاعه عن مدراء الشركات في «التحليل الشامل» ───
+// ─── «المندوب العام» — إخفاء مبيعه وارجاعه عن الجميع في «التحليل الشامل» ───
 // ملف المكتب يحمل في عمود «المندوب» قيمة «المندوب العام» لطلبيات لا يملكها مندوب بعينه.
 // صاحب الملف (موظف المكتب) يقرّر من صفحة «المندوبين العلميين» إن كان هذا المبيع يُحسب
 // لمدراء الشركات. الافتراضي: مخفي (User.showGeneralRepSales = false).
-// يُطبَّق فقط حين يكون المُشاهِد مدير شركة — صاحب الملف نفسه يرى ملفه كاملاً.
+// يُطبَّق على كل المُشاهِدين (مدراء الشركات وموظفي المكتب وصاحب الملف نفسه) — طلب صريح 2026-12-01.
 import prisma from './prisma.js';
 import { normalizeArabic } from '../modules/sales/sales.repository.js';
 
@@ -22,12 +22,12 @@ export async function setShowGeneralRepSales(userId, show) {
 
 /**
  * معرّفات صفوف «المندوب العام» التي تُستبعد لهذا المُشاهِد، أو [] إن لا استبعاد.
- * المُشاهِد مدير شركة + أحد أصحاب الملفات (غيره) لم يُفعّل الإظهار.
+ * أحد أصحاب الملفات لم يُفعّل الإظهار — لكل المُشاهِدين أياً كان دورهم.
  */
 export async function generalRepIdsToExclude(fileIds, viewerId, viewerRole) {
-  if (viewerRole !== 'company_manager' || !fileIds?.length) return [];
+  if (!fileIds?.length) return [];
   const owners = await prisma.uploadedFile.findMany({
-    where: { id: { in: fileIds }, NOT: { userId: viewerId } },
+    where: { id: { in: fileIds } },
     select: { user: { select: { showGeneralRepSales: true } } },
   });
   if (!owners.some(f => f.user && !f.user.showGeneralRepSales)) return [];
