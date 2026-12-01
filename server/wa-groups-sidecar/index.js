@@ -27,7 +27,7 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import pino from 'pino';
 import makeWASocket, {
-  useMultiFileAuthState, DisconnectReason, Browsers, downloadMediaMessage, decryptPollVote, jidNormalizedUser,
+  useMultiFileAuthState, DisconnectReason, Browsers, downloadMediaMessage, decryptPollVote, jidNormalizedUser, fetchLatestWaWebVersion,
 } from '@whiskeysockets/baileys';
 import { shouldHandleUpsert, createSeenStore, forwardWithRetry } from './inbound-guard.js';
 
@@ -48,6 +48,8 @@ const logger = pino({ level: 'warn' });
 const state = { status: 'starting', me: null, qr: null, pairingCode: null, error: null, since: new Date().toISOString() };
 let sock = null;
 let reconnectTimer = null;
+let failStreak = 0;
+let lastCloseLog = '';
 
 // ─── الكروبات المعنيّة (مذاخر مربوطة) ────────────────────────────────────────
 
@@ -144,12 +146,35 @@ function enqueue(fn) {
 
 // ─── الاتصال ─────────────────────────────────────────────────────────────────
 
+// إصدار واتساب ويب: المدمج في Baileys يتقادم فيرفض واتساب الاتصال بـ405 «Connection Failure»
+// (2026-12-01: المدمج 1043857760 والحالي 1056653580 — الخدمة بقيت مفصولة ساعات).
+// نأخذ الحالي من web.whatsapp.com، ونحتفظ بآخر قيمة ناجحة إن تعذّر الجلب.
+let waVersion = null;
+let waVersionAt = 0;
+async function currentWaVersion() {
+  if (waVersion && Date.now() - waVersionAt < 6 * 3600_000) return waVersion;
+  try {
+    const r = await Promise.race([
+      fetchLatestWaWebVersion({}),
+      new Promise((_, rej) => setTimeout(() => rej(new Error('timeout')), 10_000)),
+    ]);
+    if (r?.isLatest && Array.isArray(r.version)) {
+      if (String(r.version) !== String(waVersion)) console.log('[wa-groups] إصدار واتساب ويب:', r.version.join('.'));
+      waVersion = r.version;
+      waVersionAt = Date.now();
+    }
+  } catch (e) { console.error('[wa-groups] تعذّر جلب إصدار واتساب ويب:', e.message); }
+  return waVersion;
+}
+
 async function connect() {
   clearTimeout(reconnectTimer);
   fs.mkdirSync(AUTH_DIR, { recursive: true });
   const { state: auth, saveCreds } = await useMultiFileAuthState(AUTH_DIR);
+  const version = await currentWaVersion();
   const me = makeWASocket({
     auth,
+    ...(version ? { version } : {}),
     logger,
     browser: Browsers.ubuntu('Chrome'),
     markOnlineOnConnect: false,
@@ -159,17 +184,32 @@ async function connect() {
   sock = me;
   sock.ev.on('creds.update', saveCreds);
 
+  // حارس الاتصال العالق: بعد 503 من واتساب فُتح اتصال جديد وبقي 6 ساعات بلا open ولا close
+  // (2026-12-01) فلم تُعَد المحاولة أبداً. إن لم يكتمل خلال 90 ثانية نُنهيه فيُطلق close فيُعاد.
+  const watchdog = setTimeout(() => {
+    if (sock !== me || state.status === 'connected' || state.status === 'awaiting_link') return;
+    console.error('[wa-groups] الاتصال لم يكتمل خلال 90 ثانية — يُنهى ويُعاد');
+    try { me.end(new Error('connect timeout')); } catch {}
+  }, 90_000);
+
   sock.ev.on('connection.update', (u) => {
     // اتصال قديم أُنهي عمداً (جلسة ربط جديدة من /pair) — أحداثه لا تمسّ الحالة ولا تعيد الاتصال
     if (sock !== me) return;
     if (u.qr) { state.qr = u.qr; state.status = 'awaiting_link'; state.error = null; }
     if (u.connection === 'open') {
+      clearTimeout(watchdog);
+      failStreak = 0;
+      lastCloseLog = '';
       Object.assign(state, { status: 'connected', qr: null, pairingCode: null, error: null, me: sock.user?.id || null, since: new Date().toISOString() });
       console.log('[wa-groups] متصل:', state.me);
       refreshKnownJids();
     }
     if (u.connection === 'close') {
+      clearTimeout(watchdog);
       const code = u.lastDisconnect?.error?.output?.statusCode;
+      // سجلّ سبب الانقطاع (مرة لكل سبب جديد لا كل 5 ثوانٍ) — بدونه لا يُعرف لماذا يرفض واتساب
+      const why = `${code ?? '?'} ${u.lastDisconnect?.error?.message || ''}`;
+      if (why !== lastCloseLog) { console.error('[wa-groups] انقطع:', why); lastCloseLog = why; }
       if (code === DisconnectReason.loggedOut) {
         console.error('[wa-groups] فُصل الرقم (logged out) — يلزم ربط جديد');
         fs.rmSync(AUTH_DIR, { recursive: true, force: true });
@@ -180,7 +220,13 @@ async function connect() {
         state.status = 'reconnecting';
         state.error = u.lastDisconnect?.error?.message || null;
       }
-      reconnectTimer = setTimeout(() => connect().catch(e => console.error('[wa-groups] connect:', e)), code === DisconnectReason.loggedOut ? 2000 : 5000);
+      // تباطؤ تدريجي عند الفشل المتكرر (5ث ← 60ث) بدل الطرق كل 5 ثوانٍ بلا نهاية
+      failStreak++;
+      const delay = code === DisconnectReason.loggedOut ? 2000 : Math.min(60_000, 5000 * 2 ** Math.min(failStreak - 1, 4));
+      reconnectTimer = setTimeout(() => connect().catch(e => {
+        console.error('[wa-groups] connect:', e);
+        reconnectTimer = setTimeout(() => connect().catch(() => {}), 30_000);
+      }), delay);
     }
   });
 
