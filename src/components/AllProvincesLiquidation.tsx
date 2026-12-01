@@ -30,12 +30,9 @@ interface Props {
 
 const nf = (n: number) => Math.round(n).toLocaleString('en-US');
 const todayBaghdad = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Baghdad' }).format(new Date());
-const SOURCE_STYLE: Record<string, React.CSSProperties> = {
-  'ميركاتو':          { background: '#ede9fe', color: '#6d28d9', borderColor: '#c4b5fd' },
-  'مبيعات المندوب':   { background: '#dcfce7', color: '#15803d', borderColor: '#86efac' },
-  'إرجاع':            { background: '#fee2e2', color: '#b91c1c', borderColor: '#fca5a5' },
-};
-const DEFAULT_SOURCE: React.CSSProperties = { background: '#e0f2fe', color: '#0369a1', borderColor: '#7dd3fc' };
+// تصميم رسمي: رمادي محايد، اللون فقط للسالب (إرجاع)
+const INK = '#111827', MUTED = '#6b7280', LINE = '#e5e7eb', HEAD_BG = '#f3f4f6', GROUP_BG = '#f9fafb';
+const SOURCE_SHORT: Record<string, string> = { 'ملف اللكوديشن': 'لكوديشن', 'مبيعات المندوب': 'مبيعات' };
 const COLS = 12;
 
 type Sum = { qty: number; bonus: number; usd: number; orders: Set<string> };
@@ -142,7 +139,7 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
       const aoa: any[][] = [[`لكوديشن كل المحافظات — ${period}${filterDesc ? ` — ${filterDesc}` : ''}`], head];
       const kinds: Kind[] = ['title', 'head'];
       for (const g of groups) {
-        aoa.push([g.province, g.leader, `${g.reps.length} مندوب`, '', '', `${g.sum.orders.size} طلبية`, '', '', '', '', g.sum.qty, g.sum.bonus || null, null, toNum(g.sum.usd), '']);
+        aoa.push([g.province, g.leader, `${g.reps.length} مندوب`, '', '', '', '', '', '', '', null, null, null, null, '']);
         kinds.push('prov');
         for (const rp of g.reps) {
           aoa.push([g.province, g.leader, rp.repName, '', '', `${rp.sum.orders.size} طلبية`, '', '', '', '', rp.sum.qty, rp.sum.bonus || null, null, toNum(rp.sum.usd), '']);
@@ -160,8 +157,8 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
       const ws = XLSX.utils.aoa_to_sheet(aoa);
       ws['!cols'] = [12, 16, 18, 11, 14, 24, 14, 20, 30, 12, 9, 8, 11, 14, 14].map(wch => ({ wch }));
       ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: head.length - 1 } }];
-      const FILL: Partial<Record<Kind, string>> = { head: 'F1F5F9', prov: 'E8EEFB', rep: 'F5F3FB', total: 'E2E8F0' };
-      const COLOR: Partial<Record<Kind, string>> = { prov: '1F4FB4', rep: '4C1D95' };
+      const FILL: Partial<Record<Kind, string>> = { head: 'E5E7EB', prov: 'F3F4F6', rep: 'F9FAFB', total: 'E5E7EB' };
+      const COLOR: Partial<Record<Kind, string>> = {};
       aoa.forEach((row, ri) => {
         const kind = kinds[ri];
         for (let c = 0; c < head.length; c++) {
@@ -182,8 +179,6 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
       const strongRows = new Set<number>([0]);
       for (const g of groups) {
         for (const rp of g.reps) s2.push([g.province, g.leader, rp.repName, rp.sum.orders.size, rp.lines.length, rp.sum.qty, toNum(rp.sum.usd)]);
-        strongRows.add(s2.length);
-        s2.push([`مجموع ${g.province}`, g.leader, `${g.reps.length} مندوب`, g.sum.orders.size, g.reps.reduce((a, x) => a + x.lines.length, 0), g.sum.qty, toNum(g.sum.usd)]);
       }
       strongRows.add(s2.length);
       s2.push(['المجموع الكلي', '', `${groups.length} محافظة`, total.orders.size, shown.length, total.qty, toNum(total.usd)]);
@@ -196,7 +191,7 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
           if (!ws2[ref]) ws2[ref] = { t: 's', v: '' };
           ws2[ref].s = {
             font: { bold: strong },
-            ...(strong ? { fill: { patternType: 'solid', fgColor: { rgb: ri === 0 ? 'F1F5F9' : 'E8EEFB' } } } : {}),
+            ...(strong ? { fill: { patternType: 'solid', fgColor: { rgb: 'E5E7EB' } } } : {}),
             alignment: { horizontal: c >= 3 ? 'left' : 'right', readingOrder: 2 }, border: borders,
           };
           if (c >= 3 && typeof row[c] === 'number') ws2[ref].z = '#,##0';
@@ -256,40 +251,39 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
     finally { wrap.remove(); setBusy(''); }
   };
 
-  const th: React.CSSProperties = { padding: '8px 8px', fontSize: 12, fontWeight: 800, color: '#334155', background: '#f1f5f9', borderBottom: '1px solid #cbd5e1', textAlign: 'right', whiteSpace: isMobile ? 'normal' : 'nowrap', position: 'sticky', top: 0, zIndex: 2 };
+  const th: React.CSSProperties = { padding: '6px 8px', fontSize: 11.5, fontWeight: 700, color: '#374151', background: HEAD_BG, borderBottom: '1px solid #d1d5db', textAlign: 'right', whiteSpace: isMobile ? 'normal' : 'nowrap', position: 'sticky', top: 0, zIndex: 2 };
   // الهاتف: النص يلتف والحشو أصغر كي يبقى الخط أكبر حين يُصغَّر الجدول ليلائم الشاشة
-  const td: React.CSSProperties = { padding: isMobile ? '5px 4px' : '6px 8px', fontSize: 12.5, color: '#0f172a', borderBottom: '1px solid #eef2f7', whiteSpace: isMobile ? 'normal' : 'nowrap', ...(isMobile ? { fontWeight: 600 } : {}) };
+  const td: React.CSSProperties = { padding: isMobile ? '4px 4px' : '4px 8px', fontSize: 12, color: INK, borderBottom: `1px solid ${LINE}`, whiteSpace: isMobile ? 'normal' : 'nowrap', ...(isMobile ? { fontWeight: 600 } : {}) };
   const num: React.CSSProperties = { ...td, textAlign: 'left', direction: 'ltr', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' };
-  const dash = <span style={{ color: '#cbd5e1' }}>—</span>;
-  const sel: React.CSSProperties = { border: '1px solid #cbd5e1', borderRadius: 999, padding: '6px 10px', fontSize: 12.5, background: '#fff', maxWidth: 220 };
-  const chip = (on: boolean): React.CSSProperties => ({ border: 'none', borderRadius: 6, padding: '4px 12px', fontSize: 12.5, cursor: 'pointer', background: on ? '#fff' : 'transparent', color: on ? '#0f172a' : '#64748b', fontWeight: on ? 800 : 600, boxShadow: on ? '0 1px 2px rgba(0,0,0,.08)' : 'none' });
+  const dash = <span style={{ color: '#d1d5db' }}>—</span>;
+  const sel: React.CSSProperties = { border: '1px solid #d1d5db', borderRadius: 6, padding: '5px 8px', fontSize: 12, background: '#fff', color: INK, maxWidth: 200 };
+  const chip = (on: boolean): React.CSSProperties => ({ border: 'none', borderRadius: 4, padding: '3px 10px', fontSize: 12, cursor: 'pointer', background: on ? '#fff' : 'transparent', color: on ? INK : MUTED, fontWeight: on ? 700 : 500, boxShadow: on ? '0 1px 2px rgba(0,0,0,.08)' : 'none' });
+  const btn = (active = true): React.CSSProperties => ({ border: '1px solid #d1d5db', background: '#fff', color: '#374151', borderRadius: 6, padding: '5px 10px', fontSize: 12, fontWeight: 600, cursor: active ? 'pointer' : 'default', whiteSpace: 'nowrap' });
   const sumLine = (s: Sum) => (
-    <span style={{ display: 'inline-flex', gap: 10, alignItems: 'baseline', fontSize: 12, color: '#475569', fontWeight: 700 }}>
+    <span style={{ display: 'inline-flex', gap: 12, alignItems: 'baseline', fontSize: 11.5, color: MUTED, fontWeight: 600 }}>
       <span>{nf(s.orders.size)} طلبية</span>
-      <span>· كمية {nf(s.qty)}</span>
-      <bdi dir="ltr" style={{ fontWeight: 900, color: s.usd < 0 ? '#be123c' : '#0f766e', fontSize: 13 }}>{fmtVal(s.usd)} {currencyLabel}</bdi>
+      <span>كمية {nf(s.qty)}</span>
+      <bdi dir="ltr" style={{ fontWeight: 700, color: s.usd < 0 ? '#b91c1c' : INK, fontSize: 12 }}>{fmtVal(s.usd)} {currencyLabel}</bdi>
     </span>
   );
 
   return (
     <div dir="rtl" onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: 1100, background: 'rgba(15,23,42,.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 }}>
-      <div onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 18, width: 'min(1500px, 100%)', height: '92vh', display: 'flex', flexDirection: 'column', boxShadow: '0 24px 60px rgba(15,23,42,.35)' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 16px 8px', flexWrap: 'wrap' }}>
-          <div>
-            <div style={{ fontSize: 17, fontWeight: 900, color: '#0f172a' }}>لكوديشن كل المحافظات</div>
-            <div style={{ fontSize: 12, color: '#64748b' }}>كل مندوب: مبيعاته المؤكدة + ميركاتو وملف اللكوديشن باسمه، بلا تكرار</div>
-          </div>
+      <div onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 10, width: 'min(1500px, 100%)', height: '92vh', display: 'flex', flexDirection: 'column', boxShadow: '0 20px 50px rgba(0,0,0,.25)' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 16px 8px', flexWrap: 'wrap' }}>
+          <div style={{ fontSize: 16, fontWeight: 800, color: INK }}
+            title="كل مندوب: مبيعاته المؤكدة + ميركاتو وملف اللكوديشن باسمه، بلا تكرار">لكوديشن كل المحافظات</div>
           <span style={{ flex: 1 }} />
           {!loading && !err && (
-            <span style={{ fontSize: 12.5, color: '#334155', fontWeight: 700 }}>
-              {nf(groups.length)} محافظة · {nf(total.orders.size)} طلبية · {nf(shown.length)} سطر · <bdi dir="ltr">{fmtVal(total.usd)} {currencyLabel}</bdi>
+            <span style={{ fontSize: 12, color: MUTED, fontWeight: 600 }}>
+              {nf(groups.length)} محافظة · {nf(total.orders.size)} طلبية · <bdi dir="ltr" style={{ color: INK, fontWeight: 700 }}>{fmtVal(total.usd)} {currencyLabel}</bdi>
             </span>
           )}
-          <button type="button" onClick={onClose} style={{ border: 'none', background: '#f1f5f9', borderRadius: 999, width: 32, height: 32, cursor: 'pointer', fontSize: 16 }} aria-label="إغلاق">✕</button>
+          <button type="button" onClick={onClose} style={{ border: '1px solid #e5e7eb', background: '#fff', borderRadius: 6, width: 30, height: 30, cursor: 'pointer', fontSize: 14, color: MUTED }} aria-label="إغلاق">✕</button>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '0 16px 10px', borderBottom: '1px solid #e2e8f0', flexWrap: 'wrap' }}>
-          <div style={{ display: 'inline-flex', gap: 2, background: '#f1f5f9', borderRadius: 8, padding: 2 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '0 16px 8px', borderBottom: `1px solid ${LINE}`, flexWrap: 'wrap' }}>
+          <div style={{ display: 'inline-flex', gap: 2, background: HEAD_BG, borderRadius: 6, padding: 2 }}>
             <button type="button" style={chip(day === '')} onClick={() => setDay('')} title="كل أيام الشهر المختار في الصفحة">كل الأيام</button>
             <button type="button" style={chip(day === today)} onClick={() => setDay(today)}>اليوم</button>
           </div>
@@ -308,22 +302,20 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
             {items.map(i => <option key={i} value={i}>{i}</option>)}
           </select>
           <input value={q} onChange={e => setQ(e.target.value)} placeholder="بحث: صيدلية / منطقة / مذخر / فاتورة"
-            style={{ ...sel, flex: 1, minWidth: 180, maxWidth: 'none', padding: '6px 14px' }} />
+            style={{ ...sel, flex: 1, minWidth: 180, maxWidth: 'none', padding: '5px 10px' }} />
           {(province || repId !== '' || item || q) && (
-            <button type="button" onClick={() => { setProvince(''); setRepId(''); setItem(''); setQ(''); }}
-              style={{ border: '1px solid #cbd5e1', background: '#fff', borderRadius: 999, padding: '5px 12px', fontSize: 12, fontWeight: 700, color: '#475569', cursor: 'pointer' }}>مسح الفلاتر</button>
+            <button type="button" onClick={() => { setProvince(''); setRepId(''); setItem(''); setQ(''); }} style={btn()}>مسح الفلاتر</button>
           )}
           {groups.length > 1 && (
-            <button type="button" onClick={() => setCollapsed(anyOpen ? new Set(allKeys) : new Set())}
-              style={{ border: '1px solid #cbd5e1', background: '#fff', borderRadius: 999, padding: '5px 12px', fontSize: 12, fontWeight: 700, color: '#475569', cursor: 'pointer' }}>{anyOpen ? 'طيّ الكل' : 'فتح الكل'}</button>
+            <button type="button" onClick={() => setCollapsed(anyOpen ? new Set(allKeys) : new Set())} style={btn()}>{anyOpen ? 'طيّ الكل' : 'فتح الكل'}</button>
           )}
           <button type="button" onClick={exportExcel} disabled={!!busy || loading || !shown.length} title="كل السطور المعروضة بعد الفلاتر (مع المطوية) + ورقة ملخص لكل مندوب"
-            style={{ border: '1px solid #86efac', background: '#f0fdf4', color: '#15803d', borderRadius: 999, padding: '5px 12px', fontSize: 12, fontWeight: 800, cursor: busy || !shown.length ? 'default' : 'pointer', opacity: busy && busy !== 'xlsx' ? 0.5 : 1, whiteSpace: 'nowrap' }}>
-            {busy === 'xlsx' ? 'جاري التصدير…' : '⬇ إكسل'}
+            style={{ ...btn(!busy && !!shown.length), opacity: busy && busy !== 'xlsx' ? 0.5 : 1 }}>
+            {busy === 'xlsx' ? 'جاري التصدير…' : 'إكسل'}
           </button>
           <button type="button" onClick={exportImage} disabled={!!busy || loading || !shown.length} title="صورة PNG للجدول كما يظهر الآن (المطوي يبقى مطوياً)"
-            style={{ border: '1px solid #c4b5fd', background: '#f5f3ff', color: '#6d28d9', borderRadius: 999, padding: '5px 12px', fontSize: 12, fontWeight: 800, cursor: busy || !shown.length ? 'default' : 'pointer', opacity: busy && busy !== 'png' ? 0.5 : 1, whiteSpace: 'nowrap' }}>
-            {busy === 'png' ? 'جاري الحفظ…' : '🖼 صورة'}
+            style={{ ...btn(!busy && !!shown.length), opacity: busy && busy !== 'png' ? 0.5 : 1 }}>
+            {busy === 'png' ? 'جاري الحفظ…' : 'صورة'}
           </button>
         </div>
 
@@ -360,13 +352,11 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
                 return (
                   <tbody key={pk}>
                     <tr onClick={() => toggle(pk)} style={{ cursor: 'pointer' }}>
-                      <td colSpan={COLS} style={{ padding: '9px 10px', background: '#e8eefb', borderTop: '2px solid #c7d4f0', borderBottom: '1px solid #c7d4f0' }}>
-                        <span style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                          <span style={{ fontSize: 15, fontWeight: 900, color: '#1f4fb4' }}>{pOpen ? '▾' : '◂'} {g.province}</span>
-                          {g.leader && <span style={{ fontSize: 12, color: '#475569' }}>التيم ليدر: <b>{g.leader}</b></span>}
-                          <span style={{ fontSize: 12, color: '#64748b' }}>{nf(g.reps.length)} مندوب</span>
-                          <span style={{ flex: 1 }} />
-                          {sumLine(g.sum)}
+                      <td colSpan={COLS} style={{ padding: '6px 10px', background: HEAD_BG, borderTop: '2px solid #9ca3af', borderBottom: '1px solid #d1d5db' }}>
+                        <span style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+                          <span style={{ fontSize: 13.5, fontWeight: 800, color: INK }}><span style={{ color: '#9ca3af', fontSize: 11 }}>{pOpen ? '▾' : '◂'}</span> {g.province}</span>
+                          {g.leader && <span style={{ fontSize: 11.5, color: MUTED }}>التيم ليدر: <span style={{ color: '#374151', fontWeight: 600 }}>{g.leader}</span></span>}
+                          <span style={{ fontSize: 11.5, color: MUTED }}>· {nf(g.reps.length)} مندوب</span>
                         </span>
                       </td>
                     </tr>
@@ -375,31 +365,28 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
                       const rOpen = !collapsed.has(rk);
                       return [
                         <tr key={rk} onClick={() => toggle(rk)} style={{ cursor: 'pointer' }}>
-                          <td colSpan={COLS} style={{ padding: '7px 10px 7px 10px', paddingRight: 22, background: '#f5f3fb', borderBottom: '1px solid #e4e0f2' }}>
-                            <span style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
-                              <span style={{ fontSize: 13.5, fontWeight: 800, color: '#4c1d95' }}>{rOpen ? '▾' : '◂'} {rp.repName}</span>
-                              <span style={{ fontSize: 11.5, color: '#94a3b8' }}>{nf(rp.lines.length)} سطر</span>
+                          <td colSpan={COLS} style={{ padding: '5px 10px', paddingRight: 20, background: GROUP_BG, borderBottom: `1px solid ${LINE}` }}>
+                            <span style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+                              <span style={{ fontSize: 12.5, fontWeight: 700, color: INK }}><span style={{ color: '#9ca3af', fontSize: 10.5 }}>{rOpen ? '▾' : '◂'}</span> {rp.repName}</span>
                               <span style={{ flex: 1 }} />
                               {sumLine(rp.sum)}
                             </span>
                           </td>
                         </tr>,
                         ...(rOpen ? rp.lines.map((r, i) => (
-                          <tr key={`${rk}#${i}`} style={{ background: i % 2 ? '#fbfcfe' : '#fff' }}>
+                          <tr key={`${rk}#${i}`} style={{ background: '#fff' }}>
                             <td style={{ ...num, textAlign: 'right' }}>{r.date || dash}</td>
                             <td style={{ ...td, direction: 'ltr', textAlign: 'right' }}>{r.invoice || dash}</td>
                             <td style={{ ...td, whiteSpace: 'normal', minWidth: 140 }}>{r.pharmacy || dash}</td>
                             <td style={td}>{r.area || dash}</td>
                             <td style={{ ...td, whiteSpace: 'normal' }}>{r.warehouse || dash}</td>
                             <td style={{ ...td, direction: 'ltr', textAlign: 'right', fontWeight: 600 }}>{r.item || dash}</td>
-                            <td style={{ ...td, color: '#64748b' }}>{r.company || dash}</td>
-                            <td style={{ ...num, color: r.quantity < 0 ? '#be123c' : undefined }}>{nf(r.quantity)}</td>
+                            <td style={{ ...td, color: MUTED }}>{r.company || dash}</td>
+                            <td style={{ ...num, color: r.quantity < 0 ? '#b91c1c' : undefined }}>{nf(r.quantity)}</td>
                             <td style={num}>{r.bonus ? nf(r.bonus) : dash}</td>
-                            <td style={num}>{r.quantity ? fmtVal(r.usd / r.quantity) : dash}</td>
-                            <td style={{ ...num, fontWeight: 700, color: r.usd < 0 ? '#be123c' : undefined }}>{fmtVal(r.usd)}</td>
-                            <td style={td}>
-                              <span style={{ border: '1px solid', borderRadius: 6, padding: '1px 8px', fontSize: 11.5, fontWeight: 700, ...(SOURCE_STYLE[r.source] ?? DEFAULT_SOURCE) }}>{r.source}</span>
-                            </td>
+                            <td style={{ ...num, color: MUTED }}>{r.quantity ? fmtVal(r.usd / r.quantity) : dash}</td>
+                            <td style={{ ...num, fontWeight: 600, color: r.usd < 0 ? '#b91c1c' : undefined }}>{fmtVal(r.usd)}</td>
+                            <td style={{ ...td, fontSize: 11, color: MUTED }} title={r.source}>{SOURCE_SHORT[r.source] ?? r.source}</td>
                           </tr>
                         )) : []),
                       ];
@@ -408,13 +395,13 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
                 );
               })}
               <tfoot>
-                <tr style={{ fontWeight: 900 }}>
-                  <td colSpan={7} style={{ ...td, background: '#f1f5f9', borderTop: '2px solid #cbd5e1', textAlign: 'center' }}>المجموع — {nf(total.orders.size)} طلبية</td>
-                  <td style={{ ...num, background: '#f1f5f9', borderTop: '2px solid #cbd5e1' }}>{nf(total.qty)}</td>
-                  <td style={{ ...num, background: '#f1f5f9', borderTop: '2px solid #cbd5e1' }}>{total.bonus ? nf(total.bonus) : ''}</td>
-                  <td style={{ ...num, background: '#f1f5f9', borderTop: '2px solid #cbd5e1' }} />
-                  <td style={{ ...num, background: '#f1f5f9', borderTop: '2px solid #cbd5e1' }}>{fmtVal(total.usd)}</td>
-                  <td style={{ ...td, background: '#f1f5f9', borderTop: '2px solid #cbd5e1' }} />
+                <tr style={{ fontWeight: 700 }}>
+                  <td colSpan={7} style={{ ...td, background: HEAD_BG, borderTop: '2px solid #9ca3af', textAlign: 'center' }}>المجموع — {nf(total.orders.size)} طلبية</td>
+                  <td style={{ ...num, background: HEAD_BG, borderTop: '2px solid #9ca3af' }}>{nf(total.qty)}</td>
+                  <td style={{ ...num, background: HEAD_BG, borderTop: '2px solid #9ca3af' }}>{total.bonus ? nf(total.bonus) : ''}</td>
+                  <td style={{ ...num, background: HEAD_BG, borderTop: '2px solid #9ca3af' }} />
+                  <td style={{ ...num, background: HEAD_BG, borderTop: '2px solid #9ca3af' }}>{fmtVal(total.usd)}</td>
+                  <td style={{ ...td, background: HEAD_BG, borderTop: '2px solid #9ca3af' }} />
                 </tr>
               </tfoot>
             </table>
