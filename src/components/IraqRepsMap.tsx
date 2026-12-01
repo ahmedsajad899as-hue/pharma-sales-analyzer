@@ -111,9 +111,26 @@ const MEM = new Map<string, CacheEntry>();
 // رد /api/province-teams/directory كاملاً (بالايتمات) لنفس مفتاح t5 — نافذة الفرق تفتح منه فوراً بلا
 // إعادة الطلب الثقيل. في الذاكرة فقط (حجمه أكبر من أن يُحفظ في localStorage).
 const FULL_DIR = new Map<string, { teams: any[]; t: number }>();
-const LS_PREFIX = 'iqmap:v6:';
+const LS_PREFIX = 'iqmap:v7:'; // v7: تُسقط ردوداً فارغة خُزّنت من 502 أثناء إعادة تشغيل السيرفر
 const LS_MAX = 24;
 const FRESH_MS = 3 * 60 * 1000;
+// 502/503/504 أو انقطاع (إعادة تشغيل السيرفر عند النشر): يُعاد الطلب بدل اعتبار الرد «لا بيانات».
+// إن بقي الفشل يُرمى خطأ فلا يُخزَّن فراغ في المخبأ (2026-12-01: أسماء ديسمبر اختفت بسبب 502 خُزّن فارغاً).
+async function fetchRetry(url: string, init: RequestInit, tries = 4): Promise<Response> {
+  for (let i = 0; ; i++) {
+    try {
+      const r = await fetch(url, init);
+      if (r.status < 500 || i >= tries - 1) {
+        if (r.status >= 500) throw new Error(`تعذّر الاتصال بالسيرفر (${r.status})`);
+        return r;
+      }
+    } catch (e: any) {
+      if (e?.name === 'AbortError' || i >= tries - 1) throw e;
+    }
+    await new Promise(res => setTimeout(res, 1500 * (i + 1)));
+    if (init.signal?.aborted) throw new DOMException('aborted', 'AbortError');
+  }
+}
 function cacheGet(k: string): CacheEntry | undefined {
   const m = MEM.get(k); if (m) return m;
   try {
@@ -344,8 +361,8 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
       // مبيع المحافظة = ملفات المكتب فقط، كرقم المندوب نفسه (لا ميركاتو ولا ملف اللكوديشن)
       p.set('officeOnly', '1');
       const [saleRes, retRes] = await Promise.all([
-        fetch(`/api/reports/overall?${p}&recordType=sale`, { headers: H, signal: ac.signal }),
-        fetch(`/api/reports/overall?${p}&recordType=return`, { headers: H, signal: ac.signal }),
+        fetchRetry(`/api/reports/overall?${p}&recordType=sale`, { headers: H, signal: ac.signal }),
+        fetchRetry(`/api/reports/overall?${p}&recordType=return`, { headers: H, signal: ac.signal }),
       ]);
       const prov = new Map<string, { name: string; value: number }>();
       const pcMap = new Map<string, { p: string; c: string; v: number }>();
@@ -417,7 +434,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     const fetchReps = async (p: URLSearchParams): Promise<RepProvinceRow[]> => {
       p.set('repIds', repIdsKey);
       if (liqMode) { p.set('liquidation', '1'); p.set('iqdRate', String(iqdPerValueUnit)); }
-      const r = await fetch(`/api/scientific-reps/province-map?${p}`, { headers: H, signal: ac.signal });
+      const r = await fetchRetry(`/api/scientific-reps/province-map?${p}`, { headers: H, signal: ac.signal });
       if (!r.ok) return [];
       const j = await r.json();
       return j.data ?? [];
@@ -494,8 +511,8 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
         const p = paramsFor(monthKey);
         p.set('fileIds', condKey);
         const [saleRes, retRes] = await Promise.all([
-          fetch(`/api/reports/overall?${p}&recordType=sale`, { headers: H, signal: ac.signal }),
-          fetch(`/api/reports/overall?${p}&recordType=return`, { headers: H, signal: ac.signal }),
+          fetchRetry(`/api/reports/overall?${p}&recordType=sale`, { headers: H, signal: ac.signal }),
+          fetchRetry(`/api/reports/overall?${p}&recordType=return`, { headers: H, signal: ac.signal }),
         ]);
         const prov = new Map<string, { name: string; value: number }>();
         const pcMap = new Map<string, { p: string; c: string; v: number }>();
@@ -555,7 +572,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     const p = paramsFor(monthKey);
     if (!liqMode) p.delete('fileIds');
     p.delete('teamManagerId');
-    fetch(`/api/rep-sales/province-summary?${p}`, { headers: { Authorization: `Bearer ${token}` }, signal: ac.signal })
+    fetchRetry(`/api/rep-sales/province-summary?${p}`, { headers: { Authorization: `Bearer ${token}` }, signal: ac.signal })
       .then(r => (r.ok ? r.json() : null))
       .then(j => {
         if (!j) return;
@@ -597,7 +614,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
         const p = new URLSearchParams();
         latest.current.applyMonth(p);
         if (fileIds.length) p.set('fileIds', fileKey);
-        const r = await fetch(`/api/province-teams/directory?${p}`, { headers: { Authorization: `Bearer ${token}` }, signal: ac.signal });
+        const r = await fetchRetry(`/api/province-teams/directory?${p}`, { headers: { Authorization: `Bearer ${token}` }, signal: ac.signal });
         // دور بلا فرق محافظات: الجدول يكتفي بأسماء province-map
         const j = r.ok ? await r.json() : { teams: [] };
         if (dead) return;
