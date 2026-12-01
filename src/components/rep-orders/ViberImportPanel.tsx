@@ -198,7 +198,7 @@ function toRepOpts(list: ServerRepOpt[], byName: (name: string) => Rep): RepOpt[
   return out;
 }
 
-const REP_WHY: Record<string, string> = { bot: '', memory: '🧠 من تصحيح سابق', botLeader: 'تيم ليدر — لم يُحسم مندوب علمي للصنف', leader: 'تيم ليدر المنطقة (لا مندوب علمي لها)', area: 'صاحب المنطقة', sender: 'من اسم المرسل', learned: 'اخترته سابقاً لنفس المرسل', guess: 'صاحب المنطقة' };
+const REP_WHY: Record<string, string> = { bot: '', memory: '',botLeader: 'تيم ليدر — لم يُحسم مندوب علمي للصنف', leader: 'تيم ليدر المنطقة (لا مندوب علمي لها)', area: 'صاحب المنطقة', sender: 'من اسم المرسل', learned: 'اخترته سابقاً لنفس المرسل', guess: 'صاحب المنطقة' };
 const dayStr = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const IS_TOUCH = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
 const fmtPrice = (n?: number | null) => (n != null && Number.isFinite(Number(n)) ? Math.round(Number(n)).toLocaleString('en-US') : null);
@@ -217,10 +217,9 @@ function choosePrimary(d: Draft, m: MentionedWh): Partial<Draft> {
 // ─── البحث الذكي في الكتالوج ─────────────────────────────────────────────────
 const sKey = (s: unknown) => normSearch(s).replace(/[^a-z0-9؀-ۿ]+/g, ' ').trim();
 
-/** شارة 🧠: القيمة ملأتها ذاكرة التصحيحات وما زالت كما عُرضت. */
-function memBadge(on: boolean | undefined, now: string, shown?: string, raw?: string) {
-  if (!on || sKey(now) !== sKey(shown ?? '')) return null;
-  return <span className="vi-mem" title={`🧠 من تصحيح سابق${raw ? ` — قُرئت «${raw}»` : ''}. غيّرها إن كانت خطأ فيتعلّم التصحيح الجديد`}>🧠</span>;
+/** شارة ذاكرة التصحيحات — أُخفيت بطلب المستخدم (2026-12-01): الذاكرة تعمل بصمت. */
+function memBadge(_on?: boolean, _now?: string, _shown?: string, _raw?: string): null {
+  return null;
 }
 
 /** «pantactive 40» يطابق «PANTACTIVE 40MG TAB»؛ وكلمة ناقصة/خاطئة تُطابَق ببداية العلامة. */
@@ -1248,7 +1247,6 @@ export default function ViberImportPanel({ api, token, warehouses, reps, canSend
                                 <div className="vi-line__item">
                                   <button className="vi-line__name" disabled={locked} title="تغيير الصنف" onClick={() => patchLine(d.key, i, { editing: true })}>
                                     <Check size={12} /> {l.itemName}
-                                    {l.memory && l.itemId === l.origItemId && <span className="vi-mem-inline" title={`🧠 من تصحيح سابق — كُتب «${l.writtenAs}»`}>🧠</span>}
                                   </button>
                                   {meta && <small className="vi-line__meta">{meta}</small>}
                                   {!locked && <button className="vi-x vi-line__edit" title="تغيير الصنف" onClick={() => patchLine(d.key, i, { editing: true })}><Pencil size={11} /></button>}
