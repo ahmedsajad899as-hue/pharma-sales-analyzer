@@ -34,6 +34,17 @@ const todayBaghdad = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Ba
 const INK = '#111827', MUTED = '#6b7280', LINE = '#e5e7eb', HEAD_BG = '#f3f4f6', GROUP_BG = '#f9fafb';
 const SOURCE_SHORT: Record<string, string> = { 'ملف اللكوديشن': 'لكوديشن', 'مبيعات المندوب': 'مبيعات' };
 const COLS = 12;
+// عرض عمود الإكسل على قدر أطول نص فيه (الأرقام بفواصلها) + هامش صغير
+const fitCols = (rows: any[][], n: number) => Array.from({ length: n }, (_, c) => {
+  let w = 3;
+  for (const row of rows) {
+    const v = row[c];
+    if (v == null || v === '') continue;
+    const s = typeof v === 'number' ? Math.round(v).toLocaleString('en-US') : String(v);
+    w = Math.max(w, s.length);
+  }
+  return { wch: Math.min(w + 1, 45) };
+});
 
 type Sum = { qty: number; bonus: number; usd: number; orders: Set<string> };
 const newSum = (): Sum => ({ qty: 0, bonus: 0, usd: 0, orders: new Set() });
@@ -135,15 +146,12 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
       const borders = { top: border, bottom: border, left: border, right: border };
       const head = ['المحافظة', 'التيم ليدر', 'المندوب', 'التاريخ', 'رقم الفاتورة', 'الصيدلية', 'المنطقة', 'المذخر', 'الايتم', 'الشركة', 'الكمية', 'البونص', `السعر (${cur})`, `القيمة (${cur})`, 'المصدر'];
       const NUM_COLS = [10, 11, 12, 13];
-      type Kind = 'title' | 'head' | 'prov' | 'rep' | 'line' | 'total';
+      // سطور فقط — بلا صفوف عناوين للمحافظة/المندوب (المحافظة والمندوب في أعمدتهما بكل سطر)
+      type Kind = 'title' | 'head' | 'line' | 'total';
       const aoa: any[][] = [[`لكوديشن كل المحافظات — ${period}${filterDesc ? ` — ${filterDesc}` : ''}`], head];
       const kinds: Kind[] = ['title', 'head'];
       for (const g of groups) {
-        aoa.push([g.province, g.leader, `${g.reps.length} مندوب`, '', '', '', '', '', '', '', null, null, null, null, '']);
-        kinds.push('prov');
         for (const rp of g.reps) {
-          aoa.push([g.province, g.leader, rp.repName, '', '', `${rp.sum.orders.size} طلبية`, '', '', '', '', rp.sum.qty, rp.sum.bonus || null, null, toNum(rp.sum.usd), '']);
-          kinds.push('rep');
           for (const r of rp.lines) {
             aoa.push([g.province, g.leader, rp.repName, r.date, r.invoice, r.pharmacy, r.area, r.warehouse, r.item, r.company,
               r.quantity, r.bonus || null, r.quantity ? toNum(r.usd / r.quantity) : null, toNum(r.usd), r.source]);
@@ -155,17 +163,16 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
       kinds.push('total');
 
       const ws = XLSX.utils.aoa_to_sheet(aoa);
-      ws['!cols'] = [12, 16, 18, 11, 14, 24, 14, 20, 30, 12, 9, 8, 11, 14, 14].map(wch => ({ wch }));
+      ws['!cols'] = fitCols(aoa.slice(1), head.length);
       ws['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: head.length - 1 } }];
-      const FILL: Partial<Record<Kind, string>> = { head: 'E5E7EB', prov: 'F3F4F6', rep: 'F9FAFB', total: 'E5E7EB' };
-      const COLOR: Partial<Record<Kind, string>> = {};
+      const FILL: Partial<Record<Kind, string>> = { head: 'E5E7EB', total: 'E5E7EB' };
       aoa.forEach((row, ri) => {
         const kind = kinds[ri];
         for (let c = 0; c < head.length; c++) {
           const ref = XLSX.utils.encode_cell({ r: ri, c });
           if (!ws[ref]) { if (kind === 'title') continue; ws[ref] = { t: 's', v: '' }; }
           ws[ref].s = {
-            font: { bold: kind !== 'line', sz: kind === 'title' ? 14 : 11, ...(COLOR[kind] && c <= 2 ? { color: { rgb: COLOR[kind] } } : {}) },
+            font: { bold: kind !== 'line', sz: 11 },
             ...(FILL[kind] ? { fill: { patternType: 'solid', fgColor: { rgb: FILL[kind] } } } : {}),
             alignment: { horizontal: NUM_COLS.includes(c) ? 'left' : 'right', vertical: 'center', readingOrder: 2 },
             ...(kind === 'title' ? {} : { border: borders }),
@@ -183,14 +190,14 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
       strongRows.add(s2.length);
       s2.push(['المجموع الكلي', '', `${groups.length} محافظة`, total.orders.size, shown.length, total.qty, toNum(total.usd)]);
       const ws2 = XLSX.utils.aoa_to_sheet(s2);
-      ws2['!cols'] = [18, 16, 20, 10, 10, 10, 16].map(wch => ({ wch }));
+      ws2['!cols'] = fitCols(s2, 7);
       s2.forEach((row, ri) => {
         const strong = strongRows.has(ri);
         for (let c = 0; c < 7; c++) {
           const ref = XLSX.utils.encode_cell({ r: ri, c });
           if (!ws2[ref]) ws2[ref] = { t: 's', v: '' };
           ws2[ref].s = {
-            font: { bold: strong },
+            font: { bold: strong, sz: 11 },
             ...(strong ? { fill: { patternType: 'solid', fgColor: { rgb: 'E5E7EB' } } } : {}),
             alignment: { horizontal: c >= 3 ? 'left' : 'right', readingOrder: 2 }, border: borders,
           };
