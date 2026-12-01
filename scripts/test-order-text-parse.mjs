@@ -540,5 +540,43 @@ check('منطقة الموديل غير المذكورة في سطر المذخ�
 }
 // [/trailing-pharmacy]
 
+// [1201] «ذاكرة التصحيحات» 2026-12-01 — 22 رسالة صحّحها المراجعون (ذي قار، الأنبار، البصرة،
+// كربلاء، الديوانية، الحلة، السماوة). كل حالة: النص الحقيقي ⇒ الترويسة والأصناف كما حفظها المراجِع.
+{
+  const { makeFormNumberQty } = await import('../server/lib/formNumberQty.js');
+  const fnq = makeFormNumberQty(['VOMIBREAK 8MG TAB', 'Azitro 250 mg', 'Monodoks 100mg', 'DEGASTROL 30MG 14 CAPSULE', 'Potafast 50 mg', 'Sevpram 10 mg']);
+  const show = (t) => {
+    const r = parseOrderText(t);
+    return [r.header.pharmacy, r.header.warehouse, r.itemLines.map(l => { const p = parseItemLine(l, { formNumberQty: fnq }); return p ? `${p.name}=${p.quantity}${p.bonus ? `+${p.bonus}` : ''}` : `✗ ${l}`; })];
+  };
+  const C = [
+    ['#22 صيدلية بلا «ص» بعد الصنف + «باكيت»', 'Adrenaline 1mg /1ml /Osel / 5 باكيت \nمركز روما لزراعه الشعر \nمذخر الفرات \nتم التجهيز', ['مركز روما لزراعه الشعر', 'الفرات', ['Adrenaline 1mg /1ml /Osel=5']]],
+    ['#21 «بايكت»', 'Deksamet 8mg / 2mp /Osel / 500 بايكت\nصيدلية مصطفى خليل \nقضاء الرفاعي \nمذخر الفرات \n@229880172130377', ['مصطفى خليل', 'الفرات', ['Deksamet 8mg / 2mp /Osel=500']]],
+    ['#20 «العدد 10»', 'صيدلية وليد خالد \nColastin L 20 mg\nالعدد 10\nتجهز من مذخر التميز \n@276243874361445', ['وليد خالد', 'التميز', ['Colastin L 20 mg=10']]],
+    ['#19 الكمية بعد سطر الصيدلية', 'Potafast \nص زهراء هاشم رشيد\n10 ق\nساوة', ['زهراء هاشم رشيد', 'ساوة', ['Potafast=10']]],
+    ['#18 «5 قطع» بعد الصيدلية', 'Potafast \nص الثغر المركزية\n5 قطع\nساوة', ['الثغر المركزية', 'ساوة', ['Potafast=5']]],
+    ['#17 «م. الضامن ⬅️ هديل»', 'Daytrix 100 ق\n\nTinnitus Ellez 5 ق\nم. الضامن ⬅️ هديل\n\n( الدكتور قاسم ريسان )', ['هديل', 'الضامن', ['Daytrix=100', 'Tinnitus Ellez=5']]],
+    ['#16 «Azitro 250mg 20»', 'صيدلية الشفق \n\nAzitro 250mg 20\nتم السحب مذخر القمة', ['الشفق', 'القمة', ['Azitro 250mg=20']]],
+    ['#14 «ابن حيان ⏎ مذخر الراية»', 'ابن حيان \nمذخر الراية \nMonodox\n 10\nAzitro sus\n5\nDegastrol \n3', ['ابن حيان', 'الراية', ['Monodox=10', 'Azitro sus=5', 'Degastrol=3']]],
+    ['#13 «العدد 10» + «او الاتحاد»', 'صيدلية وليد خالد عبد \nGentamicin 80mg/2ml \nالعدد 10 \nتجهز من مذخر التميز او الاتحاد \n@276243874361445 \nضروري توصل بداية الأسبوع هذا', ['وليد خالد عبد', 'التميز', ['Gentamicin 80mg/2ml=10']]],
+    ['#12 أربعة أصناف «العدد 10»', 'ص.يافا \nAmoklavin 1000mg \nالعدد 10\nAmoklavin 625mg \nالعدد 10\nAmoklavin 457mg syrup \nالعدد 10 \nPotafast sachet 50mg \nالعدد 10\nمذخر جوان او اتحاد او اسطورة \n( مع البونص )', ['يافا', 'جوان', ['Amoklavin 1000mg=10', 'Amoklavin 625mg=10', 'Amoklavin 457mg syrup=10', 'Potafast sachet 50mg=10']]],
+    ['#11 «>>10p» + «تجهز من م الغدير»', 'ص المشرق \nSelovita >>10p\nSeladrenaline4mg>>5 p\nDikloron gel >>30p\nتجهز من م الغدير \n@138611630583964', ['المشرق', 'الغدير', ['Selovita=10', 'Seladrenaline 4mg=5', 'Dikloron gel=30']]],
+    ['#10 «بونص 50%»', 'ص/ نور محمد العكيلي\n\nOsetron\nعدد 30\nبونص 50%\n\nتجهز من مذخر الرمادي', ['نور محمد العكيلي', 'الرمادي', ['Osetron=30+15']]],
+    ['#8 «تم سحب صيدلية» + الكمية قبل الصنف', 'تم سحب صيدلية السراي \n20 قطعه \nAmuklavin 1g', ['السراي', null, ['Amuklavin 1g=20']]],
+    ['#7 المذخر في ذيل سطر الصنف', 'صيدلية الثريا العلمية \nDydrofem tab 20pcs مذخر امازون', ['الثريا العلمية', 'امازون', ['Dydrofem tab=20']]],
+    ['#6', 'صيدلية اريدو \nNazomista spray 10pcs مذخر الهندية', ['اريدو', 'الهندية', ['Nazomista spray=10']]],
+    ['#5 «حصراً» تُقصّ', 'صيدلية انوار الوائلي \nBleedaceas 10 pcs مذخر الشفاء حصراً', ['انوار الوائلي', 'الشفاء', ['Bleedaceas=10']]],
+    ['#4 «مذخر امازون او باندول (…)»', 'صيدلية السماء \nBiogest 200mg 10pcs \nBiogest 400mg 10 pcs \nVomibreak tab 50pcs مذخر امازون او باندول ( الطلبية يحتاجها ترانزيت )', ['السماء', 'امازون', ['Biogest 200mg=10', 'Biogest 400mg=10', 'Vomibreak tab=50']]],
+    ['#1 «عدد 5» بعد الصيدلية', 'Sevpram 10mg\nصيدلية المعين \nعدد 5\nمذخر سما الفرات\n@229880172130377', ['المعين', 'سما الفرات', ['Sevpram 10mg=5']]],
+  ];
+  for (const [label, text, want] of C) check(`1201 ${label}`, show(text), want);
+  check('1201 «سر الدواء/ الحارثية» بفاصل يبقى للموديل', parseOrderText('سر الدواء/ الحارثية\nPandev 40 (10)\nمذخر الناقوس').header.pharmacy, null);
+  check('1201 سطر ملاحظة وحيد لا يصير صيدلية', parseOrderText('Pandev 40 (10)\nمذخر الناقوس\nمستعجل اليوم').header.pharmacy, null);
+  check('1201 «بونص 5» عدد لا نسبة', show('ص النور\nPandev 40 (10)\nبونص 5')[2], ['Pandev 40=10+5']);
+  const catA = [{ id: 4, name: 'Amoklavin ES 600/42.9 mg 100ml SUSP' }, { id: 5, name: 'AMOKLAVIN BID 1000MG 10TAB' }, { id: 7, name: 'AMOKLAVIN BID 457MG SYRUP' }];
+  check('1201 «Amoklavin 642.9mg Es» = 600/42.9', brandDoseFallback('Amoklavin 642.9mg Es', catA)?.canonicalItem?.id, 4);
+}
+// [/1201]
+
 console.log(failed ? `\n✗ ${failed} فشل` : '\n✓ كلها ناجحة');
 process.exit(failed ? 1 : 0);

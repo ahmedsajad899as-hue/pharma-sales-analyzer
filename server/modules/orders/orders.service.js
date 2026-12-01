@@ -142,6 +142,7 @@ function compositeDoseSums(s) {
   for (const m of String(s ?? '').matchAll(COMPOSITE_DOSE_RE)) {
     const sum = Number(m[1]) + Number(m[2]);
     out.add(Math.floor(sum)); out.add(Math.round(sum)); // 250/62.5 = 312
+    out.add(Math.round(sum * 1000) / 1000); // «Amoklavin 642.9mg Es» = «600/42.9» (ذي قار 2026-12-01)
   }
   return [...out];
 }
