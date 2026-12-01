@@ -25,6 +25,26 @@ interface ChatRow {
 interface ChatMsg { id: number; direction: 'in' | 'out'; kind: string; text: string | null; mediaId: string | null; error: string | null; sentByName: string | null; createdAt: string }
 interface ChatWindow { open: boolean; lastInboundAt: string | null; closesAt: string | null }
 const CHAT_TYPE: Record<ChatRow['type'], string> = { warehouse: 'مذخر', linked: 'مربوط', campaign: 'زبون حملة', unknown: 'غير مربوط' };
+// رسالة لم يسلّم واتساب محتواها (استطلاع، رسالة معدَّلة، «عرض مرة واحدة»…). الصفوف
+// القديمة محفوظة كـ«[unsupported]» — تُشرح هنا؛ الجديدة يكتب السيرفر شرحها بنفسه.
+const LEGACY_UNSUPPORTED = /^\[(unsupported|unknown)\]$/;
+const UNSUPPORTED_TEXT = '⚠️ رسالة لم يسلّم واتساب محتواها للبوت (نوع غير مدعوم في واتساب الرسمي)\n'
+  + 'غالباً: رسالة معدَّلة، استطلاع، صورة «عرض مرة واحدة»، رسالة محوّلة من قناة، أو أُرسلت من نسخة واتساب قديمة/ويب.\n'
+  + 'اطلب من المرسل إعادة إرسالها كنص عادي أو صورة عادية.';
+const isUnsupported = (kind: string, text: string | null) => kind === 'unsupported' || LEGACY_UNSUPPORTED.test((text || '').trim());
+const msgText = (text: string | null) => (LEGACY_UNSUPPORTED.test((text || '').trim()) ? UNSUPPORTED_TEXT : text);
+const previewText = (text: string | null) => {
+  const t = (text || '').trim();
+  if (LEGACY_UNSUPPORTED.test(t) || t.startsWith('⚠️ رسالة لم يسلّم')) return '⚠️ رسالة غير مدعومة — لم يصل محتواها';
+  return t.replace(/\s*\n\s*/g, ' · ').slice(0, 80);
+};
+// نص الرسالة مع روابط قابلة للضغط (موقع على الخريطة، رابط إعلان…)
+const URL_RE = /(https?:\/\/[^\s]+)/g;
+function RichText({ text }: { text: string }) {
+  return <>{text.split(URL_RE).map((part, i) => (i % 2
+    ? <a key={i} href={part} target="_blank" rel="noopener noreferrer" dir="ltr">{part}</a>
+    : part))}</>;
+}
 const splitKey = (key: string) => { const i = key.indexOf('|'); return { waId: key.slice(0, i), party: key.slice(i + 1) }; };
 
 export default function WaChats({ base, token }: { base: string; token: string | null }) {
@@ -110,7 +130,7 @@ export default function WaChats({ base, token }: { base: string; token: string |
           {shown.map(c => (
             <button key={c.key} className={`wd-chat-item ${sel === c.key ? 'is-active' : ''}`} onClick={() => { setSel(c.key); setMsgs([]); setWin(null); setDraft(''); }}>
               <div className="wd-chat-head">
-                <b>{c.name || c.waId}</b>
+                <b dir={c.name ? undefined : 'ltr'}>{c.name || `+${c.waId}`}</b>
                 <span className="wd-muted">{fmtTime(c.lastAt)}</span>
               </div>
               <div className="wd-chat-meta">
@@ -120,7 +140,7 @@ export default function WaChats({ base, token }: { base: string; token: string |
                 {c.failed > 0 && <span className="wd-fail">{c.failed} فشل</span>}
                 {c.sameNumber > 0 && <span className="wd-muted" title="نفس الرقم له محادثات أخرى">+{c.sameNumber}</span>}
               </div>
-              <div className="wd-chat-last">{c.lastDirection === 'out' ? 'البوت: ' : ''}{(c.lastText || '').slice(0, 80)}</div>
+              <div className="wd-chat-last">{c.lastDirection === 'out' ? 'البوت: ' : ''}{previewText(c.lastText)}</div>
             </button>
           ))}
         </div>
@@ -129,22 +149,25 @@ export default function WaChats({ base, token }: { base: string; token: string |
           {cur && (
             <>
               <div className="wd-chat-title">
-                <b>{cur.name || cur.waId}</b>
+                <b dir={cur.name ? undefined : 'ltr'}>{cur.name || `+${cur.waId}`}</b>
                 <span className={`wd-chat-type wd-chat-type--${cur.type}`}>{CHAT_TYPE[cur.type]}</span>
-                <span className="wd-muted" dir="ltr">+{cur.waId}</span>
+                {cur.name && <span className="wd-muted" dir="ltr">+{cur.waId}</span>}
                 {cur.sameNumber > 0 && <span className="wd-muted wd-small" title="هنا رسائل هذه الجهة فقط، وردّك يصل لنفس الهاتف">· له {cur.sameNumber} محادثة أخرى</span>}
               </div>
               <div className="wd-msgs">
-                {msgs.map(m => (
-                  <div key={m.id} className={`wd-msg wd-msg--${m.direction} ${m.sentByName ? 'wd-msg--human' : ''} ${m.error ? 'wd-msg--err' : ''}`}>
+                {msgs.map(m => {
+                  const text = msgText(m.text);
+                  return (
+                  <div key={m.id} className={`wd-msg wd-msg--${m.direction} ${m.sentByName ? 'wd-msg--human' : ''} ${m.error ? 'wd-msg--err' : ''} ${isUnsupported(m.kind, m.text) ? 'wd-msg--unsupported' : ''}`}>
                     <div className="wd-msg-meta">{m.direction === 'out' ? (m.sentByName || 'البوت') : (cur.name || 'المرسل')} · {fmtTime(m.createdAt)}</div>
                     {m.kind === 'image' && (imgs[m.id]
                       ? <img src={imgs[m.id]} className="wd-msg-img" alt="" onClick={() => window.open(imgs[m.id], '_blank')} />
                       : m.mediaId && <button className="btn btn-secondary wd-msg-imgbtn" onClick={() => showImage(m.id)}><ImageIcon size={14} /> عرض الصورة</button>)}
-                    {m.text && <div className="wd-msg-text">{m.text}</div>}
+                    {text && <div className="wd-msg-text"><RichText text={text} /></div>}
                     {m.error && <div className="wd-fail">لم تُرسل: {m.error}</div>}
                   </div>
-                ))}
+                  );
+                })}
               </div>
               <div className="wd-reply">
                 {win && !win.open

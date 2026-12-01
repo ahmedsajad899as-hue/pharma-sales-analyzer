@@ -171,27 +171,90 @@ export async function humanChatState(waId, contextId) {
   }
 }
 
+// أنواع «unsupported» التي يذكرها Meta في message.unsupported.type — واتساب الرسمي
+// لا يسلّم محتواها للبوت أصلاً، فنشرح للمدير ما حدث بدل «[unsupported]».
+const UNSUPPORTED_WHY = {
+  edit: '✏️ المرسل عدّل رسالة سابقة — واتساب لا يوصل النص المعدَّل للبوت',
+  poll: '📊 استطلاع رأي — لا يصل محتواه للبوت',
+  view_once: '👁 صورة/فيديو «عرض مرة واحدة» — لا يصل للبوت',
+  event: '📅 دعوة لحدث — لا يصل محتواها للبوت',
+  channel: '📢 رسالة محوّلة من قناة واتساب — لا يصل محتواها للبوت',
+};
+const UNSUPPORTED_HINT = 'اطلب من المرسل إعادة إرسالها كنص عادي أو صورة عادية.';
+
+/** شرح رسالة لم يسلّم واتساب محتواها (type = unsupported أو نوع مجهول). */
+export function describeUnsupported(m) {
+  const sub = String(m?.unsupported?.type || '').toLowerCase();
+  const err = (m?.errors || [])[0];
+  const why = UNSUPPORTED_WHY[sub]
+    || '⚠️ رسالة لم يسلّم واتساب محتواها للبوت (نوع غير مدعوم في واتساب الرسمي)\n'
+      + 'غالباً: رسالة معدَّلة، استطلاع، صورة «عرض مرة واحدة»، رسالة محوّلة من قناة، أو أُرسلت من نسخة واتساب قديمة/ويب.';
+  const tech = [sub && `النوع: ${sub}`, err?.code && `رمز: ${err.code}`, err?.error_data?.details || err?.title].filter(Boolean).join(' · ');
+  return `${why}\n${UNSUPPORTED_HINT}${tech ? `\n(${tech})` : ''}`;
+}
+
+const lines = (...xs) => xs.filter(x => x != null && String(x).trim() !== '').join('\n');
+const phoneOf = (p) => p?.phone || (p?.wa_id ? `+${p.wa_id}` : '');
+
 /** رسالة واردة من webhook ⇒ { kind, text, mediaId } قابلة للعرض. */
 export function describeInbound(m) {
+  const d = describeInboundBody(m);
+  // رسالة محوّلة / قادمة من إعلان — سطر توضيحي فوق المحتوى
+  const pre = [];
+  if (m?.context?.frequently_forwarded) pre.push('↪↪ محوّلة عدة مرات');
+  else if (m?.context?.forwarded) pre.push('↪ رسالة محوّلة');
+  if (m?.referral) pre.push(`📣 من إعلان${m.referral.headline ? `: ${m.referral.headline}` : ''}${m.referral.source_url ? `\n${m.referral.source_url}` : ''}`);
+  return pre.length ? { ...d, text: lines(...pre, d.text) } : d;
+}
+
+function describeInboundBody(m) {
   switch (m?.type) {
     case 'text': return { kind: 'text', text: m.text?.body };
     case 'image': return { kind: 'image', text: m.image?.caption, mediaId: m.image?.id };
     case 'document': {
-      const isImg = /^image\//.test(m.document?.mime_type || '');
-      return { kind: isImg ? 'image' : 'document', text: m.document?.caption || m.document?.filename || '[ملف]', mediaId: isImg ? m.document?.id : null };
+      const doc = m.document || {};
+      const isImg = /^image\//.test(doc.mime_type || '');
+      return {
+        kind: isImg ? 'image' : 'document',
+        text: lines(`📎 ملف${doc.filename ? `: ${doc.filename}` : ''}`, doc.caption),
+        mediaId: isImg ? doc.id : null,
+      };
     }
     case 'interactive': {
       if (m.interactive?.type === 'nfm_reply') return { kind: 'button', text: describeFormReply(m.interactive.nfm_reply?.response_json) };
       const r = m.interactive?.button_reply || m.interactive?.list_reply;
-      return { kind: 'button', text: r ? `🔘 ${r.title}` : '[ردّ تفاعلي]' };
+      return { kind: 'button', text: r ? lines(`🔘 ${r.title}`, r.description) : '[ردّ تفاعلي]' };
     }
     case 'button': return { kind: 'button', text: `🔘 ${m.button?.text || m.button?.payload || ''}` };
-    case 'audio': return { kind: 'audio', text: '🎤 رسالة صوتية (لا يقرأها البوت)' };
-    case 'video': return { kind: 'other', text: '🎬 فيديو (لا يقرأه البوت)' };
-    case 'sticker': return { kind: 'other', text: '[ملصق]' };
-    case 'location': return { kind: 'other', text: `📍 موقع ${m.location?.name || ''}`.trim() };
-    case 'contacts': return { kind: 'other', text: '👤 جهة اتصال' };
-    case 'reaction': return { kind: 'other', text: `تفاعل ${m.reaction?.emoji || ''}`.trim() };
+    case 'audio': return { kind: 'audio', text: m.audio?.voice === false ? '🎵 ملف صوتي (لا يقرأه البوت)' : '🎤 رسالة صوتية (لا يقرأها البوت)' };
+    case 'video': return { kind: 'other', text: lines('🎬 فيديو (لا يقرأه البوت)', m.video?.caption) };
+    case 'sticker': return { kind: 'other', text: m.sticker?.animated ? '🙂 ملصق متحرك' : '🙂 ملصق' };
+    case 'location': {
+      const l = m.location || {};
+      const map = l.latitude != null && l.longitude != null ? `https://maps.google.com/?q=${l.latitude},${l.longitude}` : null;
+      return { kind: 'other', text: lines('📍 موقع', l.name, l.address, map) };
+    }
+    case 'contacts': {
+      const cs = (m.contacts || []).map(c => {
+        const nm = c.name?.formatted_name || [c.name?.first_name, c.name?.last_name].filter(Boolean).join(' ') || 'بدون اسم';
+        const phones = (c.phones || []).map(phoneOf).filter(Boolean);
+        return `• ${nm}${phones.length ? ` — ${phones.join('، ')}` : ''}${c.org?.company ? ` (${c.org.company})` : ''}`;
+      });
+      return { kind: 'other', text: lines(`👤 ${cs.length > 1 ? `${cs.length} جهات اتصال` : 'جهة اتصال'}`, ...cs) };
+    }
+    case 'reaction': {
+      const e = m.reaction?.emoji;
+      return { kind: 'other', text: e ? `تفاعل ${e} على رسالة` : 'أزال تفاعله على رسالة' };
+    }
+    case 'order': {
+      const items = (m.order?.product_items || []).map(i => `• ${i.product_retailer_id} × ${i.quantity}`);
+      return { kind: 'other', text: lines('🛒 طلب من الكتالوج', ...items, m.order?.text) };
+    }
+    case 'system': return { kind: 'other', text: `ℹ️ ${m.system?.body || 'تغيير في رقم المرسل'}` };
+    case 'request_welcome': return { kind: 'other', text: '👋 فتح المحادثة مع البوت لأول مرة' };
+    case 'unsupported':
+    case 'unknown':
+      return { kind: 'unsupported', text: describeUnsupported(m) };
     default: return { kind: 'other', text: `[${m?.type || 'رسالة'}]` };
   }
 }
