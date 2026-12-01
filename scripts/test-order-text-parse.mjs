@@ -578,5 +578,28 @@ check('منطقة الموديل غير المذكورة في سطر المذخ�
 }
 // [/1201]
 
+// [1201b] «ذاكرة التصحيحات» الدفعة الثانية 2026-12-01 (الحلة، السماوة، ذي قار، النجف).
+{
+  const show = (t) => {
+    const r = parseOrderText(t);
+    return [r.header.pharmacy, r.header.warehouse, r.itemLines.map(l => { const p = parseItemLine(l); return p ? `${p.name}=${p.quantity}` : `✗ ${l}`; })];
+  };
+  const C = [
+    ['#37 «م القمة 50 biogest 200mg»', 'م القمة 50 biogest 200mg', [null, 'القمة', ['biogest 200mg=50']]],
+    ['#36 «جهزت م الشمس ..» + صيدلية بلا «ص»', 'نبض الحياة\nPandev 20 > عدد 10\nPandev 40 > عدد 10\nجهزت م الشمس ..', ['نبض الحياة', 'الشمس', ['Pandev 20=10', 'Pandev 40=10']]],
+    ['#35 «Devit cap 50,000 50»', 'صيدلية غدير الامير \n\nDevit cap 50,000 50\nمذخر الرواد ، الصادق', ['غدير الامير', 'الرواد ، الصادق', ['Devit cap 50000=50']]],
+    ['#34 «Getamisin 10amp 15»', 'صيدلية سورا \n\nGetamisin 10amp 15\nLosapres 50/12.5mg 5\nتم السحب مذخر النخبة', ['سورا', 'النخبة', ['Getamisin 10amp=15', 'Losapres 50/12.5mg=5']]],
+    ['#33 «Getamisin 10amp 50»', 'صيدلية الابرار \n\nGetamisin 10amp 50\nمذخر الرواد', ['الابرار', 'الرواد', ['Getamisin 10amp=50']]],
+    ['#31 «تم تجهيز صيدلية الضي 100 Amuklavin 625mg»', 'تم تجهيز صيدلية الضي 100 Amuklavin 625mg', ['الضي', null, ['Amuklavin 625mg=100']]],
+    ['#30 «ستوك مذخر الصيدلي كامل» (الكمية غير مكتوبة)', 'Azitro 500mg tab \nصيدلية مريم محمد هادي \n ستوك مذخر الصيدلي كامل', ['مريم محمد هادي', 'الصيدلي', ['✗ Azitro 500mg tab']]],
+    ['#29 «اتصال ⏎ +964…» ليسا صنفاً', 'Devit 50,000 cap 50p \nصيدلية المها \nمذخر اريدو \nاتصال \n+964 780 770 4843', ['المها', 'اريدو', ['Devit 50000 cap=50']]],
+  ];
+  for (const [label, text, want] of C) check(`1201b ${label}`, show(text), want);
+  check('1201b «5 FU cream» بلا جرعة يبقى ملتبساً', parseItemLine('5 FU cream'), null);
+  check('1201b «مذخر كامل» اسماً يبقى', parseOrderText('ص النور\nPandev 40 (10)\nمذخر كامل').header.warehouse, 'كامل');
+  check('1201b «رقم 07801234567» ليس صنفاً', parseOrderText('ص النور\nPandev 40 (10)\nرقم 07801234567').itemLines, ['Pandev 40 (10)']);
+}
+// [/1201b]
+
 console.log(failed ? `\n✗ ${failed} فشل` : '\n✓ كلها ناجحة');
 process.exit(failed ? 1 : 0);
