@@ -11,6 +11,7 @@ router.post  ('/refresh-row',            ctrl.refreshRow);
 router.post  ('/learn',                  ctrl.learnFromReview);
 router.get   ('/pending/count',          ctrl.getPendingCount);
 router.get   ('/pending',                ctrl.listPending);
+router.post  ('/pending/cancel-many',    ctrl.deletePendingMany);
 router.get   ('/pending/:id',            ctrl.getPending);
 router.get   ('/pending/:id/image/:idx', ctrl.getPendingImage);
 router.delete('/pending/:id',            ctrl.deletePending);

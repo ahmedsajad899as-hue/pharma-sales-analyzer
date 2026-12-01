@@ -72,6 +72,20 @@ export async function deletePending(req, res, next) {
   } catch (e) { next(e); }
 }
 
+// ── POST /api/orders/pending/cancel-many { ids } — «إلغاء الكل» (2026-12-01) ──
+// تسلسلياً بنفس فحوص الإلغاء الفردي (الرؤية + حجز مراجِع آخر). ما لم يُلغَ يُعاد في failed.
+export async function deletePendingMany(req, res, next) {
+  try {
+    const ids = [...new Set((Array.isArray(req.body?.ids) ? req.body.ids : []).map(Number).filter(n => Number.isInteger(n) && n > 0))].slice(0, 2000);
+    const done = [], failed = [];
+    for (const id of ids) {
+      try { await deletePendingOrder(req.user.id, id); done.push(id); }
+      catch (e) { (e?.code === 'ORDER_NOT_FOUND' ? done : failed).push(id); }
+    }
+    res.json({ success: true, data: { done, failed } });
+  } catch (e) { next(e); }
+}
+
 // ── GET /api/orders/scientific-reps — خيارات خانة المندوب العلمي في المراجعة ──
 export async function listScientificReps(req, res, next) {
   try {

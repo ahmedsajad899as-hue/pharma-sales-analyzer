@@ -282,6 +282,28 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
     setBotPanel(false);
   }, [token]);
   const cancelPendingOrder = useCallback((id: number) => cancelPendingOrders([id]), [cancelPendingOrders]);
+  // «إلغاء الكل» (2026-12-01): طلب واحد للسيرفر بدل مئات الطلبات المتوازية.
+  const [cancellingAll, setCancellingAll] = useState(false);
+  const cancelAllPending = useCallback(async () => {
+    const ids = pendingOrders.map(o => o.id);
+    if (!ids.length) return;
+    if (!window.confirm(`إلغاء كل الطلبيات (${ids.length}) نهائياً بلا حفظ أي شيء منها؟\nلا يمكن التراجع.`)) return;
+    setCancellingAll(true);
+    try {
+      const r = await fetch(`${API}/api/orders/pending/cancel-many`, {
+        method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ids }),
+      });
+      const j = await r.json().catch(() => ({}));
+      const done: number[] = j?.data?.done ?? [];
+      const failed: number[] = j?.data?.failed ?? [];
+      const gone = new Set(done);
+      setPendingOrders(prev => prev.filter(o => !gone.has(o.id)));
+      setOrderDetails([]); setShowManualModal(false); setBotPanel(false);
+      if (!r.ok) window.alert('تعذّر الإلغاء — حاول مرة أخرى.');
+      else if (failed.length) window.alert(`أُلغيت ${done.length} طلبية. بقيت ${failed.length} لأن مراجِعاً آخر يحفظها الآن.`);
+    } finally { setCancellingAll(false); }
+  }, [pendingOrders, token]);
 
   const uploadFile = useCallback(async (file: File, sourceCurrency: 'IQD' | 'USD') => {
     if (!file.name.match(/\.(xlsx|xls|csv)$/i)) {
@@ -1180,6 +1202,12 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
                 {loadingOrder === -1 ? '⏳' : '🗂️ مراجعة الكل'}
               </button>
             )}
+            {pendingOrders.length > 1 && (
+              <button onClick={cancelAllPending} disabled={cancellingAll || loadingOrder != null}
+                style={{ padding: '6px 10px', background: '#fff', color: '#dc2626', border: '1px solid #fca5a5', borderRadius: 8, fontWeight: 800, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                {cancellingAll ? '⏳' : '🗑️ إلغاء الكل'}
+              </button>
+            )}
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {pendingOrders.map(o => (
@@ -1228,6 +1256,13 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
                 title="كل الطلبيات في جدول تدقيق واحد — انقر رقم أي طلبية فيه لعرض رسالتها الأصلية"
                 style={{ marginInlineStart: 'auto', padding: '7px 16px', background: 'var(--c-purple)', color: '#fff', border: 'none', borderRadius: 8, fontWeight: 800, fontSize: 12.5, cursor: 'pointer', whiteSpace: 'nowrap' }}>
                 {loadingOrder === -1 ? '⏳ جاري التجميع…' : `🗂️ مراجعة الكل في جدول واحد (${pendingOrders.length})`}
+              </button>
+            )}
+            {pendingOrders.length > 1 && (
+              <button onClick={cancelAllPending} disabled={cancellingAll || loadingOrder != null}
+                title="إلغاء كل الطلبيات المعروضة دفعة واحدة بلا حفظ"
+                style={{ padding: '7px 14px', background: '#fff', color: '#dc2626', border: '1px solid #fca5a5', borderRadius: 8, fontWeight: 800, fontSize: 12.5, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                {cancellingAll ? '⏳ جاري الإلغاء…' : `🗑️ إلغاء الكل (${pendingOrders.length})`}
               </button>
             )}
           </div>
