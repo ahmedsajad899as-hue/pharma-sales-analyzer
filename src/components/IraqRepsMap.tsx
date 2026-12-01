@@ -36,6 +36,7 @@ import React, { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'rea
 import { IRAQ_PROVINCE_SHAPES, IRAQ_MAP_VIEWBOX } from '../data/iraqProvinces';
 import ProvinceTeamsDirectory from './ProvinceTeamsDirectory';
 import FitToWidth from './FitToWidth';
+import LoadingTrack from './LoadingTrack';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { BAGHDAD_SIDE_SHAPES, BAGHDAD_MAP_VIEWBOX } from '../data/baghdadSides';
 // Leaflet + صورة القمر الصناعي تُحمَّل فقط عند فتح بغداد
@@ -331,7 +332,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     // s2: مبيع المكتب وحده (officeOnly) — مخبأ s القديم كان يشمل ميركاتو واللكوديشن
     const keyOf = (mk: string) => `s2|${tok}|${ownTeamId ?? ''}|${fileKey}|${mk}`;
     const hit = cacheable ? cacheGet(keyOf(monthKey)) : undefined;
-    if (hit) setSalesRows(unpackSales(hit.v));
+    if (hit) { setSalesRows(unpackSales(hit.v)); setLoadingSales(false); }
     // قبل حسم الشهر الافتراضي لا نجلب شيئاً — كان طلب «الكل» يُطلق ثم يُلغى ويهدر وقت السيرفر.
     if (!ready || !fileIds.length) {
       if (!fileIds.length) setSalesRows(EMPTY_SALES);
@@ -406,7 +407,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     const cacheable = monthKey !== 'custom';
     const keyOf = (mk: string) => `r|${liqMode ? 'l' : ''}|${tok}|${repIdsKey}|${fileKey}|${mk}`;
     const hit = cacheable && repIdsKey ? cacheGet(keyOf(monthKey)) : undefined;
-    if (hit) setRepData(hit.v);
+    if (hit) { setRepData(hit.v); setLoadingReps(false); }
     if (!ready || !repIdsKey) {
       if (!repIdsKey && ready) setRepData([]);
       return () => { dead = true; };
@@ -483,7 +484,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     const cacheable = monthKey !== 'custom';
     const key = `c|${tok}|${ownTeamId ?? ''}|${condKey}|${monthKey}`;
     const hit = cacheable && !force ? cacheGet(key) : undefined;
-    if (hit) setCond(unpackCond(hit.v));
+    if (hit) { setCond(unpackCond(hit.v)); setLoadingCond(false); }
     if (hit && Date.now() - hit.t < FRESH_MS) return () => { dead = true; };
 
     const H = { Authorization: `Bearer ${token}` };
@@ -532,6 +533,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
   const [repSales, setRepSales] = useState<RepSaleRow[]>([]);
   const [repSalesTick, setRepSalesTick] = useState(0);
   const repSalesAt = useRef(0);
+  const [loadingRepSales, setLoadingRepSales] = useState(false);
   useEffect(() => {
     const el = wrapRef.current; if (!el) return;
     const io = new IntersectionObserver(([en]) => {
@@ -548,6 +550,8 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     const cacheable = monthKey !== 'custom';
     const hit = cacheable ? cacheGet(key) : undefined;
     if (hit) setRepSales(hit.v);
+    let dead = false;
+    setLoadingRepSales(!hit);
     const p = paramsFor(monthKey);
     if (!liqMode) p.delete('fileIds');
     p.delete('teamManagerId');
@@ -559,8 +563,9 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
         if (cacheable) cacheSet(key, rows);
         setRepSales(rows);
       })
-      .catch(() => { /* يبقى آخر رقم معروض */ });
-    return () => ac.abort();
+      .catch(() => { /* يبقى آخر رقم معروض */ })
+      .finally(() => { if (!dead) setLoadingRepSales(false); });
+    return () => { dead = true; ac.abort(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [monthKey, tok, ready, repSalesTick, liqMode, fileKey]);
   const repSalesShown = useMemo(
@@ -582,7 +587,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     const cacheable = monthKey !== 'custom';
     const key = `t6|${tok}|${ownTeamId ?? ''}|${fileKey}|${monthKey}`;
     const hit = cacheable ? cacheGet(key) : undefined;
-    if (hit) setTeams(hit.v);
+    if (hit) { setTeams(hit.v); setLoadingTeams(false); }
     const ticked = teamsTickSeen.current !== repSalesTick;
     teamsTickSeen.current = repSalesTick;
     if (hit && !ticked && Date.now() - hit.t < FRESH_MS) return () => { dead = true; };
@@ -1167,9 +1172,15 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     const pctTag = (p: number) => <span style={{ fontSize: 11, fontWeight: 600, color: '#64748b', marginInlineEnd: 6 }}>{pctTxt(p)}</span>;
     return (
       <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 10 }}>
-        <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 6, minHeight: 22 }}>
           <span style={{ fontSize: 14, fontWeight: 900, color: '#0f172a' }}>{marketers ? 'مسوقو المحافظات' : 'مندوبو المحافظات'}</span>
-          {(loadingTeams || loading) && <span style={{ fontSize: 11, color: '#64748b' }}>جاري التحميل…</span>}
+          <LoadingTrack width={isMobile ? 130 : 220} steps={[
+            { key: 'sales', label: 'مبيع المحافظات', loading: loadingSales },
+            { key: 'reps', label: 'المندوبون', loading: loadingReps },
+            { key: 'teams', label: 'فرق المحافظات', loading: loadingTeams },
+            { key: 'cond', label: 'اللكوديشن', loading: loadingCond },
+            { key: 'repSales', label: 'مبيعات المندوبين', loading: loadingRepSales },
+          ]} />
         </div>
         {nameList.length === 0 ? (
           <div style={{ color: '#94a3b8', fontSize: 13, padding: 12 }}>{loading || loadingTeams ? 'جاري تحميل بيانات المحافظات…' : 'لا توجد مبيعات ولا فرق محافظات في الفترة المختارة.'}</div>
