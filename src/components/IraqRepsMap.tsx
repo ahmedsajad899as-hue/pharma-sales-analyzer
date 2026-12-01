@@ -693,11 +693,12 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
         if (marketers) pc.marketers.push(rep);
         else company(pc, companyOf.get(rep.id) || NO_COMPANY).reps.push(rep);
       }
-      if (!salesRows.prov.has(norm(pr.provinceName))) pc.total = pr.totalValue;
+      // عرض العلميين: totalValue هنا لكوديشن لا مبيع — المبيع يبقى فارغاً حتى يُرفع ملف مبيع المحافظات
+      if (!liqMode && !salesRows.prov.has(norm(pr.provinceName))) pc.total = pr.totalValue;
     }
     for (const pc of out.values()) pc.companies.sort((a, b) => b.value - a.value);
     return out;
-  }, [salesRows, repData, companyOf, cond, marketers, scopedSet, repSalesShown, iqdPerValueUnit]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [salesRows, repData, companyOf, cond, marketers, scopedSet, repSalesShown, iqdPerValueUnit, liqMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const list = useMemo(() => [...cells.values()].sort((a, b) => b.total - a.total), [cells]);
   const maxVal = Math.max(1, ...list.map(c => c.total));
@@ -1239,7 +1240,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                             {!n?.reps.length && <span style={{ fontSize: 11.5, color: '#64748b' }}>لا يوجد {repWord}</span>}
                           </td>
                         )}
-                        <td style={{ ...num, ...lead, fontWeight: 800, color: valColor(c.total) ?? '#111827' }}>{hideLeadNums ? null : fmtVal(c.total)}</td>
+                        <td style={{ ...num, ...lead, fontWeight: 800, color: valColor(c.total) ?? '#111827' }}>{hideLeadNums ? null : c.total !== 0 ? fmtVal(c.total) : dash}</td>
                         {hasCond && (
                           <td style={{ ...num, ...lead, fontWeight: 800, color: valColor(c.cond) ?? '#111827' }}>
                             {hideLeadNums ? null : c.cond !== 0
@@ -1253,7 +1254,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                           <td style={{ ...td, textAlign: 'left' }}>{noteCell(r.key)}</td>
                           <td style={td}>{nameBtn(r.id, r.name, c.name, { active: r.active, u: r.u })}</td>
                           {showCompany && <td style={{ ...td, whiteSpace: 'normal', fontSize: 12, color: '#475569' }}>{r.company || dash}</td>}
-                          <td style={{ ...num, color: valColor(r.sales) ?? '#334155' }}>{r.sales != null ? fmtVal(r.sales) : dash}</td>
+                          <td style={{ ...num, color: valColor(r.sales) ?? '#334155' }}>{r.sales ? fmtVal(r.sales) : dash}</td>
                           {hasCond && <td style={{ ...num, color: valColor(r.cond) ?? '#334155' }}>{r.cond ? fmtVal(r.cond) : dash}</td>}
                         </tr>
                       ))}
@@ -1285,7 +1286,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
               <tfoot>
                 <tr>
                   <td colSpan={showCompany ? 3 : 2} style={foot}>المجموع</td>
-                  <td style={{ ...num, ...foot }}>{fmtVal(totals.value)}</td>
+                  <td style={{ ...num, ...foot }}>{totals.value !== 0 ? fmtVal(totals.value) : dash}</td>
                   {hasCond && <td style={{ ...num, ...foot }}>{totals.value > 0 && pctTag(pctOf(totals.cond, totals.value))}{fmtVal(totals.cond)}</td>}
                 </tr>
               </tfoot>
@@ -1354,8 +1355,8 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8, marginBottom: 8 }}>
         <div style={{ display: 'grid', gridTemplateColumns: 'auto auto auto', columnGap: 8, rowGap: 1, alignItems: 'baseline', background: '#fff', border: '1px solid #e2e8f0', borderRadius: 8, padding: '3px 10px', whiteSpace: 'nowrap' }}>
           {([
-            ['المبيع الكلي', fmtVal(totals.value), currencyLabel],
-            ...(hasCond ? [['اللكوديشن', fmtVal(totals.cond), currencyLabel, pctTxt(pctOf(totals.cond, totals.value))]] : []),
+            ['المبيع الكلي', totals.value !== 0 ? fmtVal(totals.value) : '—', totals.value !== 0 ? currencyLabel : ''],
+            ...(hasCond ? [['اللكوديشن', fmtVal(totals.cond), currencyLabel, totals.value > 0 ? pctTxt(pctOf(totals.cond, totals.value)) : undefined]] : []),
             [marketers ? 'المسوقون' : 'المندوبون', String(teams.length ? namesRepCount : totals.reps), ''],
           ] as [string, string, string, string?][]).map(([l, v, unit, pct]) => (
             <React.Fragment key={l}>
@@ -1581,7 +1582,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                       return (
                         <tr key={c.name} onClick={() => setSel(c.name)} style={{ cursor: 'pointer', background: on ? '#f8fafc' : undefined }}>
                           <td style={{ ...td, fontWeight: on ? 900 : 700 }}>{c.name}</td>
-                          <td style={num}>{fmtVal(c.total)}</td>
+                          <td style={num}>{c.total !== 0 ? fmtVal(c.total) : '—'}</td>
                           <td style={num}>{c.cond !== 0 ? fmtVal(c.cond) : '—'}</td>
                           {condPctCell(p, c.total > 0 && c.cond !== 0)}
                         </tr>
