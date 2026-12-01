@@ -217,6 +217,8 @@ async function handleOneMessage(message, contactName) {
   // كل رسالة واردة تُسجَّل قبل أي معالجة — حتى ما يتجاهله البوت (صوت، رقم غير مربوط)
   // كي يرى المدير ما طُلب فعلاً ولم يُجَب.
   const shown = describeInbound(message);
+  // رسالة لم يسلّم Meta محتواها — الحمولة الخام في سجل PM2 لمعرفة ما أُرسل فعلاً
+  if (shown.kind === 'unsupported') console.log('[whatsapp] unsupported raw:', JSON.stringify(message).slice(0, 2000));
   // الجهة (مذخر/حساب/زبون حملة) — ردود البوت أثناء المعالجة توسَم بها أيضاً
   const party = await inboundParty(message);
   await logWa({ waId, direction: 'in', ...shown, contactName, waMessageId: message.id, party });
