@@ -54,6 +54,16 @@ export const repCoreName = s => {
 
 export const repCoreKey = s => normalizeRepName(repCoreName(s));
 
+/**
+ * هل الاسم المختصر بداية الاسم الطويل كلمةً بكلمة؟ «حسين قحطان» ⊂ «حسين قحطان العبيدي» نعم.
+ * «حسن كريم» و«حسن فليح كريم» لا: الكلمة الثانية اسم الأب، فهما شخصان (ذي قار 2026-12-02 —
+ * طلبيتا «حسن كريم» حُفظتا باسم «حسن فليح كريم» لأن درجة الكلمات المشتركة 0.9).
+ */
+export const isNamePrefixOf = (short, long) => {
+  const a = nameTokens(repCoreName(short)), b = nameTokens(repCoreName(long));
+  return a.length > 0 && a.length <= b.length && a.every((t, i) => t === b[i]);
+};
+
 /** نواة بلا أي مسافات — «عبد الله عمر» ↔ «عبدالله عمر» (تهجئة شائعة في ملفات CRM). */
 export const repTightKey = s => repCoreKey(s).replace(/\s+/g, '');
 

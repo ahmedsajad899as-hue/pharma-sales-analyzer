@@ -14,7 +14,7 @@ import { aiCallScope } from '../../lib/geminiAi.js';
 import { saveInvoiceReadLog } from '../../lib/invoiceReadLog.js';
 import { randomUUID } from 'node:crypto';
 import { customerKnownScore } from '../../lib/invoiceCustomerMatch.js';
-import { repCoreName, buildRepIndex, matchRepName } from '../../lib/repNameMatch.js';
+import { repCoreName, buildRepIndex, matchRepName, isNamePrefixOf } from '../../lib/repNameMatch.js';
 import XLSX from 'xlsx';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs';
 import path from 'path';
@@ -2893,7 +2893,8 @@ export function alignRepToFile(name, index) {
   // «حسين قحطان» ⊂ «حسين قحطان العبيدي»: matchRepName يُعيد 'ask' باقتراحات. نحسم
   // تلقائياً فقط حين يتفرّد مرشّح (أو يتطابق الاسم الأول والثاني حرفياً كحسابين لنفس
   // الشخص)، أما لبس بين شخصين مختلفين فيبقى الاسم كما اختاره المراجِع.
-  const top = (m.suggestions || []).filter(x => x.score >= 0.7);
+  // والمرشّح يجب أن يبدأ بالاسم المختار كلمةً بكلمة: كلمة زائدة في الوسط تعني أباً آخر.
+  const top = (m.suggestions || []).filter(x => x.score >= 0.7 && isNamePrefixOf(core, x.name));
   if (!top.length) return core;
   const names = new Set(top.map(x => normalizeItemKey(x.name)));
   const lead = top[0], second = top.find(x => normalizeItemKey(x.name) !== normalizeItemKey(lead.name));

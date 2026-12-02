@@ -10,7 +10,7 @@
 // يُسأل المستخدم حتى — فُقدت آلاف الزيارات صامتةً.
 // ════════════════════════════════════════════════════════════════════════════
 
-import { buildRepIndex, matchRepName, repCoreName, repNameScore } from '../server/lib/repNameMatch.js';
+import { buildRepIndex, matchRepName, repCoreName, repNameScore, isNamePrefixOf } from '../server/lib/repNameMatch.js';
 
 let failed = 0;
 const check = (label, actual, expected) => {
@@ -78,6 +78,12 @@ const solo = matchRepName('عبدالمهيمن عدنان حسن', soloIndex);
 check('حساب باسم أول ← يُسأل عنه بمرشّحه', { status: solo.status, ids: solo.suggestions.map(s => s.id) }, { status: 'ask', ids: [7] });
 check('اسم شائع لا يجرّ حساب «احمد» للسؤال', matchRepName('احمد سجاد', soloIndex).status, 'none');
 check('ابراهيم وحده ما زال تطابقاً تاماً', matchRepName('ابراهيم', soloIndex).status, 'exact');
+
+// ── مواءمة اسم المندوب العلمي مع ملف ميركاتو (ذي قار 2026-12-02) ─────────────
+check('مواءمة: لاحقة عائلة = نفس الشخص', isNamePrefixOf('حسين قحطان', 'حسين قحطان العبيدي'), true);
+check('مواءمة: اسم أب مختلف في الوسط = شخص آخر', isNamePrefixOf('حسن كريم', 'حسن فليح كريم'), false);
+check('مواءمة: لاحقة المنطقة تُهمل', isNamePrefixOf('حسن كريم/ ناصرية ph', 'حسن كريم عبد'), true);
+check('مواءمة: عبد منفصلة = ملتصقة', isNamePrefixOf('عبد الله عمر', 'عبدالله عمر حسن'), true);
 
 console.log(failed === 0 ? '\n✅ كل الحالات نجحت' : `\n❌ ${failed} حالة فشلت`);
 process.exit(failed === 0 ? 0 : 1);
