@@ -1520,7 +1520,10 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   // وترانزيت «فارمسي» لصاحب الصيدلية وحده. مسوقو بغداد على قواعدهم كما كانت.
   // officeForExclusion: «بدون الفارمسي» (resolvePharmacyOfficeSaleIds) يعزل كل صف مكتب فارمسي عن
   // العلميين كما كان — لم تتغيّر هوية الصف، تغيّر فقط من يُحسب له.
-  const provinceTransit = pharmacyMode && !query.officeForExclusion ? await loadProvinceTransitContext() : null;
+  // فشل هنا لا يُسقط تقرير المسوّق (كان يُخفي كل المسوقين من province-map): يُسجَّل ويُكمل بلا القاعدة.
+  const provinceTransit = pharmacyMode && !query.officeForExclusion
+    ? await loadProvinceTransitContext().catch(err => { console.error('[provinceTransit] context failed:', err?.message || err); return null; })
+    : null;
   for (const m of pharmacyMembers) m.provinceMarketer = !!provinceTransit?.index.repIds.has(m.repId);
 
   // ── Arabic normalizer (unify alef variants, teh marbuta, remove diacritics) ──

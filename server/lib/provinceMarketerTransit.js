@@ -83,7 +83,8 @@ export async function loadPharmacyOwners({ nameKeyToRep, userToRep, normalizeNam
     if (fileIds.length) {
       const pairs = await prisma.sale.groupBy({
         by: ['representativeId', 'customerId'],
-        where: { uploadedFileId: { in: fileIds }, isHidden: false, representativeId: { not: null }, customerId: { not: null } },
+        // representativeId إلزامي في Sale: شرط { not: null } عليه يرفضه Prisma (أسقط province-map كله 12-03).
+        where: { uploadedFileId: { in: fileIds }, isHidden: false, customerId: { not: null } },
       });
       const [reps, customers] = await Promise.all([
         prisma.medicalRepresentative.findMany({ where: { id: { in: [...new Set(pairs.map(p => p.representativeId))] } }, select: { id: true, name: true } }),
