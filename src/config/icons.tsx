@@ -12,7 +12,7 @@ import {
   Scale, FileSpreadsheet, Target, Eye, Mic, Folder, Home, Crown, Shield,
   Rocket, Monitor, Ban, Repeat, Mail, ThumbsUp, ThumbsDown, DoorOpen,
   Plane, HelpCircle, Menu, MoreHorizontal, PackageMinus, Activity, GitBranch,
-  Map as MapIcon, Trophy,
+  Map as MapIcon, Trophy, Warehouse,
 } from 'lucide-react';
 
 /**
@@ -32,6 +32,7 @@ export const ICONS = {
   navSalesData: BarChart3,
   navStockLedger: PackageMinus,
   navStockFlow: GitBranch,
+  navOfficeStock: Warehouse,
   navDistributorSales: Package,
   navFileFilter: Filter,
   navPharmacyAnalysis: FlaskConical,
@@ -139,6 +140,7 @@ export const NAV_ICON_BY_ID: Record<string, IconName> = {
   'sales-data': 'navSalesData',
   'stock-ledger': 'navStockLedger',
   'stock-flow': 'navStockFlow',
+  'office-stock': 'navOfficeStock',
   'distributor-sales': 'navDistributorSales',
   'file-filter': 'navFileFilter',
   'pharmacy-analysis': 'navPharmacyAnalysis',

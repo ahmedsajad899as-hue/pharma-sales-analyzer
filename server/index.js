@@ -96,6 +96,7 @@ import bonusSalesRoutes           from './modules/bonus-sales/bonus-sales.routes
 import stockLedgerRoutes         from './modules/stock-ledger/stock-ledger.routes.js';
 import { removeBaselineForDeletedStockFile } from './modules/stock-ledger/stock-ledger.service.js';
 import stockFlowRoutes           from './modules/stock-flow/stock-flow.routes.js';
+import officeStockRoutes         from './modules/office-stock/office-stock.routes.js';
 import telegramRoutes            from './modules/telegram/telegram.routes.js';
 import telegramLinksRoutes       from './modules/telegram/telegram-links.routes.js';
 import { resumeInterruptedOrders } from './modules/telegram/telegram.service.js';
@@ -1476,6 +1477,7 @@ app.use('/api/targets',           targetsRoutes);
 app.use('/api/bonus-sales',       bonusSalesRoutes);
 app.use('/api/stock-ledger',      stockLedgerRoutes);
 app.use('/api/stock-flow',        stockFlowRoutes);
+app.use('/api/office-stock',      officeStockRoutes);
 app.use('/api/telegram',          telegramRoutes);
 app.use('/api/orders',            ordersRoutes);
 app.use('/api/viber',             viberRoutes);

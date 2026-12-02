@@ -46,7 +46,8 @@
     "test:invoice-cost": "node scripts/test-invoice-cost-cuts.mjs",
     "test:invoice-orientation": "node scripts/test-invoice-orientation.mjs",
     "test:rep-periods": "node scripts/test-rep-periods.mjs",
-    "test:rep-name-picker-tree": "node scripts/test-rep-name-picker-tree.mjs"
+    "test:rep-name-picker-tree": "node scripts/test-rep-name-picker-tree.mjs",
+    "test:office-stock": "node scripts/test-office-stock.mjs"
   },
   "keywords": [
     "pharmaceutical",

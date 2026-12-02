@@ -3986,3 +3986,47 @@ model OrderCorrectionCase {
   @@index([status, createdAt])
   @@map("order_correction_cases")
 }
+
+// ─── ستوك المكتب: جرد مخزن المكتب نفسه (لا المذاخر) ─────────────────────
+// كل رفعة لملف ستوك المكتب (صف لكل وجبة: الشركة، المادة، السعران، الوجبة، الكمية،
+// تاريخ الانتهاء) لقطةٌ مستقلة بتاريخ جردها. الرصيد الحالي لا يُخزَّن: يُحسب عند
+// العرض = كمية اللقطة − كل ما خرج في ملفات مبيع المكتب منذ movementFrom (مبيع +
+// بونص/فري + تعويض) + الإرجاع. اللقطة للمكتب كله (officeId)، وبلا مكتب لرافعها.
+model OfficeStockSnapshot {
+  id             Int      @id @default(autoincrement())
+  officeId       Int?
+  ownerId        Int
+  uploadedByName String?
+  fileName       String
+  stockDate      DateTime
+  movementFrom   DateTime
+  note           String?
+  lineCount      Int      @default(0)
+  totalQty       Int      @default(0)
+  createdAt      DateTime @default(now())
+
+  lines OfficeStockLine[]
+
+  @@index([officeId])
+  @@index([ownerId])
+  @@map("office_stock_snapshots")
+}
+
+model OfficeStockLine {
+  id          Int       @id @default(autoincrement())
+  snapshotId  Int
+  snapshot    OfficeStockSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+  companyCode String    @default("")
+  itemName    String
+  itemKey     String
+  // ايتم الكتالوج المطابق وقت الرفع (بلا علاقة Prisma كي لا يحبس حذفُ الايتم اللقطة)
+  itemId      Int?
+  price1      Float?
+  price2      Float?
+  batchNo     String?
+  quantity    Int
+  expiryDate  DateTime?
+
+  @@index([snapshotId])
+  @@map("office_stock_lines")
+}
