@@ -7,9 +7,10 @@
  * المذخر يُنقص الرصيد، وكل تعزيز يزيده، وإعادة رفع الستوك تصفّر الأزواج الواردة
  * فيه وحدها. الحساب كله في الخادم (server/modules/stock-ledger).
  *
- * الهوية البصرية: نفس نظام App.css المستخدَم في صفحة Stock — بلا عنوان داخلي
- * (الشريط العلوي يعرضه)، شريط مؤشرات مضغوط، أزرار btn--sm بأيقونات Lucide بدل
- * الإيموجي، وألوان محصورة في توكنات accent / success / danger / gray بلا هاردكود.
+ * التصفية بنفس تسلسل صفحة «ستوك المذاخر»: الشركة الرئيسية (تيم المدير) ←
+ * المحافظة ← المذاخر داخلها ← الشركة ← الايتم، في لوحة واحدة تُطبَّق على
+ * الأرصدة والتنبيهات معاً. ربط الرصيد بالتيم = الايتمات المخصَّصة لكل مدير
+ * (UserItemAssignment) وحدها — لا يُستنتج من ملكية الشركة.
  */
 
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
@@ -28,32 +29,19 @@ function authHeaders(): Record<string, string> {
   return t ? { Authorization: `Bearer ${t}` } : {};
 }
 
-// ── تصنيف «مذاخر بغداد» ──────────────────────────────────────────
-// قائمة قابلة للتعديل: أسماء/أجزاء أسماء مناطق بغداد كما تظهر في حقل «المنطقة».
-// عدّل هذه القائمة عند إضافة منطقة بغدادية جديدة (لا حاجة لتعديل أي منطق آخر).
-// (المندوبون التجاريون المسؤولون حالياً عن مناطق بغداد: محمد ثائر، حمزة، علي نجم —
-//  للمرجعية فقط؛ رصيد المذاخر لا يربط المذخر باسم مندوب فلا تُستخدم أسماؤهم في المطابقة.)
-const BAGHDAD_REGIONS = ['الحارثية', 'الرصافة'];
-
-const normArabic = (s: string) => s.trim().toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
-const isBaghdadRegion = (region: string) => {
-  const r = normArabic(region);
-  return BAGHDAD_REGIONS.some(b => r.includes(normArabic(b)));
-};
-
 // ── الأنواع ────────────────────────────────────────────────────
 interface Balance {
   warehouseId: number; warehouse: string; region: string;
   itemKey: string; itemName: string; companyName: string | null;
-  /** تيم المكتب (حساب مدير الشركة) المربوط بالرصيد — null = غير مصنّف؛ يُحسب في الخادم للأدوار المكتبية فقط */
-  teamId: number | null;
+  /** تيمات المكتب (حسابات مدراء الشركات) المخصَّص لها هذا الايتم — فارغة = غير مصنّف */
+  teamIds: number[];
   opening: number; openingAt: string | null;
   inQty: number; outQty: number; remaining: number;
   pctLeft: number | null; lastMovementAt: string | null;
 }
 type Severity = 'out' | 'critical' | 'low';
 interface AlertItem {
-  itemKey: string; itemName: string; companyName: string | null; teamId: number | null;
+  itemKey: string; itemName: string; companyName: string | null; teamIds: number[];
   opening: number; inQty: number; outQty: number; remaining: number;
   suggestedQty: number; pctLeft: number; lastMovementAt: string | null;
   severity: Severity;
@@ -81,22 +69,15 @@ interface Batch {
   own: boolean; ownerName: string | null;
 }
 interface StockFile { id: number; name: string; uploadedAt: string }
-/** شريحة «الشركة الرئيسية» = تيم مكتب (حساب مدير شركة)، معروض باسم شركته
- *  الرئيسية — نفس شرائح التحليل الشامل. id = معرّف حساب المدير، count = عدد
- *  أرصدة (مذخر × ايتم) المربوطة بشركات التيم. */
-interface Team { id: number; name: string; managerName: string; count: number }
-/** شركة «تحتاج قرار» — ثانوية مشتركة بين تيمين أو أكثر بلا رئيسية حصرية لأيّ
- *  منهم (لا حسم آلي لها)، بانتظار اختيار المستخدم أيّ تيم يملكها فعلياً. */
-interface PendingDecision { companyId: number; companyName: string; candidates: { managerId: number; teamName: string }[] }
+/** شريحة «الشركة الرئيسية» = تيم مكتب (حساب مدير شركة) معروض باسم شركته الرئيسية */
+interface Team { id: number; name: string; managerName: string }
 /** عدّادات تشرح سبب فراغ جدول الأرصدة — total = كل أرصدة الحساب قبل تطبيق نطاق
  *  شركات/ايتمات الستوك، hiddenByScope = كم منها حجبه ذلك النطاق. sharedLedger =
- *  الأرصدة المعروضة اتحاد دفاتر موظفي المكتب مع دفتر المستخدم. companies = شرائح
- *  الشركة الرئيسية (تيمات المكتب — فارغة لغير الأدوار المكتبية)، unclassified =
- *  أرصدة لم تُنسب لأي تيم، pendingDecisions = شركات ضمنها تحتاج قراراً يدوياً. */
+ *  الأرصدة المعروضة اتحاد دفاتر موظفي المكتب مع دفتر المستخدم. teams = شرائح
+ *  الشركة الرئيسية (فارغة لغير الأدوار المكتبية). */
 interface BalancesMeta {
   total: number; hiddenByScope: number; movements: number;
-  sharedLedger?: boolean; ledgerOwners?: string[]; teams?: Team[]; unclassified?: number;
-  pendingDecisions?: PendingDecision[];
+  sharedLedger?: boolean; ledgerOwners?: string[]; teams?: Team[];
 }
 /** فلتر الشركة الرئيسية: الكل / تيم بعينه / غير المصنّف فقط */
 type TeamFilter = 'all' | 'none' | number;
@@ -109,6 +90,54 @@ type PendingReview =
 interface Movement {
   id: number; qty: number; direction: 'baseline' | 'in' | 'out'; movementDate: string;
   itemName: string; batch: { id: number; name: string; kind: string };
+}
+
+/** صف مجرَّد تُطبَّق عليه لوحة التصفية — رصيد أو بند تنبيه (مع مذخره) */
+interface FilterRow {
+  warehouseId: number; region: string; itemKey: string; itemName: string;
+  companyName: string | null; teamIds: number[]; warehouse: string;
+}
+interface Filters {
+  team: TeamFilter;
+  regions: Set<string>;
+  warehouses: Set<number>;
+  companies: Set<string>;
+  items: Set<string>;
+  terms: string[];
+}
+type FilterLevel = 'team' | 'region' | 'warehouse' | 'company' | 'item' | 'search';
+const LEVELS: FilterLevel[] = ['team', 'region', 'warehouse', 'company', 'item', 'search'];
+
+/** يطبّق الفلاتر حتى مستوى معيّن (exclusive) — لحساب عدّادات كل قسم في اللوحة
+ *  بحسب ما فوقه فقط، كما في صفحة «ستوك المذاخر» (المذاخر تتبع المحافظة…). */
+function passes(r: FilterRow, f: Filters, upTo: FilterLevel | null = null): boolean {
+  for (const lvl of LEVELS) {
+    if (lvl === upTo) return true;
+    switch (lvl) {
+      case 'team':
+        if (f.team === 'none' ? r.teamIds.length > 0 : f.team !== 'all' && !r.teamIds.includes(f.team)) return false;
+        break;
+      case 'region':
+        if (f.regions.size && !f.regions.has(r.region)) return false;
+        break;
+      case 'warehouse':
+        if (f.warehouses.size && !f.warehouses.has(r.warehouseId)) return false;
+        break;
+      case 'company':
+        if (f.companies.size && !f.companies.has(r.companyName ?? '')) return false;
+        break;
+      case 'item':
+        if (f.items.size && !f.items.has(r.itemKey)) return false;
+        break;
+      case 'search':
+        if (f.terms.length) {
+          const h = `${r.itemName} ${r.warehouse} ${r.companyName ?? ''} ${r.region}`.toLowerCase();
+          if (!f.terms.every(t => h.includes(t))) return false;
+        }
+        break;
+    }
+  }
+  return true;
 }
 
 // ── ثوابت العرض ────────────────────────────────────────────────
@@ -132,6 +161,12 @@ const fmtDate = (v: string | null) => {
   const d = new Date(v);
   return isNaN(d.getTime()) ? '—' : `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`;
 };
+const toggleIn = <T,>(s: Set<T>, v: T) => { const n = new Set(s); if (n.has(v)) n.delete(v); else n.add(v); return n; };
+const countBy = <K,>(rows: FilterRow[], key: (r: FilterRow) => K) => {
+  const m = new Map<K, number>();
+  for (const r of rows) { const k = key(r); m.set(k, (m.get(k) ?? 0) + 1); }
+  return m;
+};
 
 export default function StockLedgerPage() {
   const { user, hasFeature } = useAuth();
@@ -154,27 +189,29 @@ export default function StockLedgerPage() {
   const [qtyT, setQtyT] = useState(10);
   useEffect(() => {
     if (!userId) return;
-    const p = localStorage.getItem(`sl_pct_u${userId}`);
-    const q = localStorage.getItem(`sl_qty_u${userId}`);
-    if (p !== null) setPct(Number(p) || 0);
-    if (q !== null) setQtyT(Number(q) || 0);
+    try {
+      const p = localStorage.getItem(`sl_pct_u${userId}`);
+      const q = localStorage.getItem(`sl_qty_u${userId}`);
+      if (p !== null) setPct(Number(p) || 0);
+      if (q !== null) setQtyT(Number(q) || 0);
+    } catch { /* تخزين غير متاح */ }
   }, [userId]);
   useEffect(() => {
     if (!userId) return;
-    localStorage.setItem(`sl_pct_u${userId}`, String(pct));
-    localStorage.setItem(`sl_qty_u${userId}`, String(qtyT));
+    try {
+      localStorage.setItem(`sl_pct_u${userId}`, String(pct));
+      localStorage.setItem(`sl_qty_u${userId}`, String(qtyT));
+    } catch { /* تخزين غير متاح */ }
   }, [userId, pct, qtyT]);
 
-  // فلاتر جدول الأرصدة
-  const [fRegion, setFRegion] = useState<string>('all');
-  const [fWarehouse, setFWarehouse] = useState<number | 'all'>('all');
-  const [fCompany, setFCompany] = useState<string>('all');
+  // ── لوحة التصفية (مشتركة بين الأرصدة والتنبيهات) ──
+  const [fTeam, setFTeam] = useState<TeamFilter>('all');
+  const [fRegions, setFRegions] = useState<Set<string>>(new Set());
+  const [fWarehouses, setFWarehouses] = useState<Set<number>>(new Set());
+  const [fCompanies, setFCompanies] = useState<Set<string>>(new Set());
+  const [fItems, setFItems] = useState<Set<string>>(new Set());
   const [search, setSearch] = useState('');
   const [onlyAlerting, setOnlyAlerting] = useState(false);
-  const [onlyBaghdad, setOnlyBaghdad] = useState(true);
-  // «الشركة الرئيسية» — فلتر تيمات على مستوى الصفحة (الأرصدة + التنبيهات +
-  // المؤشرات)، يظهر للأدوار المكتبية فقط لأن الخادم لا يُرجع الشرائح لغيرها.
-  const [fTeam, setFTeam] = useState<TeamFilter>('all');
 
   // ── تحميل البيانات ───────────────────────────────────────────
   // فشل التحميل كان يُبتلَع بصمت: j.success=false يترك المصفوفة فارغة فتظهر رسالة
@@ -213,67 +250,42 @@ export default function StockLedgerPage() {
   useEffect(() => { reloadAll(); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, []);
   useEffect(() => { loadAlerts().catch((e: any) => setErr(e.message || 'تعذّر تحميل التنبيهات')); }, [pct, qtyT, loadAlerts]);
 
-  // ── قوائم الفلاتر ────────────────────────────────────────────
-  const regions = useMemo(
-    () => [...new Set(balances.map(b => b.region).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ar')),
-    [balances]);
-  const warehouses = useMemo(() => {
-    const m = new Map<number, { id: number; name: string; region: string }>();
-    for (const b of balances) {
-      if (fRegion !== 'all' && b.region !== fRegion) continue;
-      if (!m.has(b.warehouseId)) m.set(b.warehouseId, { id: b.warehouseId, name: b.warehouse, region: b.region });
-    }
-    return [...m.values()].sort((a, b) => a.name.localeCompare(b.name, 'ar'));
-  }, [balances, fRegion]);
-  const companies = useMemo(
-    () => [...new Set(balances.map(b => b.companyName).filter(Boolean) as string[])].sort((a, b) => a.localeCompare(b, 'ar')),
-    [balances]);
-
+  // ── التصفية ──────────────────────────────────────────────────
   const teams = balMeta?.teams ?? [];
-  const matchesTeam = useCallback((teamId: number | null) => {
-    if (fTeam === 'all') return true;
-    if (fTeam === 'none') return teamId === null;
-    return teamId === fTeam;
-  }, [fTeam]);
+  const filters = useMemo<Filters>(() => ({
+    team: fTeam, regions: fRegions, warehouses: fWarehouses, companies: fCompanies, items: fItems,
+    terms: search.trim().toLowerCase().split(/\s+/).filter(Boolean),
+  }), [fTeam, fRegions, fWarehouses, fCompanies, fItems, search]);
 
-  // التنبيهات بعد فلتر التيم — المجموعات الفارغة تسقط والعدادات تُعاد
+  // بنود التنبيه بصيغة FilterRow (تحمل مذخرها ومحافظتها من مجموعتها)
+  const alertRows = useMemo(() => (alerts?.groups ?? []).flatMap(g => g.items.map(it => ({
+    ...it, warehouseId: g.warehouseId, warehouse: g.warehouse, region: g.region,
+  }))), [alerts]);
+
   const alertsView = useMemo<AlertsData | null>(() => {
-    if (!alerts || fTeam === 'all') return alerts;
+    if (!alerts) return null;
     const totals: Record<Severity, number> = { out: 0, critical: 0, low: 0 };
     const groups = alerts.groups.map(g => {
-      const items = g.items.filter(it => matchesTeam(it.teamId));
+      const items = g.items.filter(it => passes({ ...it, warehouseId: g.warehouseId, warehouse: g.warehouse, region: g.region }, filters));
       const counts: Record<Severity, number> = { out: 0, critical: 0, low: 0 };
       for (const it of items) { counts[it.severity]++; totals[it.severity]++; }
       return { ...g, items, counts, total: items.length };
     }).filter(g => g.items.length);
-    return { ...alerts, groups, totals, totalItems: totals.out + totals.critical + totals.low };
-  }, [alerts, fTeam, matchesTeam]);
+    return { groups, totals, totalItems: totals.out + totals.critical + totals.low };
+  }, [alerts, filters]);
 
   const alertingKeys = useMemo(() => {
     const s = new Set<string>();
-    for (const g of alertsView?.groups ?? []) for (const it of g.items) s.add(`${g.warehouseId}|${it.itemKey}`);
+    for (const r of alertRows) s.add(`${r.warehouseId}|${r.itemKey}`);
     return s;
-  }, [alertsView]);
+  }, [alertRows]);
 
-  const searchTerms = useMemo(
-    () => search.trim().toLowerCase().split(/\s+/).filter(Boolean),
-    [search]);
+  const filtered = useMemo(() => balances.filter(b =>
+    passes(b, filters) && (!onlyAlerting || alertingKeys.has(`${b.warehouseId}|${b.itemKey}`))),
+  [balances, filters, onlyAlerting, alertingKeys]);
 
-  const filtered = useMemo(() => {
-    return balances.filter(b => {
-      if (!matchesTeam(b.teamId)) return false;
-      if (fRegion !== 'all' && b.region !== fRegion) return false;
-      if (fWarehouse !== 'all' && b.warehouseId !== fWarehouse) return false;
-      if (fCompany !== 'all' && b.companyName !== fCompany) return false;
-      if (onlyAlerting && !alertingKeys.has(`${b.warehouseId}|${b.itemKey}`)) return false;
-      if (onlyBaghdad && !isBaghdadRegion(b.region)) return false;
-      if (searchTerms.length) {
-        const haystack = `${b.itemName} ${b.warehouse} ${b.companyName ?? ''} ${b.region}`.toLowerCase();
-        if (!searchTerms.every(t => haystack.includes(t))) return false;
-      }
-      return true;
-    });
-  }, [balances, fRegion, fWarehouse, fCompany, searchTerms, onlyAlerting, onlyBaghdad, alertingKeys, matchesTeam]);
+  // لوحة التصفية تُبنى من مصدر التبويب الحالي (الأرصدة أو بنود التنبيه)
+  const panelSource: FilterRow[] = tab === 'alerts' ? alertRows : balances;
 
   const kpis = useMemo(() => ({
     warehouses: new Set(filtered.map(b => b.warehouseId)).size,
@@ -281,6 +293,12 @@ export default function StockLedgerPage() {
     remaining: filtered.reduce((s, b) => s + b.remaining, 0),
     alerts: alertsView?.totalItems ?? 0,
   }), [filtered, alertsView]);
+
+  const anyFilter = fTeam !== 'all' || fRegions.size > 0 || fWarehouses.size > 0 || fCompanies.size > 0 || fItems.size > 0 || !!search.trim() || onlyAlerting;
+  const clearFilters = () => {
+    setFTeam('all'); setFRegions(new Set()); setFWarehouses(new Set());
+    setFCompanies(new Set()); setFItems(new Set()); setSearch(''); setOnlyAlerting(false);
+  };
 
   // ── العمليات ─────────────────────────────────────────────────
   const flash = (text: string) => { setMsg(text); setTimeout(() => setMsg(''), 6000); };
@@ -313,25 +331,6 @@ export default function StockLedgerPage() {
       await afterWrite(label, j.data);
     } catch (e: any) { setErr(e.message); }
     finally { setBusy(null); }
-  };
-
-  // قرار يدوي لشركة «تحتاج قرار» (راجع PendingDecision) — يُحفظ لكل المكتب مرة
-  // واحدة عبر StockTeamCompanyLink، فلا يتكرّر السؤال لاحقاً لأي حساب مكتبي آخر.
-  const [assigningCompany, setAssigningCompany] = useState<number | null>(null);
-  const assignTeamCompany = async (companyId: number, managerId: number, companyName: string, teamName: string) => {
-    setAssigningCompany(companyId); setErr('');
-    try {
-      const r = await fetch(`${API}/api/stock-ledger/team-company-link`, {
-        method: 'POST',
-        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-        body: JSON.stringify({ companyId, managerId }),
-      });
-      const j = await r.json();
-      if (!j.success) throw new Error(j.error || 'فشل الحفظ');
-      flash(`${companyName} ← ${teamName}`);
-      await reloadAll();
-    } catch (e: any) { setErr(e.message); }
-    finally { setAssigningCompany(null); }
   };
 
   // رفع ملف (حركة أو ستوك افتتاحي) على مرحلتين: استخراج+تصنيف أولاً (بلا حفظ)،
@@ -459,59 +458,6 @@ export default function StockLedgerPage() {
         </div>
       </div>
 
-      {/* ── الشركة الرئيسية (تيمات المكتب — شريحة لكل مدير شركة باسم شركته الرئيسية) ── */}
-      {teams.length > 0 && (
-        <div className="sl-parent-companies">
-          <div className="sl-label sl-parent-companies-label"><Icon name="navOrgStructure" size={11} /> الشركة الرئيسية</div>
-          <div className="sl-parent-companies-chips">
-            <button
-              className={`filter-chip${fTeam === 'all' ? ' filter-chip--active' : ''}`}
-              onClick={() => setFTeam('all')}
-            >الكل</button>
-            {teams.map(t => (
-              <button
-                key={t.id}
-                className={`filter-chip${fTeam === t.id ? ' filter-chip--active' : ''}${t.count ? '' : ' sl-chip--empty'}`}
-                onClick={() => setFTeam(t.id)}
-                title={`${t.managerName}${t.count ? ` — ${fmtNum(t.count)} رصيد (مذخر × ايتم)` : ' — لا ستوك مسجَّل لايتمات هذا التيم'}`}
-              >{t.name}<span className="sl-chip-count">{fmtNum(t.count)}</span></button>
-            ))}
-            {(balMeta?.unclassified ?? 0) > 0 && (
-              <button
-                className={`filter-chip${fTeam === 'none' ? ' filter-chip--active' : ''}`}
-                onClick={() => setFTeam('none')}
-                title="أرصدة لم تُنسب لأي تيم — شركتها لا مدير شركة لها، أو الايتم غير مربوط بالكتالوج واسم الشركة لا يطابق أي شركة تيم"
-              >غير مصنّف<span className="sl-chip-count">{fmtNum(balMeta?.unclassified ?? 0)}</span></button>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* ── شركات «تحتاج قرار» — ثانوية مشتركة بين تيمين بلا رئيسية حصرية، لا حسم آلي لها ── */}
-      {(balMeta?.pendingDecisions?.length ?? 0) > 0 && (
-        <div className="sl-parent-companies sl-pending-decisions">
-          <div className="sl-label sl-parent-companies-label"><Icon name="warning" size={11} /> تحتاج قراراً: أيّ تيم يملك هذه الشركة؟</div>
-          <div className="sl-pending-decisions-list">
-            {balMeta!.pendingDecisions!.map(d => (
-              <div key={d.companyId} className="sl-pending-decision-row">
-                <span className="sl-strong">{d.companyName}</span>
-                <span className="sl-dim">شركة ثانوية عند أكثر من تيم — اختر مالكها الفعلي:</span>
-                <div className="sl-pending-decision-candidates">
-                  {d.candidates.map(c => (
-                    <button
-                      key={c.managerId}
-                      className="btn btn--secondary btn--sm"
-                      disabled={assigningCompany === d.companyId}
-                      onClick={() => assignTeamCompany(d.companyId, c.managerId, d.companyName, c.teamName)}
-                    >{c.teamName}</button>
-                  ))}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
       {/* ── التبويبات + التحديث ── */}
       <div className="sl-bar">
         <div className="tabs">
@@ -529,20 +475,34 @@ export default function StockLedgerPage() {
         </button>
       </div>
 
+      {/* ── لوحة التصفية: الشركة الرئيسية ← المحافظة ← المذخر ← الشركة ← الايتم ── */}
+      {!loading && tab !== 'batches' && (balances.length > 0 || alertRows.length > 0) && (
+        <FilterPanel
+          source={panelSource} filters={filters} teams={teams}
+          setTeam={setFTeam}
+          toggleRegion={(r) => { setFRegions(s => toggleIn(s, r)); setFWarehouses(new Set()); }}
+          clearRegions={() => { setFRegions(new Set()); setFWarehouses(new Set()); }}
+          toggleWarehouse={(id) => setFWarehouses(s => toggleIn(s, id))}
+          clearWarehouses={() => setFWarehouses(new Set())}
+          toggleCompany={(c) => setFCompanies(s => toggleIn(s, c))}
+          clearCompanies={() => setFCompanies(new Set())}
+          toggleItem={(k) => setFItems(s => toggleIn(s, k))}
+          clearItems={() => setFItems(new Set())}
+          search={search} setSearch={setSearch}
+          anyFilter={anyFilter} clearAll={clearFilters}
+          resultCount={tab === 'alerts' ? (alertsView?.totalItems ?? 0) : filtered.length}
+        />
+      )}
+
       {loading && <div className="sl-empty">جارٍ التحميل…</div>}
 
       {!loading && tab === 'balances' && (
         <BalancesTab
-          rows={filtered} hasAnyBalances={balances.length > 0} meta={balMeta} regions={regions} warehouses={warehouses} companies={companies}
-          fRegion={fRegion} setFRegion={(r) => { setFRegion(r); setFWarehouse('all'); }}
-          fWarehouse={fWarehouse} setFWarehouse={setFWarehouse}
-          fCompany={fCompany} setFCompany={setFCompany}
-          search={search} setSearch={setSearch}
+          rows={filtered} hasAnyBalances={balances.length > 0} meta={balMeta}
           onlyAlerting={onlyAlerting} setOnlyAlerting={setOnlyAlerting}
-          onlyBaghdad={onlyBaghdad} setOnlyBaghdad={setOnlyBaghdad}
           alertingKeys={alertingKeys}
           canExport={hasFeature('stock_ledger_export')}
-          teamActive={fTeam !== 'all'}
+          anyFilter={anyFilter}
         />
       )}
 
@@ -591,6 +551,218 @@ function Kpi({ label, value, danger }: { label: string; value: string; danger?: 
 }
 
 // ═══════════════════════════════════════════════════════════════
+//  لوحة التصفية — نفس تسلسل صفحة «ستوك المذاخر»
+// ═══════════════════════════════════════════════════════════════
+
+function Chip({ active, onClick, label, count, title, small }: {
+  active: boolean; onClick: () => void; label: string; count?: number; title?: string; small?: boolean;
+}) {
+  return (
+    <button
+      className={`filter-chip${small ? ' filter-chip--sm' : ''}${active ? ' filter-chip--active' : ''}${count === 0 ? ' sl-chip--empty' : ''}`}
+      onClick={onClick} title={title}
+    >
+      {label}
+      {count !== undefined && <span className="sl-chip-count">{fmtNum(count)}</span>}
+    </button>
+  );
+}
+
+function FilterSection({ icon, label, selected, onClear, children }: {
+  icon: IconName; label: string; selected?: number; onClear?: () => void; children: React.ReactNode;
+}) {
+  return (
+    <div className="sl-sec">
+      <div className="sl-sec-head">
+        <span className="sl-sec-label"><Icon name={icon} size={12} /> {label}</span>
+        {!!selected && <span className="sl-sec-count">{selected} محدد</span>}
+        {!!selected && onClear && (
+          <button className="sl-sec-clear" onClick={onClear}>مسح <Icon name="close" size={9} /></button>
+        )}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function FilterPanel(p: {
+  source: FilterRow[]; filters: Filters; teams: Team[];
+  setTeam: (t: TeamFilter) => void;
+  toggleRegion: (r: string) => void; clearRegions: () => void;
+  toggleWarehouse: (id: number) => void; clearWarehouses: () => void;
+  toggleCompany: (c: string) => void; clearCompanies: () => void;
+  toggleItem: (k: string) => void; clearItems: () => void;
+  search: string; setSearch: (v: string) => void;
+  anyFilter: boolean; clearAll: () => void;
+  resultCount: number;
+}) {
+  const f = p.filters;
+  const [showItems, setShowItems] = useState(false);
+  const [itemQuery, setItemQuery] = useState('');
+
+  // عدّادات كل قسم محسوبة بما فوقه فقط
+  const teamCounts = useMemo(() => {
+    const m = new Map<number | 'none', number>();
+    for (const r of p.source) {
+      if (!passes(r, { ...f, team: 'all' })) continue;
+      if (!r.teamIds.length) m.set('none', (m.get('none') ?? 0) + 1);
+      for (const t of r.teamIds) m.set(t, (m.get(t) ?? 0) + 1);
+    }
+    return m;
+  }, [p.source, f]);
+
+  const afterTeam = useMemo(() => p.source.filter(r => passes(r, f, 'region')), [p.source, f]);
+  const regionCounts = useMemo(() => countBy(afterTeam, r => r.region), [afterTeam]);
+  const regions = useMemo(() => [...regionCounts.keys()].filter(Boolean).sort((a, b) => a.localeCompare(b, 'ar')), [regionCounts]);
+
+  const afterRegion = useMemo(() => p.source.filter(r => passes(r, f, 'warehouse')), [p.source, f]);
+  const warehousesByRegion = useMemo(() => {
+    const m = new Map<string, Map<number, { name: string; count: number }>>();
+    for (const r of afterRegion) {
+      if (!m.has(r.region)) m.set(r.region, new Map());
+      const w = m.get(r.region)!;
+      const cur = w.get(r.warehouseId);
+      if (cur) cur.count++; else w.set(r.warehouseId, { name: r.warehouse, count: 1 });
+    }
+    return m;
+  }, [afterRegion]);
+
+  const afterWarehouse = useMemo(() => p.source.filter(r => passes(r, f, 'company')), [p.source, f]);
+  const companyCounts = useMemo(() => countBy(afterWarehouse, r => r.companyName ?? ''), [afterWarehouse]);
+  const companies = useMemo(() => [...companyCounts.keys()].filter(Boolean).sort((a, b) => a.localeCompare(b, 'ar')), [companyCounts]);
+
+  const afterCompany = useMemo(() => p.source.filter(r => passes(r, f, 'item')), [p.source, f]);
+  const items = useMemo(() => {
+    const m = new Map<string, { name: string; count: number }>();
+    for (const r of afterCompany) {
+      const cur = m.get(r.itemKey);
+      if (cur) cur.count++; else m.set(r.itemKey, { name: r.itemName, count: 1 });
+    }
+    // المحدَّد يبقى ظاهراً حتى لو أخفاه فلتر أعلى
+    for (const r of p.source) if (f.items.has(r.itemKey) && !m.has(r.itemKey)) m.set(r.itemKey, { name: r.itemName, count: 0 });
+    return [...m.entries()].map(([key, v]) => ({ key, ...v })).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  }, [afterCompany, p.source, f.items]);
+  const itemTerms = itemQuery.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const visibleItems = itemTerms.length ? items.filter(i => itemTerms.every(t => i.name.toLowerCase().includes(t))) : items;
+
+  // اسم شركة رئيسية مكرَّر بين مديرَين يُميَّز باسم المدير
+  const dupNames = useMemo(() => {
+    const c = new Map<string, number>();
+    for (const t of p.teams) c.set(t.name, (c.get(t.name) ?? 0) + 1);
+    return c;
+  }, [p.teams]);
+
+  const showWarehouses = f.regions.size > 0;
+  const multiRegion = f.regions.size > 1;
+
+  return (
+    <div className="sl-panel">
+      {/* البحث */}
+      <div className="sl-search">
+        <Icon name="search" size={15} />
+        <input
+          value={p.search} onChange={e => p.setSearch(e.target.value)}
+          placeholder="ابحث عن ايتم أو مذخر أو شركة… (أكثر من كلمة مفصولة بمسافة)"
+        />
+        {p.search && <button className="sl-search-x" onClick={() => p.setSearch('')} aria-label="مسح البحث"><Icon name="close" size={12} /></button>}
+        <span className="sl-search-count">{fmtNum(p.resultCount)} نتيجة</span>
+        {p.anyFilter && (
+          <button className="btn btn--secondary btn--sm" onClick={p.clearAll} title="إلغاء كل الفلاتر">
+            <Icon name="close" size={12} /> مسح الفلاتر
+          </button>
+        )}
+      </div>
+
+      {p.teams.length > 0 && (
+        <FilterSection icon="navOrgStructure" label="الشركة الرئيسية">
+          <div className="sl-chips">
+            <Chip active={f.team === 'all'} onClick={() => p.setTeam('all')} label="الكل" />
+            {p.teams.map(t => (
+              <Chip
+                key={t.id} active={f.team === t.id} onClick={() => p.setTeam(f.team === t.id ? 'all' : t.id)}
+                label={(dupNames.get(t.name) ?? 0) > 1 ? `${t.name} · ${t.managerName}` : t.name}
+                count={teamCounts.get(t.id) ?? 0}
+                title={`${t.managerName} — الايتمات المخصَّصة له من صفحة «الايتمات»`}
+              />
+            ))}
+            {(teamCounts.get('none') ?? 0) > 0 && (
+              <Chip
+                active={f.team === 'none'} onClick={() => p.setTeam(f.team === 'none' ? 'all' : 'none')}
+                label="غير مخصَّص" count={teamCounts.get('none')}
+                title="ايتمات لم تُخصَّص لأي مدير من صفحة «الايتمات» (أو غير مطابَقة بالكتالوج)"
+              />
+            )}
+          </div>
+        </FilterSection>
+      )}
+
+      <FilterSection icon="location" label="المحافظة" selected={f.regions.size} onClear={p.clearRegions}>
+        <div className="sl-chips">
+          <Chip active={!f.regions.size} onClick={p.clearRegions} label="الكل" />
+          {regions.map(r => (
+            <Chip key={r} active={f.regions.has(r)} onClick={() => p.toggleRegion(r)} label={r} count={regionCounts.get(r)} />
+          ))}
+        </div>
+      </FilterSection>
+
+      {showWarehouses && (
+        <FilterSection icon="pharmacy" label="المذخر" selected={f.warehouses.size} onClear={p.clearWarehouses}>
+          {[...f.regions].sort((a, b) => a.localeCompare(b, 'ar')).map(region => {
+            const whs = [...(warehousesByRegion.get(region)?.entries() ?? [])].sort((a, b) => a[1].name.localeCompare(b[1].name, 'ar'));
+            return (
+              <div key={region} className="sl-wh-group">
+                {multiRegion && <div className="sl-wh-region"><Icon name="location" size={10} /> {region}</div>}
+                <div className="sl-chips">
+                  {!multiRegion && <Chip small active={!f.warehouses.size} onClick={p.clearWarehouses} label="الكل" />}
+                  {whs.map(([id, w]) => (
+                    <Chip key={id} small active={f.warehouses.has(id)} onClick={() => p.toggleWarehouse(id)} label={w.name} count={w.count} />
+                  ))}
+                  {!whs.length && <span className="sl-hint">لا مذاخر ضمن الفلاتر الحالية</span>}
+                </div>
+              </div>
+            );
+          })}
+        </FilterSection>
+      )}
+
+      {companies.length > 0 && (
+        <FilterSection icon="navCommercial" label="الشركة" selected={f.companies.size} onClear={p.clearCompanies}>
+          <div className="sl-chips">
+            <Chip active={!f.companies.size} onClick={p.clearCompanies} label="الكل" />
+            {companies.map(c => (
+              <Chip key={c} active={f.companies.has(c)} onClick={() => p.toggleCompany(c)} label={c} count={companyCounts.get(c)} />
+            ))}
+          </div>
+        </FilterSection>
+      )}
+
+      <div className="sl-sec">
+        <div className="sl-sec-head">
+          <button className={`sl-items-toggle${showItems || f.items.size ? ' sl-items-toggle--on' : ''}`} onClick={() => setShowItems(v => !v)}>
+            <Icon name="drug" size={12} /> الايتمات
+            {f.items.size
+              ? <span className="sl-sec-count">{f.items.size} محدد</span>
+              : <span className="sl-dim-sm">{fmtNum(items.length)} {showItems ? '▲' : '▼'}</span>}
+          </button>
+          {f.items.size > 0 && <button className="sl-sec-clear" onClick={p.clearItems}>مسح <Icon name="close" size={9} /></button>}
+        </div>
+        {showItems && (
+          <>
+            <input className="form-input sl-input sl-item-search" value={itemQuery} onChange={e => setItemQuery(e.target.value)} placeholder="فلترة الايتمات…" />
+            <div className="sl-chips sl-chips--scroll">
+              {visibleItems.map(i => (
+                <Chip key={i.key} small active={f.items.has(i.key)} onClick={() => p.toggleItem(i.key)} label={i.name} count={i.count} />
+              ))}
+              {!visibleItems.length && <span className="sl-hint">لا توجد نتائج</span>}
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ═══════════════════════════════════════════════════════════════
 //  تبويب الأرصدة
 // ═══════════════════════════════════════════════════════════════
 
@@ -599,13 +771,8 @@ function Kpi({ label, value, danger }: { label: string; value: string; danger?: 
  * بالاستيراد») حتى حين تكون الأرصدة محسوبة فعلاً ويحجبها فلتر محلي أو نطاق
  * السوبر أدمن — فيُعاد الاستيراد مراراً بلا فائدة.
  */
-function emptyReason(hasAnyBalances: boolean, onlyBaghdad: boolean, meta: BalancesMeta | null, teamActive: boolean): string {
-  if (hasAnyBalances) {
-    if (teamActive) return 'لا ستوك مسجَّل لايتمات هذه الشركة الرئيسية ضمن الفلاتر الحالية — اختر «الكل» أعلى الصفحة لعرض كل التيمات.';
-    return 'لا توجد أرصدة مطابقة للفلاتر الحالية.' + (onlyBaghdad
-      ? ' فلتر «مذاخر بغداد فقط» مفعَّل ويُخفي أي مذخر منطقته ليست الحارثية أو الرصافة — جرّب إلغاءه.'
-      : ' جرّب تعديل أو إلغاء الفلاتر المطبَّقة.');
-  }
+function emptyReason(hasAnyBalances: boolean, meta: BalancesMeta | null): string {
+  if (hasAnyBalances) return 'لا توجد أرصدة مطابقة للفلاتر الحالية — جرّب تعديلها أو «مسح الفلاتر».';
   if (meta && meta.hiddenByScope > 0) {
     return `محسوب ${fmtNum(meta.total)} رصيد لهذا الحساب، لكن نطاق شركات/ايتمات الستوك المحدّد له من لوحة السوبر أدمن يحجبها كلها — وسّع النطاق أو أفرغه (فارغ = بلا تقييد).`;
   }
@@ -616,19 +783,20 @@ function emptyReason(hasAnyBalances: boolean, onlyBaghdad: boolean, meta: Balanc
 }
 function BalancesTab(p: {
   rows: Balance[]; hasAnyBalances: boolean; meta: BalancesMeta | null;
-  regions: string[]; warehouses: { id: number; name: string; region: string }[]; companies: string[];
-  fRegion: string; setFRegion: (v: string) => void;
-  fWarehouse: number | 'all'; setFWarehouse: (v: number | 'all') => void;
-  fCompany: string; setFCompany: (v: string) => void;
-  search: string; setSearch: (v: string) => void;
   onlyAlerting: boolean; setOnlyAlerting: (v: boolean) => void;
-  onlyBaghdad: boolean; setOnlyBaghdad: (v: boolean) => void;
   alertingKeys: Set<string>;
   canExport: boolean;
-  teamActive: boolean;
+  anyFilter: boolean;
 }) {
   const [limit, setLimit] = useState(200);
   const [history, setHistory] = useState<{ row: Balance; movements: Movement[] } | null>(null);
+  useEffect(() => { setLimit(200); }, [p.rows]);
+
+  // الترتيب: المحافظة ← المذخر ← الايتم، فتتجاور صفوف المذخر الواحد
+  const rows = useMemo(() => [...p.rows].sort((a, b) =>
+    a.region.localeCompare(b.region, 'ar') || a.warehouse.localeCompare(b.warehouse, 'ar') || a.itemName.localeCompare(b.itemName, 'ar')),
+  [p.rows]);
+  const singleWarehouse = new Set(rows.map(r => r.warehouseId)).size === 1;
 
   const openHistory = async (row: Balance) => {
     const r = await fetch(
@@ -639,8 +807,8 @@ function BalancesTab(p: {
   };
 
   const exportXlsx = () => {
-    const data = p.rows.map(b => ({
-      'المنطقة': b.region, 'المذخر': b.warehouse, 'الشركة': b.companyName ?? '',
+    const data = rows.map(b => ({
+      'المحافظة': b.region, 'المذخر': b.warehouse, 'الشركة': b.companyName ?? '',
       'الايتم': b.itemName, 'الستوك الافتتاحي': b.opening, 'تاريخ الافتتاحي': fmtDate(b.openingAt),
       'تعزيزات ↑': b.inQty, 'مبيع ↓': b.outQty, 'المتبقي': b.remaining,
       'نسبة المتبقي %': b.pctLeft ?? '', 'آخر حركة': fmtDate(b.lastMovementAt),
@@ -654,82 +822,59 @@ function BalancesTab(p: {
 
   return (
     <>
-      <div className="sl-filters">
-        <div className="sl-field sl-field--grow">
-          <label className="sl-label">بحث</label>
-          <input className="form-input sl-input" value={p.search} onChange={e => p.setSearch(e.target.value)} placeholder="ايتم أو مذخر… (اكتب أكثر من كلمة مفصولة بمسافة)" />
-        </div>
-        <div className="sl-field">
-          <label className="sl-label">المنطقة</label>
-          <select className="form-input sl-input" value={p.fRegion} onChange={e => p.setFRegion(e.target.value)}>
-            <option value="all">الكل</option>
-            {p.regions.map(r => <option key={r} value={r}>{r}</option>)}
-          </select>
-        </div>
-        <div className="sl-field">
-          <label className="sl-label">المذخر</label>
-          <select className="form-input sl-input" value={String(p.fWarehouse)}
-            onChange={e => p.setFWarehouse(e.target.value === 'all' ? 'all' : Number(e.target.value))}>
-            <option value="all">الكل</option>
-            {p.warehouses.map(w => <option key={w.id} value={w.id}>{w.name}</option>)}
-          </select>
-        </div>
-        <div className="sl-field">
-          <label className="sl-label">الشركة</label>
-          <select className="form-input sl-input" value={p.fCompany} onChange={e => p.setFCompany(e.target.value)}>
-            <option value="all">الكل</option>
-            {p.companies.map(c => <option key={c} value={c}>{c}</option>)}
-          </select>
+      <div className="sl-table-bar">
+        <div className="sl-table-title">
+          {singleWarehouse && rows.length
+            ? <>{rows[0].warehouse} <span className="sl-dim-sm">— {rows[0].region}</span></>
+            : 'أرصدة المذاخر'}
+          <span className="sl-dim-sm"> · {fmtNum(rows.length)} صف</span>
         </div>
         <div className="sl-actions">
-          <button
-            className={`filter-chip${p.onlyBaghdad ? ' filter-chip--active' : ''}`}
-            onClick={() => p.setOnlyBaghdad(!p.onlyBaghdad)}
-            title="عرض مذاخر بغداد فقط (حسب المنطقة) — اضغط للتبديل"
-          >
-            <Icon name="location" size={12} /> مذاخر بغداد فقط
-          </button>
           <button
             className={`filter-chip${p.onlyAlerting ? ' filter-chip--active' : ''}`}
             onClick={() => p.setOnlyAlerting(!p.onlyAlerting)}
             title="عرض ما يحتاج طلبية فقط"
           >
-            <Icon name="alert" size={12} /> تحتاج طلبية
+            <Icon name="alert" size={12} /> تحتاج طلبية فقط
           </button>
           {p.canExport && (
-            <button className="btn btn--secondary btn--sm" onClick={exportXlsx} disabled={!p.rows.length} title="تصدير الأرصدة إلى Excel">
+            <button className="btn btn--secondary btn--sm" onClick={exportXlsx} disabled={!rows.length} title="تصدير الأرصدة المعروضة إلى Excel">
               <Icon name="export" size={13} /> تصدير
             </button>
           )}
         </div>
       </div>
 
-      {!p.rows.length ? (
-        <div className="sl-empty">{emptyReason(p.hasAnyBalances, p.onlyBaghdad, p.meta, p.teamActive)}</div>
+      {!rows.length ? (
+        <div className="sl-empty">{emptyReason(p.hasAnyBalances, p.meta)}</div>
       ) : (
         <div className="table-wrapper sl-table-wrap">
           <table className="data-table sl-table">
             <thead>
               <tr>
-                <th>المنطقة</th><th>المذخر</th><th>الشركة</th><th>الايتم</th>
-                <th>الافتتاحي</th><th>تعزيز</th><th>مبيع</th><th>المتبقي</th><th>المتبقي %</th><th>آخر حركة</th>
+                {!singleWarehouse && <><th>المحافظة</th><th>المذخر</th></>}
+                <th>الايتم</th><th>الشركة</th>
+                <th className="sl-num">الافتتاحي</th><th className="sl-num">تعزيز</th><th className="sl-num">مبيع</th>
+                <th className="sl-num">المتبقي</th><th>المتبقي %</th><th>آخر حركة</th>
               </tr>
             </thead>
             <tbody>
-              {p.rows.slice(0, limit).map((b, i) => {
+              {rows.slice(0, limit).map(b => {
                 const alerting = p.alertingKeys.has(`${b.warehouseId}|${b.itemKey}`);
                 const out = b.remaining <= 0;
                 return (
-                  <tr key={i} onClick={() => openHistory(b)} title="عرض سجل الحركات"
+                  <tr key={`${b.warehouseId}|${b.itemKey}`} onClick={() => openHistory(b)} title="عرض سجل الحركات"
                     className={`sl-row${out ? ' sl-row--out' : alerting ? ' sl-row--warn' : ''}`}>
-                    <td className="sl-dim">{b.region}</td>
-                    <td className="sl-strong">{b.warehouse}</td>
+                    {!singleWarehouse && <>
+                      <td className="sl-dim">{b.region}</td>
+                      <td className="sl-strong">{b.warehouse}</td>
+                    </>}
+                    <td className={singleWarehouse ? 'sl-strong' : undefined}>{b.itemName}</td>
                     <td className="sl-dim">{b.companyName ?? '—'}</td>
-                    <td>{b.itemName}</td>
-                    <td>{fmtNum(b.opening)}</td>
-                    <td className={b.inQty ? 'sl-in' : 'sl-dim'}>{b.inQty ? fmtNum(b.inQty) : '—'}</td>
-                    <td className={b.outQty ? 'sl-out' : 'sl-dim'}>{b.outQty ? fmtNum(b.outQty) : '—'}</td>
-                    <td className={`sl-strong${out ? ' sl-out' : ''}`}>{fmtNum(b.remaining)}</td>
+                    <td className="sl-num">{fmtNum(b.opening)}</td>
+                    <td className={`sl-num ${b.inQty ? 'sl-in' : 'sl-dim'}`}>{b.inQty ? fmtNum(b.inQty) : '—'}</td>
+                    <td className={`sl-num ${b.outQty ? 'sl-out' : 'sl-dim'}`}>{b.outQty ? fmtNum(b.outQty) : '—'}</td>
+                    <td className={`sl-num sl-strong${out ? ' sl-out' : ''}`}>{fmtNum(b.remaining)}</td>
                     <td>
                       {b.pctLeft === null ? <span className="sl-dim">—</span> : (
                         <div className="sl-pct">
@@ -748,8 +893,8 @@ function BalancesTab(p: {
             </tbody>
           </table>
           <div className="sl-table-foot">
-            <span>عرض {Math.min(limit, p.rows.length)} من {fmtNum(p.rows.length)} — انقر أي صف لسجل حركاته</span>
-            {limit < p.rows.length && (
+            <span>عرض {fmtNum(Math.min(limit, rows.length))} من {fmtNum(rows.length)} — انقر أي صف لسجل حركاته</span>
+            {limit < rows.length && (
               <button className="btn btn--secondary btn--sm" onClick={() => setLimit(l => l + 200)}>عرض المزيد</button>
             )}
           </div>

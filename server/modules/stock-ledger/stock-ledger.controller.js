@@ -4,7 +4,7 @@
 
 import {
   parseMovementFile, ingestRows, ingestBaselineFromStockFile,
-  buildAlerts, removeBatch, recomputeBalances, resolveBalanceTeams, saveTeamCompanyLink,
+  buildAlerts, removeBatch, recomputeBalances, resolveBalanceTeams,
   classifyMovementRows, classifyBaselineFromStockFile,
   saveWarehouseNameLinks, saveItemLinks, saveStockCompanyNameLinks,
 } from './stock-ledger.service.js';
@@ -88,10 +88,8 @@ export async function listBalances(req, res) {
     // «الشركة الرئيسية» — تيمات المكتب (حسابات مدراء الشركات) كشرائح تصفية
     // للأدوار المكتبية، نفس تعريف /api/reports/overall-teams (قائمة فارغة لغيرها)
     const tag = await resolveBalanceTeams(rows, req.user);
-    let unclassified = 0;
     const data = rows.map(b => {
-      const teamId = tag.teamIdOf(b);
-      if (tag.teams.length && teamId == null) unclassified++;
+      const teamIds = tag.teamIdsOf(b);
       return {
         warehouseId: b.warehouseId,
         warehouse: b.warehouse.name,
@@ -100,7 +98,7 @@ export async function listBalances(req, res) {
         itemKey: b.itemKey,
         itemName: b.itemName,
         companyName: b.companyName,
-        teamId,
+        teamIds,
         opening: b.opening,
         openingAt: b.openingAt,
         inQty: b.inQty,
@@ -117,7 +115,7 @@ export async function listBalances(req, res) {
         // دفتر المكتب (لا دفتر المستخدم) — أسماء أصحابه تُعرض كتلميح في الصفحة
         sharedLedger: ledger.viewer,
         ledgerOwners: ledger.viewer ? [...ledger.ownerName.values()] : [],
-        teams: tag.teams, unclassified, pendingDecisions: tag.pendingDecisions,
+        teams: tag.teams,
       },
       data,
     });
@@ -305,24 +303,6 @@ export async function manualMovements(req, res) {
     const { writeId } = await resolveLedgerScope(req.user);
     const result = await ingestRows({ userId: writeId, kind, name, movementDate, rows });
     res.json({ success: true, data: result });
-  } catch (err) { fail(res, err, 400); }
-}
-
-// ─── «الشركة الرئيسية»: قرار يدوي لشركة «تحتاج قرار» ────────────
-/** يحفظ اختيار المستخدم لتيم شركة ثانوية مشتركة بلا رئيسية حصرية (راجع
- *  loadOfficeTeams في stock-ledger.service.js) — للأدوار المكتبية فقط، ومحفوظ
- *  لكل المكتب لا للمستخدم وحده. */
-export async function saveTeamCompanyLinkHandler(req, res) {
-  try {
-    const companyId = parseInt(req.body?.companyId, 10);
-    const managerId = parseInt(req.body?.managerId, 10);
-    if (!Number.isInteger(companyId) || !Number.isInteger(managerId)) {
-      return res.status(400).json({ success: false, error: 'معطيات ناقصة' });
-    }
-    const me = await prisma.user.findUnique({ where: { id: req.user.id }, select: { officeId: true } });
-    if (me?.officeId == null) return res.status(400).json({ success: false, error: 'لا مكتب لهذا الحساب' });
-    await saveTeamCompanyLink({ officeId: me.officeId, companyId, managerId });
-    res.json({ success: true });
   } catch (err) { fail(res, err, 400); }
 }
 

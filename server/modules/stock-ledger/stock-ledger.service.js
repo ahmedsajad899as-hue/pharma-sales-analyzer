@@ -22,7 +22,7 @@ import {
 } from '../../lib/itemResolver.js';
 import { areSimilar, similarity } from '../../lib/fuzzyMatch.js';
 import { flattenStockMatrix } from '../../lib/stockMatrix.js';
-import { isPlaceholderCompanyValue, extractCompanyFromCode, resolveCompanyName } from '../../lib/companyResolver.js';
+import { isPlaceholderCompanyValue } from '../../lib/companyResolver.js';
 import { getAllCompanies } from '../sales/sales.repository.js';
 import { resolveStockScope, makeBalanceScopeFilter } from '../../lib/stockScope.js';
 import { OFFICE_SCOPED_ROLES } from '../../lib/officeScope.js';
@@ -875,7 +875,7 @@ export async function buildAlerts({ userIds, viewer }, { pct = 20, qty = 10, reg
     g.counts[sev]++;
     g.items.push({
       itemKey: b.itemKey, itemName: b.itemName, companyName: b.companyName,
-      teamId: tag.teamIdOf(b),
+      teamIds: tag.teamIdsOf(b),
       opening: b.opening, inQty: b.inQty, outQty: b.outQty, remaining: b.remaining,
       // الكمية المقترحة للطلبية = ما استُهلك فعلاً منذ الستوك الافتتاحي
       suggestedQty: Math.max(0, Math.round(b.opening + b.inQty - b.remaining)),
@@ -953,32 +953,23 @@ export async function removeBaselineForDeletedStockFile(user, sourceFileId) {
 // ═══════════════════════════════════════════════════════════════
 
 /**
- * تيمات المكتب — نفس تعريف شرائح «الشركة الرئيسية» في التحليل الشامل
- * (GET /api/reports/overall-teams): كل حساب «مدير شركة» (company_manager) نشط في
- * المكتب هو تيم، اسمه المعروض = اسم شركته الرئيسية، ويضمّ كل شركاته (رئيسية
- * وثانوية). لا تُعرض كل شركات المكتب — الشركة التي لا مدير لها ليست تيماً.
- *
- * @param {number} officeId
- * @returns {Promise<{ teams: Array<{id:number,name:string,managerName:string,companyIds:number[]}>,
- *                     companies: Array<{id:number,name:string}>, teamByCompany: Map<number,number>,
- *                     ambiguous: Array<{companyId:number, companyName:string, candidates:{managerId:number,teamName:string}[]}>,
- *                     holders: Map<number, {managerId:number, isPrimary:boolean}[]>,
- *                     overriddenCompanyIds: Set<number> }>}
+ * تيمات المكتب: كل حساب «مدير شركة» (company_manager) نشط في المكتب له شركات
+ * مسندة هو تيم، اسمه المعروض = اسم شركته الرئيسية (نفس شرائح التحليل الشامل).
+ * @param {number|null} officeId
+ * @returns {Promise<Array<{id:number,name:string,managerName:string}>>}
  */
 async function loadOfficeTeams(officeId) {
-  const empty = { teams: [], companies: [], teamByCompany: new Map(), ambiguous: [], holders: new Map(), overriddenCompanyIds: new Set() };
-  if (officeId == null) return empty;
-
+  if (officeId == null) return [];
   const managers = await prisma.user.findMany({
     where: { officeId, role: 'company_manager', isActive: true },
     select: { id: true, displayName: true, username: true },
     orderBy: { id: 'asc' },
   });
-  if (!managers.length) return empty;
+  if (!managers.length) return [];
 
   const assigns = await prisma.userCompanyAssignment.findMany({
     where: { userId: { in: managers.map(m => m.id) }, company: { isActive: true } },
-    select: { userId: true, isPrimary: true, company: { select: { id: true, name: true } } },
+    select: { userId: true, isPrimary: true, company: { select: { name: true } } },
   });
   const byManager = new Map();
   for (const a of assigns) {
@@ -986,241 +977,54 @@ async function loadOfficeTeams(officeId) {
     if (!byManager.has(a.userId)) byManager.set(a.userId, []);
     byManager.get(a.userId).push(a);
   }
-
   const teams = [];
-  const companyById = new Map();
-  // اعتماد ترتيب المعالجة لحسم شركة يحملها أكثر من مدير كان يُنتج نتيجة عشوائية
-  // (شوهد فعلياً: WINFAST/DLBEEN — ثانوية عند أحمد سجاد/humanis وعلي حسن/CT معاً،
-  // رئيسية عند لا أحد منهما — كانت تظهر تحت humanis لمجرد أن معرّفه أصغر). الحسم
-  // الآن بمعنى البيانات لا بترتيبها: لكل شركة تُجمَع كل الحيازات (رئيسية/ثانوية)
-  // من كل المديرين، ثم تُحسم بلا اعتماد على ترتيب المعالجة (انظر أدناه).
-  const holders = new Map(); // companyId → [{managerId, isPrimary}, …]
   for (const m of managers) {
     const rows = byManager.get(m.id) ?? [];
     if (!rows.length) continue;
     const primary = rows.find(r => r.isPrimary) ?? rows[0];
-    teams.push({
-      id: m.id,
-      name: primary.company.name,
-      managerName: m.displayName || m.username,
-      companyIds: rows.map(r => r.company.id),
-    });
-    for (const r of rows) {
-      companyById.set(r.company.id, r.company);
-      if (!holders.has(r.company.id)) holders.set(r.company.id, []);
-      holders.get(r.company.id).push({ managerId: m.id, isPrimary: r.company.id === primary.company.id });
-    }
+    teams.push({ id: m.id, name: primary.company.name, managerName: m.displayName || m.username });
   }
-  const teamById = new Map(teams.map(t => [t.id, t]));
-
-  // لكل شركة: شركة رئيسية حصراً لمدير واحد تُنسب له دائماً (أقوى إشارة) حتى لو
-  // حملها آخرون ثانوياً؛ وإلا حامل وحيد (ثانوية عند مدير واحد فقط، لا تنازع) يفوز
-  // بها كذلك؛ وإلا (رئيسية لأكثر من مدير معاً، أو ثانوية مشتركة بين عدة مديرين
-  // بلا رئيسية — شوهد فعلياً: DLBEEN ثانوية عند humanis وCT معاً) لا تُخمَّن، بل
-  // تُجمَع في ambiguous لتُعرَض للمستخدم كقرار يدوي (StockTeamCompanyLink أدناه).
-  const teamByCompany = new Map();
-  const ambiguous = [];
-  for (const [companyId, list] of holders) {
-    const primaries = list.filter(h => h.isPrimary);
-    if (primaries.length === 1) teamByCompany.set(companyId, primaries[0].managerId);
-    else if (primaries.length === 0 && list.length === 1) teamByCompany.set(companyId, list[0].managerId);
-    else {
-      ambiguous.push({
-        companyId, companyName: companyById.get(companyId).name,
-        candidates: list.map(h => ({ managerId: h.managerId, teamName: teamById.get(h.managerId)?.name ?? '' })),
-      });
-    }
-  }
-
-  // قرارات محفوظة مسبقاً (StockTeamCompanyLink) تفوز دائماً على الحسم الآلي —
-  // «اسأل مرة، تذكّر للأبد» كبقية روابط الأسماء في هذه الوحدة. مدير حُذف أو تغيّر
-  // دوره بعد حفظ القرار يُسقِط القرار بصمت (يعود العدّ تلقائياً «تحتاج قرار»).
-  const links = await prisma.stockTeamCompanyLink.findMany({ where: { officeId }, select: { companyId: true, managerId: true } });
-  const decidedIds = new Set();
-  for (const l of links) {
-    if (!teamById.has(l.managerId)) continue;
-    teamByCompany.set(l.companyId, l.managerId);
-    decidedIds.add(l.companyId);
-  }
-  const pendingAmbiguous = ambiguous.filter(a => !decidedIds.has(a.companyId));
-
   teams.sort((a, b) => a.name.localeCompare(b.name, 'ar'));
-  return {
-    teams, companies: [...companyById.values()], teamByCompany, ambiguous: pendingAmbiguous,
-    holders, // خام (قبل الحسم) — يستعملها resolveBalanceTeams لإعادة الحسم لكل ايتم بعد استبعاد المديرين المقيَّدين
-    overriddenCompanyIds: decidedIds, // قرار يدوي محفوظ — أعلى أولوية، يتجاوز حتى تخصيص الايتمات
-  };
+  return teams;
 }
 
 /**
- * يحفظ قرار المستخدم لشركة «تحتاج قرار» (ثانوية مشتركة بين تيمين بلا رئيسية
- * حصرية — راجع loadOfficeTeams أعلاه) على تيم واحد بعينه. القرار مشترك لكل
- * المكتب (StockTeamCompanyLink بمفتاح officeId+companyId) — أي حساب مكتبي يراه،
- * لا صاحب القرار وحده، فلا يُسأل كل مستخدم في المكتب عن نفس الشركة بمعزل عن غيره.
- * managerId يجب أن يكون company_manager نشطاً في نفس المكتب، وإلا يُرفض.
- * @param {{officeId:number, companyId:number, managerId:number}} p
- */
-export async function saveTeamCompanyLink({ officeId, companyId, managerId }) {
-  if (!Number.isInteger(officeId) || !Number.isInteger(companyId) || !Number.isInteger(managerId)) {
-    throw new Error('معطيات ناقصة');
-  }
-  const [company, manager] = await Promise.all([
-    prisma.scientificCompany.findFirst({ where: { id: companyId, officeId }, select: { id: true } }),
-    prisma.user.findFirst({ where: { id: managerId, officeId, role: 'company_manager', isActive: true }, select: { id: true } }),
-  ]);
-  if (!company) throw new Error('الشركة غير موجودة في هذا المكتب');
-  if (!manager) throw new Error('يجب اختيار مدير شركة نشط في نفس المكتب');
-  await prisma.stockTeamCompanyLink.upsert({
-    where: { officeId_companyId: { officeId, companyId } },
-    update: { managerId },
-    create: { officeId, companyId, managerId },
-  });
-}
-
-/**
- * يربط كل رصيد (مذخر × ايتم) بتيم من تيمات مكتب الناظر — للأدوار المكتبية (مدير
- * المكتب / HR / موظف المكتب) التي تشرف على المكتب كله وتحتاج تصفية الستوك بتيم
- * واحد. باقي الأدوار (مدير شركة…) تُرجع قائمة فارغة فلا تظهر الشرائح.
+ * يربط كل رصيد (مذخر × ايتم) بتيمات مكتب الناظر — للأدوار المكتبية فقط (مدير
+ * المكتب / HR / موظف المكتب)، وباقي الأدوار تُرجع قائمة فارغة فلا تظهر الشرائح.
  *
- * الربط، بترتيب أولوية:
- *   ① قرار يدوي محفوظ لشركة الرصيد (StockTeamCompanyLink) — أقوى إشارة، يفوز
- *      حتى على تخصيص الايتمات التالي.
- *   ② الايتمات المخصَّصة لكل مدير من صفحة «الايتمات» بالسوبر أدمن
- *      (UserItemAssignment) — أدق من ملكية الشركة: مدير له قائمة مقيَّدة (صف
- *      واحد فأكثر — فارغ=بلا تقييد، نفس اصطلاح UserItemAssignment بكل مكان) لا
- *      يملك أيّ ايتم خارج قائمته حتى لو كان يملك شركته، ومدير اختار ايتماً
- *      صراحةً يملكه بصرف النظر عن مَن يملك شركته. هذا ما يحسم فعلياً شركة
- *      ثانوية مشتركة بين تيمين دون أي قرار يدوي (شوهد فعلياً: DLBEEN ثانوية عند
- *      humanis وCT معاً، لكن WINFAST/Vigafos مُخصَّصان لـCT وPotafast لـhumanis
- *      في قوائمهما الشخصية — فيحسمان تلقائياً بلا تعارض).
- *   ③ الشركة العلمية للرصيد — تُستخرج من الايتم المُطابَق بالكتالوج
- *      (itemId → Item.scientificCompanyId) أولاً، وإلا من اسم الشركة النصي
- *      («HUMANISTurkeyN/A» كما يأتي ملصقاً) بعد تجريد لاحقة الدولة/N-A
- *      (extractCompanyFromCode) ومطابقته بشركات التيمات (alias ← تام ←
- *      متجاهل للمسافات ← ضبابي وحيد). ثم تُحسم بنفس منطق loadOfficeTeams
- *      (رئيسية حصراً ← حامل وحيد) بعد استبعاد أي مدير مقيَّد (②) لم يختر هذا
- *      الايتم صراحةً — لا يُستبعد أحد إن كان الرصيد بلا itemId (بلا معلومة
- *      كافية للاستبعاد، فالحسم غير المُصفَّى من loadOfficeTeams يُستعمل كما هو).
- * ما لم يُربط بتيم يبقى null («غير مصنّف») — شركة مكتب لا مدير شركة لها، أو
- * ايتم استُبعد منه كل الحاملين المؤهَّلين، أو تنازع حقيقي (StockTeamCompanyLink
- * لم يُحفَظ له قرار بعد — راجع pendingDecisions).
+ * الربط بالايتم وحده: الايتمات المخصَّصة لكل مدير من صفحة «الايتمات» بالسوبر
+ * أدمن (UserItemAssignment). الشركة الواحدة موزَّعة ايتماتها بين المدراء، فلا
+ * يُستنتج أي ربط من ملكية الشركة (رئيسية/ثانوية) — قرار المستخدم 2026-12-02 بعد
+ * أن أنتج الحسم بالشركة صندوق «تحتاج قرار» لا معنى له. ايتم مخصَّص لأكثر من مدير
+ * يظهر تحت كل واحد منهم؛ ايتم غير مخصَّص لأحد (أو غير مطابَق بالكتالوج) = «غير مصنّف».
  *
- * @param {Array<{itemId:number|null, companyName:string|null}>} balances
+ * @param {Array<{itemId:number|null}>} balances
  * @param {{id:number, role:string}} viewer
- * @returns {Promise<{ teams: Array<{id:number,name:string,managerName:string,count:number}>,
- *                     teamIdOf: (b) => number|null, pendingDecisions: Array }>}
+ * @returns {Promise<{ teams: Array<{id:number,name:string,managerName:string}>,
+ *                     teamIdsOf: (b) => number[] }>}
  */
 export async function resolveBalanceTeams(balances, viewer) {
-  const none = { teams: [], teamIdOf: () => null, pendingDecisions: [] };
+  const none = { teams: [], teamIdsOf: () => [] };
   if (!viewer?.id || !OFFICE_SCOPED_ROLES.has(viewer.role) || !balances.length) return none;
 
   const me = await prisma.user.findUnique({ where: { id: viewer.id }, select: { officeId: true } });
-  const officeId = me?.officeId ?? null;
-  const { teams, companies, teamByCompany, ambiguous, holders, overriddenCompanyIds } = await loadOfficeTeams(officeId);
-  if (!teams.length || !companies.length) return none;
-  const byId = new Map(companies.map(c => [c.id, c]));
-  const teamIds = teams.map(t => t.id);
+  const teams = await loadOfficeTeams(me?.officeId ?? null);
+  if (!teams.length) return none;
 
-  // ① الايتم المُطابَق بالكتالوج
   const itemIds = [...new Set(balances.map(b => b.itemId).filter(Boolean))];
-  const items = itemIds.length
-    ? await prisma.item.findMany({ where: { id: { in: itemIds } }, select: { id: true, scientificCompanyId: true } })
+  const assigns = itemIds.length
+    ? await prisma.userItemAssignment.findMany({
+        where: { userId: { in: teams.map(t => t.id) }, itemId: { in: itemIds } },
+        select: { userId: true, itemId: true },
+      })
     : [];
-  const companyByItem = new Map(items.map(i => [i.id, i.scientificCompanyId]));
-
-  // ② اسم الشركة النصي — سياق مطابقة مقصور على شركات التيمات (لا كل شركات المكتب)
-  const aliases = await prisma.companyAlias.findMany({
-    where: { companyId: { in: [...byId.keys()] } }, select: { fromKey: true, companyId: true },
-  });
-  const aliasMap = new Map();
-  for (const a of aliases) if (!aliasMap.has(a.fromKey)) aliasMap.set(a.fromKey, a.companyId);
-  const ctx = { companies, byId, aliasMap };
-  const ACCEPT = new Set(['alias', 'exact', 'high']);
-  const byNameCache = new Map();
-  const companyByName = (raw) => {
-    const name = String(raw ?? '').trim();
-    if (!name) return null;
-    if (byNameCache.has(name)) return byNameCache.get(name);
-    let id = null;
-    for (const cand of [extractCompanyFromCode(name), name]) {
-      if (!cand) continue;
-      const r = resolveCompanyName(cand, ctx);
-      if (r.company && ACCEPT.has(r.confidence)) { id = r.company.id; break; }
-    }
-    byNameCache.set(name, id);
-    return id;
-  };
-
-  // ايتمات كل مدير المخصَّصة يدوياً من صفحة «الايتمات» بالسوبر أدمن — يقرأان معاً
-  // فقط بحث واحد أرخص من اثنين، ثم يُفصلان: explicitOwners لحسم ①② أعلاه،
-  // restrictedManagerIds لتصفية حاملي الشركة الافتراضيين في ③ (قائمة غير فارغة
-  // = مدير مقيَّد، «فارغ=بلا تقييد» كبقية أماكن استعمال UserItemAssignment).
-  const itemAssigns = await prisma.userItemAssignment.findMany({
-    where: { userId: { in: teamIds } }, select: { userId: true, itemId: true },
-  });
-  const explicitOwners = new Map(); // itemId → Set<managerId>
-  const restrictedManagerIds = new Set();
-  for (const a of itemAssigns) {
-    restrictedManagerIds.add(a.userId);
-    if (!explicitOwners.has(a.itemId)) explicitOwners.set(a.itemId, new Set());
-    explicitOwners.get(a.itemId).add(a.userId);
-  }
-
-  const companyIdOf = (b) => {
-    if (b.itemId != null) {
-      const cid = companyByItem.get(b.itemId);
-      if (cid != null && byId.has(cid)) return cid;
-    }
-    return companyByName(b.companyName);
-  };
-
-  /** حسم الشركة بعد استبعاد أي مدير مقيَّد لم يختر هذا الايتم صراحةً — نفس منطق
-   *  loadOfficeTeams (رئيسية حصراً ← حامل وحيد) على القائمة المُصفَّاة فقط. */
-  function resolveCompanyForItem(companyId, itemId) {
-    const list = holders.get(companyId) ?? [];
-    const eligible = itemId == null
-      ? list // بلا itemId لا معلومة كافية للاستبعاد — القائمة كاملة كما في loadOfficeTeams
-      : list.filter(h => !restrictedManagerIds.has(h.managerId) || explicitOwners.get(itemId)?.has(h.managerId));
-    const primaries = eligible.filter(h => h.isPrimary);
-    if (primaries.length === 1) return primaries[0].managerId;
-    if (primaries.length === 0 && eligible.length === 1) return eligible[0].managerId;
-    return null;
-  }
-
-  const teamIdOf = (b) => {
-    const companyId = companyIdOf(b);
-    // ① قرار يدوي محفوظ — أقوى إشارة، يتجاوز حتى تخصيص الايتمات
-    if (companyId != null && overriddenCompanyIds.has(companyId)) return teamByCompany.get(companyId) ?? null;
-    // ② تخصيص صريح لهذا الايتم بالذات
-    if (b.itemId != null) {
-      const owners = explicitOwners.get(b.itemId);
-      if (owners?.size === 1) return [...owners][0];
-      if (owners?.size) return null; // تنازع صريح (نادر) — أكثر من مدير اختار نفس الايتم
-    }
-    // ③ الشركة، بعد استبعاد المقيَّدين غير المالكين لهذا الايتم تحديداً
-    if (companyId == null) return null;
-    return b.itemId != null ? resolveCompanyForItem(companyId, b.itemId) : (teamByCompany.get(companyId) ?? null);
-  };
-
-  // شركات «تحتاج قرار» يقتصر عرضها على ما له رصيد فعلي غير محسوم ظاهر عند هذا
-  // الناظر — لا كل شركات المكتب المتنازع عليها (قد لا يخصّ بعضها ملفاته إطلاقاً،
-  // وبعضها الآخر قد يكون حُسم فعلياً هنا عبر تخصيص الايتمات رغم بقائه في القائمة
-  // الخام من loadOfficeTeams التي لا تعرف عن تخصيص الايتمات).
-  const presentAmbiguousIds = new Set();
-  for (const b of balances) {
-    const companyId = companyIdOf(b);
-    if (companyId != null && teamIdOf(b) == null) presentAmbiguousIds.add(companyId);
-  }
-  const pendingDecisions = ambiguous.filter(a => presentAmbiguousIds.has(a.companyId));
-
-  const counts = new Map(teams.map(t => [t.id, 0]));
-  for (const b of balances) {
-    const tid = teamIdOf(b);
-    if (tid != null) counts.set(tid, (counts.get(tid) ?? 0) + 1);
+  const ownersByItem = new Map(); // itemId → managerId[]
+  for (const a of assigns) {
+    if (!ownersByItem.has(a.itemId)) ownersByItem.set(a.itemId, []);
+    ownersByItem.get(a.itemId).push(a.userId);
   }
   return {
-    teams: teams.map(t => ({ id: t.id, name: t.name, managerName: t.managerName, count: counts.get(t.id) ?? 0 })),
-    teamIdOf,
-    pendingDecisions,
+    teams,
+    teamIdsOf: (b) => (b.itemId != null ? ownersByItem.get(b.itemId) ?? [] : []),
   };
 }

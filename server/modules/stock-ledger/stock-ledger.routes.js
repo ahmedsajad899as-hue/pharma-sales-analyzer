@@ -14,7 +14,6 @@ import {
   listBalances, listAlerts, pairHistory,
   listStockFiles, baselineFromStockFile, extractBaselineFromStockFile,
   uploadMovements, extractMovements, commitMovements, manualMovements, recompute,
-  saveTeamCompanyLinkHandler,
 } from './stock-ledger.controller.js';
 
 const router = Router();
@@ -59,7 +58,6 @@ router.post('/movements/commit', commitMovements); // { kind, movementDate, rows
 router.post('/movements/manual', manualMovements);
 
 // ─── الشركة الرئيسية ──────────────────────────────────────────
-router.post('/team-company-link', saveTeamCompanyLinkHandler); // { companyId, managerId } — قرار يدوي لشركة «تحتاج قرار»
 
 // ─── صيانة ────────────────────────────────────────────────────
 router.delete('/batches/:id', deleteBatchHandler);
