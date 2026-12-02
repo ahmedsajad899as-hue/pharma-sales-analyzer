@@ -423,7 +423,8 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     let dead = false;
     const ac = new AbortController();
     const cacheable = monthKey !== 'custom';
-    const keyOf = (mk: string) => `r|${liqMode ? 'l' : ''}|${tok}|${repIdsKey}|${fileKey}|${mk}`;
+    // conditionRev: رفع ملف المسوقين/اللكوديشن يغيّر مبيع المسوق فوراً بدل انتظار انتهاء المخبأ.
+    const keyOf = (mk: string) => `r|${liqMode ? 'l' : ''}|${tok}|${repIdsKey}|${fileKey}|${mk}|c${conditionRev}`;
     const hit = cacheable && repIdsKey ? cacheGet(keyOf(monthKey)) : undefined;
     if (hit) { setRepData(hit.v); setLoadingReps(false); }
     if (!ready || !repIdsKey) {
@@ -465,7 +466,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     })();
     return () => { dead = true; ac.abort(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repIdsKey, fileKey, monthKey, tok, ready, liqMode, iqdPerValueUnit]);
+  }, [repIdsKey, fileKey, monthKey, tok, ready, liqMode, iqdPerValueUnit, conditionRev]);
 
   // ── الكوديشن: ملفاته المرئية (مملوكة أو مُشارَكة، مفعّلة أم لا) ثم مبيعها بالمحافظة ──
   const [condFiles, setCondFiles] = useState<number[] | null>(null);

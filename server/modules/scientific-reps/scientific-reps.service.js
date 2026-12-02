@@ -1048,7 +1048,15 @@ export async function getSciRepEffectiveItems(id, viewerId = null) {
 // (scripts/test-rep-name-match.mjs). يُعاد تصديرها هنا لأن مستهلكيها الحاليين
 // يستوردونها من هذه الخدمة.
 export { normalizeRepName, repNameScore, repCoreName } from '../../lib/repNameMatch.js';
-import { normalizeRepName, buildRepIndex, matchRepName } from '../../lib/repNameMatch.js';
+import { normalizeRepName, buildRepIndex, matchRepName, repCoreKey } from '../../lib/repNameMatch.js';
+
+/** لا مسوّق نشط آخر بنفس نواة الاسم — شرط مطابقة النواة في ملف المسوقين. */
+async function isUniquePharmacyName(rep) {
+  const key = repCoreKey(rep.name);
+  if (!key) return false;
+  const reps = await prisma.scientificRepresentative.findMany({ where: { repKind: PHARMACY_KIND, isActive: true }, select: { id: true, name: true } });
+  return !reps.some(r => r.id !== rep.id && repCoreKey(r.name) === key);
+}
 
 /**
  * يصنّف قائمة أسماء حرة (من أي مصدر — ملف ميركاتو، ملف زيارات مستوردة…) مقابل
@@ -1453,6 +1461,10 @@ async function loadProvinceMarketerIndex() {
     const nameKeyToRep = new Map();
     for (const r of reps) nameKeyToRep.set(normalizeRepName(r.name), r.id);
     for (const l of links) if (!nameKeyToRep.has(l.fromKey)) nameKeyToRep.set(l.fromKey, l.scientificRepId);
+    // نواة الاسم («سجاد احمد / مسوقين/ السماوة» ← «سجاد احمد») حين لا يشاركها مسوق آخر.
+    const coreCount = new Map();
+    for (const r of reps) coreCount.set(repCoreKey(r.name), (coreCount.get(repCoreKey(r.name)) || 0) + 1);
+    for (const r of reps) { const k = repCoreKey(r.name); if (k && coreCount.get(k) === 1 && !nameKeyToRep.has(k)) nameKeyToRep.set(k, r.id); }
     const userToRep = new Map(users.map(u => [u.id, u.linkedRepId]));
     return { list, repIds: new Set(repIds), nameKeyToRep, userToRep };
   })();
@@ -1464,7 +1476,7 @@ async function loadProvinceMarketerIndex() {
 /** أصحاب الصيدليات بين مسوقي المحافظات + الفهرس نفسه. */
 async function loadProvinceTransitContext() {
   const index = await loadProvinceMarketerIndex();
-  const owners = await loadPharmacyOwners({ nameKeyToRep: index.nameKeyToRep, userToRep: index.userToRep, normalizeName: normalizeRepName });
+  const owners = await loadPharmacyOwners({ nameKeyToRep: index.nameKeyToRep, userToRep: index.userToRep, normalizeName: normalizeRepName, coreName: repCoreKey });
   return { index, owners };
 }
 
@@ -1605,11 +1617,15 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   const mercatoAcceptedNameKeys = teamNameKeys.size > 0 ? new Set([...acceptedNameKeys, ...teamNameKeys]) : acceptedNameKeys;
 
   const allMedReps = await prisma.medicalRepresentative.findMany({ select: { id: true, name: true } });
+  // ملف مبيعات المسوقين يكتب «سجاد احمد / مسوقين/ السماوة»: نواة الاسم (قبل «/ -») تطابق المسوّق
+  // حرفياً بلا رابط محفوظ — الرابط التلقائي يحفظه موظف المكتب وحده فيبقى ملف مدير المسوقين بلا نسب.
+  // للمسوّق فقط، وبشرط ألّا يحمل مسوّق آخر نفس الاسم.
+  const coreKeys = pharmacyMode && await isUniquePharmacyName(rep) ? new Set([repCoreKey(rep.name)]) : null;
   const nameMatchCandidates = allMedReps
-    .filter(r => acceptedNameKeys.has(_normalizeAr(r.name)))
+    .filter(r => acceptedNameKeys.has(_normalizeAr(r.name)) || (coreKeys && coreKeys.has(repCoreKey(r.name))))
     .map(r => r.id);
   const mercatoNameMatchCandidates = teamNameKeys.size > 0
-    ? allMedReps.filter(r => mercatoAcceptedNameKeys.has(_normalizeAr(r.name))).map(r => r.id)
+    ? allMedReps.filter(r => mercatoAcceptedNameKeys.has(_normalizeAr(r.name)) || (coreKeys && coreKeys.has(repCoreKey(r.name)))).map(r => r.id)
     : nameMatchCandidates;
 
   // Only keep rep IDs that actually appear in the active files (name+file scoping

@@ -58,7 +58,7 @@ let ownersCache = null; // { at, fp, key, promise }
  * @param {{nameKeyToRep: Map<string, number>, userToRep: Map<number, number>, normalizeName: (s:string)=>string}} p
  * @returns {Promise<Map<string, Set<number>>>}
  */
-export async function loadPharmacyOwners({ nameKeyToRep, userToRep, normalizeName }) {
+export async function loadPharmacyOwners({ nameKeyToRep, userToRep, normalizeName, coreName = normalizeName }) {
   const condFiles = await prisma.uploadedFile.findMany({
     where: { mergeGroup: { endsWith: `|${CONDITION_VARIANT}` } }, select: { id: true },
   });
@@ -89,7 +89,8 @@ export async function loadPharmacyOwners({ nameKeyToRep, userToRep, normalizeNam
         prisma.medicalRepresentative.findMany({ where: { id: { in: [...new Set(pairs.map(p => p.representativeId))] } }, select: { id: true, name: true } }),
         prisma.customer.findMany({ where: { id: { in: [...new Set(pairs.map(p => p.customerId))] } }, select: { id: true, name: true } }),
       ]);
-      const repOf = new Map(reps.map(r => [r.id, nameKeyToRep.get(normalizeName(r.name))]));
+      // اسم الملف «سجاد احمد / مسوقين/ السماوة»: الكامل أولاً ثم نواته.
+      const repOf = new Map(reps.map(r => [r.id, nameKeyToRep.get(normalizeName(r.name)) ?? nameKeyToRep.get(coreName(r.name))]));
       const custOf = new Map(customers.map(c => [c.id, c.name]));
       for (const p of pairs) own(custOf.get(p.customerId), repOf.get(p.representativeId));
     }

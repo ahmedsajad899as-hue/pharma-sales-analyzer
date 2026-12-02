@@ -428,7 +428,9 @@ function AppInner() {
     activateCumulative();
     const onVisible = () => { if (document.visibilityState === 'visible') activateCumulative(); };
     document.addEventListener('visibilitychange', onVisible);
-    return () => document.removeEventListener('visibilitychange', onVisible);
+    // ملف تراكمي أُنشئ للتو (أول رفع لكوديشن المحافظات من «التقارير») يُفعَّل فوراً لا عند عودة النافذة.
+    window.addEventListener('sales-files-changed', activateCumulative);
+    return () => { document.removeEventListener('visibilitychange', onVisible); window.removeEventListener('sales-files-changed', activateCumulative); };
   }, [activateCumulative]);
 
   // مزامنة «الملفات المفعّلة» إلى السيرفر. التفعيل حالة متصفح بحتة، فبوت تلكرام
