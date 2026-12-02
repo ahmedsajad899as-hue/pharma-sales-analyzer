@@ -176,7 +176,7 @@ app.use('/api', (req, res, next) => {
   const t0 = Date.now();
   res.on('finish', () => {
     const ms = Date.now() - t0;
-    if (ms >= 1000) console.log(`[slow] ${ms}ms ${req.method} ${req.originalUrl.slice(0, 200)}`);
+    if (ms >= 1000) console.log(`[slow] ${ms}ms ${req.method} ${req.originalUrl.slice(0, 200)}${req.headers['x-heavy-warm'] ? ' (warm)' : ''}${res.get('X-Heavy-Cache') ? ` [${res.get('X-Heavy-Cache')}]` : ''}`);
   });
   next();
 });

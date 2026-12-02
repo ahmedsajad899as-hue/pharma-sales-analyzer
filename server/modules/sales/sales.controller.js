@@ -33,7 +33,12 @@ export async function saveActiveFiles(req, res, next) {
       ? [...new Set(req.body.fileIds.map(Number).filter(Number.isInteger))]
       : null;
     if (!ids) return res.status(400).json({ success: false, error: 'fileIds مطلوبة كمصفوفة' });
-    await prisma.user.update({ where: { id: req.user.id }, data: { activeFileIds: JSON.stringify(ids) } });
+    // يُرسَل عند كل فتح للتطبيق — لا نكتب إن لم يتغيّر (كل كتابة تُبطل مخابئ التقارير).
+    const json = JSON.stringify(ids);
+    const me = await prisma.user.findUnique({ where: { id: req.user.id }, select: { activeFileIds: true } });
+    if (me?.activeFileIds !== json) {
+      await prisma.user.update({ where: { id: req.user.id }, data: { activeFileIds: json } });
+    }
     res.json({ success: true, count: ids.length });
   } catch (err) { next(err); }
 }

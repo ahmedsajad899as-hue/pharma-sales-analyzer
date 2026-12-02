@@ -500,6 +500,20 @@ export async function syncCommercialsByActiveFiles(fileIds) {
     areaToReps.get(p.areaId).add(p.representativeId);
   }
 
+  // الروابط الحالية — نكتب فقط ما تغيّر. كان كل فتح للتطبيق (من كل مستخدم) يحذف ويعيد
+  // إنشاء روابط كل المندوبين واحداً واحداً (5–36 ثانية على المعالج الوحيد) حتى لو لم
+  // يتغيّر شيء، وكل ذلك يُبطل مخابئ التقارير لكل المستخدمين.
+  const currentRows = await prisma.scientificRepCommercial.findMany({
+    select: { scientificRepId: true, commercialRepId: true },
+  });
+  const currentByRep = new Map();
+  for (const c of currentRows) {
+    if (!currentByRep.has(c.scientificRepId)) currentByRep.set(c.scientificRepId, new Set());
+    currentByRep.get(c.scientificRepId).add(c.commercialRepId);
+  }
+
+  const toDelete = []; // { scientificRepId, commercialRepId }
+  const toCreate = [];
   let updated = 0;
   for (const r of reps) {
     const assignedNorms = new Set(r.areas.map(a => normalizeArabic(a.area?.name)).filter(Boolean));
@@ -516,17 +530,21 @@ export async function syncCommercialsByActiveFiles(fileIds) {
     const excluded = exclusionsByRep.get(r.id);
     if (excluded) for (const cid of excluded) repIds.delete(cid);
 
-    await prisma.$transaction([
-      prisma.scientificRepCommercial.deleteMany({ where: { scientificRepId: r.id } }),
-      ...(repIds.size ? [prisma.scientificRepCommercial.createMany({
-        data: [...repIds].map(commercialRepId => ({ scientificRepId: r.id, commercialRepId })),
-        skipDuplicates: true,
-      })] : []),
-    ]);
-    updated++;
+    const cur = currentByRep.get(r.id) ?? new Set();
+    let changed = false;
+    for (const cid of cur) if (!repIds.has(cid)) { toDelete.push({ scientificRepId: r.id, commercialRepId: cid }); changed = true; }
+    for (const cid of repIds) if (!cur.has(cid)) { toCreate.push({ scientificRepId: r.id, commercialRepId: cid }); changed = true; }
+    if (changed) updated++;
   }
 
-  return { updated };
+  if (toDelete.length || toCreate.length) {
+    await prisma.$transaction([
+      ...(toDelete.length ? [prisma.scientificRepCommercial.deleteMany({ where: { OR: toDelete } })] : []),
+      ...(toCreate.length ? [prisma.scientificRepCommercial.createMany({ data: toCreate, skipDuplicates: true })] : []),
+    ]);
+  }
+
+  return { updated, added: toCreate.length, removed: toDelete.length };
 }
 
 /**

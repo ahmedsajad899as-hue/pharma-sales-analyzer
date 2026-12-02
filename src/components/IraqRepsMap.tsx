@@ -435,10 +435,14 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     }
 
     const H = { Authorization: `Bearer ${token}` };
-    const fetchReps = async (p: URLSearchParams): Promise<RepProvinceRow[]> => {
+    // stale = رد السيرفر المحفوظ من قبل آخر تغيّر بالبيانات (heavyGetCache) — يُعرض فوراً
+    // ثم يُعاد الطلب بـ X-Heavy-Fresh فينتظر الحساب الجديد الجاري ويستبدل الأرقام.
+    let lastStale = false;
+    const fetchReps = async (p: URLSearchParams, fresh = false): Promise<RepProvinceRow[]> => {
       p.set('repIds', repIdsKey);
       if (liqMode) { p.set('liquidation', '1'); p.set('iqdRate', String(iqdPerValueUnit)); }
-      const r = await fetchRetry(`/api/scientific-reps/province-map?${p}`, { headers: H, signal: ac.signal });
+      const r = await fetchRetry(`/api/scientific-reps/province-map?${p}`, { headers: fresh ? { ...H, 'X-Heavy-Fresh': '1' } : H, signal: ac.signal });
+      lastStale = r.headers.get('X-Heavy-Cache') === 'stale';
       if (!r.ok) return [];
       const j = await r.json();
       return j.data ?? [];
@@ -448,10 +452,16 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
       if (!hit || Date.now() - hit.t >= FRESH_MS) {
         if (!hit) setLoadingReps(true);
         try {
-          const r = await fetchReps(paramsFor(monthKey));
+          let r = await fetchReps(paramsFor(monthKey));
           if (dead) return;
-          if (cacheable) cacheSet(keyOf(monthKey), r);
           setRepData(r);
+          if (lastStale) {
+            setLoadingReps(false);
+            r = await fetchReps(paramsFor(monthKey), true);
+            if (dead) return;
+            setRepData(r);
+          }
+          if (cacheable) cacheSet(keyOf(monthKey), r);
         } catch (e: any) { if (!dead && e?.name !== 'AbortError') setErr(e.message || 'تعذّر تحميل المندوبين'); }
         finally { if (!dead) setLoadingReps(false); }
       }
@@ -612,13 +622,18 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     const ticked = teamsTickSeen.current !== repSalesTick;
     teamsTickSeen.current = repSalesTick;
     if (hit && !ticked && Date.now() - hit.t < FRESH_MS) return () => { dead = true; };
-    (async () => {
-      if (!hit) setLoadingTeams(true);
+    const load = async (fresh: boolean) => {
+      if (!hit && !fresh) setLoadingTeams(true);
+      let stale = false;
       try {
         const p = new URLSearchParams();
         latest.current.applyMonth(p);
         if (fileIds.length) p.set('fileIds', fileKey);
-        const r = await fetchRetry(`/api/province-teams/directory?${p}`, { headers: { Authorization: `Bearer ${token}` }, signal: ac.signal });
+        const H: Record<string, string> = { Authorization: `Bearer ${token}` };
+        if (fresh) H['X-Heavy-Fresh'] = '1';
+        const r = await fetchRetry(`/api/province-teams/directory?${p}`, { headers: H, signal: ac.signal });
+        // رد قديم (heavyGetCache): يُعرض الآن، ثم طلب fresh ينتظر الحساب الجديد ويستبدله.
+        stale = r.headers.get('X-Heavy-Cache') === 'stale';
         // دور بلا فرق محافظات: الجدول يكتفي بأسماء province-map
         const j = r.ok ? await r.json() : { teams: [] };
         if (dead) return;
@@ -632,7 +647,9 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
         setTeams(rows);
       } catch (e: any) { if (!dead && e?.name !== 'AbortError' && !hit) setTeams([]); }
       finally { if (!dead) setLoadingTeams(false); }
-    })();
+      if (stale && !fresh && !dead) await load(true);
+    };
+    load(false);
     return () => { dead = true; ac.abort(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, fileKey, monthKey, tok, ready, ownTeamId, repSalesTick]);

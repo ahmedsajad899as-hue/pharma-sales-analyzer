@@ -820,7 +820,9 @@ const OVERALL_CACHE = new Map<string, { sales: any; returns: any; rawBlocked: bo
 // تقارير المندوبين (علمي/تجاري) لكل استعلام — تُملأ عند الطلب وبالتحميل المسبق في
 // الخلفية (راجع «التحميل المسبق» داخل المكوّن). at = وقت الجلب: الأحدث من
 // REPORT_FRESH_MS يُعرض بلا طلب جديد، والأقدم يُعرض فوراً ثم يُحدَّث بصمت.
-type ReportPair = { sales: any; returns: any; at: number };
+// stale = السيرفر أرسل رداً محفوظاً من قبل آخر تغيّر بالبيانات ويحسب الجديد الآن
+// (heavyGetCache) — يُعرض فوراً ثم يُستبدل بطلب fresh ينتظر ذلك الحساب.
+type ReportPair = { sales: any; returns: any; at: number; stale?: boolean };
 const SCI_REPORT_CACHE = new Map<string, ReportPair>();
 const COMM_REPORT_CACHE = new Map<string, ReportPair>();
 const REPORT_FRESH_MS = 2 * 60 * 1000;
@@ -843,30 +845,35 @@ if (typeof window !== 'undefined') {
 }
 function fetchReportPair(
   cache: Map<string, ReportPair>, key: string, base: string,
-  headers: Record<string, string>, parse: (d: any) => any, errMsg: string,
+  headers: Record<string, string>, parse: (d: any) => any, errMsg: string, fresh = false,
 ): Promise<ReportPair> {
-  const running = REPORT_INFLIGHT.get(key);
+  const flightKey = fresh ? `${key}|fresh` : key;
+  const running = REPORT_INFLIGHT.get(flightKey);
   if (running) return running;
   const gen = repCacheGen;
+  const h = fresh ? { ...headers, 'X-Heavy-Fresh': '1' } : headers;
   const p = (async () => {
     const [salesRes, returnsRes] = await Promise.all([
-      fetch(`${base}&recordType=sale`, { headers }),
-      fetch(`${base}&recordType=return`, { headers }),
+      fetch(`${base}&recordType=sale`, { headers: h }),
+      fetch(`${base}&recordType=return`, { headers: h }),
     ]);
+    const stale = salesRes.headers.get('X-Heavy-Cache') === 'stale' || returnsRes.headers.get('X-Heavy-Cache') === 'stale';
     const [salesJson, returnsJson] = await Promise.all([salesRes.json(), returnsRes.json()]);
     if (!salesRes.ok) throw new Error(salesJson.message || errMsg);
     const pair: ReportPair = {
       sales: parse(salesJson.data ?? salesJson),
       returns: returnsRes.ok ? parse(returnsJson.data ?? returnsJson) : null,
-      at: Date.now(),
+      // القديم يُخزَّن بعمر صفر: الفتح التالي يعرضه فوراً ثم يحدّثه بصمت.
+      at: stale ? 0 : Date.now(),
+      stale,
     };
     if (gen === repCacheGen) {
       cache.delete(key); cache.set(key, pair);
       if (cache.size > REPORT_CACHE_MAX) cache.delete(cache.keys().next().value!);
     }
     return pair;
-  })().finally(() => { if (REPORT_INFLIGHT.get(key) === p) REPORT_INFLIGHT.delete(key); });
-  REPORT_INFLIGHT.set(key, p);
+  })().finally(() => { if (REPORT_INFLIGHT.get(flightKey) === p) REPORT_INFLIGHT.delete(flightKey); });
+  REPORT_INFLIGHT.set(flightKey, p);
   return p;
 }
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
@@ -1769,6 +1776,10 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
       if (myReq !== commReportSeq) return; // طلب أحدث (مندوب آخر) انطلق بعده
       setCommReport(pair.sales);
       setCommReturnsReport(pair.returns);
+      // رد قديم (البيانات تغيّرت بعده): الأرقام الجديدة تُستبدل بصمت حين يكتمل حسابها.
+      if (pair.stale) fetchReportPair(COMM_REPORT_CACHE, key, base, authH(), parseCommReport, t.reports.errLoad, true)
+        .then(p2 => { if (myReq === commReportSeq) { setCommReport(p2.sales); setCommReturnsReport(p2.returns); } })
+        .catch(() => {});
       // التحديث الصامت لا يُعيد ضبط التبويب/العرض الذي اختاره المستخدم أثناء ذلك.
       if (!cached) resetReportView();
     } catch (err: any) { if (myReq === commReportSeq && !cached) setError(err.message); }
@@ -1797,6 +1808,10 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
       if (myReq !== sciReportSeq) return; // طلب أحدث (مندوب آخر) انطلق بعده
       setSciReport(pair.sales);
       setSciReturnsReport(pair.returns);
+      // رد قديم (البيانات تغيّرت بعده): الأرقام الجديدة تُستبدل بصمت حين يكتمل حسابها.
+      if (pair.stale) fetchReportPair(SCI_REPORT_CACHE, req.key, req.base, authH(), parseSciReport, t.reports.errLoad, true)
+        .then(p2 => { if (myReq === sciReportSeq) { setSciReport(p2.sales); setSciReturnsReport(p2.returns); } })
+        .catch(() => {});
       // التحديث الصامت لا يُعيد ضبط التبويب/العرض الذي اختاره المستخدم أثناء ذلك.
       if (!cached) resetReportView();
     } catch (err: any) { if (myReq === sciReportSeq && !cached) setError(err.message); }
@@ -1883,14 +1898,25 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
       ? [...(marketersView ? ['grp:all'] : []),
          ...[...new Set(sciReps.map(r => r.company || '').filter(Boolean))].map(c => `grp:${c}`)]
       : [];
-    const queue = [...groups, ...byDistance].slice(0, 80);
+    type Job = { id: string; opts?: { exPharm?: boolean; exComm?: boolean } };
+    // أزرار «بدون الفارمسي» و«بدون التجاري» للاختيار الحالي أولاً: الضغطة عليها تُفتح فوراً
+    // من الكاش بدل حساب جديد (كانت أبطأ نقطة في التنقل).
+    const curId = sci ? sciRepId : '';
+    const variants: Job[] = sci && curId && showExcludePharmacy
+      ? [
+          ...(canExPharm ? [{ id: curId, opts: { exPharm: !excludePharmacy } }] : []),
+          ...(canExComm ? [{ id: curId, opts: { exComm: !excludeCommercial } }] : []),
+          ...(canExPharm && canExComm ? [{ id: curId, opts: { exPharm: !excludePharmacy, exComm: !excludeCommercial } }] : []),
+        ]
+      : [];
+    const queue: Job[] = [...variants, ...[...groups, ...byDistance].slice(0, 80).map(id => ({ id }))];
     let cancelled = false;
     (async () => {
       await wait(1200); // نترك الصفحة تستقر أولاً
-      for (const id of queue) {
+      for (const { id, opts } of queue) {
         while (!cancelled && (userLoads.current > 0 || document.hidden)) await wait(500);
         if (cancelled) return;
-        const req = sci ? sciReportReq(id) : commReportReq(id);
+        const req = sci ? sciReportReq(id, opts) : commReportReq(id);
         if (!req) continue;
         const cache = sci ? SCI_REPORT_CACHE : COMM_REPORT_CACHE;
         const c = cache.get(req.key);
@@ -1903,7 +1929,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
     })();
     return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, hasRepReport, monthsReady, prefetchIds, fromDate, toDate, activeFileIds.join(','), selMonth, excludePharmacy, excludeCommercial, repKindView, user?.id, repDataGen]);
+  }, [mode, hasRepReport, monthsReady, prefetchIds, fromDate, toDate, activeFileIds.join(','), selMonth, excludePharmacy, excludeCommercial, repKindView, user?.id, repDataGen, sciRepId, showExcludePharmacy]);
 
   // ملخص صافي المبيع + طلبيات المكتب/المذخر لكل المندوبين العلميين المرئيين
   // للمستخدم دفعة واحدة — القائمة الثانوية «كل المندوبين العلميين».
