@@ -854,8 +854,8 @@ function BalancesTab(p: {
               <tr>
                 {!singleWarehouse && <><th>المحافظة</th><th>المذخر</th></>}
                 <th>الايتم</th><th>الشركة</th>
-                <th className="sl-num">الافتتاحي</th><th className="sl-num">تعزيز</th><th className="sl-num">مبيع</th>
-                <th className="sl-num">المتبقي</th><th>المتبقي %</th><th>آخر حركة</th>
+                <th className="sl-num">الافتتاحي</th>
+                <th className="sl-num">المتبقي</th><th>المتبقي %</th>
               </tr>
             </thead>
             <tbody>
@@ -869,11 +869,9 @@ function BalancesTab(p: {
                       <td className="sl-dim">{b.region}</td>
                       <td className="sl-strong">{b.warehouse}</td>
                     </>}
-                    <td className={singleWarehouse ? 'sl-strong' : undefined}>{b.itemName}</td>
+                    <td><span className={`sl-item-link${singleWarehouse ? ' sl-strong' : ''}`}>{b.itemName}</span></td>
                     <td className="sl-dim">{b.companyName ?? '—'}</td>
                     <td className="sl-num">{fmtNum(b.opening)}</td>
-                    <td className={`sl-num ${b.inQty ? 'sl-in' : 'sl-dim'}`}>{b.inQty ? fmtNum(b.inQty) : '—'}</td>
-                    <td className={`sl-num ${b.outQty ? 'sl-out' : 'sl-dim'}`}>{b.outQty ? fmtNum(b.outQty) : '—'}</td>
                     <td className={`sl-num sl-strong${out ? ' sl-out' : ''}`}>{fmtNum(b.remaining)}</td>
                     <td>
                       {b.pctLeft === null ? <span className="sl-dim">—</span> : (
@@ -886,14 +884,13 @@ function BalancesTab(p: {
                         </div>
                       )}
                     </td>
-                    <td className="sl-dim">{fmtDate(b.lastMovementAt)}</td>
                   </tr>
                 );
               })}
             </tbody>
           </table>
           <div className="sl-table-foot">
-            <span>عرض {fmtNum(Math.min(limit, rows.length))} من {fmtNum(rows.length)} — انقر أي صف لسجل حركاته</span>
+            <span>عرض {fmtNum(Math.min(limit, rows.length))} من {fmtNum(rows.length)} — اضغط اسم الايتم لعرض الافتتاحي والتعزيز والمبيع والمتبقي</span>
             {limit < rows.length && (
               <button className="btn btn--secondary btn--sm" onClick={() => setLimit(l => l + 200)}>عرض المزيد</button>
             )}

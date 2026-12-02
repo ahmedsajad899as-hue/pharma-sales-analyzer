@@ -3529,6 +3529,8 @@ select.comm-input { cursor: pointer; }
 .sl-table-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
 .sl-table-title { font-size: 13.5px; font-weight: 700; color: var(--c-text-primary); }
 .sl-table .sl-num { text-align: start; font-variant-numeric: tabular-nums; }
+.sl-item-link { color: var(--c-accent); cursor: pointer; }
+.sl-row:hover .sl-item-link { text-decoration: underline; }
 
 /* ── شريط التبويبات + التحديث ── */
 .sl-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
