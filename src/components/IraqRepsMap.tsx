@@ -45,7 +45,8 @@ import { useAuth } from '../context/AuthContext';
 
 interface RepRow { id: number; name: string; netValue: number; netQty?: number }
 // leader: تيم ليدر مسوقي المحافظة — غير قائد العلميين في ProvinceTeam
-interface RepProvinceRow { provinceName: string; totalValue: number; reps: RepRow[]; leader?: { id: number; name: string } | null }
+// unownedTransit: ترانزيت «فارمسي» بلا صاحب معروف بين مسوقي المحافظة — داخل totalValue، لا لمسوق.
+interface RepProvinceRow { provinceName: string; totalValue: number; reps: RepRow[]; leader?: { id: number; name: string } | null; unownedTransit?: { value: number; count: number } }
 
 interface Props {
   reps: { id: number; company?: string | null; sharedCompanies?: string | null }[];
@@ -78,7 +79,7 @@ interface Props {
 }
 
 interface CompanyCell { name: string; value: number; cond: number; reps: RepRow[] }
-interface ProvinceCell { name: string; total: number; cond: number; companies: CompanyCell[]; marketers: RepRow[] }
+interface ProvinceCell { name: string; total: number; cond: number; companies: CompanyCell[]; marketers: RepRow[]; unowned?: { value: number; count: number } }
 // فرق المحافظات بصيغة مختصرة للمخبأ. p المحافظة، lr معرّف مندوب القائد، u حساب المندوب.
 // all = مبيع ايتمات المندوب في المحافظة، liq = لكوديشنه.
 type TeamLite = { p: string; leader: string | null; lr: number | null; reps: { u: number; id: number | null; name: string; active: boolean; kind: string; co: string; all: number; liq: number; ml: boolean }[] };
@@ -689,6 +690,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
       if (scopedSet && !scopedSet.has(norm(pr.provinceName))) continue;
       const pc = cell(pr.provinceName);
       // المسوق متعدد الشركات بلا شركة رئيسية — قائمة واحدة للمحافظة لا تحت شركة
+      if (marketers && pr.unownedTransit) pc.unowned = pr.unownedTransit;
       for (const rep of pr.reps) {
         if (marketers) pc.marketers.push(rep);
         else company(pc, companyOf.get(rep.id) || NO_COMPANY).reps.push(rep);
@@ -1258,6 +1260,17 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                           {hasCond && <td style={{ ...num, color: valColor(r.cond) ?? '#334155' }}>{r.cond ? fmtVal(r.cond) : dash}</td>}
                         </tr>
                       ))}
+                      {/* ترانزيت صيدلية لم يُعرف مسوقها (أكثر من مسوق بمنطقتها ولم يبع لها أحدهم) — في مجموع المحافظة فقط */}
+                      {marketers && c.unowned && c.unowned.value !== 0 && (
+                        <tr title="ترانزيت من المكتب لصيدلية فارمسي في المحافظة، ولم يُعرف صاحبها بين المسوقين (لم يبع لها أحدهم في ملف المسوقين أو اللكوديشن) — يُحسب في مجموع المحافظة فقط">
+                          <td style={td} />
+                          <td colSpan={showCompany ? 2 : 1} style={{ ...td, color: '#64748b', fontStyle: 'italic' }}>
+                            ترانزيت بلا مسوق محدد · {c.unowned.count} صف
+                          </td>
+                          <td style={{ ...num, color: '#64748b' }}>{fmtVal(c.unowned.value)}</td>
+                          {hasCond && <td style={num}>{dash}</td>}
+                        </tr>
+                      )}
                       {open && (
                         <tr>
                           <td colSpan={colSpan} style={{ padding: '6px 8px 10px', background: '#f8fafc', borderTop: '1px solid #e2e8f0' }}>

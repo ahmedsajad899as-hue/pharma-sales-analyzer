@@ -12,7 +12,8 @@ import { loadSplitPlansForReps } from '../../lib/provinceSplit.js';
 import { attributeLine } from '../province-teams/province-teams.rules.js';
 import { countDistinctOrders, groupOrdersByWarehouse, isWarehouseSaleRow } from '../../lib/orderKey.js';
 import { CONDITION_VARIANT } from '../../lib/saleFingerprint.js';
-import { loadTransitSales, parseTransitRow } from '../../lib/transitOrders.js';
+import { loadTransitSales, parseTransitRow, officeFileIdsOf } from '../../lib/transitOrders.js';
+import { pickProvinceTransitOwner, loadPharmacyOwners } from '../../lib/provinceMarketerTransit.js';
 import { PHARMACY_KIND, repSideOf, marketerHomeProvinces, pickMarketerLeaders, isPharmacyRep, parseCustomerInfoLabels, serializeCustomerInfoLabels, customerInfoLabelsWhere, normalizeOfficeSource, isOfficeWarehouseRow, OFFICE_SOURCE_WAREHOUSE, IGNORE_YAZEN_FOR_SCIENTIFIC, officeWarehouseMonths, monthRangesWhere, monthKeyUTC, looksLikePharmacyInfo, looksLikeCommercialInfo, customerInfoClassOf } from '../../lib/pharmacyRep.js';
 import { applyItemTiersToRows, TIER_SECONDARY } from '../../lib/itemTiers.js';
 import { normalizeAreaName } from '../../lib/itemResolver.js';
@@ -1419,6 +1420,55 @@ async function resolvePharmacyMembers(rep) {
 }
 
 /**
+ * مسوقو المحافظات (PROVINCE_MARKETER_WHERE، حسابات نشطة) بمناطقهم وايتماتهم وتسمياتهم وأسمائهم —
+ * لحسم صاحب الترانزيت بينهم (lib/provinceMarketerTransit.js). ثقيل نسبياً ويُطلب لكل مسوّق
+ * في province-map، فيُخزَّن 5 دقائق.
+ */
+const PROVINCE_MARKETERS_TTL_MS = 5 * 60_000;
+let provinceMarketersCache = null; // { at, promise }
+async function loadProvinceMarketerIndex() {
+  if (provinceMarketersCache && Date.now() - provinceMarketersCache.at < PROVINCE_MARKETERS_TTL_MS) return provinceMarketersCache.promise;
+  const promise = (async () => {
+    const users = await prisma.user.findMany({
+      where: { ...PROVINCE_MARKETER_WHERE, isActive: true, linkedRepId: { not: null } },
+      select: { id: true, role: true, linkedRepId: true },
+    });
+    const repIds = [...new Set(users.map(u => u.linkedRepId))];
+    const [reps, links, allAreas] = await Promise.all([
+      prisma.scientificRepresentative.findMany({ where: { id: { in: repIds } }, select: { id: true, name: true, customerInfoLabels: true } }),
+      prisma.sciRepNameLink.findMany({ where: { scientificRepId: { in: repIds } }, select: { fromKey: true, scientificRepId: true } }),
+      prisma.area.findMany({ select: { id: true, name: true } }),
+    ]);
+    const nameOf = new Map(allAreas.map(a => [a.id, a.name]));
+    const list = await Promise.all(reps.map(async r => {
+      const areaIds = await resolveRepAreaIdsByName(r.id, allAreas);
+      return {
+        repId: r.id,
+        isLeader: users.some(u => u.linkedRepId === r.id && u.role === 'team_leader'),
+        areaNorms: new Set((areaIds ?? []).map(id => nameOf.get(id)).filter(Boolean).map(n => normalizeArabic(n))),
+        itemIds: (await resolveSciRepItemIds(r.id)).itemIds ?? null,
+        labels: parseCustomerInfoLabels(r.customerInfoLabels),
+      };
+    }));
+    const nameKeyToRep = new Map();
+    for (const r of reps) nameKeyToRep.set(normalizeRepName(r.name), r.id);
+    for (const l of links) if (!nameKeyToRep.has(l.fromKey)) nameKeyToRep.set(l.fromKey, l.scientificRepId);
+    const userToRep = new Map(users.map(u => [u.id, u.linkedRepId]));
+    return { list, repIds: new Set(repIds), nameKeyToRep, userToRep };
+  })();
+  provinceMarketersCache = { at: Date.now(), promise };
+  promise.catch(() => { if (provinceMarketersCache?.promise === promise) provinceMarketersCache = null; });
+  return promise;
+}
+
+/** أصحاب الصيدليات بين مسوقي المحافظات + الفهرس نفسه. */
+async function loadProvinceTransitContext() {
+  const index = await loadProvinceMarketerIndex();
+  const owners = await loadPharmacyOwners({ nameKeyToRep: index.nameKeyToRep, userToRep: index.userToRep, normalizeName: normalizeRepName });
+  return { index, owners };
+}
+
+/**
  * مالكو قوائم الحجب المطبَّقة على ما يراه المُشاهِد. حالتان تُجمعان بالنتيجة (Union):
  *  1) حجب المُشاهِد نفسه يُطبَّق دائماً على ما يراه هو (بمفتاحه الشخصي وحده، بلا توسيع
  *     بالشركة) — سواء كان الملف النشط ملكه هو، أو ملف موظف مكتب مُشارَك، أو حتى ملف مدير
@@ -1454,6 +1504,12 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   if (!query.ignoreRepStart) query = clampQueryStart(query, repPeriod.start);
   const pharmacyMode = isPharmacyRep(rep);
   const pharmacyMembers = pharmacyMode ? await resolvePharmacyMembers(rep) : [];
+  // مسوق المحافظة (قاعدة 2026-12-03، lib/provinceMarketerTransit.js): لا مبيع مكتب مباشر له،
+  // وترانزيت «فارمسي» لصاحب الصيدلية وحده. مسوقو بغداد على قواعدهم كما كانت.
+  // officeForExclusion: «بدون الفارمسي» (resolvePharmacyOfficeSaleIds) يعزل كل صف مكتب فارمسي عن
+  // العلميين كما كان — لم تتغيّر هوية الصف، تغيّر فقط من يُحسب له.
+  const provinceTransit = pharmacyMode && !query.officeForExclusion ? await loadProvinceTransitContext() : null;
+  for (const m of pharmacyMembers) m.provinceMarketer = !!provinceTransit?.index.repIds.has(m.repId);
 
   // ── Arabic normalizer (unify alef variants, teh marbuta, remove diacritics) ──
   const _normalizeAr = normalizeRepName;
@@ -1792,6 +1848,8 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
     if (pharmacyMode && officeFileIds.length > 0) {
       for (const m of pharmacyMembers) {
         if (!m.areaIds || m.areaIds.length === 0) continue;
+        // مسوق المحافظة: مبيع المكتب المباشر لمحافظته ليس له (ترانزيته يُضاف أدناه).
+        if (m.provinceMarketer) continue;
         const office = [
           { uploadedFileId: { in: officeFileIds } },
           // مسوّق اليزن: ملف المكتب فقط خارج أشهر اليزن (تلك تأتي من ميركاتو).
@@ -1968,10 +2026,15 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
       const t = s.transit;
       if (!t.areaNorm || (t.areaId && blockedAreaSet.has(t.areaId))) continue;
       const info = normalizeArabic(t.customerInfo || '');
+      // مسوق المحافظة: الصف لصاحب الصيدلية وحده بين مسوقي المحافظة (مرة واحدة لكل صف).
+      let owner;
+      const ownerOf = () => (owner ??= pickProvinceTransitOwner(provinceTransit.index.list, { areaNorm: t.areaNorm, itemId: s.itemId, info, pharmacy: t.pharmacy }, provinceTransit.owners));
       // مسوّق اليزن أيضاً: الترانزيت لا يمرّ عبر اليزن في ميركاتو، فيبقى في سطر Liquidation (قرار 2026-11-17).
-      const hit = pharmacyMembers.some(m => m.areaNorms.has(t.areaNorm)
-        && (!m.itemIds || m.itemIds.includes(s.itemId))
-        && (!m.labels.length || m.labels.includes(info)));
+      const hit = pharmacyMembers.some(m => (m.provinceMarketer
+        ? ownerOf().repId === m.repId
+        : m.areaNorms.has(t.areaNorm)
+          && (!m.itemIds || m.itemIds.includes(s.itemId))
+          && (!m.labels.length || m.labels.includes(info))));
       if (!hit) continue;
       rawSales.push({
         ...s,
@@ -2608,7 +2671,7 @@ export async function resolvePharmacyOfficeSaleIds(fileIds, viewerId = null, { b
     });
     const ids = new Set();
     for (const repId of [...new Set(marketers.map(u => u.linkedRepId))]) {
-      const { rawSales } = await resolveSciRepSales(repId, { fileIds, skipItemTiers: true, officeByLabels: byLabels, ignoreRepStart: true }, { id: true, quantity: true, recordType: true, saleDate: true, areaId: true, uploadedFileId: true,
+      const { rawSales } = await resolveSciRepSales(repId, { fileIds, skipItemTiers: true, officeByLabels: byLabels, ignoreRepStart: true, officeForExclusion: true }, { id: true, quantity: true, recordType: true, saleDate: true, areaId: true, uploadedFileId: true,
         item: { select: { name: true } }, customer: { select: { name: true } }, representative: { select: { name: true } }, uploadedFile: { select: { sourceSystem: true } } }, viewerId);
       for (const s of rawSales) if (s.id != null && s.uploadedFile?.sourceSystem !== 'mercato') ids.add(s.id);
     }
@@ -3098,12 +3161,54 @@ export async function getProvinceMapForReps(requestedRepIds, query = {}, viewerI
       if (row) { row.netValue += a.totalValue; row.netQty += a.totalQuantity; }
     }
   }
+  const unowned = marketerIds.size && !query.liquidation
+    ? await unownedProvinceTransit(query, [...marketerIds], marketersScope?.provinces ?? null).catch(() => new Map())
+    : new Map();
+  for (const prov of unowned.keys()) if (!byProvince.has(prov)) byProvince.set(prov, new Map());
   return [...byProvince.entries()].map(([provinceName, m]) => {
     const reps = [...m.values()]
       .map(x => ({ ...x, netValue: +x.netValue.toFixed(2) }))
       .sort((a, b) => b.netValue - a.netValue);
-    return { provinceName, totalValue: +reps.reduce((s, x) => s + x.netValue, 0).toFixed(2), reps, leader: marketerLeaders.get(provinceName) ?? null };
+    const extra = unowned.get(provinceName) ?? null;
+    const total = reps.reduce((s, x) => s + x.netValue, 0) + (extra?.value ?? 0);
+    return {
+      provinceName, totalValue: +total.toFixed(2), reps, leader: marketerLeaders.get(provinceName) ?? null,
+      ...(extra ? { unownedTransit: { value: +extra.value.toFixed(2), count: extra.count } } : {}),
+    };
   }).sort((a, b) => b.totalValue - a.totalValue);
+}
+
+/**
+ * ترانزيت «فارمسي» في محافظة بأكثر من مسوق ولم يُعرف صاحب صيدليته: لا يُنسب لأحدهم
+ * (lib/provinceMarketerTransit.js) فيدخل مجموع المحافظة وحده. يُحسب فقط إن كان أحد مرشّحيه
+ * ضمن المسوقين المعروضين. بالدولار كبقية أرقام province-map.
+ * @returns {Promise<Map<string, {value:number, count:number}>>} اسم المحافظة → المجموع
+ */
+async function unownedProvinceTransit(query, shownRepIds, onlyProvinces) {
+  const out = new Map();
+  const officeFileIds = await officeFileIdsOf(query.fileIds ?? []);
+  if (!officeFileIds.length) return out;
+  const { index, owners } = await loadProvinceTransitContext();
+  const shown = new Set(shownRepIds);
+  const startDate = query.startDate ? new Date(query.startDate) : null;
+  const endDate = query.endDate ? (() => { const d = new Date(query.endDate); d.setUTCHours(23, 59, 59, 999); return d; })() : null;
+  const where = (startDate || endDate) ? { saleDate: { ...(startDate ? { gte: startDate } : {}), ...(endDate ? { lte: endDate } : {}) } } : null;
+  const rows = await loadTransitSales({
+    officeFileIds, lookupFileIds: query.fileIds, where, kind: 'pharmacy',
+    select: { itemId: true, uploadedFile: { select: { detectedCurrency: true, exchangeRate: true } } },
+  });
+  for (const s of rows) {
+    const t = s.transit;
+    if (!t.areaNorm || !t.provinceName || t.provinceName.trim() === 'بغداد') continue;
+    if (onlyProvinces && !onlyProvinces.includes(t.provinceName)) continue;
+    const pick = pickProvinceTransitOwner(index.list, { areaNorm: t.areaNorm, itemId: s.itemId, info: normalizeArabic(t.customerInfo || ''), pharmacy: t.pharmacy }, owners);
+    if (pick.how !== 'unowned' || !pick.candidates.some(id => shown.has(id))) continue;
+    const cur = out.get(t.provinceName) ?? { value: 0, count: 0 };
+    cur.value += saleValueUSD(s);
+    cur.count += 1;
+    out.set(t.provinceName, cur);
+  }
+  return out;
 }
 
 const EXPORT_SALES_SELECT = {

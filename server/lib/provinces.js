@@ -19,13 +19,15 @@ import { normalizeAreaName } from './itemResolver.js';
 export const IRAQ_PROVINCES = [
   { name: 'بغداد',      sortOrder: 1,  aliases: [] },
   { name: 'البصرة',     sortOrder: 2,  aliases: ['بصرة'] },
-  { name: 'نينوى',      sortOrder: 3,  aliases: ['الموصل', 'موصل'] },
+  // أقضية ونواحٍ تُكتب في أسماء مسوقي المحافظات («ليث حسين / فارمسي / هيت»). لا كلمات عامة
+  // («بلد»، «الحي») ولا أسماء تتكرر في بغداد («العامرية»): تُطابَق في نصوص حرة.
+  { name: 'نينوى',      sortOrder: 3,  aliases: ['الموصل', 'موصل', 'تلعفر', 'سنجار'] },
   { name: 'أربيل',      sortOrder: 4,  aliases: ['اربيل', 'هولير', 'erbil'] },
   { name: 'السليمانية', sortOrder: 5,  aliases: ['سليمانية'] },
   { name: 'دهوك',       sortOrder: 6,  aliases: ['duhok'] },
   { name: 'كركوك',      sortOrder: 7,  aliases: [] },
   { name: 'ديالى',      sortOrder: 8,  aliases: ['بعقوبة', 'ديالي'] },
-  { name: 'الأنبار',    sortOrder: 9,  aliases: ['الانبار', 'الرمادي', 'الفلوجة'] },
+  { name: 'الأنبار',    sortOrder: 9,  aliases: ['الانبار', 'الرمادي', 'الفلوجة', 'هيت', 'حديثة', 'القائم', 'عانة', 'راوة', 'الرطبة'] },
   { name: 'بابل',       sortOrder: 10, aliases: ['الحلة'] },
   { name: 'كربلاء',     sortOrder: 11, aliases: [] },
   { name: 'النجف',      sortOrder: 12, aliases: ['نجف'] },
