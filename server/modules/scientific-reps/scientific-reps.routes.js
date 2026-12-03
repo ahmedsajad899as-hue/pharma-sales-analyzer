@@ -60,6 +60,8 @@ router.get('/group-report',         ctrl.getGroupReport);         // ?repIds=1,2
 router.get('/marketers-warehouse',  ctrl.getMarketersWarehouse);  // ?company= — before /:id
 router.patch('/:id/pharmacy',       ctrl.setPharmacySettings);    // { repKind, customerInfoLabels }
 router.get('/:id/effective-items',  ctrl.getEffectiveItems);
+router.get('/:id/file-names',       ctrl.getMarketerFileNames);  // ?fileIds=&month= — أسماء ملف المسوقين للربط
+router.post('/:id/file-names',      ctrl.saveMarketerFileNames); // { names:[fromName], remove:[fromKey] }
 router.get('/blocked/:kind',        ctrl.listBlockedEntities);   // kind: area | item | pharmacy
 router.post('/blocked/:kind',       ctrl.addBlockedEntity);
 router.patch('/blocked/:kind/:blockId',  ctrl.setBlockedEntityEnabled); // {enabled} — تعليق/استئناف بلا حذف

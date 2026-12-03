@@ -1066,7 +1066,8 @@ export async function getSciRepEffectiveItems(id, viewerId = null) {
 // (scripts/test-rep-name-match.mjs). يُعاد تصديرها هنا لأن مستهلكيها الحاليين
 // يستوردونها من هذه الخدمة.
 export { normalizeRepName, repNameScore, repCoreName } from '../../lib/repNameMatch.js';
-import { normalizeRepName, buildRepIndex, matchRepName, repCoreKey } from '../../lib/repNameMatch.js';
+import { normalizeRepName, buildRepIndex, matchRepName, repCoreKey, repCoreName, repNameScore } from '../../lib/repNameMatch.js';
+import { buildProvinceLookup, provinceFromText, matchProvinceName, extractRawColumnValue, PROVINCE_COLUMN_ALIASES } from '../../lib/provinces.js';
 
 /** لا مسوّق نشط آخر بنفس نواة الاسم — شرط مطابقة النواة في ملف المسوقين. */
 async function isUniquePharmacyName(rep) {
@@ -1383,6 +1384,139 @@ export async function removeRepNameLink(userId, fromKey) {
   return { ok: true };
 }
 
+// ── ربط المسوّق بأسماء ملف المسوقين (طلب 2026-12-03) ───────────────────────────
+// «مسوقو المحافظات» → الضغط على اسم المسوّق: أسماء المندوبين في ملفات اللكوديشن المفعّلة
+// (ملف المسوقين يُرفع إليها) مع صفوفها وقيمتها ومن تُنسب له الآن، فيختار المستخدم اسمه
+// ويؤكّد. الربط = SciRepNameLink نفسه الذي تقرؤه نسبة المبيعات (resolveSciRepSales).
+
+/** من يُنسب له كل اسم الآن: الاسم الكامل لمسوّق، ثم رابط محفوظ، ثم نواة اسم فريدة. */
+async function fileNameHolders(keys) {
+  const [links, marketers] = await Promise.all([
+    prisma.sciRepNameLink.findMany({ where: { fromKey: { in: keys }, scientificRepId: { not: null } }, select: { fromKey: true, scientificRepId: true } }),
+    prisma.scientificRepresentative.findMany({ where: { repKind: PHARMACY_KIND, isActive: true }, select: { id: true, name: true } }),
+  ]);
+  const fullKey = new Map(marketers.map(r => [normalizeRepName(r.name), r.id]));
+  const coreCount = new Map();
+  for (const r of marketers) { const k = repCoreKey(r.name); if (k) coreCount.set(k, (coreCount.get(k) || 0) + 1); }
+  const coreKey = new Map(marketers.filter(r => coreCount.get(repCoreKey(r.name)) === 1).map(r => [repCoreKey(r.name), r.id]));
+  const linkedTo = new Map();
+  for (const l of links) { if (!linkedTo.has(l.fromKey)) linkedTo.set(l.fromKey, new Set()); linkedTo.get(l.fromKey).add(l.scientificRepId); }
+  const out = new Map();
+  for (const k of keys) {
+    const ids = new Set(linkedTo.get(k) ?? []);
+    if (fullKey.has(k)) ids.add(fullKey.get(k));
+    // نواة الاسم تُنسب فقط حين لا رابط صريح يأخذ الاسم لمسوّق آخر (resolveSciRepSales)
+    const core = coreKey.get(repCoreKey(k));
+    const how = new Map([...ids].map(id => [id, fullKey.get(k) === id ? 'exact' : 'link']));
+    if (core != null && !ids.size) { ids.add(core); how.set(core, 'core'); }
+    out.set(k, [...ids].map(id => ({ id, how: how.get(id) })));
+  }
+  const repName = new Map(marketers.map(r => [r.id, r.name]));
+  const missing = [...new Set([...out.values()].flat().map(x => x.id))].filter(id => !repName.has(id));
+  if (missing.length) {
+    for (const r of await prisma.scientificRepresentative.findMany({ where: { id: { in: missing } }, select: { id: true, name: true } })) repName.set(r.id, r.name);
+  }
+  return { out, repName };
+}
+
+/**
+ * @param {number} id مسوّق (ScientificRepresentative)
+ * @param {{fileIds?:number[], startDate?:string, endDate?:string}} query
+ */
+export async function getMarketerFileNames(id, query = {}) {
+  const rep = await assertExists(id);
+  const fileIds = query.fileIds ?? [];
+  const condFiles = fileIds.length
+    ? await prisma.uploadedFile.findMany({
+        where: { id: { in: fileIds }, mergeGroup: { endsWith: `|${CONDITION_VARIANT}` } },
+        select: { id: true, detectedCurrency: true, exchangeRate: true },
+      })
+    : [];
+  const fileOf = new Map(condFiles.map(f => [f.id, f]));
+  const base = { uploadedFileId: { in: condFiles.map(f => f.id) }, isHidden: false, recordType: 'sale' };
+  const range = dateRangeWhere({ startDate: query.startDate, endDate: query.endDate });
+  const groupFor = (where) => condFiles.length
+    ? prisma.sale.groupBy({ by: ['representativeId', 'uploadedFileId'], where, _count: { _all: true }, _sum: { totalValue: true } })
+    : Promise.resolve([]);
+  // أسماء الفترة المختارة؛ إن خلت (ملف شهر آخر) فكل أسماء الملف
+  let groups = await groupFor({ ...base, ...range });
+  const inPeriod = groups.length > 0 || !Object.keys(range).length;
+  if (!groups.length && Object.keys(range).length) groups = await groupFor(base);
+
+  const byRep = new Map();
+  for (const g of groups) {
+    const f = fileOf.get(g.uploadedFileId);
+    const usd = saleValueUSD({ totalValue: g._sum.totalValue ?? 0, uploadedFile: f });
+    const cur = byRep.get(g.representativeId) ?? { rows: 0, value: 0 };
+    cur.rows += g._count._all; cur.value += usd;
+    byRep.set(g.representativeId, cur);
+  }
+  const medReps = byRep.size
+    ? await prisma.medicalRepresentative.findMany({ where: { id: { in: [...byRep.keys()] } }, select: { id: true, name: true } })
+    : [];
+  // نفس الاسم المطبَّع قد يحمل أكثر من سجل مندوب — سطر واحد لكل اسم
+  const byKey = new Map();
+  for (const m of medReps) {
+    const key = normalizeRepName(m.name);
+    if (!key) continue;
+    const agg = byRep.get(m.id);
+    const cur = byKey.get(key) ?? { name: m.name, key, rows: 0, value: 0 };
+    cur.rows += agg.rows; cur.value += agg.value;
+    byKey.set(key, cur);
+  }
+  const { out: holders, repName } = await fileNameHolders([...byKey.keys()]);
+
+  const lookup = buildProvinceLookup(await prisma.province.findMany({ select: { id: true, name: true, aliases: true } }));
+  const users = await prisma.user.findMany({
+    where: { linkedRepId: id },
+    select: { provinceAssignments: { select: { province: { select: { name: true } } } } },
+  });
+  const myProvinces = [...new Set(users.flatMap(u => u.provinceAssignments.map(p => p.province.name)))];
+  const myProv = new Set(myProvinces.map(normalizeArabic));
+  const myCore = repCoreName(rep.name);
+
+  const names = [...byKey.values()].map(n => {
+    const province = provinceFromText(n.name, lookup)?.name ?? null;
+    const h = holders.get(n.key) ?? [];
+    return {
+      name: n.name, key: n.key, rows: n.rows, value: +n.value.toFixed(2), province,
+      sameProvince: !!province && myProv.has(normalizeArabic(province)),
+      score: +repNameScore(myCore, repCoreName(n.name)).toFixed(2),
+      linkedHere: h.some(x => x.id === id),
+      how: h.find(x => x.id === id)?.how ?? null,
+      linkedTo: h.filter(x => x.id !== id).map(x => ({ id: x.id, name: repName.get(x.id) ?? `#${x.id}`, how: x.how })),
+    };
+  }).sort((a, b) => (+b.linkedHere - +a.linkedHere) || (b.score - a.score) || (+b.sameProvince - +a.sameProvince) || (b.value - a.value));
+
+  return {
+    rep: { id: rep.id, name: rep.name, provinces: myProvinces },
+    conditionFiles: condFiles.length,
+    inPeriod,
+    names,
+  };
+}
+
+/**
+ * يحفظ اختيار المستخدم: names تُربط بالمسوّق (وتُفكّ عن أي مسوّق آخر — اسم الملف لمسوّق
+ * واحد)، وremove تُفكّ روابطه المحفوظة. الاسم الكامل نفسه لا يُفكّ.
+ */
+export async function saveMarketerFileNames(id, { names = [], remove = [] } = {}, userId) {
+  await assertExists(id);
+  const add = [...new Set((Array.isArray(names) ? names : []).map(n => String(n ?? '').trim()).filter(n => normalizeRepName(n)))];
+  const drop = [...new Set((Array.isArray(remove) ? remove : []).map(k => String(k ?? '')).filter(Boolean))];
+  if (add.length) {
+    const keys = add.map(normalizeRepName);
+    const marketerIds = (await prisma.scientificRepresentative.findMany({ where: { repKind: PHARMACY_KIND }, select: { id: true } })).map(r => r.id);
+    await prisma.sciRepNameLink.deleteMany({ where: { fromKey: { in: keys }, scientificRepId: { in: marketerIds.filter(x => x !== id) } } });
+    await saveRepNameLinks(userId, add.map(fromName => ({ fromName, scientificRepId: id })));
+  }
+  let removed = 0;
+  if (drop.length) removed = (await prisma.sciRepNameLink.deleteMany({ where: { scientificRepId: id, fromKey: { in: drop } } })).count;
+  // الفهرس وأصحاب الصيدليات (ترانزيت المسوقين) مبنيّان على الروابط
+  provinceMarketersCache = null;
+  return { saved: add.length, removed };
+}
+
 /**
  * مناطق مندوب (ScientificRepArea + محافظات حساباته) موسَّعة بالاسم المطبَّع —
  * نفس توسيع resolveSciRepSales، لأعضاء فريق الفارمسي. null = بلا مناطق.
@@ -1642,11 +1776,22 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   // حرفياً بلا رابط محفوظ — الرابط التلقائي يحفظه موظف المكتب وحده فيبقى ملف مدير المسوقين بلا نسب.
   // للمسوّق فقط، وبشرط ألّا يحمل مسوّق آخر نفس الاسم.
   const coreKeys = pharmacyMode && await isUniquePharmacyName(rep) ? new Set([repCoreKey(rep.name)]) : null;
+  // اسم ربطه المستخدم صراحةً بمسوّق آخر (نافذة «ربط اسم الملف») لا يُنسب لهذا بالنواة.
+  let linkedElsewhere = new Set();
+  if (coreKeys) {
+    const coreHits = allMedReps.filter(r => coreKeys.has(repCoreKey(r.name))).map(r => _normalizeAr(r.name));
+    if (coreHits.length) {
+      linkedElsewhere = new Set((await prisma.sciRepNameLink.findMany({
+        where: { fromKey: { in: coreHits }, scientificRepId: { not: null, notIn: [id] } }, select: { fromKey: true },
+      })).map(l => l.fromKey));
+    }
+  }
+  const coreMatch = (r) => !!coreKeys && coreKeys.has(repCoreKey(r.name)) && !linkedElsewhere.has(_normalizeAr(r.name));
   const nameMatchCandidates = allMedReps
-    .filter(r => acceptedNameKeys.has(_normalizeAr(r.name)) || (coreKeys && coreKeys.has(repCoreKey(r.name))))
+    .filter(r => acceptedNameKeys.has(_normalizeAr(r.name)) || coreMatch(r))
     .map(r => r.id);
   const mercatoNameMatchCandidates = teamNameKeys.size > 0
-    ? allMedReps.filter(r => mercatoAcceptedNameKeys.has(_normalizeAr(r.name)) || (coreKeys && coreKeys.has(repCoreKey(r.name)))).map(r => r.id)
+    ? allMedReps.filter(r => mercatoAcceptedNameKeys.has(_normalizeAr(r.name)) || coreMatch(r)).map(r => r.id)
     : nameMatchCandidates;
 
   // Only keep rep IDs that actually appear in the active files (name+file scoping
@@ -2782,6 +2927,53 @@ function liquidationByProvince(rows) {
   return [...out.values()];
 }
 
+/**
+ * مبيع المسوّق لكل محافظة (province-map بلا liquidation): صفوف ملف المسوقين بلا منطقة
+ * (منطقة «غير محدد») ومحافظتها في الصف نفسه (rawData.province من اسم المندوب «… / مسوقين /
+ * كربلاء») — توزيع byArea كان يُسقطها فيبقى المسوّق «—» رغم ربط اسمه. المحافظة: محافظة
+ * المنطقة، ثم منطقة بنفس الاسم لها محافظة، ثم عمود المحافظة في الصف (كـ loadConditionSheets).
+ * condValue = صفوف ملفات اللكوديشن (ملف المسوقين) — عمود «اللكوديشن» للمسوّق.
+ */
+let rowProvinceCtx = null; // { at, promise }
+async function loadRowProvinceCtx() {
+  if (rowProvinceCtx && Date.now() - rowProvinceCtx.at < 5 * 60_000) return rowProvinceCtx.promise;
+  const promise = (async () => {
+    const [provinces, areas] = await Promise.all([
+      prisma.province.findMany({ select: { id: true, name: true, aliases: true } }),
+      prisma.area.findMany({ where: { provinceId: { not: null } }, select: { id: true, name: true, province: { select: { name: true } } } }),
+    ]);
+    const byId = new Map(areas.map(a => [a.id, a.province.name]));
+    const byName = new Map();
+    for (const a of areas) { const k = normalizeAreaName(a.name); if (k && !byName.has(k)) byName.set(k, a.province.name); }
+    return { lookup: buildProvinceLookup(provinces), byId, byName };
+  })();
+  rowProvinceCtx = { at: Date.now(), promise };
+  promise.catch(() => { if (rowProvinceCtx?.promise === promise) rowProvinceCtx = null; });
+  return promise;
+}
+async function rowProvinceTotals(rows) {
+  const { lookup, byId, byName } = await loadRowProvinceCtx();
+  const out = new Map();
+  for (const s of rows) {
+    const areaName = s.area?.name && s.area.name !== 'غير محدد' ? s.area.name : '';
+    let prov = byId.get(s.area?.id) || (areaName && (byName.get(normalizeAreaName(areaName)) || matchProvinceName(areaName, lookup)?.name)) || '';
+    if (!prov && typeof s.rawData === 'string') {
+      let raw = null;
+      try { raw = JSON.parse(s.rawData); } catch { raw = null; }
+      const col = raw ? (raw.province || extractRawColumnValue(raw, PROVINCE_COLUMN_ALIASES)) : '';
+      prov = (col && matchProvinceName(col, lookup)?.name) || '';
+    }
+    if (!prov) continue;
+    const cell = out.get(prov) ?? { province: prov, totalQuantity: 0, totalValue: 0, condValue: 0 };
+    const v = saleValueUSD(s);
+    cell.totalQuantity += s.quantity;
+    cell.totalValue += v;
+    if (!s.transit && String(s.uploadedFile?.mergeGroup ?? '').endsWith(`|${CONDITION_VARIANT}`)) cell.condValue += v;
+    out.set(prov, cell);
+  }
+  return [...out.values()];
+}
+
 async function buildReport(resolved, query) {
   const { rep, commercialLinks, areaLinks, itemLinks, fileIds } = resolved;
   // ايتمات المسوّق الثانوية «خارج المجموع» (tierUncounted) تُطرح من كل الأرقام هنا، وتبقى
@@ -2942,6 +3134,7 @@ async function buildReport(resolved, query) {
     warehouses,
     repSaleDuplicates: resolved.repSaleDuplicates ?? 0,
     byLiqProvince: query.liquidation ? liquidationByProvince(salesForAggregation) : null,
+    byRowProvince: query.rowProvinces && !query.liquidation && isPharmacyRep(rep) ? await rowProvinceTotals(salesForAggregation) : null,
     _debug: {
       fileIds,
       sharedFileIds: resolved.sharedFileIds,
@@ -3042,7 +3235,8 @@ export async function getProvinceMapForReps(requestedRepIds, query = {}, viewerI
     repIds = rows.map(r => r.id);
   }
   // مواقع كل الحسابات دفعة واحدة: قراءتها لكل مندوب تعيد مسح جدول المناطق عشرات المرات.
-  const repQuery = { ...query };
+  // rowProvinces: مبيع المسوّق لكل محافظة يشمل صفوف ملف المسوقين بلا منطقة (rowProvinceTotals)
+  const repQuery = { ...query, rowProvinces: !query.liquidation };
   if (query.liquidation) {
     const accounts = await prisma.user.findMany({ where: { linkedRepId: { in: repIds } }, select: { id: true } });
     repQuery.repLocations = await loadRepLocations(accounts.map(u => u.id));
@@ -3179,7 +3373,7 @@ export async function getProvinceMapForReps(requestedRepIds, query = {}, viewerI
     if (!byProvince.has(prov)) byProvince.set(prov, new Map());
     const m = byProvince.get(prov);
     if (!m.has(rep.scientificRep.id)) {
-      m.set(rep.scientificRep.id, { id: rep.scientificRep.id, name: rep.scientificRep.name, netValue: 0, netQty: 0 });
+      m.set(rep.scientificRep.id, { id: rep.scientificRep.id, name: rep.scientificRep.name, netValue: 0, netQty: 0, ...(marketerIds.has(rep.scientificRep.id) ? { netCond: 0 } : {}) });
     }
     return m.get(rep.scientificRep.id);
   };
@@ -3190,6 +3384,13 @@ export async function getProvinceMapForReps(requestedRepIds, query = {}, viewerI
       for (const p of r.byLiqProvince) {
         const row = touch(p.province, r);
         if (row) { row.netValue += p.totalValue; row.netQty += p.totalQuantity; }
+      }
+      continue;
+    }
+    if (r.byRowProvince && marketerIds.has(r.scientificRep.id)) {
+      for (const p of r.byRowProvince) {
+        const row = touch(p.province, r);
+        if (row) { row.netValue += p.totalValue; row.netQty += p.totalQuantity; row.netCond += p.condValue; }
       }
       continue;
     }
@@ -3204,7 +3405,7 @@ export async function getProvinceMapForReps(requestedRepIds, query = {}, viewerI
   for (const prov of unowned.keys()) if (!byProvince.has(prov)) byProvince.set(prov, new Map());
   return [...byProvince.entries()].map(([provinceName, m]) => {
     const reps = [...m.values()]
-      .map(x => ({ ...x, netValue: +x.netValue.toFixed(2) }))
+      .map(x => ({ ...x, netValue: +x.netValue.toFixed(2), ...(x.netCond != null ? { netCond: +x.netCond.toFixed(2) } : {}) }))
       .sort((a, b) => b.netValue - a.netValue);
     const extra = unowned.get(provinceName) ?? null;
     const total = reps.reduce((s, x) => s + x.netValue, 0) + (extra?.value ?? 0);

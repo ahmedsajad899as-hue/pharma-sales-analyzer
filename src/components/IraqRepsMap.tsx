@@ -37,13 +37,15 @@ import { IRAQ_PROVINCE_SHAPES, IRAQ_MAP_VIEWBOX } from '../data/iraqProvinces';
 import ProvinceTeamsDirectory from './ProvinceTeamsDirectory';
 import FitToWidth from './FitToWidth';
 import LoadingTrack from './LoadingTrack';
+import MarketerFileNameLinkModal from './MarketerFileNameLinkModal';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { BAGHDAD_SIDE_SHAPES, BAGHDAD_MAP_VIEWBOX } from '../data/baghdadSides';
 // Leaflet + صورة القمر الصناعي تُحمَّل فقط عند فتح بغداد
 const BaghdadSalesMap = lazy(() => import('./BaghdadSalesMap'));
 import { useAuth } from '../context/AuthContext';
 
-interface RepRow { id: number; name: string; netValue: number; netQty?: number }
+// netCond: للمسوّق — صفوفه في ملفات اللكوديشن (ملف المسوقين) ضمن netValue
+interface RepRow { id: number; name: string; netValue: number; netQty?: number; netCond?: number }
 // leader: تيم ليدر مسوقي المحافظة — غير قائد العلميين في ProvinceTeam
 // unownedTransit: ترانزيت «فارمسي» بلا صاحب معروف بين مسوقي المحافظة — داخل totalValue، لا لمسوق.
 interface RepProvinceRow { provinceName: string; totalValue: number; reps: RepRow[]; leader?: { id: number; name: string } | null; unownedTransit?: { value: number; count: number } }
@@ -291,6 +293,9 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
   // مدير الشركة: مبيع تيمه فقط — لا بقية شركات المكتب
   const ownTeamId = user?.role === 'company_manager' ? user.id : null;
   const [repData, setRepData] = useState<RepProvinceRow[]>([]);
+  // نافذة ربط المسوّق باسمه في ملف المسوقين (MarketerFileNameLinkModal) — linkRev يعيد جلب أرقامهم بعد الحفظ
+  const [linkRep, setLinkRep] = useState<{ id: number; name: string; province: string } | null>(null);
+  const [linkRev, setLinkRev] = useState(0);
   const [salesRows, setSalesRows] = useState<SalesRows>(EMPTY_SALES);
   // خريطة بغداد: مفتوحة؟ + طريقة العرض + قسم/منطقة مختارة
   const [bgOpen, setBgOpen] = useState(false);
@@ -426,7 +431,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     const ac = new AbortController();
     const cacheable = monthKey !== 'custom';
     // conditionRev: رفع ملف المسوقين/اللكوديشن يغيّر مبيع المسوق فوراً بدل انتظار انتهاء المخبأ.
-    const keyOf = (mk: string) => `r|${liqMode ? 'l' : ''}|${tok}|${repIdsKey}|${fileKey}|${mk}|c${conditionRev}`;
+    const keyOf = (mk: string) => `r|${liqMode ? 'l' : ''}|${tok}|${repIdsKey}|${fileKey}|${mk}|c${conditionRev}|n${linkRev}`;
     const hit = cacheable && repIdsKey ? cacheGet(keyOf(monthKey)) : undefined;
     if (hit) { setRepData(hit.v); setLoadingReps(false); }
     if (!ready || !repIdsKey) {
@@ -478,7 +483,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     })();
     return () => { dead = true; ac.abort(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repIdsKey, fileKey, monthKey, tok, ready, liqMode, iqdPerValueUnit, conditionRev]);
+  }, [repIdsKey, fileKey, monthKey, tok, ready, liqMode, iqdPerValueUnit, conditionRev, linkRev]);
 
   // ── الكوديشن: ملفاته المرئية (مملوكة أو مُشارَكة، مفعّلة أم لا) ثم مبيعها بالمحافظة ──
   const [condFiles, setCondFiles] = useState<number[] | null>(null);
@@ -749,7 +754,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
       for (const r of marketers ? c.marketers : c.companies.flatMap(x => x.reps)) {
         const co = companyOf.get(r.id);
         // netValue في عرض العلميين هو اللكوديشن نفسه، وعند المسوقين هو مبيعه
-        row.reps.push({ key: `r${r.id}`, id: r.id, name: r.name, company: co && co !== NO_COMPANY ? co : '', sales: marketers ? r.netValue : null, cond: marketers ? null : r.netValue, active: true });
+        row.reps.push({ key: `r${r.id}`, id: r.id, name: r.name, company: co && co !== NO_COMPANY ? co : '', sales: marketers ? r.netValue : null, cond: marketers ? (r.netCond ?? null) : r.netValue, active: true });
       }
     }
     // قائد فريق المحافظة (ProvinceTeam) للعلميين؛ للمسوقين قائدهم من province-map
@@ -1176,15 +1181,19 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
 
   // ── عرض الأسماء: سطر التيم ليدر بمبيع المحافظة ولكوديشنها، وتحته سطر لكل مندوب برقميه ──
   const repIdSet = new Set(reps.map(r => r.id));
+  // ثابت أثناء فتح النافذة (وإلا أعاد جلب أسماء الملف مع كل رسم)
+  const linkParams = useMemo(() => (linkRep ? paramsFor(monthKey) : new URLSearchParams()), [linkRep, monthKey, fileKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const nameBtn = (id: number | null, label: string, province: string, opts: { leader?: boolean; active?: boolean; u?: number | null } = {}) => {
     const { leader = false, active: isActive = true, u = null } = opts;
     // مندوب في فريق المحافظة: الضغط يفتح جدول ايتماته (نافذة الفرق). غيره: تقريره كما كان.
     const items = !leader && u != null && !marketersOnly;
-    const clickable = items || (!!onOpenRep && id != null && repIdSet.has(id));
+    // المسوّق: الضغط يفتح نافذة ربط اسمه في ملف المسوقين (وفيها زر تقريره)
+    const link = marketers && !items && id != null && !!token;
+    const clickable = items || link || (!!onOpenRep && id != null && repIdSet.has(id));
     const on = clickable && ((items && teamsOpen && dirRepUserId === u) || (String(id) === selectedRepId && province === selectedProvince));
     return (
-      <button type="button" disabled={!clickable} title={clickable ? (items ? `ايتمات ${label} في ${province}` : `فتح تقرير ${label}`) : undefined}
-        onClick={e => { e.stopPropagation(); if (items) openRepItems(u!, province); else if (clickable) onOpenRep!(id!, province); }}
+      <button type="button" disabled={!clickable} title={clickable ? (items ? `ايتمات ${label} في ${province}` : link ? `ربط ${label} باسمه في ملف المسوقين` : `فتح تقرير ${label}`) : undefined}
+        onClick={e => { e.stopPropagation(); if (items) openRepItems(u!, province); else if (link) setLinkRep({ id: id!, name: label, province }); else if (clickable) onOpenRep!(id!, province); }}
         style={{
           // opacity: اسم بلا تقرير يبقى واضحاً، و button:disabled في App.css كان يبهته
           background: 'none', border: 'none', padding: '0 1px', opacity: 1, cursor: clickable ? 'pointer' : 'default', fontSize: leader ? 14.5 : 12.5, lineHeight: 1.5,
@@ -1328,6 +1337,13 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
         )}
         {unplacedNote}
         {hasCond && condOutsideNote}
+        {linkRep && token && (
+          <MarketerFileNameLinkModal token={token} repId={linkRep.id} repName={linkRep.name} province={linkRep.province}
+            params={linkParams} fmtVal={fmtVal} currencyLabel={currencyLabel}
+            onClose={() => setLinkRep(null)}
+            onSaved={() => setLinkRev(v => v + 1)}
+            onOpenReport={onOpenRep && repIdSet.has(linkRep.id) ? () => { const r = linkRep; setLinkRep(null); onOpenRep(r.id, r.province); } : undefined} />
+        )}
       </div>
     );
   };

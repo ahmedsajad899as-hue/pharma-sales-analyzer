@@ -532,3 +532,21 @@ export async function getRepPeriods(req, res, next) {
     res.json({ success: true, data: { reps } });
   } catch (err) { next(err); }
 }
+
+// ── ربط المسوّق بأسماء ملف المسوقين («مسوقو المحافظات» → الضغط على الاسم) ──────────
+export async function getMarketerFileNames(req, res, next) {
+  try {
+    const id = +req.params.id;
+    const query = applyMonth({ fileIds: parseFileIds(req.query.fileIds), startDate: req.query.startDate || undefined, endDate: req.query.endDate || undefined }, req.query.month);
+    const [data, canEdit] = await Promise.all([svc.getMarketerFileNames(id, query), canResolveRepNames(req.user ?? null)]);
+    res.json({ success: true, data: { ...data, canEdit } });
+  } catch (err) { next(err); }
+}
+
+export async function saveMarketerFileNames(req, res, next) {
+  try {
+    if (!(await canResolveRepNames(req.user ?? null))) return res.status(403).json({ error: REP_NAMES_FORBIDDEN });
+    const result = await svc.saveMarketerFileNames(+req.params.id, { names: req.body?.names, remove: req.body?.remove }, req.user?.id ?? null);
+    res.json({ success: true, data: result });
+  } catch (err) { next(err); }
+}
