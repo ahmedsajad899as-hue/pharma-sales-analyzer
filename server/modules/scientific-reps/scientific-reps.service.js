@@ -3245,11 +3245,17 @@ export async function getProvinceMapForReps(requestedRepIds, query = {}, viewerI
   const reports = [];
   for (let i = 0; i < repIds.length; i += 4) {
     const batch = await Promise.all(repIds.slice(i, i + 4).map(async (id) => {
-      try { return await getReport(id, repQuery, viewerId); } catch { return null; }
+      try { return await getReport(id, repQuery, viewerId); } catch (err) { console.error(`[province-map] rep ${id} report failed:`, err?.message?.slice(0, 400)); return null; }
     }));
     reports.push(...batch);
   }
   const ok = reports.filter(Boolean);
+  // تشخيص مؤقت (12-03): مسوقون بلا أرقام رغم ربط أسماء ملفهم.
+  for (const r of ok) {
+    if (r.byRowProvince == null) continue;
+    const rows = r.byRowProvince;
+    console.log(`[province-map:mk] ${r.scientificRep.id} ${r.scientificRep.name} rowProv=${rows.map(p => `${p.province}:${Math.round(p.totalValue)}/${Math.round(p.condValue)}`).join(',') || '-'}`);
+  }
 
   const areaIds = new Set();
   for (const r of ok) {
