@@ -2154,6 +2154,19 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
     ? { saleDate: { ...(startDate ? { gte: startDate } : {}), ...(endDate ? { lte: endDate } : {}) } }
     : {};
 
+  // تشخيص مؤقت (12-03): مسوق اسمه مطابق في ملف المسوقين ولا تظهر أرقامه.
+  if (pharmacyMode && query.rowProvinces && mercatoFileIds.length) {
+    try {
+      const base = { uploadedFileId: { in: mercatoFileIds }, representativeId: { in: mercatoNameMatchIds }, isHidden: false, ...dateFilter };
+      const [all, inItems, hidden] = await Promise.all([
+        mercatoNameMatchIds.length ? prisma.sale.count({ where: base }) : 0,
+        mercatoNameMatchIds.length && hasItems ? prisma.sale.count({ where: { ...base, itemId: { in: itemIds } } }) : -1,
+        mercatoNameMatchIds.length ? prisma.sale.count({ where: { ...base, isHidden: true } }) : 0,
+      ]);
+      console.log(`[mk-diag] ${rep.id} ${rep.name} cand=${nameMatchCandidates.length} match=${mercatoNameMatchIds.length} rows=${all} inItems=${inItems} hidden=${hidden} items=${hasItems ? itemIds.length : 0}`);
+    } catch (e) { console.error('[mk-diag]', e?.message?.slice(0, 200)); }
+  }
+
   if (salesWhere) {
 
     // ── A. Shared files ────────────────────────────────────────────────────
