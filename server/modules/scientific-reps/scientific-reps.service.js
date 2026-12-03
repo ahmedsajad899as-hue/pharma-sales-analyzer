@@ -1686,12 +1686,23 @@ async function blockOwnerIds(fileOwners, viewerId) {
   ])];
 }
 
+/**
+ * بداية احتساب المندوب. مسوق المحافظة مستثنى من القصّ التلقائي بتاريخ إنشاء الحساب: ملف
+ * المسوقين المرفوع هو سجلّه هو (12-03: «علي ماجد» حسابه 11-21 وكل صفوفه قبلها فظهر «–»).
+ * التاريخ اليدوي (activeFrom) يبقى نافذاً.
+ */
+async function repCountStart(id, period) {
+  if (!period?.start || period.source !== 'account') return period?.start ?? null;
+  const index = await loadProvinceMarketerIndex().catch(() => null);
+  return index?.repIds?.has(Number(id)) ? null : period.start;
+}
+
 async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   const rep = await assertExists(id);
   // بداية احتساب المندوب (حساب جديد) + أسماء أصحاب الحساب السابقين — lib/repPeriods.js.
   // ignoreRepStart: مسارات الاستبعاد (صفوف تُطرح من غيره) واللكوديشن الذي يقصّ المدى بنفسه.
   const repPeriod = await loadRepPeriod(id);
-  if (!query.ignoreRepStart) query = clampQueryStart(query, repPeriod.start);
+  if (!query.ignoreRepStart) query = clampQueryStart(query, await repCountStart(id, repPeriod));
   const pharmacyMode = isPharmacyRep(rep);
   const pharmacyMembers = pharmacyMode ? await resolvePharmacyMembers(rep) : [];
   // مسوق المحافظة (قاعدة 2026-12-03، lib/provinceMarketerTransit.js): لا مبيع مكتب مباشر له،
@@ -2170,29 +2181,6 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
     ? { saleDate: { ...(startDate ? { gte: startDate } : {}), ...(endDate ? { lte: endDate } : {}) } }
     : {};
 
-  // تشخيص مؤقت (12-03): مسوق اسمه مطابق في ملف المسوقين ولا تظهر أرقامه.
-  if (pharmacyMode && query.rowProvinces && mercatoFileIds.length) {
-    try {
-      const base = { uploadedFileId: { in: mercatoFileIds }, representativeId: { in: mercatoNameMatchIds }, isHidden: false, ...dateFilter };
-      const [all, inItems, hidden] = await Promise.all([
-        mercatoNameMatchIds.length ? prisma.sale.count({ where: base }) : 0,
-        mercatoNameMatchIds.length && hasItems ? prisma.sale.count({ where: { ...base, itemId: { in: itemIds } } }) : -1,
-        mercatoNameMatchIds.length ? prisma.sale.count({ where: { ...base, isHidden: true } }) : 0,
-      ]);
-      if (rep.id === 199 || rep.id === 201) {
-        const core = repCoreKey(rep.name);
-        const near = allMedReps.filter(r => repCoreKey(r.name) === core || _normalizeAr(r.name).startsWith(core));
-        for (const m of near) {
-          const n = await prisma.sale.count({ where: { uploadedFileId: { in: mercatoFileIds }, representativeId: m.id, isHidden: false, ...dateFilter } });
-          const byF = await prisma.sale.groupBy({ by: ['uploadedFileId', 'recordType'], where: { representativeId: m.id, isHidden: false }, _count: { _all: true }, _min: { saleDate: true }, _max: { saleDate: true } });
-          console.log(`[mk-diag3] ${rep.id} med=${m.id} range=${startDate?.toISOString()}..${endDate?.toISOString()} files=${JSON.stringify(fileIds)} merc=${JSON.stringify(mercatoFileIds)} byFile=${JSON.stringify(byF.map(g => [g.uploadedFileId, g.recordType, g._count._all, g._min.saleDate, g._max.saleDate]))}`);
-          console.log(`[mk-diag2] ${rep.id} med=${m.id} «${m.name}» key=«${_normalizeAr(m.name)}» core=«${repCoreKey(m.name)}» repCore=«${core}» rows=${n} inCand=${nameMatchCandidates.includes(m.id)}`);
-        }
-      }
-      console.log(`[mk-diag] ${rep.id} ${rep.name} cand=${nameMatchCandidates.length} match=${mercatoNameMatchIds.length} rows=${all} inItems=${inItems} hidden=${hidden} items=${hasItems ? itemIds.length : 0}`);
-    } catch (e) { console.error('[mk-diag]', e?.message?.slice(0, 200)); }
-  }
-
   if (salesWhere) {
 
     // ── A. Shared files ────────────────────────────────────────────────────
@@ -2566,7 +2554,7 @@ export async function liquidationProvinces(sales, rows, ownerOf, { extraUserIds 
  */
 async function resolveLiquidationSales(id, query, select, viewerId) {
   // حساب جديد: المدى المعروض يبدأ من بداية احتسابه؛ نافذة المطابقة الأوسع تبقى بلا قيد.
-  query = clampQueryStart(query, (await loadRepPeriod(id)).start);
+  query = clampQueryStart(query, await repCountStart(id, await loadRepPeriod(id)));
   const range = { startDate: query.startDate, endDate: query.endDate };
   const wantsSales = query.recordType !== 'return';
   const wide = wantsSales ? widenDateRange(range) : {};
