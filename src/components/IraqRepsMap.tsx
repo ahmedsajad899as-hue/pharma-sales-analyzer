@@ -509,7 +509,10 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
   const condKey = (condFiles ?? []).join(',');
   const condRevSeen = useRef(conditionRev);
   useEffect(() => {
-    if (liqMode) { setCond(EMPTY_COND); return; }
+    // عرض المسوقين: ملف اللكوديشن هو ملف العلميين (ميركاتو/فواتير/بوت) — جمعه بالمحافظة كان
+    // يُظهر لكوديشن العلميين رقماً للمسوقين بلا أي ملف مسوقين (12-03، وليد). لكوديشن المحافظة
+    // عندهم = صفوف مسوقيها بأسمائهم (netCond) + مبيعاتهم داخل التطبيق فقط — انظر cells.
+    if (liqMode || marketers || marketersOnly) { setCond(EMPTY_COND); return; }
     if (!ready || condFiles === null) return;
     if (!condKey) { setCond(EMPTY_COND); return; }
     let dead = false;
@@ -562,7 +565,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     })();
     return () => { dead = true; ac.abort(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [condKey, condFiles === null, monthKey, tok, ready, ownTeamId, conditionRev, liqMode]);
+  }, [condKey, condFiles === null, monthKey, tok, ready, ownTeamId, conditionRev, liqMode, marketers, marketersOnly]);
 
   // ── مبيع المندوب: المؤكد من «مبيعات المندوبين»، + ميركاتو بلا تكرار في عرض العلميين ──
   // الصفحة تبقى محمَّلة مخفية عند التنقل، فيُعاد الجلب حين تظهر: مبيع أُكّد للتو يظهر بلا تحديث.
@@ -717,7 +720,8 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
       // المسوق متعدد الشركات بلا شركة رئيسية — قائمة واحدة للمحافظة لا تحت شركة
       if (marketers && pr.unownedTransit) pc.unowned = pr.unownedTransit;
       for (const rep of pr.reps) {
-        if (marketers) pc.marketers.push(rep);
+        // صفوف ملف اللكوديشن التي تطابق اسم المسوق وحدها — لا ملف العلميين كله بالمحافظة
+        if (marketers) { pc.marketers.push(rep); pc.cond += rep.netCond ?? 0; }
         else company(pc, companyOf.get(rep.id) || NO_COMPANY).reps.push(rep);
       }
       // عرض العلميين: totalValue هنا لكوديشن لا مبيع — المبيع يبقى فارغاً حتى يُرفع ملف مبيع المحافظات
