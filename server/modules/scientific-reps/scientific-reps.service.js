@@ -1577,7 +1577,13 @@ export async function saveMarketerFileNames(id, { names = [], remove = [] } = {}
  * مناطق مندوب (ScientificRepArea + محافظات حساباته) موسَّعة بالاسم المطبَّع —
  * نفس توسيع resolveSciRepSales، لأعضاء فريق الفارمسي. null = بلا مناطق.
  */
+// تُطلب لكل مسوّق ولكل عضو في فريقه، ولمسوقي المحافظات كلهم — مرة لكل مندوب ونسخة بيانات.
+// allAreas دائماً كل المناطق (refAreas أو قراءة كاملة)، فالنتيجة لا تتوقف عليها. نسخة لكل مستدعٍ.
 async function resolveRepAreaIdsByName(repId, allAreas) {
+  const ids = await versionMemo(`repAreaIds|${repId}`, () => resolveRepAreaIdsByNameRaw(repId, allAreas));
+  return ids ? [...ids] : null;
+}
+async function resolveRepAreaIdsByNameRaw(repId, allAreas) {
   const [links, users] = await Promise.all([
     prisma.scientificRepArea.findMany({ where: { scientificRepId: repId }, select: { areaId: true } }),
     prisma.user.findMany({ where: { linkedRepId: repId }, select: { id: true } }),
@@ -1587,12 +1593,13 @@ async function resolveRepAreaIdsByName(repId, allAreas) {
     const provRows = await prisma.userProvinceAssignment.findMany({
       where: { userId: { in: users.map(u => u.id) } }, select: { provinceId: true },
     });
-    provinceAreaIds = await areaIdsOfProvinces([...new Set(provRows.map(r => r.provinceId))]);
+    provinceAreaIds = await refAreaIdsOfProvinces([...new Set(provRows.map(r => r.provinceId))]);
   }
   const direct = new Set([...links.map(l => l.areaId), ...provinceAreaIds]);
   if (direct.size === 0) return null;
-  const norms = new Set(allAreas.filter(a => direct.has(a.id)).map(a => normalizeArabic(a.name)));
-  return [...new Set([...direct, ...allAreas.filter(a => norms.has(normalizeArabic(a.name))).map(a => a.id)])];
+  const normOf = (a) => a.norm ?? normalizeArabic(a.name);
+  const norms = new Set(allAreas.filter(a => direct.has(a.id)).map(normOf));
+  return [...new Set([...direct, ...allAreas.filter(a => norms.has(normOf(a))).map(a => a.id)])];
 }
 
 /**
