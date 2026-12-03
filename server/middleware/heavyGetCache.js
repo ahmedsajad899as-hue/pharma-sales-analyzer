@@ -16,8 +16,14 @@
 //     واحداً بالخلفية، فيجده المستخدم جاهزاً.
 //   • طلبان متطابقان في الوقت نفسه → حساب واحد، والثاني ينتظر نتيجة الأول.
 //   • الطلب يكمل ويُخبَّأ حتى لو أُغلق الاتصال — فلا يضيع وقت المعالج.
+//   • يُحفظ على القرص (كل 3 دقائق إن تغيّر، وعند الإطفاء) ويُسترجع عند الإقلاع: النشر
+//     وإعادة التشغيل لا تعيد المخبأ فارغاً. المسترجَع يُعامل «قديماً» (يُعرض فوراً ويُعاد
+//     حسابه بالخلفية) لأن البيانات قد تتغيّر بين الحفظ والإقلاع.
 // ════════════════════════════════════════════════════════════════════════════
 
+import fs from 'fs';
+import path from 'path';
+import zlib from 'zlib';
 import { getDataVersion as currentVersion, onDataVersion } from '../lib/dataVersion.js';
 
 const FRESH_MS = 30 * 60 * 1000;        // شبكة أمان فقط — الإبطال الحقيقي برقم النسخة
@@ -52,6 +58,7 @@ export const getDataVersion = currentVersion;
 
 const cache = new Map();    // key -> { at, ver, status, body }
 let cacheBytes = 0;
+let dirty = false;          // تغيّر منذ آخر حفظ على القرص
 const inflight = new Map(); // key -> Promise<{ status, body } | null>
 const recent = new Map();   // key -> { auth, url, at } — آخر فتح حقيقي (للتسخين)
 const writerAt = new Map(); // token -> آخر كتابة غيّرت البيانات
@@ -85,6 +92,7 @@ function store(key, entry) {
   drop(key);
   cache.set(key, entry);
   cacheBytes += entry.body.length;
+  dirty = true;
   while (cache.size > MAX_ENTRIES || cacheBytes > MAX_BYTES) drop(cache.keys().next().value);
 }
 
@@ -207,4 +215,75 @@ export function heavyGetCache(req, res, next) {
   const guard = setTimeout(() => finish(null), 3 * 60 * 1000);
   p.then(() => clearTimeout(guard));
   next();
+}
+
+// ── الحفظ على القرص والاسترجاع عند الإقلاع ──────────────────────────────────
+// خارج مجلد الكود في الإنتاج كي لا يمسّه النشر. الملف فيه توكنات المستخدمين (لإعادة
+// الحساب بالخلفية بصلاحية صاحبه) — صلاحيات 600 داخل مجلد 700.
+const CACHE_DIR = process.env.HEAVY_CACHE_DIR
+  || (process.platform === 'linux' ? '/var/lib/pharma-cache' : path.join(process.cwd(), 'data'));
+const CACHE_FILE = path.join(CACHE_DIR, 'heavy-cache.json.gz');
+const SAVE_EVERY_MS = 3 * 60 * 1000;
+
+function snapshot() {
+  const now = Date.now();
+  const entries = [];
+  for (const [key, e] of cache) if (now - e.at < STALE_MAX_MS) entries.push([key, e.at, e.status, e.body]);
+  const rec = [...recent.entries()].filter(([, r]) => now - r.at < WARM_RECENT_MS);
+  return JSON.stringify({ v: 1, savedAt: now, entries, recent: rec });
+}
+function writeAtomic(buf) {
+  fs.mkdirSync(CACHE_DIR, { recursive: true, mode: 0o700 });
+  const tmp = `${CACHE_FILE}.tmp`;
+  fs.writeFileSync(tmp, buf, { mode: 0o600 });
+  fs.renameSync(tmp, CACHE_FILE);
+}
+let saving = false;
+async function saveToDisk() {
+  if (!dirty || saving) return;
+  saving = true;
+  dirty = false;
+  const t0 = Date.now();
+  try {
+    const json = snapshot();
+    const buf = await new Promise((res, rej) => zlib.gzip(json, { level: 4 }, (e, b) => (e ? rej(e) : res(b))));
+    writeAtomic(buf);
+    if (Date.now() - t0 > 1000) console.log(`[heavy-cache] saved ${cache.size} (${Math.round(buf.length / 1024)}KB) in ${Date.now() - t0}ms`);
+  } catch (e) { dirty = true; console.error('[heavy-cache] save:', e?.message); }
+  finally { saving = false; }
+}
+// عند الإطفاء (pm2 restart يرسل SIGINT ويمهل ~1.6 ثانية): حفظ متزامن سريع.
+function saveSyncOnExit() {
+  if (!dirty) return;
+  try {
+    writeAtomic(zlib.gzipSync(snapshot(), { level: 1 }));
+    dirty = false;
+  } catch (e) { console.error('[heavy-cache] save on exit:', e?.message); }
+}
+
+export function loadHeavyCacheFromDisk() {
+  const t0 = Date.now();
+  let data;
+  try { data = JSON.parse(zlib.gunzipSync(fs.readFileSync(CACHE_FILE)).toString('utf8')); }
+  catch (e) { if (e?.code !== 'ENOENT') console.error('[heavy-cache] load:', e?.message); return; }
+  if (data?.v !== 1) return;
+  const now = Date.now();
+  // الأقدم أولاً كي يبقى الأحدث في آخر LRU
+  for (const [key, at, status, body] of (data.entries || []).sort((a, b) => a[1] - b[1])) {
+    if (typeof body !== 'string' || now - at >= STALE_MAX_MS) continue;
+    store(key, { at, ver: -1, status, body }); // ver -1 = قديم دائماً → يُعرض ويُعاد حسابه
+  }
+  for (const [key, r] of data.recent || []) if (r?.auth && r?.url && now - r.at < WARM_RECENT_MS) recent.set(key, r);
+  dirty = false;
+  console.log(`[heavy-cache] loaded ${cache.size} entries (${Math.round(cacheBytes / 1024)}KB), ${recent.size} recent, in ${Date.now() - t0}ms`);
+  // تسخين ما فُتح مؤخراً بعد أن يستقر الإقلاع.
+  if (recent.size) setTimeout(() => runWarm(), 30 * 1000).unref();
+}
+
+export function startHeavyCachePersistence() {
+  loadHeavyCacheFromDisk();
+  setInterval(() => { saveToDisk(); }, SAVE_EVERY_MS).unref();
+  for (const sig of ['SIGINT', 'SIGTERM']) {
+    process.once(sig, () => { saveSyncOnExit(); process.exit(0); });
+  }
 }

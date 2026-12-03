@@ -29,7 +29,7 @@ import { flagConditionRowsInMercato, flagConditionTransitDups, flagConditionSelf
 // ── New modules ──────────────────────────────────────────────
 import { errorHandler } from './middleware/errorHandler.js';
 import { requireAuth } from './middleware/authMiddleware.js';
-import { heavyGetCache, bumpOnWrite, getDataVersion } from './middleware/heavyGetCache.js';
+import { heavyGetCache, bumpOnWrite, getDataVersion, startHeavyCachePersistence } from './middleware/heavyGetCache.js';
 import { activityMiddleware } from './lib/activityLogger.js';
 import { buildNormalizationMap, areSimilar, normalizeStr, similarity } from './lib/fuzzyMatch.js';
 import { normalizeItemKey, normalizeAreaName, loadCompanyContext, resolveItemName } from './lib/itemResolver.js';
@@ -5259,6 +5259,8 @@ if (process.env.VERCEL) {
   seedAdminIfNeeded().catch(console.error);
 } else {
   const PORT = process.env.PORT || 8080;
+  // مخبأ التقارير الثقيلة: يُسترجع من القرص فوراً ويُحفظ دورياً وعند الإطفاء.
+  startHeavyCachePersistence();
   app.listen(PORT, '0.0.0.0', async () => {
     console.log(`✓ الخادم يعمل على http://localhost:${PORT}`);
     console.log(`✓ الشبكة المحلية: http://0.0.0.0:${PORT}`);
