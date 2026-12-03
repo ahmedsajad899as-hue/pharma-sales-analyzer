@@ -39,6 +39,34 @@ const refBlockedCustomerIds = (norms) => versionMemo(`ref:blockedCustomers|${[..
   const all = await prisma.customer.findMany({ select: { id: true, name: true } });
   return all.filter(c => norms.has(normalizeArabic(c.name))).map(c => c.id);
 });
+/** نوع/مجموعة الملفات المفعّلة — نفسها لكل مندوب في الطلب. */
+const refFileRows = (fileIds) => versionMemo(`ref:fileRows|${idsKey(fileIds)}`, () => prisma.uploadedFile.findMany({
+  where: { id: { in: fileIds } }, select: { id: true, sourceSystem: true, mergeGroup: true },
+}));
+/** أصحاب الملفات المفعّلة (لقوائم الحجب). */
+const refFileOwners = (fileIds) => versionMemo(`ref:fileOwners|${idsKey(fileIds)}`, () => prisma.uploadedFile.findMany({
+  where: { id: { in: fileIds } }, select: { userId: true, user: { select: { role: true } } },
+}));
+/** كل المندوبين التجاريين الظاهرين في مجموعة ملفات — استعلام واحد بدل استعلامين لكل مندوب. */
+const refRepsInFiles = (fileIds) => versionMemo(`ref:repsInFiles|${idsKey(fileIds)}`, async () => new Set((await prisma.sale.findMany({
+  where: { uploadedFileId: { in: fileIds }, isHidden: false },
+  select: { representativeId: true }, distinct: ['representativeId'],
+})).map(r => r.representativeId)));
+/** الملفات المُشارَكة مباشرة لكل حساب (FileUserShare) ضمن مجموعة ملفات: userId → [fileId]. */
+const refFileSharesByUser = (fileIds) => versionMemo(`ref:fileShares|${idsKey(fileIds)}`, async () => {
+  const rows = await prisma.uploadedFile.findMany({
+    where: { id: { in: fileIds } }, select: { id: true, fileShares: { select: { userId: true } } },
+  });
+  const byUser = new Map();
+  for (const f of rows) for (const sh of f.fileShares) {
+    if (!byUser.has(sh.userId)) byUser.set(sh.userId, []);
+    byUser.get(sh.userId).push(f.id);
+  }
+  return byUser;
+});
+/** مناطق مجموعة محافظات. */
+const refAreaIdsOfProvinces = (provinceIds) => versionMemo(`ref:provAreas|${idsKey(provinceIds)}`, () => areaIdsOfProvinces(provinceIds));
+
 /** قوائم الحجب لأصحاب الملفات — نفسها لكل المندوبين في الطلب. */
 const refBlockLists = (ownerIds) => versionMemo(`ref:blocks|${idsKey(ownerIds)}`, () => {
   const blockWhere = { userId: { in: ownerIds }, user: { blockingEnabled: true }, enabled: true };
@@ -1058,10 +1086,9 @@ export async function resolveSciRepItemIds(id, repUsersArg = null) {
     // Always keep the directly-linked item IDs; also expand by name.
     const directItemIds = itemLinks.map(l => l.itemId);
     const itemNames = itemLinks.map(l => l.item.name);
-    const allMatchingItems = await prisma.item.findMany({
-      where: { name: { in: itemNames } },
-      select: { id: true },
-    });
+    // نفس مطابقة الاسم الحرفية (name IN …) من الكتالوج المحمَّل مرة (refItems) بدل استعلام لكل مندوب.
+    const nameSet = new Set(itemNames);
+    const allMatchingItems = (await refItems()).filter(i => nameSet.has(i.name));
     itemIds = [...new Set([...directItemIds, ...allMatchingItems.map(i => i.id)])];
   }
 
@@ -1766,10 +1793,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   let officeFileIds  = [];
   const conditionFileIdSet = new Set();
   if (fileIds && fileIds.length > 0) {
-    const fileRows = await prisma.uploadedFile.findMany({
-      where:  { id: { in: fileIds } },
-      select: { id: true, sourceSystem: true, mergeGroup: true },
-    });
+    const fileRows = await refFileRows(fileIds);
     for (const f of fileRows) {
       if (String(f.mergeGroup ?? '').endsWith(`|${CONDITION_VARIANT}`)) conditionFileIdSet.add(f.id);
       if (f.sourceSystem === 'mercato') mercatoFileIds.push(f.id);
@@ -1844,13 +1868,9 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   // shared by both the sci rep's own matches and the team-expanded Mercato matches).
   const scopeRepIdsToFiles = async (candidateIds, fIds) => {
     if (candidateIds.length === 0 || !fIds || fIds.length === 0) return [];
-    const fileFilter0 = fIds.length === 1 ? { uploadedFileId: fIds[0] } : { uploadedFileId: { in: fIds } };
-    const repsInFiles = await prisma.sale.findMany({
-      where: { representativeId: { in: candidateIds }, isHidden: false, ...fileFilter0 },
-      select: { representativeId: true },
-      distinct: ['representativeId'],
-    });
-    return repsInFiles.map(r => r.representativeId);
+    // مجموعة المندوبين الظاهرين في الملفات تُحسب مرة لكل مجموعة ملفات (refRepsInFiles).
+    const present = await refRepsInFiles(fIds);
+    return [...new Set(candidateIds)].filter(rid => present.has(rid));
   };
 
   let nameMatchIds = await scopeRepIdsToFiles(nameMatchCandidates, fileIds);
@@ -1894,10 +1914,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   // يمثّل مندوباً تجارياً محجوباً في مجموعة مناطق محددة له فقط، لا كل المناطق.
   let blockedRepAreaConds = [];
   if (fileIds && fileIds.length > 0) {
-    const fileOwners = await prisma.uploadedFile.findMany({
-      where: { id: { in: fileIds } },
-      select: { userId: true, user: { select: { role: true } } },
-    });
+    const fileOwners = await refFileOwners(fileIds);
     const ownerIds = await blockOwnerIds(fileOwners, viewerId);
     if (ownerIds.length > 0) {
       // Only apply block lists of owners who have blocking ENABLED (master switch)
@@ -2008,7 +2025,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
       select: { provinceId: true },
     });
     for (const r of provRows) wholeProvinceIdSet.add(r.provinceId);
-    provinceAreaIds = await areaIdsOfProvinces([...wholeProvinceIdSet]);
+    provinceAreaIds = await refAreaIdsOfProvinces([...wholeProvinceIdSet]);
   }
 
   let areaIds = null;
@@ -2171,11 +2188,8 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
     select: { id: true },
   });
   if (linkedUser) {
-    const sharedFiles = await prisma.uploadedFile.findMany({
-      where: { id: { in: fileIds }, fileShares: { some: { userId: linkedUser.id } } },
-      select: { id: true },
-    });
-    sharedFileIds = sharedFiles.map(f => f.id);
+    // خريطة المشاركات للملفات المفعّلة تُقرأ مرة لكل مجموعة ملفات (refFileSharesByUser).
+    sharedFileIds = [...((await refFileSharesByUser(fileIds)).get(linkedUser.id) ?? [])];
   }
   // Files NOT shared directly with the rep → use normal name/area filter
   const nonSharedFileIds = fileIds.filter(fid => !sharedFileIds.includes(fid));
