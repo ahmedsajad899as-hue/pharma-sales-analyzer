@@ -34,8 +34,12 @@ interface GapRow {
   warehouse: string; invoiceNumber: string; notes: string; province: string;
   /** ايتم النظام المؤكَّد في «مطابقة الأسماء» — يُحفظ عليه حرفياً. */
   itemId?: number;
+  /** اسم الايتم/الشركة كما في الملف — مفتاح المطابقة الحيّة حتى بعد كتابة اسم النظام. */
+  rawItem?: string; rawCompany?: string;
+  /** السعر والقيمة ملأتهما المطابقة من الكتالوج (لا المستخدم) — تُحدَّث إن تغيّر الايتم أو الكمية. */
+  autoPrice?: boolean;
 }
-type TextKey = Exclude<keyof GapRow, 'itemId'>;
+type TextKey = Exclude<keyof GapRow, 'itemId' | 'rawItem' | 'rawCompany' | 'autoPrice'>;
 
 type NameCheck = {
   raw: string; status: 'exact' | 'ask' | 'new';
@@ -107,6 +111,36 @@ function applyToRows(rs: GapRow[], items: Map<string, ItemOpt>, comps: Map<strin
       ...(price ? { unitPrice: String(price), totalValue: String(Math.round(price * (Number(r.quantity) || 0) * 100) / 100) } : {}),
     };
   });
+}
+
+const autoTotal = (price: number, qty: string) => String(Math.round(price * (Number(qty) || 0) * 100) / 100);
+
+/**
+ * مطابقة حيّة: بمجرد قراءة الملف (وكلما تغيّر اختيار في «مطابقة الأسماء») يُكتب في الجدول
+ * ايتم النظام وشركته من الكتالوج وسعره × الكمية. السعر الذي كتبه المستخدم أو جاء من الملف لا يُمسّ.
+ */
+function liveApply(rs: GapRow[], items: Map<string, ItemOpt>, comps: Map<string, string>): GapRow[] {
+  let changed = false;
+  const out = rs.map(r => {
+    if (r.rawItem == null) return r;
+    const io = items.get(r.rawItem.trim()) ?? null;
+    const rawCo = (r.rawCompany ?? '').trim();
+    const co = comps.get(rawCo);
+    const ownPrice = !r.autoPrice && (r.unitPrice.trim() !== '' || r.totalValue.trim() !== '');
+    const next: GapRow = {
+      ...r,
+      item: io ? io.name : r.rawItem,
+      itemId: io ? io.id : undefined,
+      company: co ?? (rawCo || (io?.company ?? '')),
+    };
+    if (!ownPrice) {
+      if (io?.price) Object.assign(next, { unitPrice: String(io.price), totalValue: autoTotal(io.price, r.quantity), autoPrice: true });
+      else Object.assign(next, { unitPrice: '', totalValue: '', autoPrice: false });
+    }
+    if (next.item !== r.item || next.itemId !== r.itemId || next.company !== r.company || next.unitPrice !== r.unitPrice || next.totalValue !== r.totalValue) { changed = true; return next; }
+    return r;
+  });
+  return changed ? out : rs;
 }
 
 /** صف يُعرف مكانه (محافظة أو منطقة) — غيره يُتجاوز عند الحفظ في provinceMode. */
@@ -202,7 +236,7 @@ export default function WarehouseGapImportModal({ token, onClose, onSaved, onPro
     const seen = new Set<string>();
     const pairs: { item: string; company: string }[] = [];
     for (const r of rs) {
-      const item = r.item.trim(), company = r.company.trim();
+      const item = (r.rawItem ?? r.item).trim(), company = (r.rawCompany ?? r.company).trim();
       if (!item || seen.has(item + '|' + company)) continue;
       seen.add(item + '|' + company);
       pairs.push({ item, company });
@@ -254,6 +288,7 @@ export default function WarehouseGapImportModal({ token, onClose, onSaved, onPro
         totalValue: r.totalValue != null ? String(num(r.totalValue)) : '',
         warehouse: String(r.warehouse ?? ''), invoiceNumber: String(r.invoiceNumber ?? ''), notes: String(r.notes ?? ''),
         province: String(r.province ?? ''),
+        ...(provinceMode ? { rawItem: String(r.item ?? '').trim(), rawCompany: String(r.company ?? '').trim() } : {}),
       }));
       setRows(next);
       setMatch(null); setMatchOpen(false); setRemember([]); setMatchMsg(''); setSavedNote('');
@@ -268,8 +303,24 @@ export default function WarehouseGapImportModal({ token, onClose, onSaved, onPro
   };
 
   // تعديل اسم الايتم يدوياً يُلغي ربطه بايتم النظام — يُطابَق من جديد عند الحفظ.
+  // الكمية تعيد حساب القيمة إن كان السعر من الكتالوج؛ كتابة السعر أو القيمة يدوياً تثبّتهما.
   const setCell = (i: number, key: TextKey, val: string) =>
-    setRows(rs => rs.map((r, idx) => (idx === i ? { ...r, [key]: val, ...(key === 'item' ? { itemId: undefined } : {}) } : r)));
+    setRows(rs => rs.map((r, idx) => {
+      if (idx !== i) return r;
+      const n: GapRow = { ...r, [key]: val };
+      if (key === 'item') { n.itemId = undefined; n.rawItem = undefined; }
+      if (key === 'company' && r.rawItem != null) n.rawCompany = val;
+      if (key === 'unitPrice' || key === 'totalValue') n.autoPrice = false;
+      if (key === 'quantity' && r.autoPrice && r.unitPrice) n.totalValue = autoTotal(Number(r.unitPrice), val);
+      return n;
+    }));
+
+  // المطابقة الحيّة: الجدول يتبع اختيارات «مطابقة الأسماء» فوراً (لا حاجة لزر التطبيق).
+  useEffect(() => {
+    if (!match) return;
+    const res = resolveMatch(match, itemPick, compPick, keepRaw);
+    setRows(rs => liveApply(rs, res.items, res.comps));
+  }, [match, itemPick, compPick, keepRaw]);
   const removeRow = (i: number) => setRows(rs => rs.filter((_, idx) => idx !== i));
 
   const buildPayload = (rs: GapRow[] = rows, ym: string = undatedMonth) => rs
@@ -390,13 +441,18 @@ export default function WarehouseGapImportModal({ token, onClose, onSaved, onPro
       // أسماء لم تُطابَق بعد (صفوف أُضيفت أو عُدّلت بعد المطابقة): تُطابَق الآن، وتُطبَّق
       // تلقائياً إن لم يبقَ ما يحتاج قراراً — وإلا تُفتح اللوحة. الصفوف المتجاوزة لا تُحسب.
       let rem = remember;
+      // المطابقة الحيّة تملأ الجدول بلا زر «تطبيق» — قرارات اللوحة تُحفظ قواعدَ توحيد هنا.
+      if (match) {
+        const live = resolveMatch(match, itemPick, compPick, keepRaw).remember;
+        rem = [...rem.filter(p => !live.some(x => x.from === p.from)), ...live];
+      }
       const unresolved = (list: GapRow[]) => list.some(r => r.item.trim() && !r.itemId && !keepRaw['i|' + r.item.trim()]);
       if (unresolved(placed)) {
         const covered = !!match && placed.every(r => !r.item.trim() || r.itemId || match.items.some(e => e.raw === r.item.trim()));
         const full = covered ? match! : await runMatch(placed);
         if (!full) return;
-        const itemNames = new Set(placed.map(r => r.item.trim()));
-        const compNames = new Set(placed.map(r => r.company.trim()));
+        const itemNames = new Set(placed.map(r => (r.rawItem ?? r.item).trim()));
+        const compNames = new Set(placed.map(r => (r.rawCompany ?? r.company).trim()));
         const d = { ...full, items: full.items.filter(e => itemNames.has(e.raw)), companies: full.companies.filter(e => compNames.has(e.raw)) };
         const res = covered
           ? resolveMatch(d, itemPick, compPick, keepRaw)
@@ -457,8 +513,9 @@ export default function WarehouseGapImportModal({ token, onClose, onSaved, onPro
   const rowCount = useMemo(() => {
     const m = new Map<string, number>();
     for (const r of rows) {
-      m.set('i|' + r.item.trim(), (m.get('i|' + r.item.trim()) ?? 0) + 1);
-      m.set('c|' + r.company.trim(), (m.get('c|' + r.company.trim()) ?? 0) + 1);
+      const it = (r.rawItem ?? r.item).trim(), co = (r.rawCompany ?? r.company).trim();
+      m.set('i|' + it, (m.get('i|' + it) ?? 0) + 1);
+      m.set('c|' + co, (m.get('c|' + co) ?? 0) + 1);
     }
     return m;
   }, [rows]);
@@ -618,7 +675,7 @@ export default function WarehouseGapImportModal({ token, onClose, onSaved, onPro
           <div style={{ ...warnBox, background: '#ecfeff', borderColor: '#a5f3fc', color: '#155e75' }}>
             📋 تم التعرف على <b>ملف طلبيات المسوقين</b>: {rows.length} صف ايتم مكتمل — رقم الطلبية = رقم الفاتورة، والمذخر من associated-client.
             {rows.some(r => r.date)
-              ? <> التاريخ من created، والمحافظة من client-city (وإلا من اسم المسوق). الملف بلا أسعار: تُسعَّر الايتمات من الكتالوج بعد «مطابقة الأسماء».</>
+              ? <> التاريخ من created، والمحافظة من client-city (وإلا من اسم المسوق). الملف بلا أسعار: الايتم المطابَق يُكتب في الجدول فوراً باسم النظام وشركته وسعر المذخر من الكتالوج × الكمية — غيّر أي اختيار في «مطابقة الأسماء» يتغيّر الجدول معه.</>
               : <> المحافظة من اسم المندوب. الملف بلا تاريخ: اختر «التاريخ لكل الصفوف الفارغة» أسفل الجدول.</>}
           </div>
         )}
