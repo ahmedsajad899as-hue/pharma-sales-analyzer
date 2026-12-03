@@ -12,6 +12,7 @@
 import prisma from './prisma.js';
 import { normalizeItemKey } from './itemResolver.js';
 import { ensureLinkedRepId, REP_ROLES } from './areaScope.js';
+import { versionMemo } from './versionMemo.js';
 
 /**
  * معرّفات الايتمات التي يُسمح للمستخدم برؤيتها في المبيعات/الإرجاع.
@@ -27,6 +28,17 @@ import { ensureLinkedRepId, REP_ROLES } from './areaScope.js';
  */
 export async function resolveEffectiveItemIds(userId) {
   if (!userId) return null;
+  // تُطلب لكل حساب لكل مندوب في خريطة المحافظات (~100 مرة)، وكل مرة تقرأ جدول الايتمات كاملاً
+  // وتطبّعه. مرة لكل مستخدم ونسخة بيانات (lib/versionMemo.js)؛ نسخة جديدة لكل مستدعٍ.
+  const ids = await versionMemo(`effItems|${userId}`, () => resolveEffectiveItemIdsRaw(userId));
+  return ids ? [...ids] : null;
+}
+
+/** الكتالوج مطبَّعاً مرة لكل نسخة بيانات. */
+const normalizedCatalog = () => versionMemo('ref:itemKeys', async () =>
+  (await prisma.item.findMany({ select: { id: true, name: true } })).map(i => ({ id: i.id, key: normalizeItemKey(i.name || '') })));
+
+async function resolveEffectiveItemIdsRaw(userId) {
 
   const assigned = await prisma.userItemAssignment.findMany({
     where:  { userId },
@@ -40,9 +52,8 @@ export async function resolveEffectiveItemIds(userId) {
   const directIds = assigned.map(a => a.itemId);
   if (wantedKeys.size === 0) return [...new Set(directIds)];
 
-  const allItems = await prisma.item.findMany({ select: { id: true, name: true } });
-  const matchingIds = allItems
-    .filter(i => wantedKeys.has(normalizeItemKey(i.name || '')))
+  const matchingIds = (await normalizedCatalog())
+    .filter(i => wantedKeys.has(i.key))
     .map(i => i.id);
 
   return [...new Set([...directIds, ...matchingIds])];

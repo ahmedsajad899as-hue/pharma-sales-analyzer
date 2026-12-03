@@ -1102,7 +1102,7 @@ import { buildProvinceLookup, provinceFromText, matchProvinceName, extractRawCol
 async function isUniquePharmacyName(rep) {
   const key = repCoreKey(rep.name);
   if (!key) return false;
-  const reps = await prisma.scientificRepresentative.findMany({ where: { repKind: PHARMACY_KIND, isActive: true }, select: { id: true, name: true } });
+  const reps = await versionMemo('ref:activeMarketers', () => prisma.scientificRepresentative.findMany({ where: { repKind: PHARMACY_KIND, isActive: true }, select: { id: true, name: true } }));
   return !reps.some(r => r.id !== rep.id && repCoreKey(r.name) === key);
 }
 

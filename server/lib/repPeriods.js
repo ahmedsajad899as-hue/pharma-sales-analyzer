@@ -15,6 +15,7 @@
 
 import prisma from './prisma.js';
 import { normalizeRepName } from './repNameMatch.js';
+import { versionMemo } from './versionMemo.js';
 
 const DAY = 86400000;
 const BAGHDAD_OFFSET = 3 * 3600000; // العراق UTC+3 بلا توقيت صيفي
@@ -120,8 +121,10 @@ export async function loadRepPeriods(repIds = null) {
   return out;
 }
 
-export async function loadRepPeriod(repId) {
-  return (await loadRepPeriods([repId])).get(Number(repId)) ?? { start: null, source: null, activeFrom: null, history: [] };
+export function loadRepPeriod(repId) {
+  // تُطلب مرتين لكل مندوب في خريطة المحافظات — مرة لكل نسخة بيانات (القيمة تُقرأ فقط).
+  return versionMemo(`repPeriod|${Number(repId)}`, async () =>
+    (await loadRepPeriods([repId])).get(Number(repId)) ?? { start: null, source: null, activeFrom: null, history: [] });
 }
 
 /** شكل JSON للواجهة. */
