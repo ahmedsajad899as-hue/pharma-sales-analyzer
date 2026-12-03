@@ -232,13 +232,13 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
     t2.style.cssText = 'font-size:12.5px;color:#64748b;margin-top:2px;';
     t2.textContent = filterDesc || 'كل المحافظات والمندوبين والايتمات';
     left.append(t1, t2);
-    const stats = document.createElement('div');
-    stats.style.cssText = 'font-size:13px;font-weight:700;color:#334155;';
-    stats.textContent = `${nf(groups.length)} محافظة · ${nf(total.orders.size)} طلبية · ${nf(shown.length)} سطر · ${fmtVal(total.usd)} ${currencyLabel}`;
-    title.append(left, stats);
+    title.append(left);
     wrap.appendChild(title);
     const clone = src.cloneNode(true) as HTMLElement;
     clone.querySelectorAll('th').forEach(el => { (el as HTMLElement).style.position = 'static'; });
+    // الصورة بلا: رقم الفاتورة، المصدر، التيم ليدر/عدد المندوبين، عدد الطلبيات — تبقى في الشاشة والإكسل
+    clone.querySelectorAll('[data-noimg]').forEach(el => el.remove());
+    clone.querySelectorAll<HTMLTableCellElement>('td[data-img-span]').forEach(el => { el.colSpan = Number(el.dataset.imgSpan); });
     wrap.appendChild(clone);
     document.body.appendChild(wrap);
     try {
@@ -268,7 +268,7 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
   const btn = (active = true): React.CSSProperties => ({ border: '1px solid #d1d5db', background: '#fff', color: '#374151', borderRadius: 6, padding: '5px 10px', fontSize: 12, fontWeight: 600, cursor: active ? 'pointer' : 'default', whiteSpace: 'nowrap' });
   const sumLine = (s: Sum) => (
     <span style={{ display: 'inline-flex', gap: 12, alignItems: 'baseline', fontSize: 11.5, color: MUTED, fontWeight: 600 }}>
-      <span>{nf(s.orders.size)} طلبية</span>
+      <span data-noimg="">{nf(s.orders.size)} طلبية</span>
       <span>كمية {nf(s.qty)}</span>
       <bdi dir="ltr" style={{ fontWeight: 700, color: s.usd < 0 ? '#b91c1c' : INK, fontSize: 12 }}>{fmtVal(s.usd)} {currencyLabel}</bdi>
     </span>
@@ -340,7 +340,7 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
               <thead>
                 <tr>
                   <th style={th}>التاريخ</th>
-                  <th style={th}>رقم الفاتورة</th>
+                  <th style={th} data-noimg="">رقم الفاتورة</th>
                   <th style={th}>الصيدلية</th>
                   <th style={th}>المنطقة</th>
                   <th style={th}>المذخر</th>
@@ -350,7 +350,7 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
                   <th style={{ ...th, textAlign: 'left' }}>البونص</th>
                   <th style={{ ...th, textAlign: 'left' }}>السعر</th>
                   <th style={{ ...th, textAlign: 'left' }}>القيمة ({currencyLabel})</th>
-                  <th style={th}>المصدر</th>
+                  <th style={th} data-noimg="">المصدر</th>
                 </tr>
               </thead>
               {groups.map(g => {
@@ -359,11 +359,11 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
                 return (
                   <tbody key={pk}>
                     <tr onClick={() => toggle(pk)} style={{ cursor: 'pointer' }}>
-                      <td colSpan={COLS} style={{ padding: '6px 10px', background: HEAD_BG, borderTop: '2px solid #9ca3af', borderBottom: '1px solid #d1d5db' }}>
+                      <td colSpan={COLS} data-img-span={COLS - 2} style={{ padding: '6px 10px', background: HEAD_BG, borderTop: '2px solid #9ca3af', borderBottom: '1px solid #d1d5db' }}>
                         <span style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
                           <span style={{ fontSize: 13.5, fontWeight: 800, color: INK }}><span style={{ color: '#9ca3af', fontSize: 11 }}>{pOpen ? '▾' : '◂'}</span> {g.province}</span>
-                          {g.leader && <span style={{ fontSize: 11.5, color: MUTED }}>التيم ليدر: <span style={{ color: '#374151', fontWeight: 600 }}>{g.leader}</span></span>}
-                          <span style={{ fontSize: 11.5, color: MUTED }}>· {nf(g.reps.length)} مندوب</span>
+                          {g.leader && <span data-noimg="" style={{ fontSize: 11.5, color: MUTED }}>التيم ليدر: <span style={{ color: '#374151', fontWeight: 600 }}>{g.leader}</span></span>}
+                          <span data-noimg="" style={{ fontSize: 11.5, color: MUTED }}>· {nf(g.reps.length)} مندوب</span>
                         </span>
                       </td>
                     </tr>
@@ -372,7 +372,7 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
                       const rOpen = !collapsed.has(rk);
                       return [
                         <tr key={rk} onClick={() => toggle(rk)} style={{ cursor: 'pointer' }}>
-                          <td colSpan={COLS} style={{ padding: '5px 10px', paddingRight: 20, background: GROUP_BG, borderBottom: `1px solid ${LINE}` }}>
+                          <td colSpan={COLS} data-img-span={COLS - 2} style={{ padding: '5px 10px', paddingRight: 20, background: GROUP_BG, borderBottom: `1px solid ${LINE}` }}>
                             <span style={{ display: 'flex', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
                               <span style={{ fontSize: 12.5, fontWeight: 700, color: INK }}><span style={{ color: '#9ca3af', fontSize: 10.5 }}>{rOpen ? '▾' : '◂'}</span> {rp.repName}</span>
                               <span style={{ flex: 1 }} />
@@ -383,7 +383,7 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
                         ...(rOpen ? rp.lines.map((r, i) => (
                           <tr key={`${rk}#${i}`} style={{ background: '#fff' }}>
                             <td style={{ ...num, textAlign: 'right' }}>{r.date || dash}</td>
-                            <td style={{ ...td, direction: 'ltr', textAlign: 'right' }}>{r.invoice || dash}</td>
+                            <td data-noimg="" style={{ ...td, direction: 'ltr', textAlign: 'right' }}>{r.invoice || dash}</td>
                             <td style={{ ...td, whiteSpace: 'normal', minWidth: 140 }}>{r.pharmacy || dash}</td>
                             <td style={td}>{r.area || dash}</td>
                             <td style={{ ...td, whiteSpace: 'normal' }}>{r.warehouse || dash}</td>
@@ -393,7 +393,7 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
                             <td style={num}>{r.bonus ? nf(r.bonus) : dash}</td>
                             <td style={{ ...num, color: MUTED }}>{r.quantity ? fmtVal(r.usd / r.quantity) : dash}</td>
                             <td style={{ ...num, fontWeight: 600, color: r.usd < 0 ? '#b91c1c' : undefined }}>{fmtVal(r.usd)}</td>
-                            <td style={{ ...td, fontSize: 11, color: MUTED }} title={r.source}>{SOURCE_SHORT[r.source] ?? r.source}</td>
+                            <td data-noimg="" style={{ ...td, fontSize: 11, color: MUTED }} title={r.source}>{SOURCE_SHORT[r.source] ?? r.source}</td>
                           </tr>
                         )) : []),
                       ];
@@ -403,12 +403,12 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
               })}
               <tfoot>
                 <tr style={{ fontWeight: 700 }}>
-                  <td colSpan={7} style={{ ...td, background: HEAD_BG, borderTop: '2px solid #9ca3af', textAlign: 'center' }}>المجموع — {nf(total.orders.size)} طلبية</td>
+                  <td colSpan={7} data-img-span={6} style={{ ...td, background: HEAD_BG, borderTop: '2px solid #9ca3af', textAlign: 'center' }}>المجموع<span data-noimg=""> — {nf(total.orders.size)} طلبية</span></td>
                   <td style={{ ...num, background: HEAD_BG, borderTop: '2px solid #9ca3af' }}>{nf(total.qty)}</td>
                   <td style={{ ...num, background: HEAD_BG, borderTop: '2px solid #9ca3af' }}>{total.bonus ? nf(total.bonus) : ''}</td>
                   <td style={{ ...num, background: HEAD_BG, borderTop: '2px solid #9ca3af' }} />
                   <td style={{ ...num, background: HEAD_BG, borderTop: '2px solid #9ca3af' }}>{fmtVal(total.usd)}</td>
-                  <td style={{ ...td, background: HEAD_BG, borderTop: '2px solid #9ca3af' }} />
+                  <td data-noimg="" style={{ ...td, background: HEAD_BG, borderTop: '2px solid #9ca3af' }} />
                 </tr>
               </tfoot>
             </table>
