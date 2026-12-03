@@ -36,6 +36,14 @@ const WARM_QUIET_MS = 20 * 1000;
 const WARM_MAX_WAIT_MS = 90 * 1000;
 const WARM_RECENT_MS = 20 * 60 * 1000;
 const WARM_MAX_KEYS = 12;
+// السيرفر بمعالج واحد: التسخين لا يعيد حساباً أخذ أكثر من 20 ثانية (خريطة المحافظات بوضع
+// اللكوديشن ~90 ثانية — كان التسخين يشغل المعالج دقائق بعد كل تغيير)، ولا يتجاوز 60 ثانية
+// في الدورة، ولا يبدأ دورة قبل 3 دقائق من سابقتها. ما يُستثنى يبقى «قديماً» يُعرض فوراً
+// ويُعاد حسابه حين يُطلب فعلاً.
+const WARM_MAX_COMPUTE_MS = 20 * 1000;
+const WARM_RUN_BUDGET_MS = 60 * 1000;
+const WARM_MIN_GAP_MS = 3 * 60 * 1000;
+const computeMs = new Map(); // key -> مدة آخر حساب
 const PORT = process.env.PORT || 8080;
 
 const HEAVY_PATHS = [
@@ -115,7 +123,7 @@ function refreshInBackground(key, auth, url) {
 }
 
 // ── التسخين بعد تغيّر البيانات ─────────────────────────────────────────────
-let warmTimer = null, warmFirstAt = 0, warming = false;
+let warmTimer = null, warmFirstAt = 0, warming = false, lastWarmAt = 0;
 const wait = (ms) => new Promise(r => setTimeout(r, ms));
 onDataVersion(() => {
   const now = Date.now();
@@ -126,9 +134,12 @@ onDataVersion(() => {
 });
 async function runWarm() {
   if (warming) { warmTimer = warmTimer || setTimeout(() => { warmTimer = null; runWarm(); }, WARM_QUIET_MS); return; }
+  const gap = lastWarmAt + WARM_MIN_GAP_MS - Date.now();
+  if (gap > 0) { warmTimer = warmTimer || setTimeout(() => { warmTimer = null; runWarm(); }, gap); return; }
   warming = true;
+  lastWarmAt = Date.now();
   const t0 = Date.now();
-  let done = 0;
+  let done = 0, skipped = 0;
   try {
     const now = Date.now();
     for (const [k, r] of recent) if (now - r.at > WARM_RECENT_MS) recent.delete(k);
@@ -136,6 +147,7 @@ async function runWarm() {
     for (const [key, r] of list) {
       const e = cache.get(key);
       if (e && e.ver === currentVersion()) continue;
+      if ((computeMs.get(key) ?? 0) > WARM_MAX_COMPUTE_MS || Date.now() - t0 > WARM_RUN_BUDGET_MS) { skipped++; continue; }
       // المستخدم أولاً: ننتظر حساباته (حتى دقيقة) قبل أن نشغل المعالج بالتسخين.
       for (let i = 0; i < 120 && userComputing > 0; i++) await wait(500);
       await refreshInBackground(key, r.auth, r.url);
@@ -143,7 +155,7 @@ async function runWarm() {
     }
   } finally {
     warming = false;
-    if (done) console.log(`[heavy-cache] warmed ${done} in ${Date.now() - t0}ms (v${currentVersion()})`);
+    if (done || skipped) console.log(`[heavy-cache] warmed ${done} in ${Date.now() - t0}ms, skipped ${skipped} (v${currentVersion()})`);
   }
 }
 
@@ -190,6 +202,7 @@ export function heavyGetCache(req, res, next) {
   let done;
   const p = new Promise(resolve => { done = resolve; });
   inflight.set(key, p);
+  const tCompute = Date.now();
   if (!isWarm) userComputing++;
   let finished = false;
   const finish = (r) => {
@@ -209,6 +222,8 @@ export function heavyGetCache(req, res, next) {
     // نسخة تغيّرت أثناء الحساب: الرد يُرسل لصاحبه ولا يُخبَّأ كأنه حديث — يُخزَّن بنسخته
     // القديمة فيُعرض «قديماً» لاحقاً ويُعاد حسابه.
     if (ok) store(key, { at: Date.now(), ver, status, body });
+    computeMs.set(key, Date.now() - tCompute);
+    if (computeMs.size > 500) computeMs.delete(computeMs.keys().next().value);
     finish(ok ? { status, body } : null);
     res.set('X-Heavy-Cache', 'miss');
     return res.type('application/json').send(body);
@@ -233,7 +248,7 @@ function snapshot() {
   const entries = [];
   for (const [key, e] of cache) if (now - e.at < STALE_MAX_MS) entries.push([key, e.at, e.status, e.body]);
   const rec = [...recent.entries()].filter(([, r]) => now - r.at < WARM_RECENT_MS);
-  return JSON.stringify({ v: 1, savedAt: now, entries, recent: rec });
+  return JSON.stringify({ v: 1, savedAt: now, entries, recent: rec, computeMs: [...computeMs.entries()] });
 }
 function writeAtomic(buf) {
   fs.mkdirSync(CACHE_DIR, { recursive: true, mode: 0o700 });
@@ -277,6 +292,7 @@ export function loadHeavyCacheFromDisk() {
     store(key, { at, ver: -1, status, body }); // ver -1 = قديم دائماً → يُعرض ويُعاد حسابه
   }
   for (const [key, r] of data.recent || []) if (r?.auth && r?.url && now - r.at < WARM_RECENT_MS) recent.set(key, r);
+  for (const [key, ms] of data.computeMs || []) if (cache.has(key) || recent.has(key)) computeMs.set(key, ms);
   dirty = false;
   console.log(`[heavy-cache] loaded ${cache.size} entries (${Math.round(cacheBytes / 1024)}KB), ${recent.size} recent, in ${Date.now() - t0}ms`);
   // تسخين ما فُتح مؤخراً بعد أن يستقر الإقلاع.

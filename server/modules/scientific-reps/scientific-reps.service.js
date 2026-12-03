@@ -2553,6 +2553,10 @@ export async function liquidationProvinces(sales, rows, ownerOf, { extraUserIds 
  * الصفوف تُجلب بنافذة أوسع للمطابقة فقط، ولا يُعرض منها إلا المدى المطلوب.
  */
 async function resolveLiquidationSales(id, query, select, viewerId) {
+  // قياس مراحل اللكوديشن لخريطة المحافظات (query._prof يجمع المدد عبر كل المندوبين).
+  const prof = query._prof;
+  let tLap = Date.now();
+  const lap = (k) => { if (prof) { const n = Date.now(); prof[k] = (prof[k] || 0) + n - tLap; tLap = n; } };
   // حساب جديد: المدى المعروض يبدأ من بداية احتسابه؛ نافذة المطابقة الأوسع تبقى بلا قيد.
   query = clampQueryStart(query, await repCountStart(id, await loadRepPeriod(id)));
   const range = { startDate: query.startDate, endDate: query.endDate };
@@ -2560,11 +2564,13 @@ async function resolveLiquidationSales(id, query, select, viewerId) {
   const wide = wantsSales ? widenDateRange(range) : {};
   // مندوب فريق المحافظة: صف ميركاتو باسمه له أياً كان الايتم، فهو من أرسل الطلبية.
   const ignoreRepItems = (await provinceSenderRepIds([id])).has(id);
+  lap('period+sender');
   const resolved = await resolveSciRepSales(id, { ...query, ...wide, ignoreRepItems, ignoreRepStart: true }, {
     ...select,
     area: { select: { id: true, name: true, province: { select: { name: true } } } },
     customer: select.customer ?? { select: { name: true } },
   }, viewerId);
+  lap('fileRows');
   // صفوف اليزن لا تُحسب، لكنها تُسقط ما يطابقها من لكوديشن وأسطر مندوب (الطلبية نفسها).
   const yazenAbsorbers = resolved.yazenIgnoredRows ?? [];
   const { rows: fileRows, dropped: droppedConditionRows } = dropConditionRowsFoundInMercato(resolved.rawSales.filter(isLiquidationRow), new Set(), yazenAbsorbers);
@@ -2582,17 +2588,22 @@ async function resolveLiquidationSales(id, query, select, viewerId) {
     : { sales: [], droppedLines: [] };
   const shownRepSales = repSales.filter(s => isInDateRange(s.saleDate, range));
   const shownSales = unique.filter(s => isInDateRange(s.saleDate, range));
+  lap('repSales+dedup');
 
   const province = await liquidationProvinces(shownRepSales, shownFileRows, () => userIds[0], { locations: query.repLocations });
+  lap('provinces');
   const inProvince = (name) => !query.province || normalizeArabic(name ?? '') === normalizeArabic(query.province);
   const fileRowsInProvince = shownFileRows.map(s => ({ ...s, liqProvince: province.ofRow(s) })).filter(s => inProvince(s.liqProvince));
   const repRows = await repSalesAsRows(shownSales.filter(s => inProvince(province.ofSale(s))), Number(query.iqdRate) > 0 ? Number(query.iqdRate) : 1470, province.ofSale);
   const shownLineIds = new Set(shownRepSales.filter(s => inProvince(province.ofSale(s))).flatMap(s => s.lines.map(l => l.id)));
   const rows = [...fileRowsInProvince, ...repRows];
   const shownConditionDuplicates = droppedConditionRows.filter(s => isInDateRange(s.saleDate, range) && inProvince(province.ofRow(s))).length;
+  lap('asRows');
+  const split = query.withoutSplit ? rows : await applySeatSplits(rows, userIds, query, select, viewerId);
+  lap('seatSplits');
   return {
     ...resolved,
-    rawSales: query.withoutSplit ? rows : await applySeatSplits(rows, userIds, query, select, viewerId),
+    rawSales: split,
     repSaleDuplicates: droppedLines.filter(lineId => shownLineIds.has(lineId)).length + shownConditionDuplicates,
   };
 }
@@ -2614,7 +2625,7 @@ async function applySeatSplits(rows, userIds, query, select, viewerId) {
     for (const peerId of plan.repUserIds) {
       const peerRepId = plan.linkedRepOf.get(peerId);
       if (mine.has(peerId) || !peerRepId) continue;
-      const peer = await resolveLiquidationSales(peerRepId, { ...query, withoutSplit: true }, select, viewerId).catch(() => null);
+      const peer = await resolveLiquidationSales(peerRepId, { ...query, withoutSplit: true, _prof: null }, select, viewerId).catch(() => null);
       for (const row of peer?.rawSales ?? []) {
         if (row.liqProvince === plan.provinceName && mine.has(attributeLine(lineOf(row, peerId), plan))) out.push(row);
       }
@@ -3271,7 +3282,7 @@ export async function getProvinceMapForReps(requestedRepIds, query = {}, viewerI
   }
   // مواقع كل الحسابات دفعة واحدة: قراءتها لكل مندوب تعيد مسح جدول المناطق عشرات المرات.
   // rowProvinces: مبيع المسوّق لكل محافظة يشمل صفوف ملف المسوقين بلا منطقة (rowProvinceTotals)
-  const repQuery = { ...query, rowProvinces: !query.liquidation };
+  const repQuery = { ...query, rowProvinces: !query.liquidation, _prof: {} };
   if (query.liquidation) {
     const accounts = await prisma.user.findMany({ where: { linkedRepId: { in: repIds } }, select: { id: true } });
     repQuery.repLocations = await loadRepLocations(accounts.map(u => u.id));
@@ -3440,7 +3451,8 @@ export async function getProvinceMapForReps(requestedRepIds, query = {}, viewerI
     : new Map();
   for (const prov of unowned.keys()) if (!byProvince.has(prov)) byProvince.set(prov, new Map());
   // قياس: أين يذهب وقت الخريطة (تقارير المندوبين مقابل التجميع).
-  console.log(`[province-map] ${repIds.length} reps${query.liquidation ? ' liq' : ''} ${Date.now() - tStart}ms (reports ${tReports - tStart}ms, rest ${Date.now() - tReports}ms)`);
+  const prof = Object.entries(repQuery._prof).map(([k, v]) => `${k}=${v}`).join(' ');
+  console.log(`[province-map] ${repIds.length} reps${query.liquidation ? ' liq' : ''} ${Date.now() - tStart}ms (reports ${tReports - tStart}ms, rest ${Date.now() - tReports}ms)${prof ? ` stages(sum over reps, 4 parallel): ${prof}` : ''}`);
   return [...byProvince.entries()].map(([provinceName, m]) => {
     const reps = [...m.values()]
       .map(x => ({ ...x, netValue: +x.netValue.toFixed(2), ...(x.netCond != null ? { netCond: +x.netCond.toFixed(2) } : {}) }))
