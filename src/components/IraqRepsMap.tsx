@@ -116,7 +116,8 @@ const MEM = new Map<string, CacheEntry>();
 const FULL_DIR = new Map<string, { teams: any[]; t: number }>();
 // v7: تُسقط ردوداً فارغة خُزّنت من 502 أثناء إعادة تشغيل السيرفر
 // v8: province-map أعاد [] للمسوقين دقائق (12-03، خطأ groupBy) وخُزّن — الصفحة الباقية بالذاكرة لا تعيد الجلب
-const LS_PREFIX = 'iqmap:v8:';
+// v9: عرض المسوقين لغير مديرهم — أرقام الفرق كانت تمحو أرقام المسوقين
+const LS_PREFIX = 'iqmap:v9:';
 const LS_MAX = 24;
 const FRESH_MS = 3 * 60 * 1000;
 // 502/503/504 أو انقطاع (إعادة تشغيل السيرفر عند النشر): يُعاد الطلب بدل اعتبار الرد «لا بيانات».
@@ -695,8 +696,9 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     const isProv = (name: string) => { const k = norm(name); return k !== BAGHDAD && OFFICIAL_PROVINCES.has(k); };
     // كل محافظة مسنَدة تظهر صفاً حتى بلا مسوقين أو مبيع
     for (const name of scopedProvinces ?? []) { if (isProv(name)) cell(name); }
-    for (const v of salesRows.prov.values()) { if (isProv(v.name)) cell(v.name).total = v.value; }
-    for (const r of salesRows.pc) {
+    // المسوقون: مبيع المكتب المباشر للمحافظة ليس لهم — المحافظة = مجموع province-map (أدناه).
+    if (!marketers) for (const v of salesRows.prov.values()) { if (isProv(v.name)) cell(v.name).total = v.value; }
+    for (const r of marketers ? [] : salesRows.pc) {
       if (!isProv(r.p) || norm(r.c) === UNASSIGNED) continue;
       company(cell(r.p), r.c).value += r.v;
     }
@@ -725,7 +727,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
         else company(pc, companyOf.get(rep.id) || NO_COMPANY).reps.push(rep);
       }
       // عرض العلميين: totalValue هنا لكوديشن لا مبيع — المبيع يبقى فارغاً حتى يُرفع ملف مبيع المحافظات
-      if (!liqMode && !salesRows.prov.has(norm(pr.provinceName))) pc.total = pr.totalValue;
+      if (!liqMode && (marketers || !salesRows.prov.has(norm(pr.provinceName)))) pc.total = pr.totalValue;
     }
     for (const pc of out.values()) pc.companies.sort((a, b) => b.value - a.value);
     return out;
@@ -773,8 +775,13 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
         // العلمي يظهر تحت قائد المحافظة فقط إن كان القائد مُعيَّناً مديراً له
         if (!marketers && r.kind !== 'pharmacy' && !r.ml) continue;
         const cur = row.reps.find(x => (r.id != null && x.id === r.id) || norm(x.name) === norm(r.name));
-        if (cur) { cur.sales = r.all; cur.cond = r.liq; cur.id = cur.id ?? r.id; cur.u = r.u; cur.active = r.active; cur.company = r.co || cur.company; }
-        else row.reps.push({ key: `u${r.u}`, id: r.id, u: r.u, name: r.name, company: r.co, sales: r.all, cond: r.liq, active: r.active });
+        // المسوقون: رقماه من province-map (ملف المسوقين + اللكوديشن + ترانزيته) — أرقام الفرق محسوبة
+        // بايتمات المكتب فكانت تكتب فوقهما صفراً (12-03: اللكوديشن فارغ رغم الربط).
+        if (cur) {
+          if (!marketers) { cur.sales = r.all; cur.cond = r.liq; }
+          cur.id = cur.id ?? r.id; cur.u = r.u; cur.active = r.active; cur.company = r.co || cur.company;
+        }
+        else row.reps.push({ key: `u${r.u}`, id: r.id, u: r.u, name: r.name, company: r.co, sales: marketers ? null : r.all, cond: marketers ? null : r.liq, active: r.active });
       }
     }
     // المندوب المشترك «deva + osel» كما في فريقه — حتى لو ظهر في محافظة أخرى خارج فريقه
