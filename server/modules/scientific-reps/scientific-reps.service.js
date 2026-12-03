@@ -2955,8 +2955,10 @@ async function rowProvinceTotals(rows) {
   const { lookup, byId, byName } = await loadRowProvinceCtx();
   const out = new Map();
   for (const s of rows) {
-    const areaName = s.area?.name && s.area.name !== 'غير محدد' ? s.area.name : '';
-    let prov = byId.get(s.area?.id) || (areaName && (byName.get(normalizeAreaName(areaName)) || matchProvinceName(areaName, lookup)?.name)) || '';
+    const areaName = s.area?.name && s.area.name.trim() !== 'غير محدد' ? s.area.name : '';
+    // منطقة «غير محدد» (صفوف ملف المسوقين بلا منطقة) مسنَدة لبغداد في الإنتاج — محافظتها لا تُعتمد،
+    // وإلا ذهب لكوديشن كل مسوق لبغداد وسقط من محافظته (12-03). المحافظة من عمود الصف نفسه.
+    let prov = areaName ? (byId.get(s.area?.id) || byName.get(normalizeAreaName(areaName)) || matchProvinceName(areaName, lookup)?.name || '') : '';
     if (!prov && typeof s.rawData === 'string') {
       let raw = null;
       try { raw = JSON.parse(s.rawData); } catch { raw = null; }
@@ -3250,12 +3252,6 @@ export async function getProvinceMapForReps(requestedRepIds, query = {}, viewerI
     reports.push(...batch);
   }
   const ok = reports.filter(Boolean);
-  // تشخيص مؤقت (12-03): مسوقون بلا أرقام رغم ربط أسماء ملفهم.
-  for (const r of ok) {
-    if (r.byRowProvince == null) continue;
-    const rows = r.byRowProvince;
-    console.log(`[province-map:mk] ${r.scientificRep.id} ${r.scientificRep.name} rowProv=${rows.map(p => `${p.province}:${Math.round(p.totalValue)}/${Math.round(p.condValue)}`).join(',') || '-'}`);
-  }
 
   const areaIds = new Set();
   for (const r of ok) {
