@@ -1698,6 +1698,10 @@ async function repCountStart(id, period) {
 }
 
 async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
+  // قياس المراحل (query._prof من خريطة المحافظات) — مؤقت لتحديد الأثقل.
+  const sciProf = query._prof;
+  let sciT = Date.now();
+  const sciLap = (k) => { if (sciProf) { const n = Date.now(); sciProf[k] = (sciProf[k] || 0) + n - sciT; sciT = n; } };
   const rep = await assertExists(id);
   // بداية احتساب المندوب (حساب جديد) + أسماء أصحاب الحساب السابقين — lib/repPeriods.js.
   // ignoreRepStart: مسارات الاستبعاد (صفوف تُطرح من غيره) واللكوديشن الذي يقصّ المدى بنفسه.
@@ -1714,6 +1718,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
     ? await loadProvinceTransitContext().catch(err => { console.error('[provinceTransit] context failed:', err?.message || err); return null; })
     : null;
   for (const m of pharmacyMembers) m.provinceMarketer = !!provinceTransit?.index.repIds.has(m.repId);
+  sciLap('sci:setup');
 
   // ── Arabic normalizer (unify alef variants, teh marbuta, remove diacritics) ──
   const _normalizeAr = normalizeRepName;
@@ -1738,6 +1743,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
     expandedCommRepIds = [...new Set([...explicitCommRepIds, ...extraIds])];
   }
 
+  sciLap('sci:commExpand');
   // ── 2. Find MedicalRepresentative records whose name matches the sci rep ──
   // IMPORTANT: scope to only reps that actually have sales in the active files.
   // This prevents data leakage from old/unrelated uploads that share the same rep name.
@@ -1849,6 +1855,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
     ? await scopeRepIdsToFiles(mercatoNameMatchCandidates, mercatoFileIds)
     : nameMatchIds;
 
+  sciLap('sci:files+names');
   // أسماء أصحاب الحساب السابقين («مندوب جديد» استلم الحساب): صف ميركاتو باسم سابق يُنسب
   // للحساب داخل فترة ذلك الاسم وحدها.
   const historyMercatoConds = [];
@@ -1973,6 +1980,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
     }
   }
 
+  sciLap('sci:blocks');
   // ── 3. Load area/item assignments ─────────────────────────────────────────
   const areaLinks = await prisma.scientificRepArea.findMany({
     where: { scientificRepId: id },
@@ -2023,6 +2031,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   }
 
   const { itemIds, itemLinks } = await resolveSciRepItemIds(id, repUsers);
+  sciLap('sci:areas+items');
 
   const hasAreas = areaIds && areaIds.length > 0;
   const hasItems = itemIds && itemIds.length > 0;
@@ -2149,6 +2158,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   const recordType = query.recordType || null;
 
   // ── 4b. Detect files directly shared with this sci rep's linked user account ──
+  sciLap('sci:yazenMonths');
   // When a manager explicitly shares a file with the rep's user account, every row
   // in that file belongs to the rep by definition — no name/area filtering needed.
   // This matches the logic used by /api/reports/overall for the rep's own view.
@@ -2181,6 +2191,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
     ? { saleDate: { ...(startDate ? { gte: startDate } : {}), ...(endDate ? { lte: endDate } : {}) } }
     : {};
 
+  sciLap('sci:sharedCheck');
   if (salesWhere) {
 
     // ── A. Shared files ────────────────────────────────────────────────────
@@ -2216,6 +2227,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
     }
   }
 
+  sciLap('sci:saleQuery');
   // ── طلبيات الترانزيت (lib/transitOrders.js) ───────────────────────────────
   // صف ملف المكتب المرسَل لمذخر ليحوّله لصيدلية معيّنة. منطقته في الملف منطقة
   // المذخر، فيُسحب من المسار العادي ويُنسب هنا بمنطقة الصيدلية ∩ مناطق المندوب
@@ -2285,6 +2297,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
     }
   }
 
+  sciLap('sci:transit');
   // ── صفوف مذخر اليزن (= المكتب) للمسوّق ─────────────────────────────────────
   // صف ميركاتو باسم المسوّق مرسَل لمذخر اليزن هو مبيع مكتب لا مذخر:
   //  • مسوّق 'warehouse' (في شهر يزن): يُوسَم officeViaWarehouse فيُعدّ Office ويخرج من Mercato.
@@ -2371,6 +2384,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   // استبعاد مبيعات/مرتجعات المذاخر — مفتاح المُشاهِد نفسه (لا الملف)، مُفعّل
   // افتراضياً. راجع isWarehouseSaleRow أعلاه وgetExcludeWarehouseSales.
   // نطاق الشركات: يُطبَّق فقط إن كانت إحدى شركات المندوب ضمن ما اختاره المُشاهِد (فارغ = الكل).
+  sciLap('sci:yazen+dedup');
   const excludeWarehouse = await excludeWarehouseForRep(viewerId, rep);
   // الترانزيت مبيع لمذخر شكلاً فقط — يبقى.
   const filtered = excludeWarehouse ? deduped.filter(s => s.transit || !isWarehouseSaleRow(s.rawData)) : deduped;
@@ -2388,6 +2402,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
     ({ rows: tieredSales, mode: itemTierMode } = await applyItemTiersToRows(linkedUser.id, finalSales));
   }
 
+  sciLap('sci:tail');
   return { ...meta, rawSales: tieredSales, itemTierMode, sharedFileIds, nonSharedFileIds, linkedUserId: linkedUser?.id ?? null, yazenIgnoredRows };
 }
 
