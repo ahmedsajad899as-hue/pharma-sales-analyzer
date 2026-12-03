@@ -601,5 +601,18 @@ check('منطقة الموديل غير المذكورة في سطر المذخ�
 }
 // [/1201b]
 
+// [sentence-order] ذي قار 2026-12-03: الطلبية جملة واحدة + ذيل متابعة فيه صنف لاتيني لم يُطلب.
+{
+  const r = parseOrderText('تم التوفير ١٢ قطعة colastin-L 20 mg صيدلية نور الزهراء / مركز الدكتور عدنان الطعان ويتم المتابعة لتوفير أيتم Vazkor بالايام القادمة');
+  check('sentence «تم التوفير 12 قطعة colastin-L … صيدلية نور الزهراء / مركز الدكتور …»',
+    { ph: r.header.pharmacy, area: r.header.area, items: r.itemLines.map(l => parseItemLine(l)) },
+    { ph: 'نور الزهراء', area: null, items: [{ name: 'colastin-L 20 mg', quantity: 12, bonus: null }] });
+  check('sentence «… صيدلية النور / الحبوبي» الذيل منطقة',
+    parseOrderText('Pandev 40 (10) صيدلية النور / الحبوبي').header.area, 'الحبوبي');
+  check('sentence سطر «ويتم المتابعة …» وحده يُهمل',
+    parseOrderText('ص النور\nPandev 40 (10)\nويتم المتابعة لتوفير Vazkor').itemLines, ['Pandev 40 (10)']);
+}
+// [/sentence-order]
+
 console.log(failed ? `\n✗ ${failed} فشل` : '\n✓ كلها ناجحة');
 process.exit(failed ? 1 : 0);

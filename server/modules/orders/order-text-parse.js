@@ -158,8 +158,18 @@ const PHARMACY_TAIL_WAREHOUSE_RE = /^(\S.*?)\s+(?:ال)?(?:م|مذخر)(?:\s*[.:
 const INLINE_PHARMACY_RE = /^((?:[؀-ۿ]+\s+){0,3}?)(?:ال)?صيدلي[ةه]\s+((?:[؀-ۿ]+\s+){0,3}[؀-ۿ]+)\s+(?=[a-z]|\d+\s+[a-z])(.+)$/i; // [1201b] «… الضي 100 Amuklavin»
 // [trailing-pharmacy] «vomibreak 100 ص الاريج» (كروب الحلة، 2026-11-27): الصنف أولاً ثم «ص/صيدلية»
 // واسم الصيدلية العربي (1–4 كلمات) في **آخر** السطر نفسه. الاسم بعد «ص» عربي خالص بلا أرقام.
-const TRAILING_PHARMACY_RE = /^(.*[a-z].*?)\s+(?:ال)?(?:صيدلي[ةه]|ص)(?:\s*[.:：\-/]\s*|\s+)((?:[؀-ۿ]+\s+){0,3}[؀-ۿ]+)$/i;
+// [sentence-order] «… صيدلية نور الزهراء / مركز الدكتور عدنان الطعان»: ذيل بعد «/» (منطقة، أو عيادة تُهمل).
+const TRAILING_PHARMACY_RE = /^(.*[a-z].*?)\s+(?:ال)?(?:صيدلي[ةه]|ص)(?:\s*[.:：\-/]\s*|\s+)((?:[؀-ۿ]+\s+){0,3}[؀-ۿ]+)(?:\s*[-/–]\s*((?:[؀-ۿ]+\s+){0,4}[؀-ۿ]+))?$/i;
 // [/trailing-pharmacy]
+// [sentence-order] رسالة جملة واحدة (ذي قار 2026-12-03): «تم التوفير ١٢ قطعة colastin-L 20 mg صيدلية نور الزهراء /
+// مركز الدكتور عدنان الطعان ويتم المتابعة لتوفير أيتم Vazkor بالايام القادمة». فعل التوفير في أولها يُحذف،
+// وذيل «ويتم المتابعة …» ملاحظة (الصنف اللاتيني فيه لم يُطلب بعد) فيُقصّ، و«مركز/عيادة الدكتور» بعد «/» ليس منطقة.
+const FOLLOWUP_RE = String.raw`و?(?:(?:يتم|سيتم|ستتم|تتم|راح\s+تتم|راح\s+تكون)\s+)?(?:ال)?متابع[ةه](?:\s|$)`;
+const FOLLOWUP_TAIL_RE = new RegExp(String.raw`\s+${FOLLOWUP_RE}.*$`);
+const FOLLOWUP_LINE_RE = new RegExp(String.raw`^${FOLLOWUP_RE}`);
+const SUPPLY_VERB_RE = /^(?:تم\s+)?(?:ال)?(?:توفير|تجهيز|سحب|ارسال|إرسال|بيع)\s+(?=\d|[a-z])/i;
+const CLINIC_REF_RE = /^(?:ال)?(?:مركز|عياد[ةه]|مجمع|مستشفى|مستوصف|دكتور[ةه]?|د)(?:\s|[.:]|$)/;
+// [/sentence-order]
 // سهم يفصل حقلين في سطر واحد: «م. الضامن ⬅️ ص. علاء عبد الحسن».
 const ARROW_SPLIT_RE = /\s*(?:[←-⇿➡➔➘-➯⬅-⬇⭠-⭯]️?|<-+|-+>|=>)\s*/u;
 // «اضافة» وحدها في سطر: المندوب يردّ على طلبية سابقة ويضيف أصنافاً (كربلاء 2026-11-23).
@@ -221,6 +231,10 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
     if (MENTION_LINE_RE.test(line)) return;
     if (ADDITION_LINE_RE.test(line)) return;
     if (isPhoneLine(line) || CONTACT_WORD_RE.test(line)) return; // [1201b]
+    // [sentence-order]
+    if (FOLLOWUP_LINE_RE.test(line)) return;
+    line = tidy(line.replace(FOLLOWUP_TAIL_RE, '').replace(SUPPLY_VERB_RE, '')) || line;
+    // [/sentence-order]
     lastContentIdx = idx;
     // «10 قطعة» وحدها في سطر بعد «Amikavir 5 amp» (كروب الديوانية #220، 2026-11-17):
     // هي كمية الصنف الذي فوقها، و«5 amp» حجم العبوة في اسمه. تُلصق بسطره بين قوسين.
@@ -308,6 +322,7 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
         const wh = ph.match(PHARMACY_TAIL_WAREHOUSE_RE);
         if (wh) { ph = tidy(wh[1]); header.warehouse ??= cleanWarehouseName(wh[2]); }
         header.pharmacy = ph; pharmacyIdx = idx;
+        if (m[3] && !CLINIC_REF_RE.test(m[3])) header.area ??= tidy(m[3]); // [sentence-order]
       }
       line = tidy(m[1]);
     }

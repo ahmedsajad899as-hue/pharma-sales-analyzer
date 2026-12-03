@@ -16,7 +16,7 @@
 import { callAI } from '../../lib/geminiAi.js';
 import { parseInvoiceJson, splitPharmacyArea, isCopiedFromPrompt } from '../sales/sales.service.js';
 import { normalizeItemKey, normalizeAreaName } from '../../lib/itemResolver.js';
-import { MAX_ORDER_TEXT_LEN, stripTriggerPrefix } from './order-trigger.js';
+import { MAX_ORDER_TEXT_LEN, stripTriggerPrefix, isFeedbackText } from './order-trigger.js';
 import { reconcileRowsWithText, normKey, KNOWN_WAREHOUSES, parseOrderText, parseItemLine } from './order-text-parse.js';
 import prisma from '../../lib/prisma.js';
 import { loadFormNumberQty } from '../../lib/formNumberQty.js';
@@ -111,7 +111,9 @@ export const buildOrderTextPrompt = (todayISO) => `أنت خبير في قراء
 - إن لم تجد قيمة حقلٍ فاجعلها null — لا تختلق ولا تخمّن قيماً.
 - التاريخ بصيغة YYYY-MM-DD.
 - **إن لم يكن النص طلبية فعلية** (أي أصناف وكميات لصيدلية) — تحية، سؤال، تعليق، رقم هاتف، كلام إداري، تأكيد استلام — **فأعِد مصفوفة فارغة [] ولا تختلق أي صف**.
-- **قائمة أسماء أدوية بلا أي كميات ليست طلبية** — أعِد [].`;
+- **قائمة أسماء أدوية بلا أي كميات ليست طلبية** — أعِد [].
+- **فيدباك/ملاحظة المندوب ليست طلبية**: «موافقة الدكتورة X / اخصائي … على أيتم Colastin-L 20 mg» — الرقم هنا جرعة (20 mg) لا كمية ⇒ [].
+- جملة واحدة «تم التوفير 12 قطعة colastin-L 20 mg صيدلية نور الزهراء / مركز الدكتور … ويتم المتابعة لتوفير أيتم Vazkor بالايام القادمة»: صفّ واحد (colastin-L 20 mg، 12، صيدلية نور الزهراء)؛ «مركز الدكتور» بعد «/» ليس منطقة، والصنف في ذيل «المتابعة» لم يُطلب بعد فلا يُكتب.`;
 
 /** يحوّل الأرقام الهندية إلى عادية ثم إلى رقم، أو null. */
 const num = (v) => {
@@ -359,6 +361,8 @@ const LATIN_NAME_RE = /[a-z]{3,}/i;
 export async function parseOrderRowsForReview(text, { todayISO, fallbackHeader = null } = {}) {
   const raw = String(text ?? '').trim();
   if (!raw || raw.length > MAX_ORDER_TEXT_LEN) return null;
+  // [feedback] «موافقة الدكتورة … على أيتم Colastin-L 20 mg» — ملاحظة مندوب لا طلبية.
+  if (!fallbackHeader?.pharmacy && isFeedbackText(raw)) return null;
   const { header, itemLines, formNumberQty } = await parseTextShape(raw, fallbackHeader);
   if (!itemLines.length || itemLines.length > REVIEW_MAX_ITEMS) return null;
   const items = itemLines.map(l => parseItemLine(l, { formNumberQty }) || { name: l, quantity: null, bonus: null });
@@ -427,7 +431,9 @@ export async function extractOrderRowsByMode(text, { mode = 'both', todayISO, th
 //     «تم سحب صيدلية X»، وسطر عربي وحيد = الصيدلية حين المذخر مُعلَّم.
 // 22 (2026-12-01): الدفعة الثانية — «م X N Brand dose» المذخر أول سطر الصنف، رقم قبل اسم لاتيني
 //     بجرعة = كمية، «10amp 15»/«50,000 50»، «صيدلية X N Brand»، «جهزت م X»، «كامل» ملاحظة، أسطر الهاتف.
-export const TEXT_PARSE_VERSION = 22;
+// 23 (2026-12-03): رسالة جملة واحدة «تم التوفير N قطعة Brand صيدلية X / مركز الدكتور Y ويتم المتابعة …» (ذي قار)،
+//     وملاحظة/فيدباك بلا كمية («موافقة الدكتورة … على أيتم X 20 mg») لا تُرفع للمراجعة.
+export const TEXT_PARSE_VERSION = 23;
 
 /**
  * القراءة الحتمية للنصّ تغلب اجتهاد الموديل حيث يحسم الشكل: ترويسة متعدّدة الأسطر

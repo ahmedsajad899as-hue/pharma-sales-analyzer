@@ -88,11 +88,29 @@ export function looksLikeOrderText(raw) {
   const norm = normalizeAr(s);
   const qtyWord = QUANTITY_WORD_RE.test(norm);
   if (!/\d/.test(norm) && !qtyWord) return false;
+  if (isFeedbackText(s)) return false; // [feedback]
   return qtyWord || LATIN_WORD_RE.test(s) || ORDER_HEADER_LINE_RE.test(s)
     // صنف عربي بكمية+بونص «دافلون 10+1» أو كمية بين قوسين «زنتاك (5)».
     || /\d\s*\+\s*\d/.test(toLatin(s)) || /\(\s*\d+\s*\)?/.test(toLatin(s));
 }
 const toLatin = (s) => String(s).replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x0660));
+
+// [feedback] ملاحظة/فيدباك المندوب في الكروب ليست طلبية (ذي قار 2026-12-03):
+// «موافقة الدكتورة … اخصائي … على أيتم Colastin-L 20 mg» — رقمها الوحيد جرعة الصنف.
+// القاعدة: لا دليل كمية بعد حذف الجرعات (20 mg، 5ml، 1g، 50,000 IU…) **و** (كلمة فيدباك أو
+// لا سطر «ص/صيدلية/م/مذخر» يجعلها طلبية). طلبية بلا كمية مع سطر صيدلية تبقى للمراجعة.
+const DOSE_NUM_RE = /\d+(?:[.,]\d+)*\s*(?:mg|mcg|µg|ug|gm|g|ml|iu|%|٪|ملغم?|ملغرام|مل|غم|غرام)(?![a-z])/gi;
+const FEEDBACK_WORD_RE = new RegExp(String.raw`(?:^|\s)(?:${[
+  'موافقه', 'وافق', 'وافقت', 'موافق', 'اخصائي', 'اخصائيه', 'اختصاص', 'استشاري', 'متابعه', 'المتابعه',
+  'فيدباك', 'feedback', 'ملاحظه', 'زياره', 'زرت', 'يصف', 'وصف', 'وصفت', 'اعتماد', 'اعتمد', 'اعتمدت', 'تجربه',
+].join('|')})(?:\s|$)`);
+export function isFeedbackText(raw) {
+  const s = toLatin(raw ?? '');
+  const noDose = normalizeAr(s.replace(DOSE_NUM_RE, ' '));
+  if (/\d/.test(noDose) || QUANTITY_WORD_RE.test(noDose)) return false;
+  return FEEDBACK_WORD_RE.test(normalizeAr(s)) || !ORDER_HEADER_LINE_RE.test(s);
+}
+// [/feedback]
 
 /**
  * القرار النهائي: هل نعالج هذه الرسالة كطلبية؟

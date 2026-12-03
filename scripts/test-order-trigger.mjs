@@ -128,6 +128,14 @@ console.log('\n── all: دردشة برقم لا تصل للذكاء ──')
 check('طلبية الديوانية #219 تُقبل في all',
   isOrderTrigger('Nasomista 20 ق\nم. الضامن ⬅️ ص. علاء عبد الحسن\n( الدكتور محمد سعيد )', 'all'), true);
 check('«ص النور / بانادول 5» تُقبل في all', isOrderTrigger('ص النور\nبانادول 5', 'all'), true);
+// [feedback] ذي قار 2026-12-03: فيدباك المندوب — رقمه الوحيد جرعة.
+check('«موافقة الدكتورة … على أيتم Colastin-L 20 mg» تُتجاهل في all',
+  isOrderTrigger('موافقة الدكتورة روند حامد فعيل / اخصائي طب الجملة العصبية على أيتم Colastin-L 20 mg', 'all'), false);
+check('«Colastin-L 20 mg» بلا كمية ولا ترويسة تُتجاهل في all', isOrderTrigger('اليوم عرضت Colastin-L 20 mg', 'all'), false);
+check('«تم التوفير ١٢ قطعة colastin-L 20 mg صيدلية …» تُقبل في all',
+  isOrderTrigger('تم التوفير ١٢ قطعة colastin-L 20 mg صيدلية نور الزهراء / مركز الدكتور عدنان الطعان ويتم المتابعة لتوفير أيتم Vazkor بالايام القادمة', 'all'), true);
+check('صيدلية + صنف بجرعة بلا كمية تبقى (للمراجعة)', isOrderTrigger('صيدلية النور\nColastin-L 20 mg', 'all'), true);
+check('«Pandev 40» رقم بلا وحدة يبقى دليل كمية', isOrderTrigger('Pandev 40 صيدلية النور', 'all'), true);
 
 console.log(failed === 0 ? '\n✅ كل الاختبارات نجحت' : `\n❌ فشل ${failed} اختبار`);
 process.exit(failed === 0 ? 0 : 1);
