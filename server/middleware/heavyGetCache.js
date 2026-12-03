@@ -50,6 +50,9 @@ const HEAVY_PATHS = [
   /^\/api\/rep-sales\/province-summary$/,
   /^\/api\/rep-sales\/daily-liquidation$/,
   /^\/api\/targets\/actuals$/,
+  // «التحليل الشامل» (1–9 ثوانٍ) — وتستعمله خريطة المحافظات لمبيع المكتب واللكوديشن.
+  /^\/api\/reports\/overall$/,
+  /^\/api\/reports\/overall-teams$/,
   // condition-view: له مخبأ خاص بالمستخدم في index.js (يعرض القديم فوراً ويحدّث بالخلفية).
 ];
 

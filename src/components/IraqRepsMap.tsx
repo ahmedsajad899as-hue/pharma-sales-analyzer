@@ -366,13 +366,17 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     }
 
     const H = { Authorization: `Bearer ${token}` };
-    const fetchSales = async (p: URLSearchParams): Promise<SalesRows> => {
+    // stale = رد السيرفر المحفوظ من قبل آخر تغيّر (heavyGetCache) — يُعرض ثم يُطلب الجديد.
+    let lastSalesStale = false;
+    const fetchSales = async (p: URLSearchParams, fresh = false): Promise<SalesRows> => {
       // مبيع المحافظة = ملفات المكتب فقط، كرقم المندوب نفسه (لا ميركاتو ولا ملف اللكوديشن)
       p.set('officeOnly', '1');
+      const h = fresh ? { ...H, 'X-Heavy-Fresh': '1' } : H;
       const [saleRes, retRes] = await Promise.all([
-        fetchRetry(`/api/reports/overall?${p}&recordType=sale`, { headers: H, signal: ac.signal }),
-        fetchRetry(`/api/reports/overall?${p}&recordType=return`, { headers: H, signal: ac.signal }),
+        fetchRetry(`/api/reports/overall?${p}&recordType=sale`, { headers: h, signal: ac.signal }),
+        fetchRetry(`/api/reports/overall?${p}&recordType=return`, { headers: h, signal: ac.signal }),
       ]);
+      lastSalesStale = saleRes.headers.get('X-Heavy-Cache') === 'stale' || retRes.headers.get('X-Heavy-Cache') === 'stale';
       const prov = new Map<string, { name: string; value: number }>();
       const pcMap = new Map<string, { p: string; c: string; v: number }>();
       const bgaMap = new Map<string, { a: string; s: string | null; v: number }>();
@@ -405,10 +409,16 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
         if (!hit) setLoadingSales(true);
         setErr('');
         try {
-          const r = await fetchSales(paramsFor(monthKey));
+          let r = await fetchSales(paramsFor(monthKey));
           if (dead) return;
-          if (cacheable) cacheSet(keyOf(monthKey), packSales(r));
           setSalesRows(r);
+          if (lastSalesStale) {
+            setLoadingSales(false);
+            r = await fetchSales(paramsFor(monthKey), true);
+            if (dead) return;
+            setSalesRows(r);
+          }
+          if (cacheable) cacheSet(keyOf(monthKey), packSales(r));
         } catch (e: any) { if (!dead && e?.name !== 'AbortError') setErr(e.message || 'تعذّر تحميل الخريطة'); }
         finally { if (!dead) setLoadingSales(false); }
       }
@@ -527,16 +537,20 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     if (hit) { setCond(unpackCond(hit.v)); setLoadingCond(false); }
     if (hit && Date.now() - hit.t < FRESH_MS) return () => { dead = true; };
 
-    const H = { Authorization: `Bearer ${token}` };
-    (async () => {
-      if (!hit) setLoadingCond(true);
+    const load = async (fresh: boolean) => {
+      if (!hit && !fresh) setLoadingCond(true);
+      let stale = false;
       try {
         const p = paramsFor(monthKey);
         p.set('fileIds', condKey);
+        const H: Record<string, string> = { Authorization: `Bearer ${token}` };
+        if (fresh) H['X-Heavy-Fresh'] = '1';
         const [saleRes, retRes] = await Promise.all([
           fetchRetry(`/api/reports/overall?${p}&recordType=sale`, { headers: H, signal: ac.signal }),
           fetchRetry(`/api/reports/overall?${p}&recordType=return`, { headers: H, signal: ac.signal }),
         ]);
+        // رد قديم (heavyGetCache): يُعرض الآن، ثم طلب fresh ينتظر الحساب الجديد ويستبدله.
+        stale = saleRes.headers.get('X-Heavy-Cache') === 'stale' || retRes.headers.get('X-Heavy-Cache') === 'stale';
         const prov = new Map<string, { name: string; value: number }>();
         const pcMap = new Map<string, { p: string; c: string; v: number }>();
         let all = 0;
@@ -563,7 +577,9 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
         setCond(r);
       } catch (e: any) { if (!dead && e?.name !== 'AbortError') setErr(e.message || 'تعذّر تحميل اللكوديشن'); }
       finally { if (!dead) setLoadingCond(false); }
-    })();
+      if (stale && !fresh && !dead) await load(true);
+    };
+    load(false);
     return () => { dead = true; ac.abort(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [condKey, condFiles === null, monthKey, tok, ready, ownTeamId, conditionRev, liqMode, marketers, marketersOnly]);

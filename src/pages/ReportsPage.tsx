@@ -2093,6 +2093,24 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
       setOverallReturns(parsedReturns);
       OVERALL_CACHE.set(cacheKey, { sales: parsedSales, returns: parsedReturns, rawBlocked: !!salesData.rawRequested && !salesData.rawApplied, from: nf, to: nt });
       if (OVERALL_CACHE.size > 30) OVERALL_CACHE.delete(OVERALL_CACHE.keys().next().value!);
+      // رد قديم من ذاكرة السيرفر (البيانات تغيّرت بعده — heavyGetCache): يبقى معروضاً، وطلب
+      // fresh ينتظر الحساب الجديد الجاري بالخلفية ويستبدل الأرقام بصمت.
+      if (salesRes.headers.get('X-Heavy-Cache') === 'stale' || returnsRes.headers.get('X-Heavy-Cache') === 'stale') {
+        const fh = { ...authH(), 'X-Heavy-Fresh': '1' };
+        Promise.all([
+          fetch(`/api/reports/overall?${params}&recordType=sale`,   { headers: fh }),
+          fetch(`/api/reports/overall?${params}&recordType=return`, { headers: fh }),
+        ]).then(async ([fs, fr]) => {
+          if (!fs.ok) return;
+          const [js, jr] = await Promise.all([fs.json(), fr.json()]);
+          if (myReq !== overallReqSeq.current) return;
+          const ps = parseOverall(js.data ?? js);
+          const pr = fr.ok ? parseOverall(jr.data ?? jr) : null;
+          setOverallSales(ps); setOverallReturns(pr);
+          const prev = OVERALL_CACHE.get(cacheKey);
+          if (prev) OVERALL_CACHE.set(cacheKey, { ...prev, sales: ps, returns: pr });
+        }).catch(() => { /* الأرقام المعروضة تبقى */ });
+      }
     } catch (err: any) { if (myReq === overallReqSeq.current) setError(err.message); }
     finally {
       if (myReq === overallReqSeq.current) setLoading(false);
