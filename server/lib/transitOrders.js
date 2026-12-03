@@ -25,6 +25,7 @@ import { loadCustomerMatchMaster, matchArea, matchPharmacy } from './invoiceCust
 import { pharmacyKey } from './pharmacyKey.js';
 import { buildProvinceLookup, matchProvinceName, extractRawColumnValue, PROVINCE_COLUMN_ALIASES } from './provinces.js';
 import { looksLikePharmacyInfo } from './pharmacyRep.js';
+import { versionMemo, idsKey } from './versionMemo.js';
 
 const TRANSIT_RE = /ترانز[يى]?ت|transit/i;
 const NOTE_KEY_RE = /ملاحظ|ملاحض|note|remark|comment/i;
@@ -334,13 +335,32 @@ async function salesAreaByPharmacy(keys, fileIds) {
  *   where يُضاف بـ AND (تاريخ/ايتمات/حجب)، lookupFileIds لبحث منطقة الصيدلية في المبيعات.
  *   kind: نوع الترانزيت المطلوب (null = الاثنان) — transit.kind في كل صف.
  */
+/**
+ * معرّفات صفوف الترانزيت المرشّحة في ملفات المكتب. شرط TRANSIT_DB_FILTER بحث نصي في
+ * rawData بلا فهرس (مسح كل صفوف الملفات)، وخريطة المحافظات كانت تعيده لكل مندوب (~95
+ * مرة). يُحسب مرة لكل مجموعة ملفات ونسخة بيانات (versionMemo)، ثم يُجلب كل مندوب
+ * صفوفه بالمعرّف (مفتاح أساسي) مع شروطه هو — الناتج نفسه حرفياً.
+ */
+function transitCandidateIds(officeFileIds) {
+  return versionMemo(`transit-ids|${idsKey(officeFileIds)}`, async () => {
+    const rows = await prisma.sale.findMany({
+      where: { AND: [{ uploadedFileId: { in: officeFileIds }, isHidden: false, recordType: 'sale' }, TRANSIT_DB_FILTER] },
+      select: { id: true },
+    });
+    return rows.map(r => r.id);
+  });
+}
+
 export async function loadTransitSales({ officeFileIds, lookupFileIds = officeFileIds, where = null, select, kind = 'scientific' }) {
   if (!officeFileIds?.length) return [];
+  const candidateIds = await transitCandidateIds(officeFileIds);
+  if (!candidateIds.length) return [];
   const rows = await prisma.sale.findMany({
     where: {
       AND: [
         { uploadedFileId: { in: officeFileIds }, isHidden: false, recordType: 'sale' },
-        TRANSIT_DB_FILTER,
+        // قائمة ضخمة غير متوقعة تتجاوز حد معاملات Postgres — نعود للبحث النصي.
+        candidateIds.length <= 20000 ? { id: { in: candidateIds } } : TRANSIT_DB_FILTER,
         ...(where ? [where] : []),
       ],
     },
