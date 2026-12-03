@@ -355,12 +355,30 @@ export async function loadTransitSales({ officeFileIds, lookupFileIds = officeFi
   if (!officeFileIds?.length) return [];
   const candidateIds = await transitCandidateIds(officeFileIds);
   if (!candidateIds.length) return [];
+  // قائمة ضخمة غير متوقعة تتجاوز حد معاملات Postgres — المسار المباشر بالبحث النصي.
+  if (candidateIds.length > 20000) return loadTransitRows({ officeFileIds, lookupFileIds, where, select, kind, idFilter: TRANSIT_DB_FILTER });
+  // الصفوف المحلَّلة كاملةً (النص + الصيدلية + المنطقة) مرة لكل مجموعة ملفات وشكل select ونسخة
+  // بيانات؛ كل مندوب يطلب بعدها معرّفات صفوفه فقط بشروطه هو (where كما هي في Prisma —
+  // الناتج نفسه حرفياً) بدل جلب rawData وتحليله وحسم المكان لكل مندوب من جديد.
+  const all = await versionMemo(
+    `transit-rows|${idsKey(officeFileIds)}|${idsKey(lookupFileIds)}|${kind ?? ''}|${JSON.stringify(select)}`,
+    () => loadTransitRows({ officeFileIds, lookupFileIds, where: null, select, kind, idFilter: { id: { in: candidateIds } } }),
+  );
+  if (!where || !all.length) return all;
+  const keep = new Set((await prisma.sale.findMany({
+    where: { AND: [{ id: { in: all.map(r => r.id) } }, where] },
+    select: { id: true },
+  })).map(r => r.id));
+  return all.filter(r => keep.has(r.id));
+}
+
+/** الجلب الفعلي: الصفوف + تحليل نص الترانزيت + حسم الصيدلية والمنطقة. القيم تُشارك — لا تُعدَّل. */
+async function loadTransitRows({ officeFileIds, lookupFileIds, where, select, kind, idFilter }) {
   const rows = await prisma.sale.findMany({
     where: {
       AND: [
         { uploadedFileId: { in: officeFileIds }, isHidden: false, recordType: 'sale' },
-        // قائمة ضخمة غير متوقعة تتجاوز حد معاملات Postgres — نعود للبحث النصي.
-        candidateIds.length <= 20000 ? { id: { in: candidateIds } } : TRANSIT_DB_FILTER,
+        idFilter,
         ...(where ? [where] : []),
       ],
     },

@@ -28,8 +28,11 @@ import { versionMemo, idsKey } from '../../lib/versionMemo.js';
 // ── قراءات مرجعية مشتركة (lib/versionMemo.js) ────────────────────────────────
 // خريطة المحافظات تبني تقريراً لكل مندوب (~95)، وكل تقرير كان يقرأ هذه الجداول كاملةً
 // ويطبّعها من جديد. تُقرأ الآن مرة لكل نسخة بيانات. القيم مشتركة — لا تُعدَّل.
-const refMedReps = () => versionMemo('ref:medReps', () => prisma.medicalRepresentative.findMany({ select: { id: true, name: true } }));
-const refAreas = () => versionMemo('ref:areas', () => prisma.area.findMany({ select: { id: true, name: true, provinceId: true } }));
+// key/core/norm مطبَّعة مسبقاً: التطبيع العربي لآلاف الأسماء كان يتكرر لكل مندوب.
+const refMedReps = () => versionMemo('ref:medReps', async () => (await prisma.medicalRepresentative.findMany({ select: { id: true, name: true } }))
+  .map(r => ({ ...r, key: normalizeRepName(r.name), core: repCoreKey(r.name) })));
+const refAreas = () => versionMemo('ref:areas', async () => (await prisma.area.findMany({ select: { id: true, name: true, provinceId: true } }))
+  .map(a => ({ ...a, norm: normalizeArabic(a.name) })));
 const refItems = () => versionMemo('ref:items', () => prisma.item.findMany({ select: { id: true, name: true } }));
 /** معرّفات صفوف Customer بأسماء مطبَّعة محجوبة — جدول الصيدليات كبير، يُطبَّع مرة. */
 const refBlockedCustomerIds = (norms) => versionMemo(`ref:blockedCustomers|${[...norms].sort().join('|')}`, async () => {
@@ -1738,7 +1741,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
     const commRepNames = commercialLinks.map(l => _normalizeAr(l.commercialRep.name));
     const allMedRepsForExpand = await refMedReps();
     const extraIds = allMedRepsForExpand
-      .filter(r => commRepNames.includes(_normalizeAr(r.name)))
+      .filter(r => commRepNames.includes(r.key))
       .map(r => r.id);
     expandedCommRepIds = [...new Set([...explicitCommRepIds, ...extraIds])];
   }
@@ -1822,19 +1825,19 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   // اسم ربطه المستخدم صراحةً بمسوّق آخر (نافذة «ربط اسم الملف») لا يُنسب لهذا بالنواة.
   let linkedElsewhere = new Set();
   if (coreKeys) {
-    const coreHits = allMedReps.filter(r => coreKeys.has(repCoreKey(r.name))).map(r => _normalizeAr(r.name));
+    const coreHits = allMedReps.filter(r => coreKeys.has(r.core)).map(r => r.key);
     if (coreHits.length) {
       linkedElsewhere = new Set((await prisma.sciRepNameLink.findMany({
         where: { fromKey: { in: coreHits }, scientificRepId: { not: null, notIn: [id] } }, select: { fromKey: true },
       })).map(l => l.fromKey));
     }
   }
-  const coreMatch = (r) => !!coreKeys && coreKeys.has(repCoreKey(r.name)) && !linkedElsewhere.has(_normalizeAr(r.name));
+  const coreMatch = (r) => !!coreKeys && coreKeys.has(r.core) && !linkedElsewhere.has(r.key);
   const nameMatchCandidates = allMedReps
-    .filter(r => acceptedNameKeys.has(_normalizeAr(r.name)) || coreMatch(r))
+    .filter(r => acceptedNameKeys.has(r.key) || coreMatch(r))
     .map(r => r.id);
   const mercatoNameMatchCandidates = teamNameKeys.size > 0
-    ? allMedReps.filter(r => mercatoAcceptedNameKeys.has(_normalizeAr(r.name)) || coreMatch(r)).map(r => r.id)
+    ? allMedReps.filter(r => mercatoAcceptedNameKeys.has(r.key) || coreMatch(r)).map(r => r.id)
     : nameMatchCandidates;
 
   // Only keep rep IDs that actually appear in the active files (name+file scoping
@@ -1862,7 +1865,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   if (mercatoFileIds.length > 0) {
     for (const w of historyNameWindows(repPeriod.history)) {
       if (acceptedNameKeys.has(w.nameKey)) continue;
-      const ids = allMedReps.filter(r => _normalizeAr(r.name) === w.nameKey).map(r => r.id);
+      const ids = allMedReps.filter(r => r.key === w.nameKey).map(r => r.id);
       if (ids.length) historyMercatoConds.push({ representativeId: { in: ids }, saleDate: { ...(w.from ? { gte: w.from } : {}), lt: w.to } });
     }
   }
@@ -1923,7 +1926,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
       const blockedAreaNorms = new Set(blockedAreaRows.map(b => normalizeArabic(b.name)).filter(Boolean));
       if (blockedAreaNorms.size > 0) {
         const allAreasForBlock = await refAreas();
-        blockedAreaIds = allAreasForBlock.filter(a => blockedAreaNorms.has(normalizeArabic(a.name))).map(a => a.id);
+        blockedAreaIds = allAreasForBlock.filter(a => blockedAreaNorms.has(a.norm)).map(a => a.id);
       }
 
       const blockedItemNorms = new Set(blockedItemRows.map(b => normalizeArabic(b.name)).filter(Boolean));
@@ -1952,8 +1955,8 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
           areasByRepNorm.get(rk).add(normalizeArabic(row.areaName));
         }
         for (const [repNorm, areaNormsSet] of areasByRepNorm) {
-          const repIdsForBlock = allMedReps.filter(r => _normalizeAr(r.name) === repNorm).map(r => r.id);
-          const areaIdsForBlock = allAreasForRepBlock.filter(a => areaNormsSet.has(normalizeArabic(a.name))).map(a => a.id);
+          const repIdsForBlock = allMedReps.filter(r => r.key === repNorm).map(r => r.id);
+          const areaIdsForBlock = allAreasForRepBlock.filter(a => areaNormsSet.has(a.norm)).map(a => a.id);
           if (repIdsForBlock.length > 0 && areaIdsForBlock.length > 0) {
             blockedRepAreaConds.push({ representativeId: { in: repIdsForBlock }, areaId: { in: areaIdsForBlock } });
           }
@@ -2022,9 +2025,9 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
     const allAreas = await refAreas();
     const directSet = new Set(directAreaIds);
     const assignedNorms = new Set(
-      allAreas.filter(a => directSet.has(a.id)).map(a => normalizeArabic(a.name)),
+      allAreas.filter(a => directSet.has(a.id)).map(a => a.norm),
     );
-    const matchingIds = allAreas.filter(a => assignedNorms.has(normalizeArabic(a.name))).map(a => a.id);
+    const matchingIds = allAreas.filter(a => assignedNorms.has(a.norm)).map(a => a.id);
     areaIds = [...new Set([...directAreaIds, ...matchingIds])];
     for (const n of assignedNorms) areaNormSet.add(n);
     for (const a of allAreas) if (directSet.has(a.id) && a.provinceId) provinceIdSet.add(a.provinceId);
