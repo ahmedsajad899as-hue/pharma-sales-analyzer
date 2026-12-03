@@ -2168,6 +2168,8 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
         const near = allMedReps.filter(r => repCoreKey(r.name) === core || _normalizeAr(r.name).startsWith(core));
         for (const m of near) {
           const n = await prisma.sale.count({ where: { uploadedFileId: { in: mercatoFileIds }, representativeId: m.id, isHidden: false, ...dateFilter } });
+          const byF = await prisma.sale.groupBy({ by: ['uploadedFileId', 'recordType'], where: { representativeId: m.id, isHidden: false }, _count: { _all: true }, _min: { saleDate: true }, _max: { saleDate: true } });
+          console.log(`[mk-diag3] ${rep.id} med=${m.id} range=${startDate?.toISOString()}..${endDate?.toISOString()} files=${JSON.stringify(fileIds)} merc=${JSON.stringify(mercatoFileIds)} byFile=${JSON.stringify(byF.map(g => [g.uploadedFileId, g.recordType, g._count._all, g._min.saleDate, g._max.saleDate]))}`);
           console.log(`[mk-diag2] ${rep.id} med=${m.id} «${m.name}» key=«${_normalizeAr(m.name)}» core=«${repCoreKey(m.name)}» repCore=«${core}» rows=${n} inCand=${nameMatchCandidates.includes(m.id)}`);
         }
       }
