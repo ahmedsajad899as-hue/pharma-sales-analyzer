@@ -44,7 +44,8 @@ type NameCheck = {
 };
 
 // ── مطابقة الأسماء بكتالوج المكتب (provinceMode) ──
-type ItemOpt = { id: number; name: string; company: string | null; team: string | null };
+// price: سعر المذخر من الكتالوج (وإلا سعر المكتب) — يسعّر صفوف ملف الطلبيات الذي بلا أسعار.
+type ItemOpt = { id: number; name: string; company: string | null; team: string | null; price?: number | null };
 type MatchStatus = 'exact' | 'auto' | 'ask' | 'none';
 type ItemMatch = { raw: string; status: MatchStatus; match: ItemOpt | null; suggestions: ItemOpt[] };
 type CompMatch = { raw: string; status: MatchStatus; match: string | null; via: 'name' | 'items' | null; suggestions: string[] };
@@ -96,11 +97,14 @@ function applyToRows(rs: GapRow[], items: Map<string, ItemOpt>, comps: Map<strin
   return rs.map(r => {
     const io = items.get(r.item.trim());
     const co = comps.get(r.company.trim());
+    // صف بلا سعر (ملف طلبيات المسوقين): سعر الايتم المطابَق من الكتالوج × الكمية.
+    const price = io?.price && !r.unitPrice.trim() && !r.totalValue.trim() ? io.price : null;
     return {
       ...r,
       item: io ? io.name : r.item,
       itemId: io ? io.id : r.itemId,
       company: co ?? (io && !r.company.trim() ? (io.company ?? '') : r.company),
+      ...(price ? { unitPrice: String(price), totalValue: String(Math.round(price * (Number(r.quantity) || 0) * 100) / 100) } : {}),
     };
   });
 }
@@ -612,8 +616,10 @@ export default function WarehouseGapImportModal({ token, onClose, onSaved, onPro
 
         {fileFormat === 'tasks' && (
           <div style={{ ...warnBox, background: '#ecfeff', borderColor: '#a5f3fc', color: '#155e75' }}>
-            📋 تم التعرف على <b>ملف مهام المسوقين</b>: {rows.length} صف مكتمل — المحافظة من اسم المندوب، رقم المهمة = رقم الفاتورة،
-            والمذخر من associated_client. الملف بلا تاريخ: اختر «التاريخ لكل الصفوف الفارغة» أسفل الجدول.
+            📋 تم التعرف على <b>ملف طلبيات المسوقين</b>: {rows.length} صف ايتم مكتمل — رقم الطلبية = رقم الفاتورة، والمذخر من associated-client.
+            {rows.some(r => r.date)
+              ? <> التاريخ من created، والمحافظة من client-city (وإلا من اسم المسوق). الملف بلا أسعار: تُسعَّر الايتمات من الكتالوج بعد «مطابقة الأسماء».</>
+              : <> المحافظة من اسم المندوب. الملف بلا تاريخ: اختر «التاريخ لكل الصفوف الفارغة» أسفل الجدول.</>}
           </div>
         )}
 

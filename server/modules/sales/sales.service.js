@@ -2819,17 +2819,19 @@ export async function parseWarehouseGapFile(buffer, userId = null) {
 
   // الشركة تُستكمل من الايتم إن تُركت فارغة (احتياط لو لم تُحسب الصيغة عند التعبئة)،
   // والسعر يُستكمل كما كان.
+  // تنبيه واحد لكل ايتم بلا سعر (ملف طلبيات المسوقين: آلاف الصفوف بلا سعر — تُسعَّر في النافذة بعد «مطابقة الأسماء»).
+  const unpriced = new Set();
   const enriched = rows.map(r => {
     const cat = byKey.get(normalizeItemKey(r.item));
     const withCompany = !r.company && cat?.companyName ? { ...r, company: cat.companyName } : r;
     if (withCompany.unitPrice || withCompany.totalValue) return withCompany;
     const price = cat?.unitPrice;
-    if (price == null) {
-      warnings.push(`الايتم "${r.item}" (${r.pharmacy || 'بلا اسم صيدلية'}): لا يوجد سعر مذخر مسجَّل له — أدخل السعر يدوياً قبل الحفظ.`);
-      return withCompany;
-    }
+    if (price == null) { unpriced.add(r.item); return withCompany; }
     return { ...withCompany, unitPrice: price, totalValue: price * r.quantity };
   });
+  if (unpriced.size && format !== 'tasks') {
+    warnings.push(`${unpriced.size} ايتم بلا سعر مذخر مسجَّل (${[...unpriced].slice(0, 5).join('، ')}${unpriced.size > 5 ? '…' : ''}) — أدخل السعر يدوياً قبل الحفظ.`);
+  }
 
   return { rows: enriched, warnings, format };
 }

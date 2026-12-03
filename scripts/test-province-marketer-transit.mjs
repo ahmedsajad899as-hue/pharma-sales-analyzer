@@ -61,4 +61,19 @@ t('«ليث حسين / فارمسي / هيت» ← الأنبار', () => assert
 t('«سجاد احمد / مسوقين/ السماوة» ← المثنى', () => assert.equal(provinceFromText('سجاد احمد / مسوقين/ السماوة', lookup)?.name, 'المثنى'));
 t('«علي ماجد» بلا محافظة', () => assert.equal(provinceFromText('علي ماجد', lookup), null));
 
+// ملف طلبيات المسوقين (tasks_export): order-details والمدينة الإنكليزية.
+const { parseOrderDetails, provinceFromCity } = await import('../server/lib/warehouseGapTemplate.js');
+t('order-details: ايتمان بكمية وبونص', () => assert.deepEqual(
+  parseOrderDetails('Dikloron   Deva   50 g   Gel\n(Quantity: 10)\n\nDEVIT-3amp  Deva\n(Quantity: 20 / Bonus: 6)'),
+  [{ item: 'Dikloron Deva 50 g Gel', quantity: 10, bonus: 0 }, { item: 'DEVIT-3amp Deva', quantity: 20, bonus: 6 }]));
+t('order-details: سطر Note يُتجاوز، واسم على سطرين يُجمع', () => assert.deepEqual(
+  parseOrderDetails('Note: تم التوفير\nAmikaver 5 ampoule\n( osel )\n(Quantity: 5)'),
+  [{ item: 'Amikaver 5 ampoule ( osel )', quantity: 5, bonus: 0 }]));
+t('المدن: aldiwaniyah ← القادسية، dhiqar ← ذي قار، almuthanna ← المثنى', () => {
+  assert.equal(provinceFromCity('aldiwaniyah'), 'القادسية');
+  assert.equal(provinceFromCity('dhiqar'), 'ذي قار');
+  assert.equal(provinceFromCity('almuthanna'), 'المثنى');
+  assert.equal(provinceFromCity('mars'), '');
+});
+
 console.log(`\n${n} اختبار ناجح`);

@@ -252,6 +252,8 @@ export function parseWarehouseGapWorkbook(buffer) {
   const raw = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '' });
   if (raw.length < 1) return { rows: [], warnings: ['الملف فارغ.'] };
 
+  const orders = parseTaskOrdersExport(raw);
+  if (orders) return orders;
   const tasks = parseTaskExport(raw);
   if (tasks) return tasks;
 
@@ -365,6 +367,97 @@ const taskNum = v => {
   return m ? Number(m[0].replace(/,/g, '')) : 0;
 };
 const TASK_DONE_RE = /^(?!.*(?:not|un|غير))(?=.*(?:complete|done|deliver|مكتمل|منجز|مسلم))/i;
+
+// ─── ملف طلبيات مسوقي المحافظات (tasks_export، تبويب Tasks) ──────────────────
+// اعتمده المستخدم 2026-12-03 كمصدر لكوديشن مسوقي المحافظات. طلبية لكل صف، وايتماتها
+// نصاً في order-details: «Dikloron Deva 50 g Gel ⏎ (Quantity: 10 / Bonus: 3)» — بلا سعر
+// (يُسعَّر من الكتالوج بعد «مطابقة الأسماء»). id = رقم الطلبية، task-to = المسوق،
+// client = الصيدلية، created = تاريخ الإنشاء، client-city = محافظة الصيدلية بالإنكليزي،
+// associated-client = المذخر المجهِّز.
+const ORDER_QTY_RE = /^\(\s*quantity\s*:\s*([\d.,]+)\s*(?:\/\s*bonus\s*:\s*([\d.,]+)\s*)?\)$/i;
+const CITY_PROVINCE = {
+  baghdad: 'بغداد', basra: 'البصرة', basrah: 'البصرة', nineveh: 'نينوى', ninawa: 'نينوى', mosul: 'نينوى',
+  erbil: 'أربيل', arbil: 'أربيل', sulaymaniyah: 'السليمانية', sulaimaniyah: 'السليمانية', duhok: 'دهوك', dohuk: 'دهوك',
+  kirkuk: 'كركوك', diyala: 'ديالى', alanbar: 'الأنبار', anbar: 'الأنبار', babil: 'بابل', babylon: 'بابل',
+  karbala: 'كربلاء', najaf: 'النجف', alnajaf: 'النجف', wasit: 'واسط', kut: 'واسط', salahaddin: 'صلاح الدين', salahuddin: 'صلاح الدين',
+  aldiwaniyah: 'القادسية', diwaniyah: 'القادسية', qadisiyah: 'القادسية', alqadisiyah: 'القادسية',
+  maysan: 'ميسان', missan: 'ميسان', dhiqar: 'ذي قار', thiqar: 'ذي قار', nasiriyah: 'ذي قار',
+  almuthanna: 'المثنى', muthanna: 'المثنى', samawah: 'المثنى',
+};
+/** «al-anbar» / «Dhi Qar» → الاسم الرسمي، أو '' */
+export function provinceFromCity(city) {
+  const k = String(city ?? '').toLowerCase().replace(/[^a-z]/g, '');
+  return CITY_PROVINCE[k] || '';
+}
+/** نص order-details ← [{item, quantity, bonus}] — أسطر «Note:» تُتجاوز. نقيّ. */
+export function parseOrderDetails(text) {
+  const out = [];
+  let name = [];
+  for (const raw of String(text ?? '').split(/\r?\n/)) {
+    const l = raw.trim();
+    if (!l || /^note\s*:/i.test(l)) continue;
+    const m = l.match(ORDER_QTY_RE);
+    if (!m) { name.push(l.replace(/\s+/g, ' ')); continue; }
+    const item = name.join(' ').trim();
+    name = [];
+    const quantity = Number(m[1].replace(/,/g, '')) || 0;
+    if (item && quantity > 0) out.push({ item, quantity, bonus: m[2] ? Number(m[2].replace(/,/g, '')) || 0 : 0 });
+  }
+  return out;
+}
+
+/** @returns {{rows:object[], warnings:string[], format:'tasks'}|null} null = ليس ملف طلبيات */
+function parseTaskOrdersExport(raw) {
+  const head = (raw[0] || []).map(taskKey);
+  const col = name => head.indexOf(name);
+  const idx = {
+    id: col('id'), repName: col('task_to'), pharmacy: col('client'), status: col('status'), created: col('created'),
+    schedule: col('schedule'), details: col('order_details'), city: col('client_city'), warehouse: col('associated_client'),
+    type: col('task_type'),
+  };
+  if (idx.details === -1 || idx.repName === -1) return null;
+  const cell = (r, f) => (idx[f] !== -1 ? r[idx[f]] : '');
+  const text = (r, f) => String(cell(r, f) ?? '').trim();
+  const day = (v) => {
+    if (typeof v === 'number' && v > 20000 && v < 80000) return new Date(Math.round((v - 25569) * 86400000)).toISOString().slice(0, 10);
+    const m = String(v ?? '').match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+    return m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : undefined;
+  };
+  const warnings = [];
+  const rows = [];
+  const skippedStatus = new Map();
+  let noItems = 0, notOrder = 0;
+  const unknownCity = new Set();
+  for (let i = 1; i < raw.length; i++) {
+    const r = raw[i];
+    if (!r || r.every(c => String(c ?? '').trim() === '')) continue;
+    const status = text(r, 'status');
+    if (status && !TASK_DONE_RE.test(status)) { skippedStatus.set(status, (skippedStatus.get(status) || 0) + 1); continue; }
+    const type = text(r, 'type');
+    if (type && !/order|طلب/i.test(type)) { notOrder++; continue; }
+    const lines = parseOrderDetails(cell(r, 'details'));
+    const repName = text(r, 'repName');
+    if (!lines.length || !repName) { noItems++; continue; }
+    const city = text(r, 'city');
+    const province = provinceFromCity(city);
+    if (city && !province) unknownCity.add(city);
+    const base = {
+      repName,
+      pharmacy: text(r, 'pharmacy') || undefined,
+      warehouse: text(r, 'warehouse') || undefined,
+      invoiceNumber: text(r, 'id') || undefined,
+      date: day(cell(r, 'created')) || day(cell(r, 'schedule')),
+      // فارغة ← تُستنتج من اسم المسوق ثم المذخر (attachTaskProvinces).
+      province: province || undefined,
+    };
+    for (const l of lines) rows.push({ ...base, item: l.item, quantity: l.quantity, ...(l.bonus ? { bonus: l.bonus } : {}) });
+  }
+  for (const [st, n] of skippedStatus) warnings.push(`تم تجاهل ${n} طلبية حالتها «${st}» (المكتملة فقط تُحتسب مبيعاً).`);
+  if (notOrder) warnings.push(`تم تجاهل ${notOrder} مهمة ليست طلبية.`);
+  if (noItems) warnings.push(`تم تجاهل ${noItems} طلبية بلا ايتمات أو بلا مسوق.`);
+  if (unknownCity.size) warnings.push(`مدينة غير معروفة (${[...unknownCity].slice(0, 5).join('، ')}) — المحافظة تُستنتج من اسم المسوق.`);
+  return { rows, warnings, format: 'tasks' };
+}
 
 /** @returns {{rows:object[], warnings:string[], format:'tasks'}|null} null = ليس ملف مهام */
 function parseTaskExport(raw) {

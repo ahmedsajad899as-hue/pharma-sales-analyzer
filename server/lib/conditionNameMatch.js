@@ -50,8 +50,13 @@ export async function matchConditionNames(user, pairs = []) {
   const owners = await loadItemOwnerManagers(officeId).catch(() => new Map());
   const sciName = new Map(sci.map(s => [s.id, s.name]));
 
+  // سعر المذخر (وإلا سعر المكتب): ملف طلبيات المسوقين بلا أسعار، فيُسعَّر الصف بعد المطابقة.
+  const priceRows = ctx.catalog.length
+    ? await prisma.item.findMany({ where: { id: { in: ctx.catalog.map(c => c.id) } }, select: { id: true, price: true, warehousePrice: true } })
+    : [];
+  const priceOf = new Map(priceRows.map(p => [p.id, p.warehousePrice ?? p.price ?? null]));
   const catalog = ctx.catalog
-    .map(c => ({ id: c.id, name: c.name, company: sciName.get(c.scientificCompanyId) ?? null, team: owners.get(c.id)?.companyName ?? null }))
+    .map(c => ({ id: c.id, name: c.name, company: sciName.get(c.scientificCompanyId) ?? null, team: owners.get(c.id)?.companyName ?? null, price: priceOf.get(c.id) ?? null }))
     .sort((a, b) => a.name.localeCompare(b.name));
   const byId = new Map(catalog.map(c => [c.id, c]));
 
