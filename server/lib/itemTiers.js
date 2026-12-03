@@ -16,6 +16,7 @@
 
 import prisma from './prisma.js';
 import { normalizeItemKey } from './itemResolver.js';
+import { versionMemo } from './versionMemo.js';
 
 export const TIER_MAIN = 'main';
 export const TIER_SECONDARY = 'secondary';
@@ -124,7 +125,8 @@ export async function applyItemTiersToRows(userId, rows) {
   // تحسين لا شرط: أي فشل (جدول لم يُرحَّل بعد مثلاً) لا يُسقط تقرير المسوّق — يبقى بلا فئات.
   let t;
   try {
-    t = await resolveUserItemTiers(userId);
+    // يُطلب لكل مسوّق في خريطة المحافظات — مرة لكل مستخدم ونسخة بيانات (القيمة تُقرأ فقط هنا).
+    t = await versionMemo(`itemTiers|${userId}`, () => resolveUserItemTiers(userId));
   } catch (e) {
     console.warn('[itemTiers] skipped for user', userId, '-', e.message);
     return { rows, mode: null };

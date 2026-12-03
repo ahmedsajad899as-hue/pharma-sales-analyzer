@@ -1682,7 +1682,12 @@ async function loadProvinceMarketerIndex() {
 }
 
 /** أصحاب الصيدليات بين مسوقي المحافظات + الفهرس نفسه. */
-async function loadProvinceTransitContext() {
+// يُطلب لكل مسوّق في خريطة المحافظات، وفحص بصمة loadPharmacyOwners (عدّ صفوف ملفات اللكوديشن
+// وطلبيات المندوبين) وحده ثقيل — مرة لكل نسخة بيانات (أي كتابة تغيّر النسخة فيُعاد).
+function loadProvinceTransitContext() {
+  return versionMemo('provinceTransitCtx', loadProvinceTransitContextRaw);
+}
+async function loadProvinceTransitContextRaw() {
   const index = await loadProvinceMarketerIndex();
   const owners = await loadPharmacyOwners({ nameKeyToRep: index.nameKeyToRep, userToRep: index.userToRep, normalizeName: normalizeRepName, coreName: repCoreKey });
   return { index, owners };
