@@ -2163,6 +2163,14 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
         mercatoNameMatchIds.length && hasItems ? prisma.sale.count({ where: { ...base, itemId: { in: itemIds } } }) : -1,
         mercatoNameMatchIds.length ? prisma.sale.count({ where: { ...base, isHidden: true } }) : 0,
       ]);
+      if (rep.id === 199 || rep.id === 201) {
+        const core = repCoreKey(rep.name);
+        const near = allMedReps.filter(r => repCoreKey(r.name) === core || _normalizeAr(r.name).startsWith(core));
+        for (const m of near) {
+          const n = await prisma.sale.count({ where: { uploadedFileId: { in: mercatoFileIds }, representativeId: m.id, isHidden: false, ...dateFilter } });
+          console.log(`[mk-diag2] ${rep.id} med=${m.id} «${m.name}» key=«${_normalizeAr(m.name)}» core=«${repCoreKey(m.name)}» repCore=«${core}» rows=${n} inCand=${nameMatchCandidates.includes(m.id)}`);
+        }
+      }
       console.log(`[mk-diag] ${rep.id} ${rep.name} cand=${nameMatchCandidates.length} match=${mercatoNameMatchIds.length} rows=${all} inItems=${inItems} hidden=${hidden} items=${hasItems ? itemIds.length : 0}`);
     } catch (e) { console.error('[mk-diag]', e?.message?.slice(0, 200)); }
   }
