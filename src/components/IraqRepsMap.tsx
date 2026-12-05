@@ -1213,14 +1213,16 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
   const nameBtn = (id: number | null, label: string, province: string, opts: { leader?: boolean; active?: boolean; u?: number | null } = {}) => {
     const { leader = false, active: isActive = true, u = null } = opts;
     // مندوب في فريق المحافظة: الضغط يفتح جدول ايتماته (نافذة الفرق). غيره: تقريره كما كان.
-    const items = !leader && u != null && !marketersOnly;
-    // المسوّق: الضغط يفتح نافذة ربط اسمه في ملف المسوقين (وفيها زر تقريره)
-    const link = marketers && !items && id != null && !!token;
-    const clickable = items || link || (!!onOpenRep && id != null && repIdSet.has(id));
+    const items = !leader && u != null && !marketersOnly && !marketers;
+    // المسوّق (طلب 12-05): الضغط يفتح تقريره (ايتماته وأرقامها ثم اللكوديشن) كالعلمي؛
+    // نافذة ربط اسمه في ملف المسوقين صارت زر 🔗 صغيراً بجانب الاسم.
+    const report = !items && !!onOpenRep && id != null && repIdSet.has(id);
+    const link = marketers && !items && !leader && id != null && !!token;
+    const clickable = items || report || link;
     const on = clickable && ((items && teamsOpen && dirRepUserId === u) || (String(id) === selectedRepId && province === selectedProvince));
-    return (
-      <button type="button" disabled={!clickable} title={clickable ? (items ? `ايتمات ${label} في ${province}` : link ? `ربط ${label} باسمه في ملف المسوقين` : `فتح تقرير ${label}`) : undefined}
-        onClick={e => { e.stopPropagation(); if (items) openRepItems(u!, province); else if (link) setLinkRep({ id: id!, name: label, province }); else if (clickable) onOpenRep!(id!, province); }}
+    const btn = (
+      <button type="button" disabled={!clickable} title={clickable ? (items ? `ايتمات ${label} في ${province}` : report ? `فتح تقرير ${label}` : `ربط ${label} باسمه في ملف المسوقين`) : undefined}
+        onClick={e => { e.stopPropagation(); if (items) openRepItems(u!, province); else if (report) onOpenRep!(id!, province); else if (link) setLinkRep({ id: id!, name: label, province }); }}
         style={{
           // opacity: اسم بلا تقرير يبقى واضحاً، و button:disabled في App.css كان يبهته
           background: 'none', border: 'none', padding: '0 1px', opacity: 1, cursor: clickable ? 'pointer' : 'default', fontSize: leader ? 14.5 : 12.5, lineHeight: 1.5,
@@ -1229,6 +1231,15 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
         }}>
         {label}{isActive ? '' : ' (غير نشط)'}
       </button>
+    );
+    if (!(link && report)) return btn;
+    return (
+      <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+        {btn}
+        <button type="button" title={`ربط ${label} باسمه في ملف المسوقين`}
+          onClick={e => { e.stopPropagation(); setLinkRep({ id: id!, name: label, province }); }}
+          style={{ background: 'none', border: 'none', padding: '0 2px', cursor: 'pointer', fontSize: 11, lineHeight: 1, opacity: 0.55 }}>🔗</button>
+      </span>
     );
   };
 
