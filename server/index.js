@@ -251,7 +251,12 @@ app.get('/api/health', (req, res) => {
 
 // ── تشخيص فشل تحديد الموقع (سيرفي المندوب على الآيفون) — يُكتب في سجل PM2 فقط ──
 // عام بلا توكن عمداً: الفشل قد يقع قبل أي شيء آخر. الحجم مقصوص.
+// مطفأ افتراضياً. التشغيل/الإطفاء بلا نشر ولا إعادة تشغيل — وجود الملف = مفعّل:
+//   تشغيل:  mkdir -p /var/lib/pharma-sales && touch /var/lib/pharma-sales/geo-diag.on
+//   إطفاء:  rm -f /var/lib/pharma-sales/geo-diag.on
+const GEO_DIAG_FLAG = process.env.GEO_DIAG_FLAG || '/var/lib/pharma-sales/geo-diag.on';
 app.post('/api/diag/geo', (req, res) => {
+  if (!fs.existsSync(GEO_DIAG_FLAG)) return res.json({ ok: true, enabled: false });
   try {
     const s = JSON.stringify(req.body || {}).slice(0, 4000);
     console.log(`[geo-diag] ${new Date().toISOString()} ip=${req.headers['x-forwarded-for'] || req.ip} ${s}`);
