@@ -1100,7 +1100,57 @@ export async function resolveSciRepItemIds(id, repUsersArg = null) {
       itemIds = itemIds ? itemIds.filter(id => allowed.has(id)) : union;
     }
   }
+  // مندوب بلا أي تحديد ايتمات = ايتمات مدير شركته (طلب صريح 2026-12-05). سابقاً كانت القائمة
+  // الفارغة تعني «كل ايتمات النظام»، فظهرت في «humanis — كل من تحتها» ايتمات deva/AROMA التي
+  // باعها تجاريّو مناطق المندوب أو سُجّلت باسمه في ميركاتو. المسوقون مستثنون (لا شركة لهم).
+  if (itemIds === null && repUsers.length && !(await isPharmacyRepId(id))) {
+    itemIds = await companyManagerItemIds(repUsers.map(u => u.id));
+  }
   return { itemIds, itemLinks };
+}
+
+const isPharmacyRepId = (repId) => versionMemo(`repKind|${repId}`, async () =>
+  (await prisma.scientificRepresentative.findUnique({ where: { id: repId }, select: { repKind: true } }))?.repKind === PHARMACY_KIND);
+
+/**
+ * ايتمات «مدير الشركة» لحسابات مندوب (null = لا مدير أو مديره بلا ايتمات → بلا قيد كما كان).
+ * المدير: أقرب company_manager في سلسلة المدراء (مندوب ← تيم ليدر ← مدير الشركة)، وإلا مدير
+ * الشركة الرئيسية للمندوب في مكتبه. مدير المسوقين ليس مدير شركة (كما في loadOfficeTeams).
+ */
+function companyManagerItemIds(userIds) {
+  return versionMemo(`repMgrItems|${idsKey(userIds)}`, async () => {
+    const isCompanyMgr = { role: 'company_manager', isActive: true, NOT: { linkedRep: { is: { repKind: PHARMACY_KIND } } } };
+    let managerIds = [];
+    const seen = new Set(userIds);
+    let frontier = [...userIds];
+    for (let depth = 0; depth < 5 && frontier.length && !managerIds.length; depth++) {
+      const ups = [...new Set((await prisma.userManagerAssignment.findMany({
+        where: { userId: { in: frontier } }, select: { managerId: true },
+      })).map(r => r.managerId))].filter(mid => !seen.has(mid));
+      ups.forEach(mid => seen.add(mid));
+      if (!ups.length) break;
+      managerIds = (await prisma.user.findMany({ where: { id: { in: ups }, ...isCompanyMgr }, select: { id: true } })).map(u => u.id);
+      frontier = ups;
+    }
+    if (!managerIds.length) {
+      const users = await prisma.user.findMany({
+        where: { id: { in: userIds } },
+        select: { officeId: true, companyAssignments: { where: { isPrimary: true }, select: { companyId: true } } },
+      });
+      const officeIds = [...new Set(users.map(u => u.officeId).filter(o => o != null))];
+      const companyIds = [...new Set(users.flatMap(u => u.companyAssignments.map(a => a.companyId)))];
+      if (officeIds.length && companyIds.length) {
+        managerIds = (await prisma.user.findMany({
+          where: { ...isCompanyMgr, officeId: { in: officeIds }, companyAssignments: { some: { isPrimary: true, companyId: { in: companyIds } } } },
+          select: { id: true },
+        })).map(u => u.id);
+      }
+    }
+    if (!managerIds.length) return null;
+    const lists = (await Promise.all(managerIds.map(mid => resolveEffectiveItemIds(mid)))).filter(Boolean);
+    const ids = [...new Set(lists.flat())];
+    return ids.length ? ids : null;
+  }).then(ids => (ids ? [...ids] : null));
 }
 /**
  * سجلات الايتمات ضمن نطاق المندوب — لصفحة التارگت الشهري.
