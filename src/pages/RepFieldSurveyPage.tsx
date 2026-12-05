@@ -97,11 +97,29 @@ const IS_IOS = typeof navigator !== 'undefined' && (
 const IN_APP_BROWSER = typeof navigator !== 'undefined'
   && /FBAN|FBAV|Instagram|Line\/|Telegram|WhatsApp|Snapchat|TikTok|; wv\)/i.test(navigator.userAgent);
 const IS_IOS_CHROME = typeof navigator !== 'undefined' && /CriOS/.test(navigator.userAgent);
+// مفتوح كتطبيق من أيقونة الشاشة الرئيسية (لا داخل Safari)
+const IS_STANDALONE = typeof window !== 'undefined' && (
+  (navigator as any).standalone === true || !!window.matchMedia?.('(display-mode: standalone)').matches
+);
 
 // detail: نص الخطأ الخام من المتصفح — يُعرض صغيراً لتشخيص الحالة من صورة الشاشة
 function permissionDeniedMessage(detail?: string): string {
   const tail = detail ? `\n(تفاصيل: ${detail})` : '';
   if (!IS_IOS) return 'تم رفض إذن الموقع. فعّله من إعدادات المتصفح ثم أعد المحاولة.' + tail;
+  // تطبيق مضاف للشاشة الرئيسية: له مخزن أذونات خاص به، والرفض يبقى محفوظاً فيه ولا
+  // تغيّره إعدادات Safari ولا إعدادات الآيفون (ثبت من سجل geo-diag 12-05: standalone + perm=denied).
+  // الحل الوحيد: حذف الأيقونة وإعادة إضافتها، أو فتح الموقع من Safari.
+  if (IS_STANDALONE) {
+    return [
+      'أنت تفتح الموقع من أيقونة على الشاشة الرئيسية، وهذه الأيقونة حفظت «رفض الموقع» من مرة سابقة — إعدادات Safari والآيفون لا تغيّرها.',
+      'الحل:',
+      '1) اضغط مطولاً على أيقونة Ordine في الشاشة الرئيسية ← «حذف الإشارة المرجعية/حذف التطبيق».',
+      '2) افتح Safari واكتب ordinesales.xyz وسجّل الدخول.',
+      '3) (اختياري) زر المشاركة ⬆️ ← «إضافة إلى الشاشة الرئيسية».',
+      '4) اضغط «تحديد الموقع» وعندما يسألك عن الموقع اختر «السماح».',
+      'أو ببساطة: استعمل الموقع من Safari مباشرة بدل الأيقونة.',
+    ].join('\n') + tail;
+  }
   // إذا كان «مواقع Safari» على «أبداً» في خدمات الموقع، يرفض النظام فوراً دون أن
   // يسأل — حتى لو كان إذن الموقع داخل إعدادات Safari «السماح». هذا هو السبب الأشيع.
   const app = IS_IOS_CHROME ? 'Chrome' : '«مواقع Safari»';
