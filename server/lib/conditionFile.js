@@ -16,8 +16,11 @@ import prisma from './prisma.js';
 import { CONDITION_VARIANT, fileVariant, fingerprintRows } from './saleFingerprint.js';
 import { resolveCumulativeTarget, openMergeBatch, closeMergeBatch, refreshCumulativeFile, monthsLabelOf } from './cumulativeFile.js';
 import { UNDATED_CUTOFF, buildMonthFilter } from './salesMonths.js';
-import { repCoreName, buildRepIndex, matchRepName } from './repNameMatch.js';
+import { repCoreName, repCoreKey, normalizeRepName, buildRepIndex, matchRepName } from './repNameMatch.js';
+import { leaderSide } from './repNamePickerTree.js';
+import { PROVINCE_MARKETER_WHERE } from './provinceScope.js';
 import { getManagerRoster } from './managerRoster.js';
+import { isOfficeWideRosterRole } from './officeScope.js';
 import { loadItemOwnerManagers } from './itemOwnerManager.js';
 import { loadManagerSeat, loadProvinceSeatReps } from './provinceSeats.js';
 import { loadTransitSales, officeFileIdsOf } from './transitOrders.js';
@@ -74,8 +77,67 @@ async function loadProvinceResolver() {
   };
 }
 
-export async function loadConditionSheets(fileId, { month = null, transit = null } = {}) {
+// ── اسم الصف ← حساب المندوب (طلب 2026-12-06: «حسين علي عبدالله» له لكوديشن في تقريره ولا
+// يظهر اسمه في الملف). التقرير (resolveSciRepSales) ينسب الصف بالاسم كاملاً + روابط الأسماء
+// (SciRepNameLink) + النواة؛ والملف كان يعرض الاسم الخام وحده، فصفٌّ باسم مختصر في الملف
+// يظهر بشيت آخر (ويُسقطه فلتر الفريق عند حسابات المكتب). الآن الشيت = الحساب بنفس المفاتيح.
+
+/**
+ * دالة نقية: أسماء الملف ← حساب. الاسم كاملاً، ثم رابط الاسم، ثم النواة (بلا لاحقة «/ المنطقة»)
+ * — كلٌّ بشرط أن يخصّ حساباً واحداً، وإلا لا حسم (يبقى الاسم الخام).
+ * @param {{userId:number, name:string, repName?:string|null, repId?:number|null}[]} accounts
+ * @param {{fromKey:string, repId:number}[]} links
+ */
+export function buildAccountNameResolver(accounts, links = []) {
+  const full = new Map(), core = new Map(), linked = new Map(), byRep = new Map();
+  const add = (m, k, a) => { if (!k) return; if (!m.has(k)) m.set(k, new Set()); m.get(k).add(a); };
+  for (const a of accounts) {
+    for (const n of new Set([a.name, a.repName].filter(Boolean))) { add(full, normalizeRepName(n), a); add(core, repCoreKey(n), a); }
+    if (a.repId != null) { if (!byRep.has(a.repId)) byRep.set(a.repId, new Set()); byRep.get(a.repId).add(a); }
+  }
+  for (const l of links) for (const a of byRep.get(l.repId) ?? []) add(linked, l.fromKey, a);
+  const one = (m, k) => { const set = m.get(k); return set && set.size === 1 ? [...set][0] : null; };
+  return (name) => {
+    const v = String(name ?? '').trim();
+    if (!v) return null;
+    return one(full, normalizeRepName(v)) || one(linked, normalizeRepName(v)) || one(core, repCoreKey(v));
+  };
+}
+
+const ACCOUNT_ROLES = ['scientific_rep', 'team_leader', 'commercial_rep'];
+const accountResolverMemo = new Map(); // officeId -> { ver, at, promise }
+async function loadAccountResolver(officeId) {
+  if (officeId == null) return () => null;
+  const ver = getDataVersion();
+  const hit = accountResolverMemo.get(officeId);
+  if (hit && hit.ver === ver && Date.now() - hit.at < REP_SCOPES_TTL) return hit.promise;
+  const promise = (async () => {
+    const users = await prisma.user.findMany({
+      where:  { officeId, isActive: true, role: { in: ACCOUNT_ROLES } },
+      select: { id: true, displayName: true, username: true, linkedRepId: true, linkedRep: { select: { name: true } } },
+    });
+    const repIds = [...new Set(users.map(u => u.linkedRepId).filter(x => x != null))];
+    const links = repIds.length
+      ? await prisma.sciRepNameLink.findMany({ where: { scientificRepId: { in: repIds } }, select: { fromKey: true, scientificRepId: true } })
+      : [];
+    return buildAccountNameResolver(
+      users.map(u => ({ userId: u.id, name: u.displayName || u.username, repName: u.linkedRep?.name ?? null, repId: u.linkedRepId })),
+      links.map(l => ({ fromKey: l.fromKey, repId: l.scientificRepId })),
+    );
+  })();
+  accountResolverMemo.set(officeId, { ver, at: Date.now(), promise });
+  promise.catch(() => accountResolverMemo.delete(officeId));
+  return promise;
+}
+
+async function fileOfficeId(fileId) {
+  const f = await prisma.uploadedFile.findUnique({ where: { id: fileId }, select: { user: { select: { officeId: true } } } });
+  return f?.user?.officeId ?? null;
+}
+
+export async function loadConditionSheets(fileId, { month = null, transit = null, officeId = undefined } = {}) {
   const provinceOf = await loadProvinceResolver();
+  const accountOf = await loadAccountResolver(officeId !== undefined ? officeId : await fileOfficeId(fileId));
   const sales = await prisma.sale.findMany({
     where:   { uploadedFileId: fileId, isHidden: false, recordType: 'sale', ...buildMonthFilter(month) },
     orderBy: [{ saleDate: 'asc' }, { id: 'asc' }],
@@ -89,7 +151,11 @@ export async function loadConditionSheets(fileId, { month = null, transit = null
   const byRep = new Map();
   for (const s of sales) {
     const raw = parseRaw(s.rawData);
-    const rep = repCoreName(String(raw.scientificRep || s.representative?.name || '').trim()) || NO_REP;
+    const sciName = String(raw.scientificRep || '').trim();
+    const fileName = String(s.representative?.name || '').trim();
+    // الحساب (بمفاتيح التقرير) وإلا الاسم الخام كما كان.
+    const account = accountOf(sciName) || accountOf(fileName);
+    const rep = (account ? repCoreName(account.name) : repCoreName(sciName || fileName)) || NO_REP;
     const qty = Number(s.quantity) || 0;
     const total = Number(s.totalValue) || 0;
     const row = {
@@ -113,6 +179,7 @@ export async function loadConditionSheets(fileId, { month = null, transit = null
     };
     if (!byRep.has(rep)) byRep.set(rep, { rep, rows: [], quantity: 0, total: 0, orders: new Set() });
     const g = byRep.get(rep);
+    if (account) g.userId ??= account.userId;
     g.rows.push(row);
     g.quantity += qty;
     g.total += total;
@@ -133,6 +200,7 @@ export async function loadConditionSheets(fileId, { month = null, transit = null
         const rep = keyOf(name);
         if (!byRep.has(rep)) byRep.set(rep, { rep, rows: [], quantity: 0, total: 0, orders: new Set() });
         const g = byRep.get(rep);
+        if (name !== NO_REP) g.userId ??= accountOf(name)?.userId;
         g.rows.push({ ...row, rep });
         g.quantity += row.quantity;
         g.total += row.total;
@@ -143,7 +211,7 @@ export async function loadConditionSheets(fileId, { month = null, transit = null
   }
 
   return [...byRep.values()]
-    .map(g => ({ rep: g.rep, rows: g.rows, quantity: g.quantity, total: g.total, orders: g.orders.size }))
+    .map(g => ({ rep: g.rep, ...(g.userId != null ? { userId: g.userId } : {}), rows: g.rows, quantity: g.quantity, total: g.total, orders: g.orders.size }))
     .sort((a, b) => (a.rep === NO_REP) - (b.rep === NO_REP) || b.total - a.total);
 }
 
@@ -338,8 +406,19 @@ export async function scopeSheetsToRoster(sheets, user) {
   const seat = user.role === 'company_manager' ? await loadManagerSeat(user.id) : null;
   const seatReps = seat ? await loadProvinceSeatReps(seat) : [];
   const index = buildRepIndex([...roster.reps.map(r => ({ id: r.userId, name: r.name })), ...seatReps]);
+  const rosterIds = new Set([...roster.reps.map(r => r.userId), ...seatReps.map(r => r.id)]);
+  // المسوق لا ينتمي لشركة (يعمل للمكتب كله): حسابات المكتب تراه وإن لم تُسنَد له شركاتها.
+  if (isOfficeWideRosterRole(user.role)) {
+    const ids = [...new Set(sheets.map(sh => sh.userId).filter(id => id != null && !rosterIds.has(id)))];
+    if (ids.length) {
+      const marketers = await prisma.user.findMany({ where: { id: { in: ids }, linkedRep: { repKind: PHARMACY_KIND } }, select: { id: true } });
+      for (const m of marketers) rosterIds.add(m.id);
+    }
+  }
   const inRoster = sheets.filter(sh => {
     if (sh.rep === NO_REP) return false;
+    // الشيت محسوم لحساب (loadConditionSheets) ← بالمعرّف، لا بالاسم.
+    if (sh.userId != null) return rosterIds.has(sh.userId);
     const m = matchRepName(sh.rep, index);
     if (m.status === 'exact') return true;
     const top = m.suggestions[0], second = m.suggestions[1];
@@ -411,11 +490,12 @@ export function filterSheetsByProvince(sheets, scope) {
  */
 export async function attachConditionTeams(sheets, officeId) {
   if (officeId == null || !sheets.length) return;
-  const [users, provRows, owners] = await Promise.all([
+  const [users, provRows, owners, provinceMarketers] = await Promise.all([
     prisma.user.findMany({
       where: { officeId, isActive: true, role: { in: ['scientific_rep', 'team_leader', 'commercial_rep'] } },
       select: {
-        id: true, displayName: true, username: true,
+        id: true, displayName: true, username: true, role: true,
+        managersOfUser: { select: { managerId: true } },
         companyAssignments: { select: { isPrimary: true, company: { select: { name: true } } } },
         subProvinceAssignments: { select: { subProvince: { select: { name: true } } } },
         linkedRep: { select: { repKind: true, areas: { select: { area: { select: { subProvince: { select: { name: true } } } } } } } },
@@ -426,27 +506,59 @@ export async function attachConditionTeams(sheets, officeId) {
       select: { repUserId: true, company: { select: { name: true } } },
     }),
     loadItemOwnerManagers(officeId),
+    prisma.user.findMany({ where: { AND: [PROVINCE_MARKETER_WHERE, { officeId }] }, select: { id: true } }),
   ]);
   const provCompany = new Map();
   for (const r of provRows) if (!provCompany.has(r.repUserId)) provCompany.set(r.repUserId, r.company?.name);
-  const teamOf = new Map(users.map(u => {
-    if (u.linkedRep?.repKind === PHARMACY_KIND) {
-      const side = repSideOf(u.subProvinceAssignments.map(a => a.subProvince?.name), (u.linkedRep.areas || []).map(a => a.area?.subProvince?.name));
-      return [u.id, side ? `مسوقين ${side}` : 'مسوقين'];
-    }
-    const co = (u.companyAssignments.find(a => a.isPrimary) ?? u.companyAssignments[0])?.company?.name || provCompany.get(u.id) || null;
-    return [u.id, co];
-  }));
+  const teamOf = marketerAwareTeams(users.map(u => ({
+    id: u.id, name: u.displayName || u.username, role: u.role,
+    managerIds: u.managersOfUser.map(m => m.managerId),
+    marketer: u.linkedRep?.repKind === PHARMACY_KIND,
+    provinceMarketer: provinceMarketers.some(p => p.id === u.id),
+    side: repSideOf(u.subProvinceAssignments.map(a => a.subProvince?.name), (u.linkedRep?.areas || []).map(a => a.area?.subProvince?.name)),
+    company: (u.companyAssignments.find(a => a.isPrimary) ?? u.companyAssignments[0])?.company?.name || provCompany.get(u.id) || null,
+  })));
   const index = buildRepIndex(users.map(u => ({ id: u.id, name: u.displayName || u.username })));
   for (const sh of sheets) {
     if (sh.rep === NO_REP) { sh.team = null; continue; }
-    const m = matchRepName(sh.rep, index);
-    const top = m.suggestions?.[0], second = m.suggestions?.[1];
-    const uid = m.status === 'exact' ? m.rep.id
-      : (m.status === 'ask' && top && top.score >= 0.7 && (!second || top.score - second.score >= 0.15)) ? top.id : null;
+    let uid = sh.userId ?? null;
+    if (uid == null) {
+      const m = matchRepName(sh.rep, index);
+      const top = m.suggestions?.[0], second = m.suggestions?.[1];
+      uid = m.status === 'exact' ? m.rep.id
+        : (m.status === 'ask' && top && top.score >= 0.7 && (!second || top.score - second.score >= 0.15)) ? top.id : null;
+    }
     sh.team = uid != null ? (teamOf.get(uid) ?? null) : null;
     for (const r of sh.rows) r.team = r.itemId != null ? (owners.get(r.itemId)?.companyName ?? null) : null;
   }
+}
+
+/**
+ * دالة نقية: فريق كل حساب في ملف اللكوديشن. العلمي ← شركته. المسوق (طلب 2026-12-06: تقسيم
+ * مسوقي بغداد كما في «تحليل المبيعات» — «نور الدين / ليدر الرصافة» ومسوقوه):
+ *   مسوق محافظة ← «مسوقين المحافظات»؛ تيم ليدر ← قسمه (من اسمه ثم مناطقه)؛ مسوق تحت
+ *   تيم ليدر مسوقين ← قسم قائده؛ وإلا قسمه هو؛ وإلا «مسوقين بغداد».
+ * كان القسم من مناطق المسوق وحده، فمن لا مناطق مقسّمة له وقع في «مسوقين» عامة مع مسوقي المحافظات.
+ * @param {{id:number,name:string,role:string,managerIds:number[],marketer:boolean,provinceMarketer?:boolean,side?:string|null,company?:string|null}[]} users
+ * @returns {Map<number, string|null>}
+ */
+export function marketerAwareTeams(users) {
+  const byId = new Map(users.map(u => [u.id, u]));
+  const sideOfLeader = (u) => leaderSide(u);
+  const out = new Map();
+  for (const u of users) {
+    if (!u.marketer) { out.set(u.id, u.company ?? null); continue; }
+    if (u.provinceMarketer) { out.set(u.id, 'مسوقين المحافظات'); continue; }
+    let side = null;
+    if (u.role === 'team_leader') side = sideOfLeader(u);
+    if (!side) {
+      const leaders = u.managerIds.map(id => byId.get(id)).filter(l => l && l.marketer && l.role === 'team_leader' && !l.provinceMarketer);
+      side = leaders.map(sideOfLeader).find(Boolean) ?? null;
+    }
+    side ??= u.side ?? null;
+    out.set(u.id, side ? `مسوقين ${side}` : 'مسوقين بغداد');
+  }
+  return out;
 }
 
 const isMarketerTeam = (team) => String(team || '').startsWith('مسوقين');

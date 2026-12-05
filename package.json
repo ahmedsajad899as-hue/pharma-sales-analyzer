@@ -44,6 +44,7 @@
     "test:transit": "node scripts/test-transit-orders.mjs",
     "test:province-marketer-transit": "node scripts/test-province-marketer-transit.mjs",
     "test:condition-scope": "node scripts/test-condition-scope.mjs",
+    "test:condition-accounts": "node scripts/test-condition-accounts.mjs",
     "test:invoice-cost": "node scripts/test-invoice-cost-cuts.mjs",
     "test:invoice-orientation": "node scripts/test-invoice-orientation.mjs",
     "test:rep-periods": "node scripts/test-rep-periods.mjs",
