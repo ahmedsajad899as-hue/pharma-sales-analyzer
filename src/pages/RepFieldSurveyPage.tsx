@@ -368,6 +368,7 @@ export default function RepFieldSurveyPage() {
   );
 
   // ── الإحصاء حسب المنطقة ────────────────────────────────────────────────
+  const [areaSummaryOpen, setAreaSummaryOpen] = useState(false);
   const areaSummary = useMemo(() => {
     const map = new Map<string, { area: string; doctors: number; pharmacies: number }>();
     for (const e of entries) {
@@ -890,11 +891,22 @@ export default function RepFieldSurveyPage() {
 
       {/* ── إحصاء حسب المنطقة ── */}
       <section className="card rfs-card">
-        <div className="section-title">الإحصاء حسب المنطقة</div>
-        {areaSummary.length === 0 && !loading ? (
+        <button
+          type="button"
+          onClick={() => setAreaSummaryOpen(o => !o)}
+          aria-expanded={areaSummaryOpen}
+          style={{ all: 'unset', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, width: '100%', boxSizing: 'border-box' }}
+        >
+          <span style={{ display: 'inline-block', transition: 'transform .15s', transform: areaSummaryOpen ? 'rotate(90deg)' : 'rotate(180deg)', fontSize: 12, opacity: 0.6 }}>▶</span>
+          <span className="section-title" style={{ margin: 0 }}>الإحصاء حسب المنطقة</span>
+          <span style={{ marginInlineStart: 'auto', fontSize: 13, opacity: 0.7 }}>
+            {areaSummary.length} منطقة · {totals.all} سجل
+          </span>
+        </button>
+        {!areaSummaryOpen ? null : areaSummary.length === 0 && !loading ? (
           <div className="empty-row">لا توجد سجلات بعد.</div>
         ) : (
-          <div className="table-wrapper">
+          <div className="table-wrapper" style={{ marginTop: 10 }}>
             <table>
               <thead>
                 <tr><th>المنطقة</th>{!isMarketer && <th>أطباء</th>}<th>صيدليات</th><th>الإجمالي</th></tr>
