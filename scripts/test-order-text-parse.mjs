@@ -614,5 +614,28 @@ check('منطقة الموديل غير المذكورة في سطر المذخ�
 }
 // [/sentence-order]
 
+// [1205] «ذاكرة التصحيحات» الدفعة الثالثة 2026-12-05 (ديالى، ميسان، البصرة، ذي قار، الأنبار).
+{
+  const show = (s) => {
+    const r = parseOrderText(s);
+    return [r.header.pharmacy, r.header.warehouse, r.itemLines.map(l => { const p = parseItemLine(l); return p ? `${p.name}=${p.quantity}+${p.bonus ?? 0}` : `✗ ${l}`; })];
+  };
+  const C = [
+    ['#38 «sevpram/10»', 'ص/البراء\nsevpram/10\nمذخر الامتياز', ['البراء', 'الامتياز', ['sevpram=10+0']]],
+    ['#39 «Sevpram/30»', 'ص/ بيت الدواء\nSevpram/30\n@265867115913236', ['بيت الدواء', null, ['Sevpram=30+0']]],
+    ['#40 «إلى صيدلية اليوم» ملاحظة', 'صيدلية الريم \n\nSelovit 300.000 \nالعدد 160  \n\nاكسابير شهر الواحد \n\nتم سحبهن من مذخر كلكامش \nوتحويلهن دايركت إلى صيدلية اليوم \nب تاريخ اليوم', ['الريم', 'كلكامش', ['Selovit 300.000=160+0']]],
+    ['#41 «مثخر» + كمية بعد الترويسة', 'Potafast \nص تيماء نوفل\nمثخر ساوة\n5 قطع', ['تيماء نوفل', 'ساوة', ['Potafast=5+0']]],
+    ['#42 «صيدليه ⏎ سما الامل»', 'صيدليه \nسما الامل\nBiogest 400\n10ق\nمذخر سما الفرات', ['سما الامل', 'سما الفرات', ['Biogest 400=10+0']]],
+    ['#43 «Selovita d3/200+30%»', 'ص/حسام عدنان\nSelovita d3/200+30%\n@265867115913236', ['حسام عدنان', null, ['Selovita d3=200+60']]],
+    ['#48 «Klindaver/100pcs»، «/10+3»', 'ص/المنارة\nGluthion/10+3\nKlindaver/100pcs\nDikloron gel/10+2\nتجهز من مذخر الامتياز', ['المنارة', 'الامتياز', ['Gluthion=10+3', 'Klindaver=100+0', 'Dikloron gel=10+2']]],
+    ['#53 «Potafast 50mg. 10»', 'Potafast 50mg.       10\nص سجى علي\nمذخر الصيدلي\n@35532415484068', ['سجى علي', 'الصيدلي', ['Potafast 50mg=10+0']]],
+    ['#54 «Amoklavin 625   10»', 'Amoklavin 625   10\n ص الحكمة\nمذخر بن سينا', ['الحكمة', 'بن سينا', ['Amoklavin 625=10+0']]],
+  ];
+  for (const [label, text, want] of C) check(`1205 ${label}`, show(text), want);
+  check('1205 «Losapres 50/12.5mg 5» الكسر جرعة', parseItemLine('Losapres 50/12.5mg 5'), { name: 'Losapres 50/12.5mg', quantity: 5, bonus: null });
+  check('1205 «Azitro 50+10%» بونص نسبة', parseItemLine('Azitro 500mg 50+10%'), { name: 'Azitro 500mg', quantity: 50, bonus: 5 });
+}
+// [/1205]
+
 console.log(failed ? `\n✗ ${failed} فشل` : '\n✓ كلها ناجحة');
 process.exit(failed ? 1 : 0);

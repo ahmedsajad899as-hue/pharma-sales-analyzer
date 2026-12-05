@@ -123,7 +123,8 @@ const PHARMACY_LINE_RE = new RegExp(String.raw`^${PH_WORD}${PH_TAIL}(\S.*)$`);
 // «الحرية ص. العترة»: منطقة ثم «ص» في منتصف السطر.
 const EMBEDDED_PHARMACY_RE = new RegExp(String.raw`^(\S.*?)\s+${PH_WORD}${PH_TAIL}(\S.*)$`);
 // «مذخر الناقوس»، «من مذخر النور»، «تم التجهيز من مذخر اسبرين»، «المذخر: اوزون».
-const WAREHOUSE_LINE_RE = /(?:^|\s)(?:ال)?(?:مذخر|مذاخر|مخزن|مستودع)(?:\s*[:：\-/]\s*|\s+)(\S.*)$/;
+// [1205] «مثخر ساوة»، «مدخر …» — أخطاء كتابة شائعة لـ«مذخر» (البصرة 2026-12-05).
+const WAREHOUSE_LINE_RE = /(?:^|\s)(?:ال)?(?:مذخر|مثخر|مدخر|مزخر|مذاخر|مخزن|مستودع)(?:\s*[:：\-/]\s*|\s+)(\S.*)$/;
 const AREA_LINE_RE = /^(?:ال)?منطق[ةه](?:\s*[:：\-/]\s*|\s+)(\S.*)$/;
 // «م. الضامن» — «م» وحدها بادئة المذخر في كروبات المحافظات (الديوانية، 2026-11-17).
 // تُعدّ بادئة فقط متبوعةً بفاصل أو مسافة، فلا تقصّ أول «منصور» أو «مستشفى».
@@ -134,6 +135,10 @@ const ITEM_TAIL_WAREHOUSE_RE = /^(.*[a-z].*?)\s+(?:من\s+)?(?:ال)?(?:مذخر
 // «تم سحب صيدلية السراي» (الناصرية): فعل قبل «صيدلية» ليس منطقة.
 const PHARMACY_VERB_RE = /^(?:تم\s+)?(?:ال)?(?:سحب|تجهيز|توفير|ارسال|إرسال)\s+(?=(?:ال)?صيدلي[ةه]\s)/;
 // «بونص 50%» أو «بونص 5» سطراً وحده تحت الصنف (الأنبار): النسبة من كمية الصنف.
+// [1205] «صيدليه ⏎ سما الامل» (ذي قار): كلمة الصيدلية وحدها والاسم في السطر التالي.
+const PHARMACY_LABEL_ONLY_RE = /^(?:ال)?صيدلي[ةه]$/;
+// [1205] «وتحويلهن دايركت إلى صيدلية اليوم» (الأنبار): «إلى/من صيدلية …» في جملة ملاحظة لا صيدلية ثانية.
+const NOTE_BEFORE_PHARMACY_RE = /(?:^|\s)(?:الى|إلى|لل|من|عن|ب)$/;
 const BONUS_LINE_RE = /^(?:ال)?بونص\s*[:：]?\s*(\d+)\s*([%٪])?$/;
 // [/1201]
 // [1201b] «م القمة 50 biogest 200mg» (الحلة 2026-12-01): «م/مذخر» واسم عربي (1–3 كلمات) في **أول**
@@ -224,6 +229,7 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
   // ويسقط عند أول سطر عربي حرّ. وكمية سبقت صنفها («20 قطعه ⏎ Amuklavin 1g») تنتظره.
   let qtyTarget = -1;
   let pendingQty = null; // { text, idx }
+  let pharmacyLabel = false; // [1205]
   // [/1201]
   lines.forEach((line, idx) => {
     let m;
@@ -298,6 +304,13 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
     }
     if (!HAS_LATIN.test(line) && (DOCTOR_LINE_RE.test(line) || NOTE_LINE_RE.test(line))) return;
     if (STATUS_LINE_RE.test(line)) return; // [arabic-item-qty]
+    // [1205] «صيدليه» وحدها: السطر العربي التالي (بلا رقم ولا لاتيني) هو اسمها.
+    if (PHARMACY_LABEL_ONLY_RE.test(line)) { pharmacyLabel = true; return; }
+    if (pharmacyLabel) {
+      pharmacyLabel = false;
+      if (!HAS_LATIN.test(line) && !HAS_DIGIT.test(line)) line = `ص ${line}`;
+    }
+    // [/1205]
     if ((m = line.match(PHARMACY_LINE_RE))) {
       header.pharmacyLines++;
       if (header.pharmacy == null) {
@@ -344,6 +357,7 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
       lastItemIdx = idx;
       return;
     }
+    if ((m = line.match(EMBEDDED_PHARMACY_RE)) && NOTE_BEFORE_PHARMACY_RE.test(m[1])) return; // [1205]
     if ((m = line.match(EMBEDDED_PHARMACY_RE)) && m[1].split(/\s+/).length <= 4) {
       header.pharmacyLines++;
       if (header.pharmacy == null) {
@@ -461,7 +475,12 @@ const PAREN_QTY_END = new RegExp(String.raw`\(\s*(\d+)\s*(?:\+\s*(\d+)\s*)?${COU
 const CLOSE_QTY_END = new RegExp(String.raw`(?:^|\s)(\d+)\s*(?:\+\s*(\d+)\s*)?${COUNT_UNIT}?\s*\)\s*$`, 'i');
 const PAREN_QTY_START = new RegExp(String.raw`^\(\s*(\d+)\s*${COUNT_UNIT}?\s*\)\s*`, 'i');
 // «50+5p»، «10 + 2» في آخر السطر.
-const PLUS_QTY_END = new RegExp(String.raw`(?:^|\s)(\d+)\s*\+\s*(\d+)\s*${COUNT_UNIT}?\s*$`, 'i');
+const PLUS_QTY_END = new RegExp(String.raw`(?:^|\s)(\d+)\s*\+\s*(\d+)\s*([%٪])?\s*${COUNT_UNIT}?\s*$`, 'i'); // [1205] «+30%»
+// [1205] «Sevpram/30»، «Klindaver/100pcs»، «Gluthion/10+3»، «Selovita d3/200+30%» (ديالى 2026-12-05): الكمية بعد «/»
+// ملتصقة بكلمة فيها حرف لاتيني. «Losapres 50/12.5mg» يبقى جرعة (ما قبل «/» رقم خالص).
+const SLASH_QTY_END = new RegExp(String.raw`^(.*?\S*[a-z]\S*?)\s*/\s*(\d+)\s*(?:\+\s*(\d+)\s*([%٪])?\s*)?${COUNT_UNIT}?\s*$`, 'i');
+// [1205] «Amoklavin 625 10» (ميسان): علامة لاتينية ثم رقمان — الأول جرعة بلا وحدة والأخير كمية.
+const BRAND_DOSE_NUM_END = /^([a-z][a-z.\-]{2,}(?:\s+[a-z][a-z.\-]*)?\s+\d+(?:\.\d+)?)\s+(\d{1,4})$/i;
 // «10 p»، «10p»، «5 علبة» في آخر السطر — الوحدة إلزامية هنا وإلا كان الرقم تركيزاً.
 const UNIT_QTY_END = new RegExp(String.raw`(?:^|\s)(\d+)\s*${COUNT_UNIT}\s*$`, 'i');
 // «Amoklavin 625 ع 10» — الوحدة قبل الرقم في آخر السطر (بمسافة قبلها كي لا تُقصّ من كلمة).
@@ -497,7 +516,7 @@ const BRAND_NUM_END = /^([a-z][a-z.\-]{2,}(?:\s+[a-z][a-z.\-]*)?)\s+(\d{1,3})$/i
 // [1201] «Azitro 250mg 20» (الحلة 2026-12-01): رقم وحده بعد جرعة **بوحدتها** = كمية — الجرعة
 // حُسمت بوحدتها فلا يلتبس الرقم بها.
 // [1201b] وكذلك بعد حجم عبوة ملتصق «Getamisin 10amp 15» أو جرعة بفاصل آلاف «Devit cap 50,000 50».
-const DOSE_NUM_END = /^(.*[a-z].*?(?:\d(?:\.\d+)?\s*(?:mg|mcg|g|gm|ml|iu|amps?|tabs?|caps?|vials?|sachets?)|\d{1,3}[,']\d{3}))\s+(\d{1,4})$/i;
+const DOSE_NUM_END = /^(.*[a-z].*?(?:\d(?:\.\d+)?\s*(?:mg|mcg|g|gm|ml|iu|amps?|tabs?|caps?|vials?|sachets?)|\d{1,3}[,']\d{3}))\.?\s+(\d{1,4})$/i; // [1205] «Potafast 50mg. 10»
 // [1201b] «50 biogest 200mg»، «100 Amuklavin 625mg»: رقم بلا وحدة قبل اسم لاتيني **يحمل جرعة بوحدتها**
 // = كمية (الجرعة محسومة فلا يلتبس الرقم بها). بلا جرعة يبقى ملتبساً («5 FU cream»).
 const LATIN_QTY_START = /^(\d{1,4})\s+(?=[a-z].*\d(?:\.\d+)?\s*(?:mg|mcg|g|gm|ml|iu)\b)/i;
@@ -518,8 +537,12 @@ export function parseItemLine(line, opts = {}) {
     if (m[2] != null) bonus = Number(m[2]);
   } else if ((m = s.match(PAREN_QTY_START))) {
     quantity = Number(m[1]); name = s.slice(m[0].length);
+  } else if ((m = s.match(SLASH_QTY_END))) { // [1205]
+    quantity = Number(m[2]); name = m[1];
+    if (m[3] != null) bonus = m[4] ? Math.round(quantity * Number(m[3]) / 100) : Number(m[3]);
   } else if ((m = s.match(PLUS_QTY_END))) {
-    quantity = Number(m[1]); bonus = Number(m[2]); name = s.slice(0, m.index);
+    quantity = Number(m[1]); name = s.slice(0, m.index);
+    bonus = m[3] ? Math.round(quantity * Number(m[2]) / 100) : Number(m[2]); // [1205] «+30%»
   } else if ((m = s.match(UNIT_WRAP_QTY_END)) || (m = s.match(UNIT_QTY_END)) || (m = s.match(UNIT_FIRST_QTY_END))) {
     quantity = Number(m[1]); name = s.slice(0, m.index);
   } else if ((m = s.match(UNIT_QTY_START)) || (m = s.match(PLUS_QTY_START)) || (m = s.match(ARABIC_QTY_START))
@@ -536,6 +559,8 @@ export function parseItemLine(line, opts = {}) {
     if (m[2] != null) bonus = Number(m[2]);
   } else if ((m = s.match(DOSE_NUM_END))) {
     quantity = Number(m[2]); name = m[1]; // [1201]
+  } else if ((m = s.match(BRAND_DOSE_NUM_END))) {
+    quantity = Number(m[2]); name = m[1]; // [1205]
   } else if ((m = s.match(FORM_NUM_END)) && typeof opts.formNumberQty === 'function'
       && opts.formNumberQty(tidy(m[1]), Number(m[2]))) {
     quantity = Number(m[2]); name = m[1];
