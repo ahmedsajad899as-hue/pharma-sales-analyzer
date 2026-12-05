@@ -133,6 +133,26 @@ router.get('/sales/warehouse-gap-template', downloadWarehouseGapTemplate);
 router.post('/sales/warehouse-gap-parse', upload.single('file'), parseWarehouseGapUpload);
 
 /**
+ * «سحب اللكوديشن من دوفايد» (نافذة لكوديشن مندوبين المحافظات، 2026-12-05):
+ * POST { month: 'YYYY-MM' } يبدأ السحب بالخلفية؛ GET ?take=1 حالته، ومع take تُسلَّم
+ * الصفوف مرة واحدة بنفس شكل /sales/warehouse-gap-parse. استيراد متأخّر (حلقة dofied↔sales).
+ */
+router.get('/sales/condition-dofied-pull', async (req, res, next) => {
+  try {
+    const { ordersPullStatus } = await import('../dofied/dofied.orders.js');
+    res.json({ success: true, data: await ordersPullStatus(req.user.id, { take: req.query.take === '1' }) });
+  } catch (e) { next(e); }
+});
+router.post('/sales/condition-dofied-pull', async (req, res) => {
+  try {
+    const { startOrdersPull } = await import('../dofied/dofied.orders.js');
+    res.json({ success: true, data: await startOrdersPull(req.user.id, req.body?.month) });
+  } catch (e) {
+    res.status(e?.status || 500).json({ success: false, error: e?.message || 'تعذّر بدء السحب' });
+  }
+});
+
+/**
  * PUT /api/active-files
  * JSON: { fileIds: number[] } — صورة «الملفات المفعّلة» بمتصفح هذا الحساب، كي
  * تستعملها الميزات التي تعمل بلا متصفح (بوت تلكرام) فتطابق أرقام التطبيق.

@@ -276,6 +276,18 @@ export default function WarehouseGapImportModal({ token, onClose, onSaved, onPro
       const res = await fetch(`${API}/api/sales/warehouse-gap-parse`, { method: 'POST', body: fd, headers: authH });
       const j = await res.json();
       if (!res.ok) throw new Error(j.message || j.error || 'فشل قراءة الملف');
+      await loadParsed(j.data);
+    } catch (e: any) {
+      setError(e.message || 'تعذّر قراءة الملف');
+    } finally {
+      setParsing(false);
+      if (fileRef.current) fileRef.current.value = '';
+    }
+  };
+
+  /** صفوف مقروءة (من ملف مرفوع أو من سحب دوفايد — نفس الشكل) ← الجدول + المطابقة. */
+  const loadParsed = async (data: any) => {
+      const j = { data };
       const parsed: any[] = j.data?.rows ?? [];
       setWarnings(j.data?.warnings ?? []);
       setFileFormat(j.data?.format === 'tasks' ? 'tasks' : 'template');
@@ -294,11 +306,47 @@ export default function WarehouseGapImportModal({ token, onClose, onSaved, onPro
       setMatch(null); setMatchOpen(false); setRemember([]); setMatchMsg(''); setSavedNote('');
       if (parsed.length === 0) setError('لم يتم العثور على أي صف صالح في الملف.');
       else if (provinceMode) await runMatch(next);
+  };
+
+  // ── سحب طلبيات المسوقين من دوفايد (provinceMode) — نفس ملف tasks_export بفلتر Order ──
+  const [dofiedMonth, setDofiedMonth] = useState(() => recentMonths()[0]?.ym ?? '');
+  const [dofiedBusy, setDofiedBusy] = useState(false);
+  const [dofiedMsg, setDofiedMsg] = useState('');
+  const dofiedAlive = useRef(true);
+  useEffect(() => () => { dofiedAlive.current = false; }, []);
+  const pullDofied = async () => {
+    if (rows.length && !window.confirm('سيُستبدل الجدول الحالي بطلبيات دوفايد. متابعة؟')) return;
+    setError(''); setDofiedBusy(true); setDofiedMsg('جارِ بدء السحب…');
+    try {
+      const res = await fetch(`${API}/api/sales/condition-dofied-pull`, {
+        method: 'POST', headers: { ...authH, 'Content-Type': 'application/json' }, body: JSON.stringify({ month: dofiedMonth }),
+      });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.error || j.message || 'تعذّر بدء السحب');
+      // استطلاع الحالة حتى ينتهي؛ الصفوف تُسلَّم مرة واحدة مع take=1
+      for (;;) {
+        await new Promise(r => setTimeout(r, 1500));
+        if (!dofiedAlive.current) return;
+        const sr = await fetch(`${API}/api/sales/condition-dofied-pull?take=1`, { headers: authH });
+        const sj = await sr.json();
+        if (!sr.ok) throw new Error(sj.error || sj.message || 'تعذّر قراءة حالة السحب');
+        const job = sj.data?.job;
+        if (!job) throw new Error('انقطع السحب (أُعيد تشغيل الخادم غالباً) — اضغط مرة أخرى');
+        setDofiedMsg(job.message || '');
+        if (job.state === 'error') throw new Error(job.message || 'فشل السحب');
+        if (job.state === 'done') {
+          if (sj.data.result) {
+            setParsing(true);
+            try { await loadParsed(sj.data.result); } finally { setParsing(false); }
+          }
+          return;
+        }
+      }
     } catch (e: any) {
-      setError(e.message || 'تعذّر قراءة الملف');
+      setError(e.message || 'تعذّر السحب من دوفايد');
+      setDofiedMsg('');
     } finally {
-      setParsing(false);
-      if (fileRef.current) fileRef.current.value = '';
+      if (dofiedAlive.current) setDofiedBusy(false);
     }
   };
 
@@ -663,6 +711,19 @@ export default function WarehouseGapImportModal({ token, onClose, onSaved, onPro
           <button onClick={() => fileRef.current?.click()} disabled={parsing} style={uploadBtn}>
             {parsing ? '⏳ جاري القراءة…' : provinceMode ? '📤 رفع ملف المسوقين / النموذج المعبّأ' : '📤 رفع الملف المعبّأ'}
           </button>
+          {provinceMode && (
+            <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, border: '1px solid #c7d2fe', background: '#eef2ff', borderRadius: 10, padding: '4px 6px' }}>
+              <select value={dofiedMonth} onChange={e => setDofiedMonth(e.target.value)} disabled={dofiedBusy}
+                style={{ border: '1px solid #c7d2fe', borderRadius: 8, padding: '5px 6px', fontSize: 12.5, background: '#fff' }}>
+                {months.slice(0, 4).map(m => <option key={m.ym} value={m.ym}>{m.label}</option>)}
+              </select>
+              <button onClick={pullDofied} disabled={dofiedBusy || parsing}
+                title="يسحب الطلبيات المكتملة لمسوقي المحافظات من دوفايد للشهر المختار — الطلبيات المحفوظة سابقاً تُسقط، ولا شيء يُحفظ قبل المراجعة"
+                style={{ border: 'none', borderRadius: 8, padding: '7px 12px', fontSize: 13, fontWeight: 800, color: '#fff', background: dofiedBusy ? '#94a3b8' : '#4f46e5', cursor: dofiedBusy ? 'wait' : 'pointer' }}>
+                {dofiedBusy ? '⏳ جارِ السحب…' : '☁️ سحب الطلبيات من دوفايد'}
+              </button>
+            </span>
+          )}
           <button onClick={addManualRow} style={addBtn}>✍️ إضافة صف يدوياً هنا</button>
           {provinceMode && rows.length > 0 && (
             <button onClick={() => (matchOpen ? setMatchOpen(false) : runMatch(rows))} disabled={matching} style={matchBtn}>
@@ -670,6 +731,10 @@ export default function WarehouseGapImportModal({ token, onClose, onSaved, onPro
             </button>
           )}
         </div>
+
+        {provinceMode && dofiedMsg && (
+          <div style={{ ...warnBox, background: '#eef2ff', borderColor: '#c7d2fe', color: '#3730a3', fontWeight: 700 }}>☁️ دوفايد: {dofiedMsg}</div>
+        )}
 
         {fileFormat === 'tasks' && (
           <div style={{ ...warnBox, background: '#ecfeff', borderColor: '#a5f3fc', color: '#155e75' }}>

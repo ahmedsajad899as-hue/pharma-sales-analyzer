@@ -133,9 +133,18 @@ export async function login(username, password) {
   return jar;
 }
 
-/** تصدير المهام المكتملة المنشأة بين التاريخين. يرمي TOO_MANY حين يرفض الموقع المدى. */
-export async function exportTasks(jar, from, to) {
-  const filters = { d: 'yes', sdate: from, edate: to, f: 'yes', status: '1', datetype: 'created' };
+/** فلتر نوع المهمة في صفحة المهام (typeMapping عندهم): 1 = Order — طلبيات المسوقين. */
+export const TASK_TYPE_ORDER = '1';
+
+/**
+ * تصدير المهام المكتملة المنشأة بين التاريخين. يرمي TOO_MANY حين يرفض الموقع المدى.
+ * taskType (اختياري): نفس فلتر «Type» في صفحتهم (tt=yes&tasktype=N) — بلا تمرير = كل الأنواع.
+ */
+export async function exportTasks(jar, from, to, { taskType } = {}) {
+  const filters = {
+    d: 'yes', sdate: from, edate: to, f: 'yes', status: '1', datetype: 'created',
+    ...(taskType != null ? { tt: 'yes', tasktype: String(taskType) } : {}),
+  };
   const res = await request('/dashboard/process/export_tasks.php', {
     method: 'POST', jar,
     referer: `/dashboard/index.php?page=tasks&${new URLSearchParams(filters)}`,
@@ -154,12 +163,12 @@ export async function exportTasks(jar, from, to) {
 const isHeavy = (e) => e?.code === 'TOO_MANY' || e?.code === 'TIMEOUT';
 
 /** تصدير يوم واحد، مع إعادة واحدة إن انتهت المهلة (تأخّر عابر عندهم). */
-async function exportDay(jar, day) {
+async function exportDay(jar, day, opts) {
   try {
-    return await exportTasks(jar, day, day);
+    return await exportTasks(jar, day, day, opts);
   } catch (e) {
     if (e?.code !== 'TIMEOUT') throw e;
-    return exportTasks(jar, day, day);
+    return exportTasks(jar, day, day, opts);
   }
 }
 
@@ -173,12 +182,13 @@ export const MAX_WHOLE_RANGE_DAYS = 3;
  * 2026-11-29: المدى الأطول من MAX_WHOLE_RANGE_DAYS لا يُجرَّب كاملاً أصلاً — كانت تلك
  * المحاولة تضيّع 60 ثانية انتظار في كل سحب قبل أن يبدأ التقسيم. onProgress(done, total).
  */
-export async function exportRange(jar, from, to, { onProgress } = {}) {
+export async function exportRange(jar, from, to, { onProgress, taskType, maxWholeDays = MAX_WHOLE_RANGE_DAYS } = {}) {
+  const opts = { taskType };
   const days = daysBetween(from, to);
-  if (days.length === 1) return mergeWorkbooks([await exportDay(jar, from)]);
-  if (days.length <= MAX_WHOLE_RANGE_DAYS) {
+  if (days.length === 1) return mergeWorkbooks([await exportDay(jar, from, opts)]);
+  if (days.length <= maxWholeDays) {
     try {
-      return mergeWorkbooks([await exportTasks(jar, from, to)]);
+      return mergeWorkbooks([await exportTasks(jar, from, to, opts)]);
     } catch (e) {
       if (!isHeavy(e)) throw e;
     }
@@ -186,7 +196,7 @@ export async function exportRange(jar, from, to, { onProgress } = {}) {
   const parts = [];
   for (const day of days) {
     onProgress?.(parts.length, days.length, day);
-    parts.push(await exportDay(jar, day));
+    parts.push(await exportDay(jar, day, opts));
   }
   onProgress?.(parts.length, days.length);
   return mergeWorkbooks(parts);
