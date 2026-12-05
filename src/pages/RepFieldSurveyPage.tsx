@@ -88,8 +88,67 @@ function rememberArea(area: string) {
   } catch { /* وضع خاص أو تخزين معطّل */ }
 }
 
+// آيفون/آيباد (آيباد الحديث يعرّف نفسه Macintosh لكن يملك شاشة لمس)
+const IS_IOS = typeof navigator !== 'undefined' && (
+  /iPad|iPhone|iPod/.test(navigator.userAgent)
+  || (navigator.platform === 'MacIntel' && (navigator as any).maxTouchPoints > 1)
+);
+// متصفحات داخل التطبيقات (واتساب/تلغرام/انستغرام/فيسبوك) — على iOS كثيراً ما تمنع الموقع
+const IN_APP_BROWSER = typeof navigator !== 'undefined'
+  && /FBAN|FBAV|Instagram|Line\/|Telegram|WhatsApp|Snapchat|TikTok|; wv\)/i.test(navigator.userAgent);
+const IS_IOS_CHROME = typeof navigator !== 'undefined' && /CriOS/.test(navigator.userAgent);
+
+function permissionDeniedMessage(): string {
+  if (!IS_IOS) return 'تم رفض إذن الموقع. فعّله من إعدادات المتصفح ثم أعد المحاولة.';
+  const lines = ['تم رفض إذن الموقع على الآيفون. فعّله هكذا ثم اضغط «تحديد الموقع» مجدداً:'];
+  if (IN_APP_BROWSER) lines.push('• افتح الرابط في Safari مباشرة (لا من داخل واتساب/تلغرام).');
+  lines.push('1) الإعدادات ← الخصوصية والأمان ← خدمات الموقع: تأكد أنها مفعّلة.');
+  if (IS_IOS_CHROME) {
+    lines.push('2) في نفس القائمة اختر Chrome ← «أثناء استخدام التطبيق» وفعّل «الموقع الدقيق».');
+  } else {
+    lines.push('2) في نفس القائمة اختر «مواقع Safari» ← «أثناء استخدام التطبيق» وفعّل «الموقع الدقيق».');
+    lines.push('3) في Safari اضغط «ᴀA» بجانب العنوان ← إعدادات موقع الويب ← الموقع ← «سماح».');
+  }
+  lines.push('ثم أعد تحميل الصفحة.');
+  return lines.join('\n');
+}
+
+function lowAccuracyHint(): string {
+  return IS_IOS ? '\nعلى الآيفون: تأكد من تفعيل «الموقع الدقيق» لـ Safari في الإعدادات ← الخصوصية والأمان ← خدمات الموقع.' : '';
+}
+
+// قراءة واحدة عبر getCurrentPosition — احتياط عند فشل watchPosition (سلوك WebKit
+// على بعض إصدارات iOS يرجع رفضاً لـwatchPosition بينما يقبل الطلب المفرد ويُظهر نافذة الإذن)
+function singleShot(): Promise<GeolocationPosition> {
+  return new Promise((resolve, reject) => {
+    navigator.geolocation.getCurrentPosition(resolve, reject, {
+      enableHighAccuracy: true, maximumAge: 0, timeout: 20000,
+    });
+  });
+}
+
 // قراءة متواصلة للموقع حتى تبلغ الدقة الهدف (أو تنتهي المهلة فنأخذ الأفضل)
 function captureBestLocation(onLive: (acc: number) => void): Promise<Coords> {
+  return captureWatch(onLive).catch(async (e: any) => {
+    if (e?.code !== 1) throw e;
+    // رفض الإذن: نجرّب طلباً مفرداً مرة واحدة قبل إظهار التعليمات
+    try {
+      const p = await singleShot();
+      onLive(p.coords.accuracy);
+      if (p.coords.accuracy > MAX_ACC_M) {
+        // الإذن صار ممنوحاً — نعيد القراءة المتواصلة لتحسين الدقة
+        return await captureWatch(onLive);
+      }
+      return { latitude: p.coords.latitude, longitude: p.coords.longitude, accuracy: p.coords.accuracy };
+    } catch (e2: any) {
+      if (e2 instanceof Error && !(e2 as any).code) throw e2;
+      if (e2?.code === 1) throw new Error(permissionDeniedMessage());
+      throw new Error('تعذّر تحديد الموقع. تأكد من تفعيل GPS وحاول في مكان مفتوح.' + lowAccuracyHint());
+    }
+  });
+}
+
+function captureWatch(onLive: (acc: number) => void): Promise<Coords> {
   return new Promise((resolve, reject) => {
     if (!navigator.geolocation) {
       reject(new Error('المتصفح لا يدعم تحديد الموقع.'));
@@ -114,7 +173,7 @@ function captureBestLocation(onLive: (acc: number) => void): Promise<Coords> {
       }
       const acc = best.coords.accuracy;
       if (acc > MAX_ACC_M) {
-        reject(new Error(`الدقة الحالية ±${Math.round(acc)} م غير كافية. اخرج إلى مكان مفتوح أو استخدم الهاتف مع GPS ثم أعد المحاولة.`));
+        reject(new Error(`الدقة الحالية ±${Math.round(acc)} م غير كافية. اخرج إلى مكان مفتوح أو استخدم الهاتف مع GPS ثم أعد المحاولة.` + lowAccuracyHint()));
         return;
       }
       resolve({ latitude: best.coords.latitude, longitude: best.coords.longitude, accuracy: acc });
@@ -131,7 +190,8 @@ function captureBestLocation(onLive: (acc: number) => void): Promise<Coords> {
         if (finished) return;
         if (err.code === 1) {
           stop();
-          reject(new Error('تم رفض إذن الموقع. فعّله من إعدادات المتصفح ثم أعد المحاولة.'));
+          // نمرّر الرمز ليجرّب المستدعي طلباً مفرداً قبل إظهار التعليمات
+          reject(Object.assign(new Error(permissionDeniedMessage()), { code: 1 }));
         }
         // أخطاء مؤقتة (إشارة ضعيفة): ننتظر قراءة أخرى حتى المهلة
       },
@@ -742,7 +802,7 @@ export default function RepFieldSurveyPage() {
                   </div>
                 </>
               ) : locState === 'error' ? (
-                <span>{locError}</span>
+                <span style={{ whiteSpace: 'pre-line' }}>{locError}</span>
               ) : (
                 <span className="rfs-muted">الموقع إلزامي — يُلتقط بقراءات متواصلة حتى تتحسن الدقة، وأفضل نتيجة عند الهاتف مع GPS مفعّل.</span>
               )}
@@ -1131,7 +1191,7 @@ export default function RepFieldSurveyPage() {
                       <div className="rfs-muted">دقة ±{Math.round(editCoords.accuracy)} م</div>
                     </>
                   ) : editLoc === 'error' ? (
-                    <span>{editLocError}</span>
+                    <span style={{ whiteSpace: 'pre-line' }}>{editLocError}</span>
                   ) : (
                     <>
                       <span>الموقع الحالي محفوظ.</span>
