@@ -44,7 +44,8 @@ type Row = {
   };
 };
 /** team: شركة المندوب أو «مسوقين الكرخ/الرصافة» (attachConditionTeams في الخادم) */
-type Sheet = { rep: string; rows: Row[]; quantity: number; total: number; orders: number; all?: boolean; team?: string | null };
+type Sheet = { rep: string; rows: Row[]; quantity: number; total: number; orders: number; all?: boolean; team?: string | null; province?: string | null };
+const ProvTag = ({ p }: { p?: string | null }) => (p ? <span style={{ fontSize: 10.5, fontWeight: 600, color: '#0369a1', background: '#e0f2fe', borderRadius: 5, padding: '0 5px', marginInlineEnd: 4 }}>{p}</span> : null);
 type Month = { ym: string; label: string; count: number };
 
 interface Props {
@@ -868,7 +869,7 @@ ${row.item} — ${row.pharmacy || ''}`)) return;
               )}
               {!teamsFirst && sheets.map(s => (
                 <button key={s.rep} onClick={() => setTab(s.rep)} style={tabBtn(tab === s.rep)}>
-                  {s.rep} <span style={{ color: '#94a3b8', fontWeight: 400 }}>({s.rows.length})</span>
+                  <ProvTag p={s.province} />{s.rep} <span style={{ color: '#94a3b8', fontWeight: 400 }}>({s.rows.length})</span>
                 </button>
               ))}
             </div>
@@ -918,7 +919,7 @@ ${row.item} — ${row.pharmacy || ''}`)) return;
                       </tr>
                     )) : sheets.map(s => (
                       <tr key={s.rep} onClick={() => setTab(s.rep)} style={{ cursor: 'pointer' }}>
-                        <td style={{ ...td, fontWeight: 700, textAlign: 'right' }}>{s.rep}</td>
+                        <td style={{ ...td, fontWeight: 700, textAlign: 'right' }}><ProvTag p={s.province} />{s.rep}</td>
                         <td style={{ ...td, color: s.team ? '#334155' : '#cbd5e1' }}>{s.team || '—'}</td>
                         <td style={td}>{fmt(s.orders)}</td>
                         <td style={td}>{fmt(s.rows.length)}</td>

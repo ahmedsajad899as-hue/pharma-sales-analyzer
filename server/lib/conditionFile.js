@@ -495,7 +495,7 @@ export async function attachConditionTeams(sheets, officeId) {
       where: { officeId, isActive: true, role: { in: ['scientific_rep', 'team_leader', 'commercial_rep'] } },
       select: {
         id: true, displayName: true, username: true, role: true,
-        managersOfUser: { select: { managerId: true } },
+        managersOfUser: { select: { managerId: true, manager: { select: { displayName: true, username: true, linkedRep: { select: { repKind: true } } } } } },
         companyAssignments: { select: { isPrimary: true, company: { select: { name: true } } } },
         subProvinceAssignments: { select: { subProvince: { select: { name: true } } } },
         linkedRep: { select: { repKind: true, areas: { select: { area: { select: { subProvince: { select: { name: true } } } } } } } },
@@ -513,6 +513,8 @@ export async function attachConditionTeams(sheets, officeId) {
   const teamOf = marketerAwareTeams(users.map(u => ({
     id: u.id, name: u.displayName || u.username, role: u.role,
     managerIds: u.managersOfUser.map(m => m.managerId),
+    // قائد المسوقين قد يكون بدور غير team_leader (فلا يُحمَّل أعلاه): قسمه من اسمه («… / ليدر الرصافة»).
+    managerSides: u.managersOfUser.map(m => leaderSide({ name: m.manager?.displayName || m.manager?.username || '' })).filter(Boolean),
     marketer: u.linkedRep?.repKind === PHARMACY_KIND,
     provinceMarketer: provinceMarketers.some(p => p.id === u.id),
     side: repSideOf(u.subProvinceAssignments.map(a => a.subProvince?.name), (u.linkedRep?.areas || []).map(a => a.area?.subProvince?.name)),
@@ -530,6 +532,10 @@ export async function attachConditionTeams(sheets, officeId) {
     }
     sh.team = uid != null ? (teamOf.get(uid) ?? null) : null;
     for (const r of sh.rows) r.team = r.itemId != null ? (owners.get(r.itemId)?.companyName ?? null) : null;
+    // محافظة الشيت (تُعرض أمام الاسم): الأكثر بين صفوفه.
+    const cnt = new Map();
+    for (const r of sh.rows) if (r.province) cnt.set(r.province, (cnt.get(r.province) || 0) + 1);
+    sh.province = [...cnt].sort((x, y) => y[1] - x[1])[0]?.[0] ?? null;
   }
 }
 
@@ -553,7 +559,7 @@ export function marketerAwareTeams(users) {
     if (u.role === 'team_leader') side = sideOfLeader(u);
     if (!side) {
       const leaders = u.managerIds.map(id => byId.get(id)).filter(l => l && l.marketer && l.role === 'team_leader' && !l.provinceMarketer);
-      side = leaders.map(sideOfLeader).find(Boolean) ?? null;
+      side = leaders.map(sideOfLeader).find(Boolean) ?? u.managerSides?.find(Boolean) ?? null;
     }
     side ??= u.side ?? null;
     out.set(u.id, side ? `مسوقين ${side}` : 'مسوقين بغداد');
