@@ -1272,6 +1272,8 @@ export async function classifyRepNamesForUser(names, user = null) {
     reps,
     // مندوبون لهم اسم ملف مربوط مسبقاً (قرار محفوظ في النطاق) — لتصفية قائمة الاختيار
     linkedRepIds: [...new Set(linkRows.map(l => l.scientificRepId).filter(Number.isInteger))],
+    // نفس الروابط بمفاتيحها — ليصفّي كل مستهلك بمصدره (دوفايد ≠ ميركاتو)
+    repLinks: linkRows.filter(l => Number.isInteger(l.scientificRepId)).map(l => ({ repId: l.scientificRepId, key: l.fromKey })),
   };
 }
 

@@ -1687,7 +1687,19 @@ async function extractVisitsFromExcelRaw(file, user) {
       const names = pIds ? [...pIds].map(id => provinceNameById.get(id)).filter(Boolean) : [];
       return names.length ? names.join('، ') : BAGHDAD_PROVINCE;
     };
-    const linked = new Set(repClassification.linkedRepIds ?? []);
+    // «مربوط» هنا = مربوط باسم دوفايد/زيارات فقط: رابط محفوظ لاسمٍ ورد في سجلّ دوفايد
+    // أو في هذا الملف، أو حُسم في هذا الملف. رابط ميركاتو (أو رابط المندوب لاسمه هو)
+    // لا يخفيه — كان تيم ليدر مربوط باسمه في ميركاتو يختفي من مطابقة أسماء دوفايد.
+    const linked = new Set();
+    const repLinks = repClassification.repLinks ?? [];
+    if (repLinks.length) {
+      const keys = [...new Set(repLinks.map(l => l.key).filter(Boolean))];
+      const visitKeys = new Set((await prisma.externalRepName.findMany({
+        where: { source: DOFIED, nameKey: { in: keys } }, select: { nameKey: true },
+      })).map(r => r.nameKey));
+      for (const n of rawRepNames) visitKeys.add(normalizeRepName(n));
+      for (const l of repLinks) if (visitKeys.has(l.key)) linked.add(l.repId);
+    }
     for (const e of repClassification.resolved) if (e.rep?.id) linked.add(e.rep.id);
     const [officeUsers, members] = await Promise.all([loadOfficePickerUsers(user), provinceIdsByMember()]);
     const userByRepId = new Map(officeUsers.filter(u => u.linkedRepId).map(u => [u.linkedRepId, u]));
