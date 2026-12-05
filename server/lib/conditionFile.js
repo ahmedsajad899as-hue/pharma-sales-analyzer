@@ -18,7 +18,7 @@ import { resolveCumulativeTarget, openMergeBatch, closeMergeBatch, refreshCumula
 import { UNDATED_CUTOFF, buildMonthFilter, monthToRange } from './salesMonths.js';
 import { repCoreName, repCoreKey, normalizeRepName, buildRepIndex, matchRepName } from './repNameMatch.js';
 import { leaderSide } from './repNamePickerTree.js';
-import { PROVINCE_MARKETER_WHERE } from './provinceScope.js';
+import { PROVINCE_MARKETER_WHERE, PROVINCE_MARKETER_PROVINCES_SELECT, marketerProvinceIdsOf } from './provinceScope.js';
 import { getManagerRoster } from './managerRoster.js';
 import { isOfficeWideRosterRole } from './officeScope.js';
 import { loadItemOwnerManagers } from './itemOwnerManager.js';
@@ -145,7 +145,8 @@ function toConditionRow(s, provinceOf, rep) {
       invoice:   String(raw.invoiceNumber ?? '').trim(),
       pharmacy:  String(raw.pharmacy || s.customer?.name || '').trim(),
       area:      s.area?.name && s.area.name !== 'غير محدد' ? s.area.name : '',
-      province:  s.area?.province?.name || provinceOf({ areaName: s.area?.name !== 'غير محدد' ? s.area?.name : '', raw }),
+      // «غير محدد» منطقة حاوية محافظتها بغداد على الإنتاج — لا تُعطي محافظة (صفوف مسوقي المحافظات بلا منطقة).
+      province:  (s.area?.name !== 'غير محدد' && s.area?.province?.name) || provinceOf({ areaName: s.area?.name !== 'غير محدد' ? s.area?.name : '', raw }),
       warehouse: String(raw.warehouse ?? '').trim(),
       item:      s.item?.name ?? '',
       company:   String(raw.company ?? '').trim(),
@@ -272,7 +273,8 @@ export async function attachMarketerReportRows(sheets, { fileId, month = null, t
       const row = toConditionRow(s, provinceOf, '');
       if (transitIds.has(s.id)) {
         const t = parseTransitRow(s.rawData, s.totalValue);
-        Object.assign(row, { transit: true, source: 'ترانزيت', note: t?.note || '', bonus: 0, warehouse: s.customer?.name ?? row.warehouse, pharmacy: t?.pharmacy || row.pharmacy, area: t?.areaHint || row.area });
+        Object.assign(row, { transit: true, source: 'ترانزيت', note: t?.note || '', bonus: 0, warehouse: s.customer?.name ?? row.warehouse, pharmacy: t?.pharmacy || row.pharmacy, area: t?.areaHint || '',
+          province: (t?.areaHint && provinceOf({ areaName: t.areaHint })) || '' });
       } else if (s.uploadedFileId !== fileId) {
         // صف من ملف لكوديشن آخر — يُعرض هنا ولا يُعدَّل من هذه النافذة.
         Object.assign(row, { foreign: true, note: 'من ملف لكوديشن آخر' });
@@ -600,8 +602,10 @@ export async function attachConditionTeams(sheets, officeId) {
       select: { repUserId: true, company: { select: { name: true } } },
     }),
     loadItemOwnerManagers(officeId),
-    prisma.user.findMany({ where: { AND: [PROVINCE_MARKETER_WHERE, { officeId }] }, select: { id: true } }),
+    prisma.user.findMany({ where: { AND: [PROVINCE_MARKETER_WHERE, { officeId }] }, select: { id: true, ...PROVINCE_MARKETER_PROVINCES_SELECT } }),
   ]);
+  const provinceNames = new Map((await prisma.province.findMany({ select: { id: true, name: true } })).map(p => [p.id, p.name]));
+  const pmProvinces = new Map(provinceMarketers.map(p => [p.id, marketerProvinceIdsOf(p).map(id => provinceNames.get(id)).filter(Boolean)]));
   const provCompany = new Map();
   for (const r of provRows) if (!provCompany.has(r.repUserId)) provCompany.set(r.repUserId, r.company?.name);
   const teamOf = marketerAwareTeams(users.map(u => ({
@@ -626,7 +630,10 @@ export async function attachConditionTeams(sheets, officeId) {
     }
     sh.team = uid != null ? (teamOf.get(uid) ?? null) : null;
     for (const r of sh.rows) r.team = r.itemId != null ? (owners.get(r.itemId)?.companyName ?? null) : null;
-    // محافظة الشيت (تُعرض أمام الاسم): الأكثر بين صفوفه.
+    // محافظة الشيت (تُعرض أمام الاسم) من الحساب: مسوق بغداد ← بغداد، مسوق المحافظة ← محافظاته؛
+    // وإلا الأكثر بين صفوفه (صفوف الترانزيت تحمل منطقة المذخر فلا تصلح للمسوق).
+    if (sh.team === 'مسوقين المحافظات' && pmProvinces.get(uid)?.length) { sh.province = pmProvinces.get(uid).join('، '); continue; }
+    if (isMarketerTeam(sh.team) && sh.team !== 'مسوقين المحافظات') { sh.province = 'بغداد'; continue; }
     const cnt = new Map();
     for (const r of sh.rows) if (r.province) cnt.set(r.province, (cnt.get(r.province) || 0) + 1);
     sh.province = [...cnt].sort((x, y) => y[1] - x[1])[0]?.[0] ?? null;
