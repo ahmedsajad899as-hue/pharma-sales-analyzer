@@ -3699,6 +3699,22 @@ export async function getRawSalesForExport(id, query = {}, viewerId = null) {
  * تكون صيدليات المسوّق هي نفسها مبيعاته في التقرير. مخزَّن 3 دقائق ببصمة الملفات.
  * @returns {Promise<Set<number>>}
  */
+/**
+ * صفوف «Liquidation» في تقرير المندوب/المسوّق (طلبيات الترانزيت + صفوف ملفات اللكوديشن) — نفس
+ * resolveSciRepSales وbySource.condition في getReport، كي يعرض ملف اللكوديشن ما يعرضه التقرير.
+ * @returns {Promise<Array<{id:number, transit:boolean}>>}
+ */
+export async function resolveRepLiquidationRows(repId, fileIds, range = null, viewerId = null) {
+  if (!fileIds?.length) return [];
+  const { rawSales } = await resolveSciRepSales(repId, { fileIds, recordType: 'sale', ...(range || {}) }, { ...REPORT_SALES_SELECT, id: true }, viewerId);
+  const out = [];
+  for (const s of rawSales) {
+    if (s.id == null || s.tierUncounted) continue;
+    if (s.transit || String(s.uploadedFile?.mergeGroup ?? '').endsWith(`|${CONDITION_VARIANT}`)) out.push({ id: s.id, transit: !!s.transit });
+  }
+  return out;
+}
+
 const repSaleIdsCache = new Map(); // key → { at, fp, promise }
 export async function resolveRepSaleIds(repId, fileIds, viewerId = null) {
   const ids = [...new Set((fileIds || []).map(Number).filter(Number.isInteger))].sort((a, b) => a - b);

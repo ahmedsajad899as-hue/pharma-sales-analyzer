@@ -15,7 +15,7 @@ import XLSX from 'xlsx';
 import prisma from './prisma.js';
 import { CONDITION_VARIANT, fileVariant, fingerprintRows } from './saleFingerprint.js';
 import { resolveCumulativeTarget, openMergeBatch, closeMergeBatch, refreshCumulativeFile, monthsLabelOf } from './cumulativeFile.js';
-import { UNDATED_CUTOFF, buildMonthFilter } from './salesMonths.js';
+import { UNDATED_CUTOFF, buildMonthFilter, monthToRange } from './salesMonths.js';
 import { repCoreName, repCoreKey, normalizeRepName, buildRepIndex, matchRepName } from './repNameMatch.js';
 import { leaderSide } from './repNamePickerTree.js';
 import { PROVINCE_MARKETER_WHERE } from './provinceScope.js';
@@ -23,7 +23,7 @@ import { getManagerRoster } from './managerRoster.js';
 import { isOfficeWideRosterRole } from './officeScope.js';
 import { loadItemOwnerManagers } from './itemOwnerManager.js';
 import { loadManagerSeat, loadProvinceSeatReps } from './provinceSeats.js';
-import { loadTransitSales, officeFileIdsOf } from './transitOrders.js';
+import { loadTransitSales, officeFileIdsOf, parseTransitRow } from './transitOrders.js';
 import { PHARMACY_KIND, parseCustomerInfoLabels, normalizeCustomerInfoLabel, repSideOf } from './pharmacyRep.js';
 import { getDataVersion } from '../middleware/heavyGetCache.js';
 import { normalizeArabic, normalizeAreaName } from './itemResolver.js';
@@ -135,6 +135,31 @@ async function fileOfficeId(fileId) {
   return f?.user?.officeId ?? null;
 }
 
+function toConditionRow(s, provinceOf, rep) {
+  const raw = parseRaw(s.rawData);
+  const qty = Number(s.quantity) || 0;
+  const total = Number(s.totalValue) || 0;
+  return {
+      id:        s.id,
+      date:      s.saleDate && new Date(s.saleDate) >= UNDATED_CUTOFF ? new Date(s.saleDate).toISOString().slice(0, 10) : '',
+      invoice:   String(raw.invoiceNumber ?? '').trim(),
+      pharmacy:  String(raw.pharmacy || s.customer?.name || '').trim(),
+      area:      s.area?.name && s.area.name !== 'غير محدد' ? s.area.name : '',
+      province:  s.area?.province?.name || provinceOf({ areaName: s.area?.name !== 'غير محدد' ? s.area?.name : '', raw }),
+      warehouse: String(raw.warehouse ?? '').trim(),
+      item:      s.item?.name ?? '',
+      company:   String(raw.company ?? '').trim(),
+      quantity:  qty,
+      bonus:     Number(raw.bonus) || 0,
+      unitPrice: Number(raw.unitPrice) || (qty ? Math.round((total / qty) * 100) / 100 : 0),
+      total,
+      source:    SOURCE_LABEL[raw.source] || '',
+      rep,
+      itemId:    s.itemId ?? null,
+      sciCompanyId: s.item?.scientificCompanyId ?? null,
+    };
+}
+
 export async function loadConditionSheets(fileId, { month = null, transit = null, officeId = undefined } = {}) {
   const provinceOf = await loadProvinceResolver();
   const accountOf = await loadAccountResolver(officeId !== undefined ? officeId : await fileOfficeId(fileId));
@@ -158,25 +183,7 @@ export async function loadConditionSheets(fileId, { month = null, transit = null
     const rep = (account ? repCoreName(account.name) : repCoreName(sciName || fileName)) || NO_REP;
     const qty = Number(s.quantity) || 0;
     const total = Number(s.totalValue) || 0;
-    const row = {
-      id:        s.id,
-      date:      s.saleDate && new Date(s.saleDate) >= UNDATED_CUTOFF ? new Date(s.saleDate).toISOString().slice(0, 10) : '',
-      invoice:   String(raw.invoiceNumber ?? '').trim(),
-      pharmacy:  String(raw.pharmacy || s.customer?.name || '').trim(),
-      area:      s.area?.name && s.area.name !== 'غير محدد' ? s.area.name : '',
-      province:  s.area?.province?.name || provinceOf({ areaName: s.area?.name !== 'غير محدد' ? s.area?.name : '', raw }),
-      warehouse: String(raw.warehouse ?? '').trim(),
-      item:      s.item?.name ?? '',
-      company:   String(raw.company ?? '').trim(),
-      quantity:  qty,
-      bonus:     Number(raw.bonus) || 0,
-      unitPrice: Number(raw.unitPrice) || (qty ? Math.round((total / qty) * 100) / 100 : 0),
-      total,
-      source:    SOURCE_LABEL[raw.source] || '',
-      rep,
-      itemId:    s.itemId ?? null,
-      sciCompanyId: s.item?.scientificCompanyId ?? null,
-    };
+    const row = toConditionRow(s, provinceOf, rep);
     if (!byRep.has(rep)) byRep.set(rep, { rep, rows: [], quantity: 0, total: 0, orders: new Set() });
     const g = byRep.get(rep);
     if (account) g.userId ??= account.userId;
@@ -213,6 +220,93 @@ export async function loadConditionSheets(fileId, { month = null, transit = null
   return [...byRep.values()]
     .map(g => ({ rep: g.rep, ...(g.userId != null ? { userId: g.userId } : {}), rows: g.rows, quantity: g.quantity, total: g.total, orders: g.orders.size }))
     .sort((a, b) => (a.rep === NO_REP) - (b.rep === NO_REP) || b.total - a.total);
+}
+
+// ── مسوقو بغداد: صفوفهم = صفوف «Liquidation» في تقريرهم (طلب 2026-12-06) ──────────────
+// تيم «نور الدين / ليدر الرصافة» له 14 طلبية Liquidation في «تحليل المبيعات» ولا شيء في الملف:
+// الملف ينسب الترانزيت بقواعده (pickTransitReps) ويعرض ملفاً واحداً، والتقرير بقواعد المسوّق
+// (resolveSciRepSales). الآن لكل مسوق بغداد تُؤخذ صفوفه من التقرير نفسه وتُضاف لشيته.
+
+const COND_ROW_SELECT = {
+  id: true, quantity: true, totalValue: true, saleDate: true, rawData: true, uploadedFileId: true,
+  itemId: true, item: { select: { name: true, scientificCompanyId: true } }, area: { select: { name: true, province: { select: { name: true } } } },
+  customer: { select: { name: true } }, representative: { select: { name: true } },
+};
+
+/** مسوقو بغداد في المكتب: فارمسي، وليس مسوق محافظة — إلا من قائده/هو من الكرخ/الرصافة. */
+async function loadBaghdadMarketers(officeId) {
+  const users = await prisma.user.findMany({
+    where: { officeId, isActive: true, role: { in: ACCOUNT_ROLES }, linkedRep: { is: { repKind: PHARMACY_KIND } } },
+    select: { id: true, displayName: true, username: true, linkedRepId: true, managersOfUser: { select: { manager: { select: { displayName: true, username: true } } } } },
+  });
+  if (!users.length) return [];
+  const pv = new Set((await prisma.user.findMany({ where: { AND: [PROVINCE_MARKETER_WHERE, { id: { in: users.map(u => u.id) } }] }, select: { id: true } })).map(u => u.id));
+  const side = (n) => /كرخ|رصاف/.test(n || '');
+  return users
+    .filter(u => u.linkedRepId != null && (!pv.has(u.id) || side(u.displayName) || u.managersOfUser.some(m => side(m.manager?.displayName || m.manager?.username))))
+    .map(u => ({ userId: u.id, repId: u.linkedRepId, name: u.displayName || u.username }));
+}
+
+export async function attachMarketerReportRows(sheets, { fileId, month = null, transit = null, viewerId = null, officeId = undefined } = {}) {
+  const oid = officeId !== undefined ? officeId : await fileOfficeId(fileId);
+  const fileIds = [...new Set([fileId, ...(transit?.lookupFileIds || [])])];
+  if (oid == null || !viewerId) return sheets;
+  const marketers = await loadBaghdadMarketers(oid);
+  if (!marketers.length) return sheets;
+  const { resolveRepLiquidationRows } = await import('../modules/scientific-reps/scientific-reps.service.js');
+  const range = month && month !== 'all' ? monthToRange(month) : null;
+  // واحداً بعد واحد: السيرفر بمعالج واحد.
+  const perRep = [];
+  for (const m of marketers) {
+    try { perRep.push({ m, rows: await resolveRepLiquidationRows(m.repId, fileIds, range, viewerId) }); }
+    catch (e) { console.error('[condition] صفوف المسوق', m.name, e?.message); }
+  }
+  const known = new Map();
+  for (const sh of sheets) for (const r of sh.rows) if (!known.has(r.id)) known.set(r.id, r);
+  const missing = [...new Set(perRep.flatMap(p => p.rows.map(r => r.id)).filter(id => !known.has(id)))];
+  if (missing.length) {
+    const provinceOf = await loadProvinceResolver();
+    const transitIds = new Set(perRep.flatMap(p => p.rows.filter(r => r.transit).map(r => r.id)));
+    const rows = await prisma.sale.findMany({ where: { id: { in: missing } }, select: COND_ROW_SELECT });
+    for (const s of rows) {
+      const row = toConditionRow(s, provinceOf, '');
+      if (transitIds.has(s.id)) {
+        const t = parseTransitRow(s.rawData, s.totalValue);
+        Object.assign(row, { transit: true, source: 'ترانزيت', note: t?.note || '', bonus: 0, warehouse: s.customer?.name ?? row.warehouse, pharmacy: t?.pharmacy || row.pharmacy, area: t?.areaHint || row.area });
+      } else if (s.uploadedFileId !== fileId) {
+        // صف من ملف لكوديشن آخر — يُعرض هنا ولا يُعدَّل من هذه النافذة.
+        Object.assign(row, { foreign: true, note: 'من ملف لكوديشن آخر' });
+      }
+      known.set(s.id, row);
+    }
+  }
+  const byKey = new Map(sheets.map(sh => [sh.rep, sh]));
+  const moved = new Set();
+  for (const { m, rows } of perRep) {
+    if (!rows.length) continue;
+    const key = repCoreName(m.name);
+    let sh = byKey.get(key);
+    if (!sh) { sh = { rep: key, userId: m.userId, rows: [], quantity: 0, total: 0, orders: 0 }; sheets.push(sh); byKey.set(key, sh); }
+    sh.userId ??= m.userId;
+    const have = new Set(sh.rows.map(r => r.id));
+    for (const { id } of rows) {
+      const r = known.get(id);
+      if (!r || have.has(id)) continue;
+      sh.rows.push({ ...r, rep: key });
+      have.add(id); moved.add(id);
+    }
+  }
+  // الصف الذي وجد صاحبه يخرج من «بلا مندوب».
+  for (const sh of sheets) if (sh.rep === NO_REP) sh.rows = sh.rows.filter(r => !moved.has(r.id));
+  for (const sh of sheets) {
+    sh.rows.sort((a, b) => String(a.date).localeCompare(String(b.date)) || a.id - b.id);
+    sh.quantity = sh.rows.reduce((a, r) => a + r.quantity, 0);
+    sh.total = sh.rows.reduce((a, r) => a + r.total, 0);
+    sh.orders = new Set(sh.rows.map(r => r.invoice || `${r.date}|${r.pharmacy}`)).size;
+  }
+  const out = sheets.filter(sh => sh.rows.length > 0 || sh.all);
+  out.sort((a, b) => (a.rep === NO_REP) - (b.rep === NO_REP) || b.total - a.total);
+  return out;
 }
 
 // ── طلبيات الترانزيت (lib/transitOrders.js) داخل ملف الكوديشن ─────────────────

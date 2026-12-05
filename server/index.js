@@ -23,7 +23,7 @@ import { backfillCustomerInfoNorm } from './lib/backfillCustomerInfoNorm.js';
 import { backfillMercatoManualRows } from './lib/backfillMercatoManualRows.js';
 import { backfillVisitImportDuplicates } from './lib/visitImportDedup.js';
 import { updateConditionRow, deleteConditionRow, canEditConditionFile } from './modules/sales/sales.service.js';
-import { loadConditionSheets, scopeSheetsToRoster, buildCompanySheet, buildConditionWorkbook, migrateRowsToConditionFiles, transitSourceFiles, filterSheetsByProvince, renameConditionFiles, attachConditionTeams, filterConditionByTeam } from './lib/conditionFile.js';
+import { loadConditionSheets, attachMarketerReportRows, scopeSheetsToRoster, buildCompanySheet, buildConditionWorkbook, migrateRowsToConditionFiles, transitSourceFiles, filterSheetsByProvince, renameConditionFiles, attachConditionTeams, filterConditionByTeam } from './lib/conditionFile.js';
 import { flagConditionRowsInMercato, flagConditionTransitDups, flagConditionSelfDups } from './lib/manualDuplicateCheck.js';
 
 // ── New modules ──────────────────────────────────────────────
@@ -2517,7 +2517,7 @@ async function buildConditionView(id, user, monthParam) {
   lap('months');
   // month=latest (الافتراضي في الواجهة) ← آخر شهر فيه بيانات.
   const month = monthParam === 'latest' ? (months.latest || 'all') : (monthParam || null);
-  const all = await loadConditionSheets(id, { month, transit });
+  const all = await attachMarketerReportRows(await loadConditionSheets(id, { month, transit }), { fileId: id, month, transit, viewerId: user?.id ?? null });
   lap('sheets+transit');
   // صفوف محسوبة أيضاً في إكسل ميركاتو (صورة فاتورة طلبية جهّزها ميركاتو) — تنبيه فقط.
   await flagConditionRowsInMercato(all, file.userId).catch(e => console.error('[condition] فحص ميركاتو:', e?.message));
@@ -2629,7 +2629,7 @@ app.get('/api/files/:id/condition-export', requireAuth, async (req, res) => {
     const scope = req.query.scope || null;
     // ?team= — زر الشركة/المسوقين في العرض (نفس filterConditionByTeam).
     const team = String(req.query.team || '').trim() || null;
-    const all = await loadConditionSheets(id, { month, transit });
+    const all = await attachMarketerReportRows(await loadConditionSheets(id, { month, transit }), { fileId: id, month, transit, viewerId: req.user?.id ?? null });
     await attachConditionTeams(all, await conditionOfficeId(file.userId, req.user?.id));
     const scopedSheets = filterSheetsByProvince(await scopeSheetsToRoster(all, req.user), scope);
     const [scopedCompany] = filterSheetsByProvince([await buildCompanySheet(all, scopedSheets, req.user)], scope);

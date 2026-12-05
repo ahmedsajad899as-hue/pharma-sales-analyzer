@@ -26,6 +26,8 @@ type Row = {
   province?: string;
   /** طلبية ترانزيت من ملف المكتب — للقراءة فقط هنا */
   transit?: boolean; note?: string;
+  /** صف من ملف لكوديشن آخر (صفوف تقرير المسوق) — للقراءة فقط هنا */
+  foreign?: boolean;
   /** الصف محسوب أيضاً في إكسل ميركاتو (flagConditionRowsInMercato في الخادم) */
   mercatoMatch?: {
     level: 'duplicate' | 'possible'; fileName: string; invoiceNumber?: string; date?: string;
@@ -290,12 +292,12 @@ const SheetRow = memo(function SheetRow({ r, cols, template, sheetRep, canEdit, 
   open: boolean; currency: string; act: RowActions;
 }) {
   // صف الترانزيت يعيش في ملف المكتب — لا يُعدَّل ولا يُحذف من هنا.
-  const rowEditable = canEdit && !r.transit;
+  const rowEditable = canEdit && !r.transit && !r.foreign;
   const sections = r.transitMatch || r.mercatoMatch || r.selfDup ? compareSections(r) : [];
   const grid: CSSProperties = { display: 'grid', gridTemplateColumns: template };
   const rowBg = r.selfDup ? '#fee2e2' : r.transitMatch ? '#ffedd5' : r.transit ? '#f0f9ff'
     : r.mercatoMatch ? (r.mercatoMatch.level === 'duplicate' ? '#fee2e2' : '#fef3c7') : undefined;
-  const rowTitle = r.selfDup ? sections[0]?.caption : r.transitMatch ? transitTitle(r) : r.transit ? r.note : r.mercatoMatch ? mercatoTitle(r) : undefined;
+  const rowTitle = r.selfDup ? sections[0]?.caption : r.transitMatch ? transitTitle(r) : r.transit || r.foreign ? r.note : r.mercatoMatch ? mercatoTitle(r) : undefined;
   // الصف الجاري تعديله بلا احتواء: content-visibility يجعل الصف حاوياً لما هو position:fixed
   // ويقصّه، فتنحبس قائمة اقتراحات ComboCell داخله.
   const contain: CSSProperties | null = editCol ? null : { contentVisibility: 'auto', containIntrinsicSize: 'auto 40px' };
