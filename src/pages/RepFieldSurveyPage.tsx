@@ -98,19 +98,20 @@ const IN_APP_BROWSER = typeof navigator !== 'undefined'
   && /FBAN|FBAV|Instagram|Line\/|Telegram|WhatsApp|Snapchat|TikTok|; wv\)/i.test(navigator.userAgent);
 const IS_IOS_CHROME = typeof navigator !== 'undefined' && /CriOS/.test(navigator.userAgent);
 
-function permissionDeniedMessage(): string {
-  if (!IS_IOS) return 'تم رفض إذن الموقع. فعّله من إعدادات المتصفح ثم أعد المحاولة.';
-  const lines = ['تم رفض إذن الموقع على الآيفون. فعّله هكذا ثم اضغط «تحديد الموقع» مجدداً:'];
+// detail: نص الخطأ الخام من المتصفح — يُعرض صغيراً لتشخيص الحالة من صورة الشاشة
+function permissionDeniedMessage(detail?: string): string {
+  const tail = detail ? `\n(تفاصيل: ${detail})` : '';
+  if (!IS_IOS) return 'تم رفض إذن الموقع. فعّله من إعدادات المتصفح ثم أعد المحاولة.' + tail;
+  // إذا كان «مواقع Safari» على «أبداً» في خدمات الموقع، يرفض النظام فوراً دون أن
+  // يسأل — حتى لو كان إذن الموقع داخل إعدادات Safari «السماح». هذا هو السبب الأشيع.
+  const app = IS_IOS_CHROME ? 'Chrome' : '«مواقع Safari»';
+  const lines = ['نظام الآيفون منع الموقع عن المتصفح (إعداد Safari وحده لا يكفي):'];
   if (IN_APP_BROWSER) lines.push('• افتح الرابط في Safari مباشرة (لا من داخل واتساب/تلغرام).');
-  lines.push('1) الإعدادات ← الخصوصية والأمان ← خدمات الموقع: تأكد أنها مفعّلة.');
-  if (IS_IOS_CHROME) {
-    lines.push('2) في نفس القائمة اختر Chrome ← «أثناء استخدام التطبيق» وفعّل «الموقع الدقيق».');
-  } else {
-    lines.push('2) في نفس القائمة اختر «مواقع Safari» ← «أثناء استخدام التطبيق» وفعّل «الموقع الدقيق».');
-    lines.push('3) في Safari اضغط «ᴀA» بجانب العنوان ← إعدادات موقع الويب ← الموقع ← «سماح».');
-  }
-  lines.push('ثم أعد تحميل الصفحة.');
-  return lines.join('\n');
+  lines.push('1) الإعدادات ← الخصوصية والأمان ← خدمات الموقع: مفعّلة.');
+  lines.push(`2) في نفس الصفحة انزل للأسفل واضغط ${app} ← اختر «أثناء استخدام التطبيق» (وليس «أبداً») وفعّل «الموقع الدقيق».`);
+  lines.push('3) إذا كان الخيار رمادياً لا يتغير: الإعدادات ← مدة استخدام الجهاز ← قيود المحتوى والخصوصية ← خدمات الموقع ← «السماح بالتغييرات».');
+  lines.push('4) أغلق Safari كلياً (اسحبه من التطبيقات المفتوحة) ثم افتح الموقع واضغط «تحديد الموقع».');
+  return lines.join('\n') + tail;
 }
 
 function lowAccuracyHint(): string {
@@ -142,7 +143,7 @@ function captureBestLocation(onLive: (acc: number) => void): Promise<Coords> {
       return { latitude: p.coords.latitude, longitude: p.coords.longitude, accuracy: p.coords.accuracy };
     } catch (e2: any) {
       if (e2 instanceof Error && !(e2 as any).code) throw e2;
-      if (e2?.code === 1) throw new Error(permissionDeniedMessage());
+      if (e2?.code === 1) throw new Error(permissionDeniedMessage(e2.message));
       throw new Error('تعذّر تحديد الموقع. تأكد من تفعيل GPS وحاول في مكان مفتوح.' + lowAccuracyHint());
     }
   });
@@ -191,7 +192,7 @@ function captureWatch(onLive: (acc: number) => void): Promise<Coords> {
         if (err.code === 1) {
           stop();
           // نمرّر الرمز ليجرّب المستدعي طلباً مفرداً قبل إظهار التعليمات
-          reject(Object.assign(new Error(permissionDeniedMessage()), { code: 1 }));
+          reject(Object.assign(new Error(permissionDeniedMessage(err.message)), { code: 1 }));
         }
         // أخطاء مؤقتة (إشارة ضعيفة): ننتظر قراءة أخرى حتى المهلة
       },
