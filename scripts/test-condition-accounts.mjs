@@ -39,6 +39,7 @@ const teams = marketerAwareTeams([
   u(5, 'سجاد احمد', 'scientific_rep', { provinceMarketer: true }),
   u(6, 'مندوب علمي', 'scientific_rep', { marketer: false, company: 'deva' }),
   u(7, 'ليدر بلا قسم في اسمه', 'team_leader', { side: 'الرصافة' }),
+  u(9, 'صنّفه النظام مسوق محافظة', 'scientific_rep', { managerIds: [10], provinceMarketer: true }),
   u(8, 'قائده ليس team_leader', 'scientific_rep', { managerIds: [999], managerSides: ['الرصافة'] }),
 ]);
 eq('مسوق تحت ليدر الرصافة', teams.get(1), 'مسوقين الرصافة');
@@ -51,6 +52,8 @@ eq('العلمي ← شركته', teams.get(6), 'deva');
 eq('ليدر بلا قسم في اسمه ← مناطقه', teams.get(7), 'مسوقين الرصافة');
 
 eq('قائد بدور آخر ← قسمه من اسمه', teams.get(8), 'مسوقين الرصافة');
+
+eq('قائده ليدر الرصافة يغلب تصنيف المحافظة', teams.get(9), 'مسوقين الرصافة');
 
 if (fail) { console.error(`\n${fail} فشل`); process.exit(1); }
 console.log('\nكل الاختبارات نجحت');

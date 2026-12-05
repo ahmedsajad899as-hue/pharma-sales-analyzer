@@ -548,20 +548,22 @@ export async function attachConditionTeams(sheets, officeId) {
  * @param {{id:number,name:string,role:string,managerIds:number[],marketer:boolean,provinceMarketer?:boolean,side?:string|null,company?:string|null}[]} users
  * @returns {Map<number, string|null>}
  */
+const baghdadSide = (name) => (/كرخ/.test(name || '') ? 'الكرخ' : /رصاف/.test(name || '') ? 'الرصافة' : null);
 export function marketerAwareTeams(users) {
   const byId = new Map(users.map(u => [u.id, u]));
   const sideOfLeader = (u) => leaderSide(u);
   const out = new Map();
   for (const u of users) {
     if (!u.marketer) { out.set(u.id, u.company ?? null); continue; }
-    if (u.provinceMarketer) { out.set(u.id, 'مسوقين المحافظات'); continue; }
-    let side = null;
-    if (u.role === 'team_leader') side = sideOfLeader(u);
-    if (!side) {
-      const leaders = u.managerIds.map(id => byId.get(id)).filter(l => l && l.marketer && l.role === 'team_leader' && !l.provinceMarketer);
-      side = leaders.map(sideOfLeader).find(Boolean) ?? u.managerSides?.find(Boolean) ?? null;
-    }
-    side ??= u.side ?? null;
+    // قائده (أو هو) من الكرخ/الرصافة ← مسوق بغداد ولو صنّفه PROVINCE_MARKETER_WHERE مسوق محافظة
+    // (2026-12-06: مسوقو «نور الدين / ليدر الرصافة» ظهروا تحت «مسوقين المحافظات»).
+    const leaders = u.managerIds.map(id => byId.get(id)).filter(l => l && l.marketer && l.role === 'team_leader');
+    let side = (u.role === 'team_leader' ? baghdadSide(u.name) : null)
+      ?? leaders.map(l => baghdadSide(l.name)).find(Boolean)
+      ?? (u.managerSides ?? []).map(baghdadSide).find(Boolean) ?? null;
+    if (!side && u.provinceMarketer) { out.set(u.id, 'مسوقين المحافظات'); continue; }
+    if (!side && u.role === 'team_leader') side = sideOfLeader(u);
+    side ??= leaders.map(sideOfLeader).find(Boolean) ?? u.side ?? null;
     out.set(u.id, side ? `مسوقين ${side}` : 'مسوقين بغداد');
   }
   return out;
