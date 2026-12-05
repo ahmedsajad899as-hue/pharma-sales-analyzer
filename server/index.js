@@ -249,6 +249,16 @@ app.get('/api/health', (req, res) => {
   res.json({ status: 'OK', timestamp: new Date().toISOString() });
 });
 
+// ── تشخيص فشل تحديد الموقع (سيرفي المندوب على الآيفون) — يُكتب في سجل PM2 فقط ──
+// عام بلا توكن عمداً: الفشل قد يقع قبل أي شيء آخر. الحجم مقصوص.
+app.post('/api/diag/geo', (req, res) => {
+  try {
+    const s = JSON.stringify(req.body || {}).slice(0, 4000);
+    console.log(`[geo-diag] ${new Date().toISOString()} ip=${req.headers['x-forwarded-for'] || req.ip} ${s}`);
+  } catch { /* تجاهل */ }
+  res.json({ ok: true });
+});
+
 // ── Auth routes (PUBLIC — no token required) ─────────────────
 app.use('/api/auth', authRoutes);
 

@@ -128,9 +128,31 @@ function singleShot(): Promise<GeolocationPosition> {
   });
 }
 
+// تشخيص: يرسل تفاصيل الرفض للخادم (سجل PM2 «[geo-diag]») — لا يؤثر على المستخدم.
+// WebKit يرفض الموقع (code 1) أيضاً حين تحمل الصفحة محتوى http مختلطاً، أو داخل iframe،
+// أو حين لا تكون الصفحة نشطة — لذلك نسجّل هذه الإشارات.
+async function reportGeoFailure(stage: string, err: any, ms: number) {
+  try {
+    let perm = 'n/a';
+    try { perm = (await (navigator as any).permissions?.query({ name: 'geolocation' }))?.state ?? 'n/a'; } catch (e: any) { perm = 'err:' + (e?.message || e); }
+    const httpRes = (performance.getEntriesByType?.('resource') || [])
+      .map((r: any) => r.name as string).filter(n => n.startsWith('http:')).slice(0, 10);
+    const body = {
+      stage, code: err?.code, message: String(err?.raw ?? err?.message ?? ''), ms,
+      ua: navigator.userAgent, secure: window.isSecureContext, href: location.href,
+      standalone: (navigator as any).standalone === true || window.matchMedia?.('(display-mode: standalone)').matches,
+      iframe: window.top !== window, visible: document.visibilityState, focus: document.hasFocus(),
+      perm, httpRes,
+    };
+    await fetch('/api/diag/geo', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  } catch { /* تشخيص فقط */ }
+}
+
 // قراءة متواصلة للموقع حتى تبلغ الدقة الهدف (أو تنتهي المهلة فنأخذ الأفضل)
 function captureBestLocation(onLive: (acc: number) => void): Promise<Coords> {
+  const t0 = Date.now();
   return captureWatch(onLive).catch(async (e: any) => {
+    void reportGeoFailure('watch', e, Date.now() - t0);
     if (e?.code !== 1) throw e;
     // رفض الإذن: نجرّب طلباً مفرداً مرة واحدة قبل إظهار التعليمات
     try {
@@ -143,6 +165,7 @@ function captureBestLocation(onLive: (acc: number) => void): Promise<Coords> {
       return { latitude: p.coords.latitude, longitude: p.coords.longitude, accuracy: p.coords.accuracy };
     } catch (e2: any) {
       if (e2 instanceof Error && !(e2 as any).code) throw e2;
+      void reportGeoFailure('single', e2, Date.now() - t0);
       if (e2?.code === 1) throw new Error(permissionDeniedMessage(e2.message));
       throw new Error('تعذّر تحديد الموقع. تأكد من تفعيل GPS وحاول في مكان مفتوح.' + lowAccuracyHint());
     }
@@ -192,7 +215,7 @@ function captureWatch(onLive: (acc: number) => void): Promise<Coords> {
         if (err.code === 1) {
           stop();
           // نمرّر الرمز ليجرّب المستدعي طلباً مفرداً قبل إظهار التعليمات
-          reject(Object.assign(new Error(permissionDeniedMessage(err.message)), { code: 1 }));
+          reject(Object.assign(new Error(permissionDeniedMessage(err.message)), { code: 1, raw: err.message }));
         }
         // أخطاء مؤقتة (إشارة ضعيفة): ننتظر قراءة أخرى حتى المهلة
       },
