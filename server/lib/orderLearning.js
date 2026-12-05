@@ -108,6 +108,9 @@ export async function applyRepLessons(rows, scope) {
   if (!lessons.size) return rows;
   const used = new Set();
   for (const r of list) {
+    // المرسل حُسم مندوباً (الصنف لأكثر من مندوب وهو أحدهم) — أدقّ من درس «منطقة|صنف» الذي
+    // لا يعرف من أرسل (ديالى 2026-12-05: الدرس كان سيكتب مندوباً آخر يحمل نفس الصنف).
+    if (r._repSource === 'sender') continue;
     const l = lessons.get(`rep\u0000${repLearnKey(r.area, r._itemId)}`);
     if (!l) continue;
     const learned = r._learned && typeof r._learned === 'object' ? r._learned : {};

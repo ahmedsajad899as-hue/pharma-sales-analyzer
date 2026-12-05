@@ -159,6 +159,26 @@ export function pickRepBySenderName(senderName, candidates, provinceId = null) {
   return hits.length === 1 ? hits[0] : null;
 }
 
+/**
+ * [sender-owner] الصنف معيَّن لأكثر من مندوب (ديالى 2026-12-05: Dikloron لمهدي فتاح ومصطفى جليل،
+ * والمرسل «Mustafa Jalil») ⇒ المرسل إن كان أحدهم. المطابقة داخل أصحاب الصنف وحدهم (2–8 أسماء)
+ * فتكفي مطابقة أضعف من مطابقة المكتب كلّه: هيكل 3 حروف، ثم الاسم الأول وحده إن انفرد به واحد.
+ * @param {{ name:string }[]} owners
+ */
+export function pickSenderAmongOwners(senderName, owners) {
+  if (!String(senderName ?? '').trim() || !owners?.length) return null;
+  for (const minLen of [4, 3]) {
+    const hits = owners.filter(c => sameNameAcrossScripts(senderName, c.name, { minLen }));
+    if (hits.length === 1) return hits[0];
+    if (hits.length > 1) return null;
+  }
+  const first = nameSkeleton(senderName)[0] || '';
+  if (first.length < 2) return null;
+  const hits = owners.filter(c => nameSkeleton(c.name)[0] === first);
+  return hits.length === 1 ? hits[0] : null;
+}
+// [/sender-owner]
+
 // ─── التطبيق على صفوف الطلبية ────────────────────────────────────────────────
 
 const CACHE_MS = 10 * 60_000;
@@ -256,12 +276,18 @@ export async function fillRepFromSenderName(rows, { user, senderName, chatTitle 
       if (ids.size === 1) provinceId = [...ids][0];
     }
     const rep = pickRepBySenderName(senderName, candidates, provinceId);
-    if (!rep) return null;
+    let any = null;
     for (const r of rows) {
       if (!repSlotOpen(r)) continue;
-      r.scientificRep = rep.name; r._repSource = 'sender'; delete r._repPick; delete r._repNote;
+      // [sender-owner] أصحاب الصنف أولاً (الصف يحملهم في _repCandidates)، ثم مندوبو المكتب.
+      const owners = Array.isArray(r._repCandidates) ? r._repCandidates.filter(c => c?.name) : [];
+      const pick = (owners.length > 1 ? pickSenderAmongOwners(senderName, owners) : null) || rep;
+      if (!pick) continue;
+      r.scientificRep = pick.name; r._repSource = 'sender'; delete r._repPick; delete r._repNote;
+      any ??= pick;
     }
-    return rep;
+    if (!any && rows.some(repSlotOpen)) console.log(`[orders] sender→none "${senderName}" province=${provinceId ?? '-'}`);
+    return any;
   } catch (e) {
     console.error('[orders] مندوب من اسم المرسل:', e?.message);
     return null;

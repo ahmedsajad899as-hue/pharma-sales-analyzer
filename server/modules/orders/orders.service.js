@@ -1062,6 +1062,10 @@ export async function refreshReviewRow(userId, { row, changed }) {
     }
   }
   if (user) await attachScientificRepGuess([r], user);
+  // [sender-owner] تغيير المنطقة/الصنف في بطاقة طلبية كروب: المرسل يبقى أولى من احتياط التيم ليدر.
+  if (user && String(row?.senderName ?? '').trim()) {
+    await fillRepFromSenderName([r], { user, senderName: String(row.senderName), chatTitle: row?.chatTitle ?? null });
+  }
   return {
     item: r.item || null,
     company: r.company || null,

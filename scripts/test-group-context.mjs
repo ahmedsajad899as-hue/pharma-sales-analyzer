@@ -4,7 +4,7 @@
 // الحالة الأصلية: كروب «ديوانية مكتب النسق»، المرسل «Ameer Madher» = المندوب «امير مضر».
 // ════════════════════════════════════════════════════════════════════════════
 
-import { areaFromTitle, sameNameAcrossScripts, pickRepBySenderName, nameSkeleton, repSlotOpen, pickAreaFromRep } from '../server/modules/orders/group-context.js';
+import { areaFromTitle, sameNameAcrossScripts, pickRepBySenderName, nameSkeleton, repSlotOpen, pickAreaFromRep, pickSenderAmongOwners } from '../server/modules/orders/group-context.js';
 import { reconcileRowsWithText } from '../server/modules/orders/order-text-parse.js';
 
 let failed = 0;
@@ -107,6 +107,17 @@ check('مندوب غير معروف ← null', pickAreaFromRep('زيد', repsB, 
   check('«Hassan Kareem» يطابق حسن وحسين ⇒ لا حسم', pickRepBySenderName('Hassan Kareem', all, 9), null);
   check('«Ameer Jameel» يطابق امير محمد وحده في المحافظة', pickRepBySenderName('Ameer Jameel', all, 9)?.id, 10);
 }
+
+// [sender-owner] ديالى 2026-12-05: Dikloron لمهدي فتاح ومصطفى جليل، والمرسل «Mustafa Jalil».
+{
+  const owners = [{ id: 1, name: 'جاسم حيدر' }, { id: 2, name: 'مهدي فتاح' }, { id: 3, name: 'مصطفى جليل' }];
+  check('sender-owner «Mustafa Jalil» ← مصطفى جليل', pickSenderAmongOwners('Mustafa Jalil', owners)?.id, 3);
+  check('sender-owner «Mahdi Fattah» ← مهدي فتاح', pickSenderAmongOwners('Mahdi Fattah', owners)?.id, 2);
+  check('sender-owner الاسم الأول وحده «Mustafa» يكفي بين الأصحاب', pickSenderAmongOwners('Mustafa', owners)?.id, 3);
+  check('sender-owner مرسل ليس منهم ⇒ لا حسم', pickSenderAmongOwners('Ali Hassan', owners), null);
+  check('sender-owner اسمان أولان متشابهان ⇒ لا حسم', pickSenderAmongOwners('Mustafa', [...owners, { id: 4, name: 'مصطفى كريم' }]), null);
+}
+// [/sender-owner]
 
 console.log(failed ? `\n✗ ${failed} فشل` : '\n✓ كلها ناجحة');
 process.exit(failed ? 1 : 0);

@@ -564,6 +564,7 @@ export default function ViberImportPanel({ api, token, warehouses, reps, canSend
         body: JSON.stringify({ changed: 'area', row: {
           item: line?.itemName ?? '', company: line?.companyName ?? null, quantity: line?.quantity ?? null,
           pharmacy: d.pharmacyName, area, invoiceNumber: d.invoiceNumber ?? null,
+          senderName: d.sender ?? null, chatTitle: d.bot?.chat ?? null, // [sender-owner]
         } }),
       });
       const j = await res.json().catch(() => null);
