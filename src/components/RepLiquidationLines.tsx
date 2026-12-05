@@ -9,7 +9,7 @@ import { useEffect, useMemo, useState } from 'react';
 import FitToWidth from './FitToWidth';
 import { useIsMobile } from '../hooks/useIsMobile';
 
-interface Line {
+export interface LiquidationLine {
   date: string; invoice: string; pharmacy: string; area: string; province: string; warehouse: string;
   itemId: number | null; item: string; company: string; quantity: number; bonus: number; usd: number; source: string;
 }
@@ -24,6 +24,9 @@ interface Props {
   repName: string;
   province: string;
   onClose: () => void;
+  /** سطور جاهزة (نافذة المسوّق): بلا جلب من rep-lines */
+  preloaded?: LiquidationLine[];
+  subtitle?: string;
 }
 
 const nf = (n: number) => Math.round(n).toLocaleString('en-US');
@@ -34,14 +37,15 @@ const SOURCE_STYLE: Record<string, React.CSSProperties> = {
 };
 const DEFAULT_SOURCE: React.CSSProperties = { background: '#e0f2fe', color: '#0369a1', borderColor: '#7dd3fc' };
 
-export default function RepLiquidationLines({ token, fileIds, applyMonth, fmtVal, currencyLabel, repUserId, repName, province, onClose }: Props) {
-  const [rows, setRows] = useState<Line[]>([]);
-  const [loading, setLoading] = useState(true);
+export default function RepLiquidationLines({ token, fileIds, applyMonth, fmtVal, currencyLabel, repUserId, repName, province, onClose, preloaded, subtitle }: Props) {
+  const [rows, setRows] = useState<LiquidationLine[]>(preloaded ?? []);
+  const [loading, setLoading] = useState(!preloaded);
   const [err, setErr] = useState('');
   const [q, setQ] = useState('');
   const isMobile = useIsMobile();
 
   useEffect(() => {
+    if (preloaded) return;
     const ac = new AbortController();
     (async () => {
       try {
@@ -82,7 +86,7 @@ export default function RepLiquidationLines({ token, fileIds, applyMonth, fmtVal
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 16px', borderBottom: '1px solid #e2e8f0', flexWrap: 'wrap' }}>
           <div>
             <div style={{ fontSize: 17, fontWeight: 900, color: '#0f172a' }}>لكوديشن {repName}</div>
-            <div style={{ fontSize: 12, color: '#64748b' }}>{province} · مبيعاته المؤكدة + ميركاتو وملف اللكوديشن باسمه، بلا تكرار</div>
+            <div style={{ fontSize: 12, color: '#64748b' }}>{province} · {subtitle ?? 'مبيعاته المؤكدة + ميركاتو وملف اللكوديشن باسمه، بلا تكرار'}</div>
           </div>
           <span style={{ flex: 1 }} />
           {!loading && !err && (

@@ -452,6 +452,23 @@ export async function getRepReport(req, res, next) {
   }
 }
 
+// ── GET /api/scientific-reps/:id/marketer-lines?province=&fileIds=&month= ──
+// سطور مبيع المسوّق في محافظة: نافذة «مسوقو المحافظات» (ايتماته ثم لكوديشنه).
+export async function getMarketerLines(req, res, next) {
+  try {
+    const id = +req.params.id;
+    const query = {
+      startDate: req.query.startDate || undefined,
+      endDate:   req.query.endDate   || undefined,
+      fileIds:   parseFileIds(req.query.fileIds || req.query.fileId),
+      iqdRate:   req.query.iqdRate,
+      province:  req.query.province || undefined,
+    };
+    const data = await svc.getMarketerLines(id, applyMonth(query, req.query.month), req.user?.id ?? null);
+    res.json({ success: true, data });
+  } catch (err) { next(err); }
+}
+
 // ── ملخص صافي المبيع + طلبيات المكتب/المذخر لكل المندوبين العلميين دفعة
 // واحدة — القائمة الثانوية «كل المندوبين العلميين» في تحليل التقارير ──────
 export async function getWarehouseSummaryAll(req, res, next) {

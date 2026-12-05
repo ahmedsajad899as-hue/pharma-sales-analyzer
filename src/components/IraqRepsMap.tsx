@@ -38,6 +38,7 @@ import ProvinceTeamsDirectory from './ProvinceTeamsDirectory';
 import FitToWidth from './FitToWidth';
 import LoadingTrack from './LoadingTrack';
 import MarketerFileNameLinkModal from './MarketerFileNameLinkModal';
+import MarketerSalesModal from './MarketerSalesModal';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { BAGHDAD_SIDE_SHAPES, BAGHDAD_MAP_VIEWBOX } from '../data/baghdadSides';
 // Leaflet + صورة القمر الصناعي تُحمَّل فقط عند فتح بغداد
@@ -309,6 +310,8 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
   const [hover, setHover] = useState<string | null>(null);
   const [sel, setSel] = useState<string | null>(null);
   const [teamsOpen, setTeamsOpen] = useState(false);
+  // نافذة مبيعات المسوّق (ايتماته ثم لكوديشنه) — طلب 2026-12-05
+  const [salesRep, setSalesRep] = useState<{ id: number; name: string; province: string } | null>(null);
   // محافظة ضُغطت من الخريطة → النافذة تفتح على فريقها مباشرة (null = كل الفرق)
   const [dirProvince, setDirProvince] = useState<string | null>(null);
   // مندوب ضُغط اسمه في جدول الأسماء → النافذة تفتح على جدول ايتماته مباشرة
@@ -1210,19 +1213,22 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
   const repIdSet = new Set(reps.map(r => r.id));
   // ثابت أثناء فتح النافذة (وإلا أعاد جلب أسماء الملف مع كل رسم)
   const linkParams = useMemo(() => (linkRep ? paramsFor(monthKey) : new URLSearchParams()), [linkRep, monthKey, fileKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  const salesParams = useMemo(() => (salesRep ? paramsFor(monthKey) : new URLSearchParams()), [salesRep, monthKey, fileKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const nameBtn = (id: number | null, label: string, province: string, opts: { leader?: boolean; active?: boolean; u?: number | null } = {}) => {
     const { leader = false, active: isActive = true, u = null } = opts;
     // مندوب في فريق المحافظة: الضغط يفتح جدول ايتماته (نافذة الفرق). غيره: تقريره كما كان.
     const items = !leader && u != null && !marketersOnly && !marketers;
     // المسوّق (طلب 12-05): الضغط يفتح تقريره (ايتماته وأرقامها ثم اللكوديشن) كالعلمي؛
     // نافذة ربط اسمه في ملف المسوقين صارت زر 🔗 صغيراً بجانب الاسم.
-    const report = !items && !!onOpenRep && id != null && repIdSet.has(id);
+    // المسوّق: نافذة ايتماته ولكوديشنه (MarketerSalesModal) كنافذة العلمي
+    const msales = marketers && !items && !leader && id != null && !!token;
+    const report = !items && !msales && !!onOpenRep && id != null && repIdSet.has(id);
     const link = marketers && !items && !leader && id != null && !!token;
-    const clickable = items || report || link;
-    const on = clickable && ((items && teamsOpen && dirRepUserId === u) || (String(id) === selectedRepId && province === selectedProvince));
+    const clickable = items || msales || report || link;
+    const on = clickable && ((items && teamsOpen && dirRepUserId === u) || (String(id) === selectedRepId && province === selectedProvince) || (msales && salesRep?.id === id && salesRep?.province === province));
     const btn = (
-      <button type="button" disabled={!clickable} title={clickable ? (items ? `ايتمات ${label} في ${province}` : report ? `فتح تقرير ${label}` : `ربط ${label} باسمه في ملف المسوقين`) : undefined}
-        onClick={e => { e.stopPropagation(); if (items) openRepItems(u!, province); else if (report) onOpenRep!(id!, province); else if (link) setLinkRep({ id: id!, name: label, province }); }}
+      <button type="button" disabled={!clickable} title={clickable ? (items ? `ايتمات ${label} في ${province}` : msales ? `مبيعات ${label} في ${province}: ايتماته ولكوديشنه` : report ? `فتح تقرير ${label}` : `ربط ${label} باسمه في ملف المسوقين`) : undefined}
+        onClick={e => { e.stopPropagation(); if (items) openRepItems(u!, province); else if (msales) setSalesRep({ id: id!, name: label, province }); else if (report) onOpenRep!(id!, province); else if (link) setLinkRep({ id: id!, name: label, province }); }}
         style={{
           // opacity: اسم بلا تقرير يبقى واضحاً، و button:disabled في App.css كان يبهته
           background: 'none', border: 'none', padding: '0 1px', opacity: 1, cursor: clickable ? 'pointer' : 'default', fontSize: leader ? 14.5 : 12.5, lineHeight: 1.5,
@@ -1232,7 +1238,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
         {label}{isActive ? '' : ' (غير نشط)'}
       </button>
     );
-    if (!(link && report)) return btn;
+    if (!(link && (report || msales))) return btn;
     return (
       <span style={{ display: 'inline-flex', alignItems: 'center', gap: 3 }}>
         {btn}
@@ -1375,6 +1381,12 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
         )}
         {unplacedNote}
         {hasCond && condOutsideNote}
+        {salesRep && token && (
+          <MarketerSalesModal token={token} repId={salesRep.id} repName={salesRep.name} province={salesRep.province}
+            params={salesParams} fmtVal={fmtVal} currencyLabel={currencyLabel}
+            onClose={() => setSalesRep(null)}
+            onLink={() => setLinkRep({ id: salesRep.id, name: salesRep.name, province: salesRep.province })} />
+        )}
         {linkRep && token && (
           <MarketerFileNameLinkModal token={token} repId={linkRep.id} repName={linkRep.name} province={linkRep.province}
             params={linkParams} fmtVal={fmtVal} currencyLabel={currencyLabel}

@@ -3090,20 +3090,25 @@ async function loadRowProvinceCtx() {
   promise.catch(() => { if (rowProvinceCtx?.promise === promise) rowProvinceCtx = null; });
   return promise;
 }
+/** محافظة صف واحد كما يعدّها مبيع المسوّق في المحافظة (rowProvinceTotals) — '' إن لم تُعرف. */
+function rowProvinceOf(s, { lookup, byId, byName }) {
+  const areaName = s.area?.name && s.area.name.trim() !== 'غير محدد' ? s.area.name : '';
+  // منطقة «غير محدد» (صفوف ملف المسوقين بلا منطقة) مسنَدة لبغداد في الإنتاج — محافظتها لا تُعتمد،
+  // وإلا ذهب لكوديشن كل مسوق لبغداد وسقط من محافظته (12-03). المحافظة من عمود الصف نفسه.
+  let prov = areaName ? (byId.get(s.area?.id) || byName.get(normalizeAreaName(areaName)) || matchProvinceName(areaName, lookup)?.name || '') : '';
+  if (!prov && typeof s.rawData === 'string') {
+    let raw = null;
+    try { raw = JSON.parse(s.rawData); } catch { raw = null; }
+    const col = raw ? (raw.province || extractRawColumnValue(raw, PROVINCE_COLUMN_ALIASES)) : '';
+    prov = (col && matchProvinceName(col, lookup)?.name) || '';
+  }
+  return prov;
+}
 async function rowProvinceTotals(rows) {
-  const { lookup, byId, byName } = await loadRowProvinceCtx();
+  const ctx = await loadRowProvinceCtx();
   const out = new Map();
   for (const s of rows) {
-    const areaName = s.area?.name && s.area.name.trim() !== 'غير محدد' ? s.area.name : '';
-    // منطقة «غير محدد» (صفوف ملف المسوقين بلا منطقة) مسنَدة لبغداد في الإنتاج — محافظتها لا تُعتمد،
-    // وإلا ذهب لكوديشن كل مسوق لبغداد وسقط من محافظته (12-03). المحافظة من عمود الصف نفسه.
-    let prov = areaName ? (byId.get(s.area?.id) || byName.get(normalizeAreaName(areaName)) || matchProvinceName(areaName, lookup)?.name || '') : '';
-    if (!prov && typeof s.rawData === 'string') {
-      let raw = null;
-      try { raw = JSON.parse(s.rawData); } catch { raw = null; }
-      const col = raw ? (raw.province || extractRawColumnValue(raw, PROVINCE_COLUMN_ALIASES)) : '';
-      prov = (col && matchProvinceName(col, lookup)?.name) || '';
-    }
+    const prov = rowProvinceOf(s, ctx);
     if (!prov) continue;
     const cell = out.get(prov) ?? { province: prov, totalQuantity: 0, totalValue: 0, condValue: 0 };
     const v = saleValueUSD(s);
@@ -3113,6 +3118,70 @@ async function rowProvinceTotals(rows) {
     out.set(prov, cell);
   }
   return [...out.values()];
+}
+
+// ── سطور مبيع المسوّق في محافظة («مسوقو المحافظات» ← الضغط على اسمه) ──────────
+// نفس صفوف رقمه في جدول الأسماء (getReport بـ rowProvinces → byRowProvince) فمجموعها يطابقه:
+// ملف المسوقين + لكوديشن التطبيق + ترانزيت صيدلياته. القيم بالدولار، والواجهة تجمعها بالايتم.
+const ML_INVOICE_RE = /رقم\s*(ال)?(فاتور|طلب)|invoice|^id$/i;
+const ML_WAREHOUSE_RE = /مذخر|warehouse|distributor|associated/i;
+const ML_WAREHOUSE_NOT_RE = /رقم|حال|طلبي|number|status|no\b/i;
+const ML_COMPANY_RE = /^(ال)?صنف$|^company$/i;
+const ML_BONUS_RE = /بونص|bonus/i;
+const ML_SOURCE_LABEL = {
+  'telegram-order': 'بوت تلكرام', 'viber-order': 'بوت فايبر', 'whatsapp-order': 'بوت واتساب',
+  'warehouse-gap-template': 'ملف المسوقين', 'manual-invoice': 'فاتورة يدوية', 'rep-sale': 'مبيعات المندوب',
+};
+const mlCol = (raw, re, notRe = null) => {
+  const k = Object.keys(raw).find(x => re.test(x.trim()) && !(notRe && notRe.test(x)) && String(raw[x] ?? '').trim() !== '');
+  return k ? raw[k] : null;
+};
+export async function getMarketerLines(id, query = {}, viewerId = null) {
+  const rep = await assertExists(id);
+  // المحافظة تُحصر هنا بمحافظة الصف (كرقم الجدول)، لا بمسار اللكوديشن
+  const { province: _p, ...rest } = query;
+  const q = { ...rest, liquidation: false, rowProvinces: true };
+  const resolved = await resolveReportSales(id, q, REPORT_SALES_SELECT, viewerId);
+  const onlyItems = await managerItemsForProvinceRep(id, viewerId);
+  const rows = resolved.rawSales.filter(s => !s.tierUncounted && (!onlyItems || onlyItems.has(s.itemId)));
+  const ctx = await loadRowProvinceCtx();
+  const want = query.province ? (matchProvinceName(query.province, ctx.lookup)?.name || String(query.province).trim()) : null;
+  const lines = [];
+  for (const s of rows) {
+    const prov = rowProvinceOf(s, ctx);
+    if (want && prov !== want) continue;
+    let raw = {};
+    if (typeof s.rawData === 'string') { try { raw = JSON.parse(s.rawData) || {}; } catch { raw = {}; } }
+    else if (s.rawData && typeof s.rawData === 'object') raw = s.rawData;
+    const sign = String(s.recordType ?? '').trim().toLowerCase() === 'return' ? -1 : 1;
+    const condition = String(s.uploadedFile?.mergeGroup ?? '').endsWith(`|${CONDITION_VARIANT}`);
+    const d = s.saleDate ? new Date(s.saleDate) : null;
+    const source = sign < 0 ? 'إرجاع'
+      : s.transit ? 'ترانزيت المكتب'
+      : condition ? (ML_SOURCE_LABEL[raw.source] || 'ملف اللكوديشن')
+      : s.uploadedFile?.sourceSystem === 'mercato' ? 'ميركاتو' : 'المكتب';
+    lines.push({
+      date: d && d.getUTCFullYear() > 1971 ? d.toISOString().slice(0, 10) : '',
+      invoice: String(raw.invoiceNumber ?? mlCol(raw, ML_INVOICE_RE) ?? '').trim(),
+      pharmacy: String(raw.pharmacy || s.customer?.name || '').trim(),
+      area: s.area?.name && s.area.name.trim() !== 'غير محدد' ? s.area.name : '',
+      province: prov,
+      warehouse: String(raw.warehouse ?? mlCol(raw, ML_WAREHOUSE_RE, ML_WAREHOUSE_NOT_RE) ?? '').trim(),
+      itemId: s.itemId ?? null, item: s.item?.name ?? (s.itemId ? `#${s.itemId}` : ''),
+      company: String(raw.company ?? mlCol(raw, ML_COMPANY_RE) ?? '').trim(),
+      quantity: sign * (s.quantity || 0), bonus: Number(raw.bonus ?? mlCol(raw, ML_BONUS_RE)) || 0,
+      usd: +(sign * saleValueUSD(s)).toFixed(4), source,
+    });
+  }
+  // شركة الايتم من الكتالوج لسطر بلا شركة
+  const missing = [...new Set(lines.filter(l => !l.company && l.itemId).map(l => l.itemId))];
+  if (missing.length) {
+    const items = await prisma.item.findMany({ where: { id: { in: missing } }, select: { id: true, company: { select: { name: true } }, scientificCompany: { select: { name: true } } } });
+    const co = new Map(items.map(i => [i.id, i.company?.name || i.scientificCompany?.name || '']));
+    for (const l of lines) if (!l.company && l.itemId) l.company = co.get(l.itemId) || '';
+  }
+  lines.sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.pharmacy.localeCompare(b.pharmacy, 'ar'));
+  return { repId: rep.id, repName: rep.name, province: want, rows: lines };
 }
 
 async function buildReport(resolved, query) {
