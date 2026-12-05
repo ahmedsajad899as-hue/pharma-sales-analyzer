@@ -480,6 +480,10 @@ export default function ConditionFileModal({ fileId, fileName, currency, token, 
   const [loading, setLoading] = useState(true);
   // تحديث بالخلفية فوق نسخة محفوظة معروضة
   const [refreshing, setRefreshing] = useState(false);
+  // تحديث بالخلفية فشل (الحساب طويل بعد نشر/تغيير — مهلة الخادم) فبقيت النسخة القديمة: يُعاد
+  // المحاولة وحده بدل أن تبقى القديمة معروضة بصمت (شكوى 2026-12-06: «التعديل ما تصحح»).
+  const retryRef = useRef(0);
+  const [staleNote, setStaleNote] = useState(false);
   const [exporting, setExporting] = useState(false);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
@@ -496,6 +500,8 @@ export default function ConditionFileModal({ fileId, fileName, currency, token, 
   // (جلب آخر مجدول بعده أصلاً) — كي لا ترتدّ الخانة لقيمتها السابقة.
   const editSeq = useRef(0);
   const latest = useRef<{ sheets: Sheet[]; company: Sheet | null }>({ sheets: [], company: null });
+  const retryTimers = useRef<Array<() => void>>([]);
+  useEffect(() => () => { retryTimers.current.forEach(f => f()); }, []);
   latest.current = { sheets: allSheets, company: allCompanySheet };
 
   useEffect(() => {
@@ -536,6 +542,7 @@ export default function ConditionFileModal({ fileId, fileName, currency, token, 
         const j = await res.json();
         if (!res.ok) throw new Error(j.error || 'تعذّر فتح الملف');
         writeViewCache(ck, j.data);
+        retryRef.current = 0; setStaleNote(false);
         if (!alive || (silent && seq !== editSeq.current)) return;
         apply(j.data, cachedRows ?? (silent ? [...latest.current.sheets.flatMap(s => s.rows), ...(latest.current.company?.rows ?? [])] : null));
         // تحميل الشهر السابق بالخلفية بعد الفتح الأول: يحفظه مخبأ الخادم فيصير التبديل إليه فورياً.
@@ -547,7 +554,16 @@ export default function ConditionFileModal({ fileId, fileName, currency, token, 
               .then(r => (r.ok ? r.json() : null)).then(pj => { if (pj?.data) writeViewCache(viewCacheKey(fileId, prev, token), pj.data); }).catch(() => {});
           }, 1500);
         }
-      } catch (e: any) { if (alive && !cachedRows) setError(e.message); }
+      } catch (e: any) {
+        if (alive && !cachedRows) setError(e.message);
+        // نسخة محفوظة معروضة والتحديث فشل ← محاولة أخرى بعد 15 ثانية (الخادم يكمل الحساب ويحفظه).
+        if (alive && cachedRows && retryRef.current < 8) {
+          retryRef.current++; setStaleNote(true);
+          const t = setTimeout(() => { if (alive) setReload(n => n + 1); }, 15000);
+          const prevAlive = () => clearTimeout(t);
+          retryTimers.current.push(prevAlive);
+        }
+      }
       finally { if (alive) { setLoading(false); setRefreshing(false); } }
     })();
     return () => { alive = false; };
@@ -814,7 +830,7 @@ ${row.item} — ${row.pharmacy || ''}`)) return;
         )}
 
         {error && <div style={{ color: 'var(--c-danger)', fontSize: 13, marginBottom: 8 }}>{error}</div>}
-        {refreshing && <div style={{ color: '#94a3b8', fontSize: 11.5, marginBottom: 6, flexShrink: 0 }}>⟳ جاري تحديث البيانات…</div>}
+        {(refreshing || staleNote) && <div style={{ color: staleNote ? '#b45309' : '#94a3b8', fontSize: 11.5, marginBottom: 6, flexShrink: 0 }}>{staleNote ? '⟳ المعروض نسخة سابقة — الخادم يحسب النسخة الجديدة، تتحدث وحدها خلال لحظات…' : '⟳ جاري تحديث البيانات…'}</div>}
         {!loading && mercatoDup.rows > 0 && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', flexShrink: 0, marginBottom: 8, padding: '6px 10px', borderRadius: 8, background: 'var(--c-danger-bg)', border: '1px solid var(--c-danger-border)', color: 'var(--c-danger)', fontSize: 12.5 }}>
             <span style={{ flex: '1 1 260px' }}>

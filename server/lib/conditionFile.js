@@ -256,12 +256,18 @@ export async function attachMarketerReportRows(sheets, { fileId, month = null, t
   if (!marketers.length) return sheets;
   const { resolveRepLiquidationRows } = await import('../modules/scientific-reps/scientific-reps.service.js');
   const range = month && month !== 'all' ? monthToRange(month) : null;
-  // واحداً بعد واحد: السيرفر بمعالج واحد.
+  // ثلاثة معاً (الانتظار أغلبه على قاعدة البيانات) — كان واحداً بعد واحد فطال الحساب حتى مهلة الخادم.
   const perRep = [];
-  for (const m of marketers) {
-    try { perRep.push({ m, rows: await resolveRepLiquidationRows(m.repId, fileIds, range, viewerId) }); }
-    catch (e) { console.error('[condition] صفوف المسوق', m.name, e?.message); }
-  }
+  const t0 = Date.now();
+  let next = 0;
+  await Promise.all(Array.from({ length: Math.min(3, marketers.length) }, async () => {
+    while (next < marketers.length) {
+      const m = marketers[next++];
+      try { perRep.push({ m, rows: await resolveRepLiquidationRows(m.repId, fileIds, range, viewerId) }); }
+      catch (e) { console.error('[condition] صفوف المسوق', m.name, e?.message); }
+    }
+  }));
+  if (Date.now() - t0 > 3000) console.log(`[condition] صفوف ${marketers.length} مسوق بغداد في ${Date.now() - t0}ms`);
   const known = new Map();
   for (const sh of sheets) for (const r of sh.rows) if (!known.has(r.id)) known.set(r.id, r);
   const missing = [...new Set(perRep.flatMap(p => p.rows.map(r => r.id)).filter(id => !known.has(id)))];
