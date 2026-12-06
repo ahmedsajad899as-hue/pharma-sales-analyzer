@@ -230,7 +230,11 @@ export async function allLines(req, res, next) {
             repAllowedCache.set(a.repUserId, ids ? new Set(ids) : null);
           }
           const repSet = repAllowedCache.get(a.repUserId);
-          if (!a.itemIds.some(id => allowedSet.has(id) && (!repSet || repSet.has(id)))) { skip(t, a, 'no-items'); continue; }
+          // يكفي أن يتقاطع مع ايتمات المدير إما تعيينه في الفريق أو قائمة ايتماته في حسابه
+          // (مهدي فتاح/ديالى: كان يُستبعد حين لا يجتمع الشرطان على ايتم واحد معاً)
+          const viaTeam = a.itemIds.filter(id => allowedSet.has(id)).length;
+          const viaAccount = repSet ? [...repSet].filter(id => allowedSet.has(id)).length : 0;
+          if (!viaTeam && !viaAccount) { skip(t, a, `no-items(team=${a.itemIds.length},acct=${repSet ? repSet.size : 'all'})`); continue; }
         }
         const underLeader = t.leaderUserId == null || t.assignments.some(x => x.repUserId === a.repUserId && (x.repManagerIds ?? []).includes(t.leaderUserId));
         if (!underLeader) { skip(t, a, 'not-under-leader'); continue; }
