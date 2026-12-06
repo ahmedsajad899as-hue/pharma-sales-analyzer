@@ -44,6 +44,28 @@ async function officeCompanyIds(u) {
   return [...ids];
 }
 
+/**
+ * ايتمات مدير الشركة: المُسنَدة له عبر «الايتمات» (UserItemAssignment) — «شركة» =
+ * ايتمات التيم. بلا إسناد ⇒ ايتمات شركاته المُسنَدة. غير مدير شركة ⇒ null (لا زر).
+ * @returns {Promise<{ ids: Set<number>, keys: Set<string>, companies: string[] } | null>}
+ */
+async function managerScope(u) {
+  if (u.role !== 'company_manager') return null;
+  const [assigned, comps] = await Promise.all([
+    prisma.userItemAssignment.findMany({ where: { userId: u.id }, select: { item: { select: { id: true, name: true } } } }),
+    prisma.userCompanyAssignment.findMany({ where: { userId: u.id }, select: { companyId: true, company: { select: { name: true } } } }),
+  ]);
+  let items = assigned.map((a) => a.item);
+  if (!items.length && comps.length) {
+    items = await prisma.item.findMany({ where: { scientificCompanyId: { in: comps.map((c) => c.companyId) } }, select: { id: true, name: true } });
+  }
+  return {
+    ids: new Set(items.map((i) => i.id)),
+    keys: new Set(items.map((i) => normalizeItemKey(i.name || '')).filter(Boolean)),
+    companies: comps.map((c) => c.company?.name).filter(Boolean),
+  };
+}
+
 /** يحفظ لقطة جديدة بعد ربط كل اسم بايتم الكتالوج (تام/قاعدة/ضبابي وحيد). */
 export async function createSnapshot(u, { fileName, stockDate, movementFrom, note, lines }) {
   const ctx = await loadResolutionContext({ scientificCompanyIds: await officeCompanyIds(u), userId: u.id });
@@ -192,7 +214,10 @@ export async function buildOverview(u, { snapshotId = null, fileIds = null } = {
   }
 
   const result = computeOfficeStock({ lines, moves, movementFrom: from });
+  const scope = await managerScope(u);
+  if (scope) for (const it of result.items) it.mine = (it.itemId != null && scope.ids.has(it.itemId)) || scope.keys.has(it.key);
   return {
+    manager: scope ? { companies: scope.companies, items: scope.ids.size } : null,
     snapshot: snap,
     snapshots,
     files: filesOut,

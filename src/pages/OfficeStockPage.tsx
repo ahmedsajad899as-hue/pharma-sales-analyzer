@@ -20,6 +20,8 @@ interface StockItem {
   lastMoveAt: string | null; avgDaily: number; coverDays: number | null;
   nearestExpiry: string | null; daysToExpiry: number | null; expiringQty: number;
   batchCount: number; batches: Batch[]; status: 'ok' | 'low' | 'out';
+  /** مدير شركة فقط: الايتم من ايتماته المُسنَدة */
+  mine?: boolean;
 }
 interface Snapshot {
   id: number; fileName: string; stockDate: string; movementFrom: string; note: string | null;
@@ -33,6 +35,7 @@ interface Overview {
   extraQtyColumns?: string[]; moveRows?: number;
   items: StockItem[]; unmatched: { itemId: number | null; itemName: string; sold: number; free: number; returned: number; rows: number }[];
   totals: Totals | null;
+  manager?: { companies: string[]; items: number } | null;
 }
 interface ExtractResult {
   fileName: string; skipped: number; lines: unknown[]; stockDate: string; movementFrom: string;
@@ -45,6 +48,7 @@ type StatusFilter = 'all' | 'moved' | 'low' | 'out' | 'expiring' | 'still';
 type SortKey = 'company' | 'out' | 'current' | 'expiry' | 'value' | 'cover';
 
 const FILES_LS = 'officeStock.fileIds';
+const MINE_LS = 'officeStock.mineOnly';
 const fmt = (n: number | null | undefined, d = 0) => (n == null ? '—' : n.toLocaleString('en-US', { maximumFractionDigits: d }));
 /** رقم بإشارته في مكانها داخل نص RTL («-929» لا «929-») */
 const N = ({ v, d = 0 }: { v: number | null | undefined; d?: number }) => <bdi dir="ltr">{fmt(v, d)}</bdi>;
@@ -64,6 +68,13 @@ const expiryLabel = (s: string | null) => {
   const [y, m] = s.split('-');
   return `${m}/${y}`;
 };
+// الوجبات القريبة الانتهاء (≤ 90 يوم) التي بقي منها شيء — نفس تعريف expiringQty في السيرفر
+const NEAR_DAYS = 90;
+const nearBatches = (i: StockItem) => {
+  const now = Date.now();
+  return i.batches.filter(b => b.expiryDate && b.remaining > 0 && (Date.parse(b.expiryDate) - now) / 86400000 <= NEAR_DAYS);
+};
+const nearStockQty = (i: StockItem) => nearBatches(i).reduce((s, b) => s + b.qty, 0);
 const lsGet = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const lsSet = (k: string, v: string | null) => { try { if (v == null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* */ } };
 
@@ -92,6 +103,9 @@ export default function OfficeStockPage() {
   const [status, setStatus] = useState<StatusFilter>('all');
   const [sort, setSort] = useState<SortKey>('company');
   const [grouped, setGrouped] = useState(false);
+  // مدير الشركة: الافتراضي ايتماته فقط، وضغطة تعرض ستوك المكتب كله
+  const [mineOnly, setMineOnly] = useState(() => lsGet(MINE_LS) !== '0');
+  const toggleMine = () => setMineOnly(v => { lsSet(MINE_LS, v ? '0' : '1'); setCompany('all'); return !v; });
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [showFiles, setShowFiles] = useState(false);
   const [showUpload, setShowUpload] = useState(false);
@@ -113,7 +127,12 @@ export default function OfficeStockPage() {
 
   useEffect(() => { load(); }, [load]);
 
-  const items = data?.items ?? [];
+  const isManager = !!data?.manager;
+  const scoped = isManager && mineOnly;
+  const items = useMemo(() => {
+    const all = data?.items ?? [];
+    return scoped ? all.filter(i => i.mine) : all;
+  }, [data, scoped]);
   const companies = useMemo(() => {
     const m = new Map<string, number>();
     for (const i of items) m.set(i.company, (m.get(i.company) ?? 0) + 1);
@@ -154,10 +173,10 @@ export default function OfficeStockPage() {
   }, [items, search, company, status, sort, grouped]);
 
   const visTotals = useMemo(() => visible.reduce((t, i) => {
-    t.stockQty += i.stockQty; t.sold += i.sold; t.free += i.free; t.returned += i.returned;
+    t.stockQty += status === 'expiring' ? nearStockQty(i) : i.stockQty; t.sold += i.sold; t.free += i.free; t.returned += i.returned;
     t.current += i.current; t.value += i.value ?? 0;
     return t;
-  }, { stockQty: 0, sold: 0, free: 0, returned: 0, current: 0, value: 0 }), [visible]);
+  }, { stockQty: 0, sold: 0, free: 0, returned: 0, current: 0, value: 0 }), [visible, status]);
 
   const groups = useMemo(() => {
     if (!grouped) return null;
@@ -212,7 +231,19 @@ export default function OfficeStockPage() {
   };
 
   const snap = data?.snapshot ?? null;
-  const t = data?.totals ?? null;
+  // مؤشرات «ايتماتي» تُحسب من الايتمات المفلترة؛ «كل المكتب» = مجاميع السيرفر
+  const t = useMemo<Totals | null>(() => {
+    if (!data?.totals || !scoped) return data?.totals ?? null;
+    return items.reduce((a, i) => {
+      a.stockQty += i.stockQty; a.sold += i.sold; a.free += i.free; a.returned += i.returned;
+      a.current += i.current; a.value += i.value ?? 0; a.stockValue += (i.price1 ?? 0) * i.stockQty;
+      if (i.status === 'out') a.out++; else if (i.status === 'low') a.low++;
+      if (i.out > 0 || i.returned > 0) a.moved++;
+      if (i.expiringQty > 0) a.expiring++;
+      return a;
+    }, { stockQty: 0, sold: 0, free: 0, returned: 0, current: 0, value: 0, stockValue: 0, out: 0, low: 0, moved: 0, expiring: 0 });
+  }, [data, scoped, items]);
+  const batchTotal = scoped ? items.reduce((s, i) => s + i.batchCount, 0) : (data?.snapshot?.lineCount ?? 0);
   const selectedFiles = data?.files.filter(f => f.selected) ?? [];
 
   // ── عرض الصف ────────────────────────────────────────────────────────────
@@ -232,7 +263,7 @@ export default function OfficeStockPage() {
             </div>
           </td>
           <td data-label="الشركة"><span className="ofs-co">{i.company}</span></td>
-          <td data-label="ستوك الجرد" className="num">{fmt(i.stockQty)}</td>
+          <td data-label="ستوك الجرد" className="num" title={status === 'expiring' ? `كمية الوجبات القريبة الانتهاء فقط — كامل الجرد ${fmt(i.stockQty)}` : undefined}>{fmt(status === 'expiring' ? nearStockQty(i) : i.stockQty)}</td>
           <td data-label="مبيع" className="num ofs-neg">{i.sold ? fmt(i.sold) : <span className="ofs-dim">—</span>}</td>
           <td data-label="بونص / فري" className="num ofs-neg">{i.free ? fmt(i.free) : <span className="ofs-dim">—</span>}</td>
           <td data-label="إرجاع" className="num ofs-pos">{i.returned ? fmt(i.returned) : <span className="ofs-dim">—</span>}</td>
@@ -251,7 +282,7 @@ export default function OfficeStockPage() {
         </tr>
         {open && (
           <tr className="ofs-detail-row">
-            <td colSpan={12}><ItemDetail item={i} snapshotId={snap?.id ?? null} fileIds={fileIds} authH={authH} /></td>
+            <td colSpan={12}><ItemDetail item={i} nearOnly={status === 'expiring'} snapshotId={snap?.id ?? null} fileIds={fileIds} authH={authH} /></td>
           </tr>
         )}
       </Fragment>
@@ -322,7 +353,7 @@ export default function OfficeStockPage() {
               <div className="ofs-kpi">
                 <span className="ofs-kpi-label">الايتمات</span>
                 <b>{fmt(items.length)}</b>
-                <span className="ofs-kpi-sub">{companies.length} شركة · {fmt(snap.lineCount)} وجبة</span>
+                <span className="ofs-kpi-sub">{companies.length} شركة · {fmt(batchTotal)} وجبة</span>
               </div>
               <div className="ofs-kpi">
                 <span className="ofs-kpi-label">ستوك الجرد</span>
@@ -364,6 +395,12 @@ export default function OfficeStockPage() {
 
           {/* ── أدوات البحث ── */}
           <div className="ofs-toolbar">
+            {isManager && (
+              <div className="ofs-scope" title={data!.manager!.companies.length ? `شركاتك: ${data!.manager!.companies.join('، ')}` : undefined}>
+                <button className={mineOnly ? 'on' : ''} onClick={() => !mineOnly && toggleMine()}>ايتماتي <span>{(data?.items ?? []).filter(i => i.mine).length}</span></button>
+                <button className={!mineOnly ? 'on' : ''} onClick={() => mineOnly && toggleMine()}>كل المكتب <span>{data?.items.length ?? 0}</span></button>
+              </div>
+            )}
             <div className="ofs-search">
               <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
               <input placeholder="ابحث باسم الايتم أو الشركة أو رقم الوجبة…" value={search} onChange={e => setSearch(e.target.value)} />
@@ -423,18 +460,13 @@ export default function OfficeStockPage() {
                 <tbody>
                   {groups
                     ? groups.map(([co, list]) => {
-                        const s = list.reduce((a, i) => ({ st: a.st + i.stockQty, so: a.so + i.sold, f: a.f + i.free, r: a.r + i.returned, c: a.c + i.current, v: a.v + (i.value ?? 0) }), { st: 0, so: 0, f: 0, r: 0, c: 0, v: 0 });
+                        const v = list.reduce((a, i) => a + (i.value ?? 0), 0);
                         return (
                           <Fragment key={co}>
                             <tr className="ofs-group">
                               <td colSpan={3}><bdi>{co}</bdi> <span>· {list.length} ايتم</span></td>
-                              <td className="num">{fmt(s.st)}</td>
-                              <td className="num">{fmt(s.so)}</td>
-                              <td className="num">{fmt(s.f)}</td>
-                              <td className="num">{fmt(s.r)}</td>
-                              <td className="num"><N v={s.c} /></td>
-                              <td colSpan={3} />
-                              <td className="num">{fmtMoney(s.v)}</td>
+                              <td colSpan={8} />
+                              <td className="num">{fmtMoney(v)}</td>
                             </tr>
                             {list.map((i, k) => renderRow(i, k))}
                           </Fragment>
@@ -495,7 +527,7 @@ export default function OfficeStockPage() {
 }
 
 // ── تفاصيل الايتم: الوجبات + الحركة اليومية ──────────────────────────────────
-function ItemDetail({ item, snapshotId, fileIds, authH }: { item: StockItem; snapshotId: number | null; fileIds: number[] | null; authH: () => Record<string, string> }) {
+function ItemDetail({ item, nearOnly, snapshotId, fileIds, authH }: { item: StockItem; nearOnly: boolean; snapshotId: number | null; fileIds: number[] | null; authH: () => Record<string, string> }) {
   const [days, setDays] = useState<DayMove[] | null>(null);
   const [err, setErr] = useState('');
   useEffect(() => {
@@ -508,14 +540,15 @@ function ItemDetail({ item, snapshotId, fileIds, authH }: { item: StockItem; sna
   }, [item.key, snapshotId, fileIds, authH]);
 
   const now = Date.now();
+  const batches = nearOnly ? nearBatches(item) : item.batches;
   return (
     <div className="ofs-detail">
       <div className="ofs-detail-col">
-        <h4>الوجبات ({item.batches.length})</h4>
+        <h4>{nearOnly ? 'الوجبات القريبة الانتهاء' : 'الوجبات'} ({batches.length}{nearOnly ? ` من ${item.batches.length}` : ''})</h4>
         <table className="ofs-mini">
           <thead><tr><th>الوجبة</th><th className="num">كمية الجرد</th><th className="num">المتبقي التقديري</th><th className="num">الانتهاء</th></tr></thead>
           <tbody>
-            {item.batches.map((b, k) => {
+            {batches.map((b, k) => {
               const d = b.expiryDate ? Math.round((Date.parse(b.expiryDate) - now) / 86400000) : null;
               return (
                 <tr key={k} className={b.remaining <= 0 ? 'ofs-spent' : ''}>
@@ -749,6 +782,11 @@ const CSS = `
 .ofs-search:focus-within { border-color: var(--ofs-ink2); }
 .ofs-search input { flex: 1; border: none; outline: none; font-family: inherit; font-size: 12.5px; background: transparent; color: var(--ofs-ink); min-width: 0; }
 .ofs-search button { background: none; border: none; color: var(--ofs-mute); cursor: pointer; font-size: 13px; }
+.ofs-scope { display: inline-flex; border: 1px solid var(--ofs-line, #e5e7eb); border-radius: 8px; overflow: hidden; flex-shrink: 0; }
+.ofs-scope button { border: 0; background: #fff; padding: 7px 12px; font-size: 12px; font-weight: 700; color: var(--ofs-ink2); cursor: pointer; white-space: nowrap; }
+.ofs-scope button + button { border-inline-start: 1px solid var(--ofs-line, #e5e7eb); }
+.ofs-scope button.on { background: #111827; color: #fff; }
+.ofs-scope button span { opacity: .65; font-weight: 600; margin-inline-start: 3px; }
 .ofs-toggle { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; font-weight: 600; color: var(--ofs-ink2); cursor: pointer; white-space: nowrap; }
 .ofs-toggle input { accent-color: #111827; }
 
