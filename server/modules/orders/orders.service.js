@@ -1428,7 +1428,12 @@ export async function splitRowsByOwner(rows, user) {
     if (!byManager.has(owner.managerId)) byManager.set(owner.managerId, { ...owner, rows: [] });
     byManager.get(owner.managerId).rows.push(row);
   }
-  return { keep, forwards: [...byManager.values()] };
+  // [1206] بقايا ملاحظة عربية (لا رقم ولا لاتيني ولا كمية ولا ربط كتالوج) لا تصنع طلبية ثانية عند
+  // حساب الكروب حين حُوِّلت الأصناف الحقيقية — «ابو طيبه ابو الصيدلية راح يسحبه» (ذي قار 2026-12-06).
+  const isNoteLeftover = (r) => r._itemId == null && !(Number(r.quantity) > 0)
+    && !/[a-z\d]/i.test(String(r.item ?? '')) && !(candidatesByRow.get(r) || []).length;
+  const realKeep = byManager.size ? keep.filter(r => !isNoteLeftover(r)) : keep;
+  return { keep: realKeep, forwards: [...byManager.values()] };
 }
 
 const displayNameOf = (u) => u?.displayName?.trim() || u?.username || '';
