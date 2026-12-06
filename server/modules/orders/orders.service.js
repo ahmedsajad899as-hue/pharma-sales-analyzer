@@ -190,6 +190,14 @@ export function brandDoseFallback(name, catalog) {
     const arBrand = arabicBrandWord(name);
     if (!arBrand) return null;
     let { exact, brands, near } = crossScriptFamily(arBrand, catalog, brandWord);
+    // [1206] «فومي بريك» = Vomibreak (ميسان): العلامة اللاتينية كلمة واحدة كُتبت بالعربي كلمتين.
+    if (!exact.length) {
+      const ar = String(name).replace(/[^؀-ۿ\s]/g, ' ').trim().split(/\s+/).filter(w => w.length >= 2);
+      if (ar.length >= 2) {
+        const joined = crossScriptFamily(`${ar[0]}${ar[1]}`, catalog, brandWord);
+        if (joined.exact.length) ({ exact, brands, near } = joined);
+      }
+    }
     // هيكل من 3 حروف («ازثروا شراب» ZTR = AZITRO، كروب ميسان 2026-11-23): يُقبل فقط إن
     // كُتب الشكل الصيدلاني، وطابق الهيكلُ علامةً لاتينية واحدة في الكتالوج كله، وبقي
     // منها صنف بنفس الشكل. العائلة = أصناف ذلك الشكل وحدها.

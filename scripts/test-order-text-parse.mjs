@@ -647,5 +647,30 @@ check('منطقة الموديل غير المذكورة في سطر المذخ�
 }
 // [/1206]
 
+// [1206b] «ذاكرة التصحيحات» الدفعة الرابعة 2026-12-06 (كربلاء، الموصل، ذي قار، البصرة، ميسان، الأنبار).
+{
+  const show = (s) => {
+    const r = parseOrderText(s);
+    return [r.header.pharmacy, r.header.area, r.header.warehouse, r.itemLines.map(l => { const p = parseItemLine(l); return p ? `${p.name}=${p.quantity}+${p.bonus ?? 0}` : `✗ ${l}`; })];
+  };
+  const C = [
+    ['#69 «10psc»', 'Pandev tab 20mg 10psc \nPandev 40mg 10psc \nص الصادق النموذجية \nمذخر درة لبنان', ['الصادق النموذجية', null, 'درة لبنان', ['Pandev tab 20mg=10+0', 'Pandev 40mg=10+0']]],
+    ['#63 «50p+10»', 'Devit cap 50,000 IU  50p+10\nصيدلية الملوك \nترانزيت من مذخر بانادول', ['الملوك', null, 'بانادول', ['Devit cap 50000 IU=50+10']]],
+    ['#61 «صيدلية X / مذخر Y»', 'صيدلية افاق اليقين / مذخر الدواء الشافي\nVORANEX 20+1', ['افاق اليقين', null, 'الدواء الشافي', ['VORANEX=20+1']]],
+    ['#60 «تم السحب من قبل الصيدلية»', 'Amoklavin 1g 10p \nAmoklavin 625 10p \nجود كربلاء \nتم السحب من قبل الصيدلية', ['جود كربلاء', null, null, ['Amoklavin 1g=10+0', 'Amoklavin 625=10+0']]],
+    ['#59 «تم توفير عدد 10»', 'تم توفير عدد 10 \ndevit-3 50,000\nصيدلية ديماس', ['ديماس', null, null, ['devit-3 50000=10+0']]],
+    ['#58 «صيدلي القند»', 'صيدلي القند\nDaytrix im\nعدد 40', ['القند', null, null, ['Daytrix im=40+0']]],
+    ['#57 «Amoklavin457. 10» + مستشفى ليس منطقة', 'Potafast 50mg.        10\nAmoklavin 1000mg.     10\nAmoklavin457.      10\nص وسام كاطع/مستشفى المجر الاهلي\nمذخر سما دجلة\n@35532415484068', ['وسام كاطع', null, 'سما دجلة', ['Potafast 50mg=10+0', 'Amoklavin 1000mg=10+0', 'Amoklavin 457=10+0']]],
+    ['#56 ملاحظة بين قوسين على سطرين', 'صيدلية الزعفران \nPandev 20 mg\nالعدد 20 \nPandev 40 mg\nالعدد 20 \nDegestrol 30 mg (شرط كل القطع \nعليها ستيكر ) \nالعدد 20 \nAzitro syrup\nالعدد 20 \n\nتجهز من مذخر الرمادي الأهلي \n@276243874361445', ['الزعفران', null, 'الرمادي الأهلي', ['Pandev 20 mg=20+0', 'Pandev 40 mg=20+0', 'Degestrol 30 mg=20+0', 'Azitro syrup=20+0']]],
+    ['#64 صنفان عربيان بالكمية أولاً', '20 ق فومي بريك \n10 ق ماركوفير \nص العطاء \nمذخر سما دجلة \n@35532415484068', ['العطاء', null, 'سما دجلة', ['فومي بريك=20+0', 'ماركوفير=10+0']]],
+  ];
+  for (const [label, text, want] of C) check(`1206b ${label}`, show(text), want);
+  check('1206b «فومي بريك» = Vomibreak', brandDoseFallback('فومي بريك', [{ id: 1, name: 'Vomibreak tab' }, { id: 2, name: 'Markofer Syr' }])?.canonicalItem?.id, 1);
+  check('1206b «ماركوفير» = Markofer', brandDoseFallback('ماركوفير', [{ id: 1, name: 'Vomibreak tab' }, { id: 2, name: 'Markofer Syr' }])?.canonicalItem?.id, 2);
+  check('1206b «Potafast (30+3» قوس كمية يبقى', parseItemLine('Potafast (30+3'), { name: 'Potafast', quantity: 30, bonus: 3 });
+  check('1206b «Pandev 40 (عاجل) (10)» ملاحظة داخل السطر', parseOrderText('ص النور\nPandev 40 (عاجل) (10)').itemLines, ['Pandev 40 (10)']);
+}
+// [/1206b]
+
 console.log(failed ? `\n✗ ${failed} فشل` : '\n✓ كلها ناجحة');
 process.exit(failed ? 1 : 0);
