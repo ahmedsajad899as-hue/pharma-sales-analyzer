@@ -64,7 +64,7 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
   const today = todayBaghdad();
   const tableRef = useRef<HTMLDivElement | null>(null);
   const isMobile = useIsMobile();
-  const [busy, setBusy] = useState<'' | 'xlsx' | 'png'>('');
+  const [busy, setBusy] = useState<'' | 'xlsx' | 'png' | 'matrix'>('');
 
   useEffect(() => {
     const ac = new AbortController();
@@ -258,6 +258,79 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
     finally { wrap.remove(); setBusy(''); }
   };
 
+  // ── صورة مصفوفة: المندوبون (مجمّعون تحت محافظاتهم) أفقياً × الايتمات عمودياً، الخلية = الكمية ──
+  // من السطور المعروضة بعد الفلاتر (حتى المطوية). البونص لا يدخل في الكمية.
+  const exportMatrixImage = async () => {
+    if (busy || !shown.length) return;
+    setBusy('matrix');
+    const esc = (s: string) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
+    // الأعمدة: محافظة ← مندوب بنفس ترتيب الشاشة (الأكبر قيمةً أولاً)
+    const cols = groups.flatMap(g => g.reps.map(rp => ({ province: g.province, repUserId: rp.repUserId, repName: rp.repName })));
+    const colIdx = new Map(cols.map((c, i) => [c.repUserId, i]));
+    const byItem = new Map<string, { cells: number[]; total: number }>();
+    const colTotals = new Array(cols.length).fill(0);
+    for (const r of shown) {
+      const name = r.item || '—';
+      let it = byItem.get(name);
+      if (!it) { it = { cells: new Array(cols.length).fill(0), total: 0 }; byItem.set(name, it); }
+      const ci = colIdx.get(r.repUserId);
+      if (ci == null) continue;
+      it.cells[ci] += r.quantity; it.total += r.quantity; colTotals[ci] += r.quantity;
+    }
+    const itemRows = [...byItem].sort((a, b) => b[1].total - a[1].total || a[0].localeCompare(b[0]));
+    const grand = colTotals.reduce((a, b) => a + b, 0);
+    const provSpans: { province: string; n: number }[] = [];
+    for (const c of cols) {
+      const last = provSpans[provSpans.length - 1];
+      if (last && last.province === c.province) last.n++; else provSpans.push({ province: c.province, n: 1 });
+    }
+    // حدّ فاصل أثقل بين المحافظات
+    const provStart = new Set<number>(); { let i = 0; for (const p of provSpans) { provStart.add(i); i += p.n; } }
+    const bd = 'border:1px solid #d1d5db;';
+    const sep = (i: number) => provStart.has(i) && i > 0 ? 'border-right:2px solid #6b7280;' : '';
+    const cell = 'padding:5px 8px;text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap;';
+    const q = (n: number) => n ? nf(n) : '<span style="color:#d1d5db">—</span>';
+    let html = `<table style="border-collapse:collapse;font-size:12.5px;color:${INK};">`;
+    html += `<thead><tr><th rowspan="2" style="${bd}background:${HEAD_BG};padding:6px 10px;text-align:right;min-width:160px;">الايتم</th>`;
+    let ci0 = 0;
+    for (const p of provSpans) { html += `<th colspan="${p.n}" style="${bd}${sep(ci0)}background:#e5e7eb;padding:6px 8px;font-weight:900;">${esc(p.province)}</th>`; ci0 += p.n; }
+    html += `<th rowspan="2" style="${bd}border-right:2px solid #6b7280;background:#e5e7eb;padding:6px 10px;">المجموع</th></tr><tr>`;
+    cols.forEach((c, i) => { html += `<th style="${bd}${sep(i)}background:${HEAD_BG};padding:6px 8px;font-weight:700;white-space:nowrap;">${esc(c.repName)}</th>`; });
+    html += '</tr></thead><tbody>';
+    itemRows.forEach(([name, it], ri) => {
+      const bg = ri % 2 ? GROUP_BG : '#fff';
+      html += `<tr style="background:${bg}"><td dir="ltr" style="${bd}padding:5px 10px;text-align:left;font-weight:700;white-space:nowrap;">${esc(name)}</td>`;
+      it.cells.forEach((v, i) => { html += `<td style="${bd}${sep(i)}${cell}">${q(v)}</td>`; });
+      html += `<td style="${bd}border-right:2px solid #6b7280;${cell}font-weight:800;background:#f3f4f6;">${nf(it.total)}</td></tr>`;
+    });
+    html += `<tr style="background:#e5e7eb;font-weight:900"><td style="${bd}padding:6px 10px;text-align:right;">المجموع</td>`;
+    colTotals.forEach((v, i) => { html += `<td style="${bd}${sep(i)}${cell}">${q(v)}</td>`; });
+    html += `<td style="${bd}border-right:2px solid #6b7280;${cell}">${nf(grand)}</td></tr></tbody></table>`;
+
+    const wrap = document.createElement('div');
+    wrap.setAttribute('dir', 'rtl');
+    wrap.style.cssText = 'position:fixed;top:0;left:-99999px;background:#fff;padding:16px;font-family:Arial,Tahoma,sans-serif;display:inline-block;';
+    wrap.innerHTML = `<div style="margin-bottom:10px;color:#0f172a;"><div style="font-size:18px;font-weight:900;">كميات المندوبين حسب الايتم — ${esc(period)}</div>`
+      + `<div style="font-size:12.5px;color:#64748b;margin-top:2px;">${esc(filterDesc || 'كل المحافظات والمندوبين والايتمات')} · الكمية بلا البونص</div></div>${html}`;
+    document.body.appendChild(wrap);
+    try {
+      const w = wrap.scrollWidth, h = wrap.scrollHeight;
+      // حدّ الكانفس في المتصفحات ~32 ألف بكسل بكل اتجاه
+      const scale = Math.min(2, 30000 / w, 30000 / h);
+      if (scale < 0.6) throw new Error('الجدول أكبر من أن يُحفظ صورةً واحدة — اختر محافظة أو فلتراً ثم أعد المحاولة.');
+      const html2canvas = (await import('html2canvas')).default;
+      const canvas = await html2canvas(wrap, { backgroundColor: '#ffffff', scale, useCORS: true, logging: false, width: w, height: h, windowWidth: w });
+      const blob: Blob | null = await new Promise(res => canvas.toBlob(b => res(b), 'image/png'));
+      if (!blob) throw new Error('تعذّر إنشاء الصورة');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `كميات المندوبين - ${fileBase.replace(/^لكوديشن كل المحافظات - /, '')}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    } catch (e: any) { alert(e?.message || 'تعذّر حفظ الصورة'); }
+    finally { wrap.remove(); setBusy(''); }
+  };
+
   const th: React.CSSProperties = { padding: '6px 8px', fontSize: 11.5, fontWeight: 700, color: '#374151', background: HEAD_BG, borderBottom: '1px solid #d1d5db', textAlign: 'right', whiteSpace: isMobile ? 'normal' : 'nowrap', position: 'sticky', top: 0, zIndex: 2 };
   // الهاتف: النص يلتف والحشو أصغر كي يبقى الخط أكبر حين يُصغَّر الجدول ليلائم الشاشة
   const td: React.CSSProperties = { padding: isMobile ? '4px 4px' : '4px 8px', fontSize: 12, color: INK, borderBottom: `1px solid ${LINE}`, whiteSpace: isMobile ? 'normal' : 'nowrap', ...(isMobile ? { fontWeight: 600 } : {}) };
@@ -323,6 +396,10 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
           <button type="button" onClick={exportImage} disabled={!!busy || loading || !shown.length} title="صورة PNG للجدول كما يظهر الآن (المطوي يبقى مطوياً)"
             style={{ ...btn(!busy && !!shown.length), opacity: busy && busy !== 'png' ? 0.5 : 1 }}>
             {busy === 'png' ? 'جاري الحفظ…' : 'صورة'}
+          </button>
+          <button type="button" onClick={exportMatrixImage} disabled={!!busy || loading || !shown.length} title="صورة PNG: المندوبون ومحافظاتهم أفقياً × الايتمات عمودياً، والرقم = كمية كل مندوب من كل ايتم (حسب الفلاتر)"
+            style={{ ...btn(!busy && !!shown.length), opacity: busy && busy !== 'matrix' ? 0.5 : 1 }}>
+            {busy === 'matrix' ? 'جاري الحفظ…' : 'صورة الكميات'}
           </button>
         </div>
 
