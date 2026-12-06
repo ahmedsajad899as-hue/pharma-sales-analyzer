@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef, Fragment } from 'react';
 import * as XLSX from 'xlsx';
+import RepFieldSurveyAdmin from './RepFieldSurveyAdmin';
 import {
   buildHeaderMap as buildSharedHeaderMap,
   detectDocField, detectPharmaField, normalizeHdr,
@@ -255,6 +256,9 @@ export default function MasterSurveyPage() {
   // الصفوف المعطَّلة مستبعَدة افتراضياً حتى هنا كي يطابق العدد ما يراه
   // المستخدمون فعلاً؛ هذه الخانة هي المدخل الوحيد لمراجعتها وإرجاعها.
   const [showInactive,   setShowInactive]   = useState(false);
+  // سيرفي المندوبين (سيرفي المندوب الميداني) — جدول منفصل، معزول عن السيرفيات أعلاه
+  const [showRepField,   setShowRepField]   = useState(false);
+  const [repFieldStats,  setRepFieldStats]  = useState<{ doctors: number; pharmacies: number; reps: number } | null>(null);
 
   // modals
   const [showSurveyForm,   setShowSurveyForm]   = useState(false);
@@ -352,6 +356,11 @@ export default function MasterSurveyPage() {
   }, [H]);
 
   useEffect(() => { fetchSurveys(); }, [fetchSurveys]);
+  useEffect(() => {
+    if (showRepField) return;
+    fetch('/api/super-admin/rep-field-survey/stats', { headers: H() })
+      .then(r => r.json()).then(j => { if (j?.success) setRepFieldStats(j.data); }).catch(() => {});
+  }, [H, showRepField]);
 
   // ── Fetch selected survey detail ──
   const fetchSurvey = useCallback(async (id: number, withInactive = showInactive) => {
@@ -1307,6 +1316,7 @@ export default function MasterSurveyPage() {
   };
 
   // ── Render ────────────────────────────────────────────────────
+  if (showRepField) return <RepFieldSurveyAdmin onBack={() => setShowRepField(false)} />;
   if (!selectedSurvey) {
     // Surveys List View
     return (
@@ -1329,6 +1339,26 @@ export default function MasterSurveyPage() {
           </div>
         ) : (
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(300px,1fr))', gap: 16 }}>
+            <div style={{
+              background: '#fff', border: '1.5px solid #e8edf5', borderRadius: 14,
+              padding: 18, boxShadow: '0 2px 10px rgba(99,102,241,0.06)',
+            }}>
+              <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
+                <div style={{ flex: 1 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 4 }}>
+                    <span style={{ fontSize: 16, fontWeight: 800, color: '#1e1b4b' }}>سيرفي المندوبين</span>
+                    <Badge text="ميداني" color="#0ea5e9" />
+                  </div>
+                  <p style={{ margin: '0 0 10px', fontSize: 12, color: '#64748b', lineHeight: 1.5 }}>ما سجّله المندوبون من صفحة «سيرفي المندوب»</p>
+                  <div style={{ display: 'flex', gap: 12 }}>
+                    <span style={{ fontSize: 12, color: '#6366f1', fontWeight: 600 }}>🩺 {repFieldStats?.doctors ?? '…'} طبيب</span>
+                    <span style={{ fontSize: 12, color: '#f97316', fontWeight: 600 }}>🏪 {repFieldStats?.pharmacies ?? '…'} صيدلية</span>
+                    <span style={{ fontSize: 12, color: '#64748b', fontWeight: 600 }}>👤 {repFieldStats?.reps ?? '…'} مندوب</span>
+                  </div>
+                </div>
+                <button onClick={() => setShowRepField(true)} style={{ ...btnPrimary, padding: '6px 12px', fontSize: 12 }}>إدارة</button>
+              </div>
+            </div>
             {surveys.map(s => (
               <div key={s.id} style={{
                 background: '#fff', border: '1.5px solid #e8edf5', borderRadius: 14,

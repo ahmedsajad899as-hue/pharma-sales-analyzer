@@ -60,3 +60,4 @@ server/wa-groups-sidecar/auth/
 
 # heavy report cache snapshot (contains auth tokens)
 data/heavy-cache.json.gz*
+.claude/settings.local.json

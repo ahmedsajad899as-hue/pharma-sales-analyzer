@@ -729,3 +729,111 @@ export async function deleteEntry(user, entryId) {
   ]);
   return { id: entryId };
 }
+
+// ════════════════════════════════════════════════════════════════════════════
+// السوبر أدمن — كل سجلات سيرفي المندوبين في جدول واحد (عرض + تعديل + حذف)
+// ────────────────────────────────────────────────────────────────────────────
+// نفس الجدول الذي يقرأ منه المندوبون والمدراء، فأي تعديل هنا يظهر عند الكل فوراً.
+// ما زال معزولاً: لا يلمس السيرفي الرئيسي ولا الزيارات ولا الكولات.
+// ════════════════════════════════════════════════════════════════════════════
+
+const SA_EDITOR = { id: null, role: 'admin' }; // updateEntry: admin = بلا قيد فريق
+
+export async function adminStats() {
+  const groups = await prisma.repFieldSurveyEntry.groupBy({ by: ['kind'], _count: { _all: true } });
+  const reps = await prisma.repFieldSurveyEntry.findMany({ distinct: ['userId'], select: { userId: true } });
+  const count = (k) => groups.find(g => g.kind === k)?._count._all ?? 0;
+  return { doctors: count('doctor'), pharmacies: count('pharmacy'), reps: reps.length };
+}
+
+export async function adminListEntries() {
+  const rows = await prisma.repFieldSurveyEntry.findMany({
+    orderBy: { createdAt: 'desc' },
+    include: { parent: { select: { name: true } } },
+  });
+  const peopleIds = [...new Set([...rows.map(r => r.userId), ...rows.map(r => r.editedById).filter(Boolean)])];
+  const [people, assignments] = peopleIds.length ? await Promise.all([
+    prisma.user.findMany({
+      where: { id: { in: peopleIds } },
+      select: { id: true, displayName: true, username: true, role: true, isActive: true, office: { select: { name: true } } },
+    }),
+    prisma.userCompanyAssignment.findMany({
+      where: { userId: { in: peopleIds } },
+      select: { userId: true, isPrimary: true, company: { select: { name: true, office: { select: { name: true } } } } },
+    }),
+  ]) : [[], []];
+  const person = new Map(people.map(p => [p.id, p]));
+  const companiesOf = new Map();
+  for (const a of assignments) {
+    const list = companiesOf.get(a.userId) ?? [];
+    if (a.company?.name) list[a.isPrimary ? 'unshift' : 'push'](a.company);
+    companiesOf.set(a.userId, list);
+  }
+
+  // عدد الأطباء المرتبطين بكل صيدلية (نفس المالك + نفس الاسم المطبَّع)
+  const doctorsPerPharmacy = new Map();
+  for (const r of rows) {
+    if (r.kind !== 'doctor') continue;
+    for (const p of dedupeNames([...r.nearPharmacies, r.parent?.name])) {
+      const k = `${r.userId}|${plainKey(p)}`;
+      doctorsPerPharmacy.set(k, (doctorsPerPharmacy.get(k) ?? 0) + 1);
+    }
+  }
+
+  return rows.map(r => {
+    const owner = person.get(r.userId);
+    const companies = companiesOf.get(r.userId) ?? [];
+    const editor = r.editedById ? person.get(r.editedById) : null;
+    return {
+      id: r.id,
+      userId: r.userId,
+      repName: owner ? (owner.displayName || owner.username) : `#${r.userId}`,
+      repRole: owner?.role ?? null,
+      repActive: owner?.isActive ?? false,
+      office: owner?.office?.name ?? companies[0]?.office?.name ?? null,
+      company: companies.map(c => c.name).join('، ') || null,
+      kind: r.kind,
+      name: r.name,
+      specialty: r.specialty,
+      className: r.className,
+      areaName: r.areaName,
+      notes: r.notes,
+      nearPharmacies: r.kind === 'doctor' ? dedupeNames([...r.nearPharmacies, r.parent?.name]) : [],
+      linkedDoctors: r.kind === 'pharmacy' ? (doctorsPerPharmacy.get(`${r.userId}|${plainKey(r.name)}`) ?? 0) : 0,
+      latitude: r.latitude,
+      longitude: r.longitude,
+      accuracy: r.accuracy,
+      createdAt: r.createdAt,
+      editedAt: r.editedAt,
+      editedByName: editor ? (editor.displayName || editor.username) : (r.editedAt && !r.editedById ? 'السوبر أدمن' : null),
+    };
+  });
+}
+
+/** تعديل السوبر أدمن — نفس مسار تعديل المندوب (تتالي اسم الصيدلية إلى أطبائها…). */
+export async function adminUpdateEntry(entryId, body) {
+  const patch = { ...body };
+  // الموقع يُعدَّل يدوياً هنا، لا من GPS — دقته غير ذات معنى فتُسجَّل صفراً
+  if (patch.latitude !== undefined || patch.longitude !== undefined) {
+    const cur = await prisma.repFieldSurveyEntry.findUnique({ where: { id: entryId }, select: { latitude: true, longitude: true } });
+    patch.latitude = patch.latitude ?? cur?.latitude;
+    patch.longitude = patch.longitude ?? cur?.longitude;
+    patch.accuracy = 0;
+  }
+  delete patch.addDoctors;
+  return updateEntry(SA_EDITOR, entryId, patch);
+}
+
+export async function adminDeleteEntry(entryId) {
+  const current = await prisma.repFieldSurveyEntry.findUnique({ where: { id: entryId } });
+  if (!current) throw new AppError('السجل غير موجود', 404, 'NOT_FOUND');
+  const children = await prisma.repFieldSurveyEntry.findMany({ where: { parentId: entryId } });
+  await prisma.$transaction([
+    ...children.map(c => prisma.repFieldSurveyEntry.update({
+      where: { id: c.id },
+      data:  { parentId: null, nearPharmacies: dedupeNames([...c.nearPharmacies, current.name]) },
+    })),
+    prisma.repFieldSurveyEntry.delete({ where: { id: entryId } }),
+  ]);
+  return { id: entryId };
+}

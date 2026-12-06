@@ -75,6 +75,7 @@ import smartMonthlyPlansRoutes  from './modules/smart-monthly-plans/smart-monthl
 import dailyPlansRoutes         from './modules/daily-plans/daily-plans.routes.js';
 import superAdminRoutes         from './modules/super-admin/super-admin.routes.js';
 import surveyAdminRoutes        from './modules/super-admin/survey-admin.routes.js';
+import repFieldSurveyAdminRoutes from './modules/rep-field-survey/rep-field-survey.admin.routes.js';
 import officesRoutes            from './modules/offices/offices.routes.js';
 import companiesRoutes          from './modules/companies/companies.routes.js';
 import catalogImportRoutes      from './modules/companies/catalog-import.routes.js';
@@ -270,6 +271,7 @@ app.use('/api/auth', authRoutes);
 // ── Super Admin routes (own JWT — no requireAuth middleware) ──
 app.use('/api/super-admin',         superAdminRoutes);
 app.use('/api/super-admin/surveys', surveyAdminRoutes);
+app.use('/api/super-admin/rep-field-survey', repFieldSurveyAdminRoutes);
 app.use('/api/sa/offices',        officesRoutes);
 app.use('/api/sa/telegram-links', telegramLinksRoutes);
 app.use('/api/sa/ai-usage',       aiUsageRoutes);
