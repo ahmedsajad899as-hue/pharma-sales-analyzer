@@ -215,11 +215,13 @@ export async function allLines(req, res, next) {
 
     // `${محافظة}|${حساب}` → { المندوب، قائده، مجموعة ايتماته المسموحة }
     const shown = new Map();
+    const excluded = []; // تشخيص: من استُبعد ولماذا (يُكتب في سجل PM2)
+    const skip = (t, a, why) => excluded.push(`${t.provinceName}/${a.repName}#${a.repUserId}:${why}`);
     const repAllowedCache = new Map();
     for (const t of teams) {
       for (const a of t.assignments) {
-        if (marketerIds.has(a.repUserId)) continue;
-        if (seat && !(assignmentFillsSeat(explicit(a), seat) && repInViewerSeat(t, a))) continue;
+        if (marketerIds.has(a.repUserId)) { skip(t, a, 'marketer'); continue; }
+        if (seat && !(assignmentFillsSeat(explicit(a), seat) && repInViewerSeat(t, a))) { skip(t, a, 'seat'); continue; }
         const allowedSet = allowedFor(a.repUserId);
         if (allowedSet) {
           // مثل /directory: مندوب لا يعمل على أي ايتم من ايتمات المدير (وقائمة حسابه) لا يظهر له
@@ -228,10 +230,10 @@ export async function allLines(req, res, next) {
             repAllowedCache.set(a.repUserId, ids ? new Set(ids) : null);
           }
           const repSet = repAllowedCache.get(a.repUserId);
-          if (!a.itemIds.some(id => allowedSet.has(id) && (!repSet || repSet.has(id)))) continue;
+          if (!a.itemIds.some(id => allowedSet.has(id) && (!repSet || repSet.has(id)))) { skip(t, a, 'no-items'); continue; }
         }
         const underLeader = t.leaderUserId == null || t.assignments.some(x => x.repUserId === a.repUserId && (x.repManagerIds ?? []).includes(t.leaderUserId));
-        if (!underLeader) continue;
+        if (!underLeader) { skip(t, a, 'not-under-leader'); continue; }
         const k = `${t.provinceName}|${a.repUserId}`;
         if (!shown.has(k)) shown.set(k, { repName: a.repName, leaderName: t.leaderName ?? '', allowedSet });
       }
@@ -252,7 +254,11 @@ export async function allLines(req, res, next) {
       for (const r of rows) if (!r.company && r.itemId) r.company = co.get(r.itemId) || '';
     }
     rows.sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.pharmacy.localeCompare(b.pharmacy, 'ar'));
-    res.json({ success: true, month, day, files: { currency: files.currency, rate: files.rate }, rows });
+    const withRows = new Set(rows.map(r => `${r.province}|${r.repUserId}`));
+    console.log(`[all-lines] viewer=${viewer.id} month=${month} day=${day ?? ''} shown=${shown.size} noRows=${[...shown].filter(([k]) => !withRows.has(k)).map(([, s]) => s.repName).join(',')} excluded=${excluded.join(' | ')}`);
+    // كل المندوبين الظاهرين (حتى بلا أي سطر) — لأعمدة «صورة الكميات»
+    const reps = [...shown].map(([k, s]) => ({ province: k.slice(0, k.lastIndexOf('|')), repUserId: Number(k.slice(k.lastIndexOf('|') + 1)), repName: s.repName, leaderName: s.leaderName }));
+    res.json({ success: true, month, day, files: { currency: files.currency, rate: files.rate }, rows, reps });
   } catch (e) { next(e); }
 }
 

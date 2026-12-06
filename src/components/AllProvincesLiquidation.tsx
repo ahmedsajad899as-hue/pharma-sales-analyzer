@@ -54,6 +54,8 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
   // '' = فترة الصفحة (الشهر المختار)، وإلا يوم واحد YYYY-MM-DD
   const [day, setDay] = useState<string>('');
   const [rows, setRows] = useState<Line[]>([]);
+  // كل المندوبين الظاهرين (حتى بلا مبيع) — أعمدة «صورة الكميات»
+  const [allReps, setAllReps] = useState<{ province: string; repUserId: number; repName: string }[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [province, setProvince] = useState('');
@@ -78,6 +80,7 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
         const j = await r.json();
         if (!r.ok || j.success === false) throw new Error(j.message || 'تعذّر تحميل اللكوديشن');
         setRows(j.rows ?? []);
+        setAllReps(j.reps ?? []);
       } catch (e: any) { if (e.name !== 'AbortError') setErr(e.message || 'تعذّر تحميل اللكوديشن'); }
       finally { if (!ac.signal.aborted) setLoading(false); }
     })();
@@ -264,21 +267,31 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
     if (busy || !shown.length) return;
     setBusy('matrix');
     const esc = (s: string) => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
-    // الأعمدة: محافظة ← مندوب بنفس ترتيب الشاشة (الأكبر قيمةً أولاً)
-    const cols = groups.flatMap(g => g.reps.map(rp => ({ province: g.province, repUserId: rp.repUserId, repName: rp.repName })));
-    const colIdx = new Map(cols.map((c, i) => [c.repUserId, i]));
+    // الأعمدة: كل المندوبين (حتى بلا مبيع) حسب فلتر المحافظة/المندوب — محافظة ← مندوب،
+    // بنفس ترتيب الشاشة (الأكبر قيمةً أولاً) ثم من لا مبيع له
+    const provOrder = new Map(groups.map((g, i) => [g.province, i]));
+    const repOrder = new Map(groups.flatMap(g => g.reps.map((rp, i) => [`${g.province}|${rp.repUserId}`, i] as [string, number])));
+    const seen = new Set<string>();
+    const cols: { province: string; repUserId: number; repName: string }[] = [];
+    for (const c of [...groups.flatMap(g => g.reps.map(rp => ({ province: g.province, repUserId: rp.repUserId, repName: rp.repName }))), ...allReps]) {
+      const k = `${c.province}|${c.repUserId}`;
+      if (seen.has(k) || (province && c.province !== province) || (repId !== '' && c.repUserId !== repId)) continue;
+      seen.add(k); cols.push(c);
+    }
+    const BIG = 1e9;
+    cols.sort((a, b) => (provOrder.get(a.province) ?? BIG) - (provOrder.get(b.province) ?? BIG) || a.province.localeCompare(b.province, 'ar')
+      || (repOrder.get(`${a.province}|${a.repUserId}`) ?? BIG) - (repOrder.get(`${b.province}|${b.repUserId}`) ?? BIG) || a.repName.localeCompare(b.repName, 'ar'));
+    const colIdxKey = new Map(cols.map((c, i) => [`${c.province}|${c.repUserId}`, i]));
     const byItem = new Map<string, { cells: number[]; total: number }>();
-    const colTotals = new Array(cols.length).fill(0);
     for (const r of shown) {
       const name = r.item || '—';
       let it = byItem.get(name);
       if (!it) { it = { cells: new Array(cols.length).fill(0), total: 0 }; byItem.set(name, it); }
-      const ci = colIdx.get(r.repUserId);
+      const ci = colIdxKey.get(`${r.province}|${r.repUserId}`);
       if (ci == null) continue;
-      it.cells[ci] += r.quantity; it.total += r.quantity; colTotals[ci] += r.quantity;
+      it.cells[ci] += r.quantity; it.total += r.quantity;
     }
     const itemRows = [...byItem].sort((a, b) => b[1].total - a[1].total || a[0].localeCompare(b[0]));
-    const grand = colTotals.reduce((a, b) => a + b, 0);
     const provSpans: { province: string; n: number }[] = [];
     for (const c of cols) {
       const last = provSpans[provSpans.length - 1];
@@ -303,15 +316,16 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
       it.cells.forEach((v, i) => { html += `<td style="${bd}${sep(i)}${cell}">${q(v)}</td>`; });
       html += `<td style="${bd}border-right:2px solid #6b7280;${cell}font-weight:800;background:#f3f4f6;">${nf(it.total)}</td></tr>`;
     });
-    html += `<tr style="background:#e5e7eb;font-weight:900"><td style="${bd}padding:6px 10px;text-align:right;">المجموع</td>`;
-    colTotals.forEach((v, i) => { html += `<td style="${bd}${sep(i)}${cell}">${q(v)}</td>`; });
-    html += `<td style="${bd}border-right:2px solid #6b7280;${cell}">${nf(grand)}</td></tr></tbody></table>`;
+    html += '</tbody></table>';
 
     const wrap = document.createElement('div');
     wrap.setAttribute('dir', 'rtl');
     wrap.style.cssText = 'position:fixed;top:0;left:-99999px;background:#fff;padding:16px;font-family:Arial,Tahoma,sans-serif;display:inline-block;';
-    wrap.innerHTML = `<div style="margin-bottom:10px;color:#0f172a;"><div style="font-size:18px;font-weight:900;">كميات المندوبين حسب الايتم — ${esc(period)}</div>`
-      + `<div style="font-size:12.5px;color:#64748b;margin-top:2px;">${esc(filterDesc || 'كل المحافظات والمندوبين والايتمات')} · الكمية بلا البونص</div></div>${html}`;
+    // الفترة الفعلية: من أول يوم إلى آخر يوم فيه سطور (يوم واحد إن اختير يوم)
+    const dates = shown.map(r => r.date).filter(Boolean).sort();
+    const range = day ? day : dates.length ? (dates[0] === dates[dates.length - 1] ? dates[0] : `من ${dates[0]} إلى ${dates[dates.length - 1]}`) : period;
+    wrap.innerHTML = `<div style="margin-bottom:10px;color:#0f172a;"><div style="font-size:18px;font-weight:900;">كميات المندوبين حسب الايتم</div>`
+      + `<div dir="rtl" style="font-size:13.5px;color:#374151;font-weight:700;margin-top:3px;">${esc(range)}</div></div>${html}`;
     document.body.appendChild(wrap);
     try {
       const w = wrap.scrollWidth, h = wrap.scrollHeight;
