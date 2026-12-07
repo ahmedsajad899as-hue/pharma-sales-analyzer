@@ -10,6 +10,8 @@ import { externalLinksForReps, loadExternalContext, sourceSummary, invalidateExt
 import { normalizeRepName } from '../../lib/repNameMatch.js';
 import { saveRepNameLinks } from './scientific-reps.service.js';
 import { refreshDofiedRepNames } from '../dofied/dofied.sync.js';
+import { provinceIdsByMember } from '../../lib/provinceScope.js';
+import { BAGHDAD_PROVINCE } from '../../lib/pharmacyRep.js';
 
 const router = Router();
 router.use(requireMasterAdmin);
@@ -31,7 +33,18 @@ async function loadRows(repIdsFilter = null) {
     orderBy: { id: 'asc' },
   });
   const ctx = await loadExternalContext({ fresh: true });
-  const links = await externalLinksForReps(users.map(u => u.linkedRepId), ctx);
+  const [links, members, provinces] = await Promise.all([
+    externalLinksForReps(users.map(u => u.linkedRepId), ctx),
+    provinceIdsByMember(),
+    prisma.province.findMany({ select: { id: true, name: true } }),
+  ]);
+  const provName = new Map(provinces.map(p => [p.id, p.name]));
+  // المحافظة: عضو فريق محافظة/مسوق محافظة ← محافظاته؛ غير ذلك بغداد
+  const provinceOf = (userId) => {
+    const ids = members.get(userId);
+    const names = ids ? [...ids].map(id => provName.get(id)).filter(Boolean) : [];
+    return names.length ? names.sort((a, b) => a.localeCompare(b, 'ar')) : [BAGHDAD_PROVINCE];
+  };
   const rows = users.map(u => {
     const primary = u.companyAssignments.find(a => a.isPrimary) ?? u.companyAssignments[0];
     const l = links.get(u.linkedRepId) ?? { dofied: { linked: false, names: [], visits: 0, lastVisit: null }, mercato: { linked: false, names: [] }, other: [] };
@@ -40,6 +53,7 @@ async function loadRows(repIdsFilter = null) {
       name: u.displayName?.trim() || u.username, repName: u.linkedRep?.name ?? null,
       role: u.role, isMarketer: u.linkedRep?.repKind === 'pharmacy',
       company: primary?.company?.name ?? null, office: u.office?.name ?? null,
+      provinces: provinceOf(u.id),
       ...l,
     };
   });

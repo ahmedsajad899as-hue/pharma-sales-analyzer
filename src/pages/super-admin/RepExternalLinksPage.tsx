@@ -12,7 +12,7 @@ type Src = 'dofied' | 'mercato';
 interface LinkName { name: string; key: string; via: 'exact' | 'link'; linkId?: number; rows?: number }
 interface Row {
   userId: number; repId: number; name: string; repName: string | null; role: string; isMarketer: boolean;
-  company: string | null; office: string | null;
+  company: string | null; office: string | null; provinces?: string[];
   dofied: { linked: boolean; names: LinkName[]; visits: number; lastVisit: string | null };
   mercato: { linked: boolean; names: LinkName[] };
   other: { key: string; name: string; linkId: number }[];
@@ -43,6 +43,7 @@ export default function RepExternalLinksPage() {
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
   const [office, setOffice] = useState('');
+  const [province, setProvince] = useState('');
   const [adding, setAdding] = useState<{ repId: number; src: Src } | null>(null);
   const [draft, setDraft] = useState('');
 
@@ -76,17 +77,19 @@ export default function RepExternalLinksPage() {
   };
 
   const offices = useMemo(() => [...new Set((data?.rows ?? []).map(r => r.office).filter(Boolean) as string[])].sort((a, b) => a.localeCompare(b, 'ar')), [data]);
+  const provinceList = useMemo(() => [...new Set((data?.rows ?? []).flatMap(r => r.provinces ?? []))].sort((a, b) => a.localeCompare(b, 'ar')), [data]);
   const rows = useMemo(() => {
     const nq = norm(q);
     return (data?.rows ?? []).filter(r => {
       if (office && r.office !== office) return false;
+      if (province && !(r.provinces ?? []).includes(province)) return false;
       if (filter === 'no-dofied' && r.dofied.linked) return false;
       if (filter === 'no-mercato' && r.mercato.linked) return false;
       if (!nq) return true;
-      const hay = norm([r.name, r.repName, r.company, ...r.dofied.names.map(n => n.name), ...r.mercato.names.map(n => n.name)].join(' '));
+      const hay = norm([r.name, r.repName, r.company, ...(r.provinces ?? []), ...r.dofied.names.map(n => n.name), ...r.mercato.names.map(n => n.name)].join(' '));
       return nq.split(' ').every(t => hay.includes(t));
     }).sort((a, b) => (a.company || '').localeCompare(b.company || '', 'ar') || a.name.localeCompare(b.name, 'ar'));
-  }, [data, q, filter, office]);
+  }, [data, q, filter, office, province]);
 
   if (!data) return error ? <ErrBox msg={error} /> : <Spinner />;
   const total = data.rows.length;
@@ -178,6 +181,12 @@ export default function RepExternalLinksPage() {
             {offices.map(o => <option key={o} value={o}>{o}</option>)}
           </select>
         )}
+        {provinceList.length > 1 && (
+          <select value={province} onChange={e => setProvince(e.target.value)} style={inputSm}>
+            <option value="">كل المحافظات</option>
+            {provinceList.map(p => <option key={p} value={p}>{p}</option>)}
+          </select>
+        )}
         <span style={{ fontSize: 11.5, color: UI.muted }}>{rows.length} مندوب</span>
       </div>
 
@@ -197,7 +206,12 @@ export default function RepExternalLinksPage() {
               ) : rows.map(r => (
                 <tr key={`${r.userId}`} style={{ verticalAlign: 'top' }}>
                   <td style={{ ...td, minWidth: 190 }}>
-                    <div style={{ fontWeight: 700 }}>{r.name}</div>
+                    <div style={{ fontWeight: 700, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      {r.name}
+                      {(r.provinces ?? []).map(p => (
+                        <span key={p} style={p === 'بغداد' ? tag('#1d4ed8', '#eff6ff') : tag('#b45309', '#fffbeb')} title="المحافظة التي ينتمي لها">{p}</span>
+                      ))}
+                    </div>
                     <div style={{ fontSize: 11, color: UI.muted, marginTop: 2 }}>
                       {[ROLE[r.role] ?? r.role, r.isMarketer ? 'مسوّق' : null, r.company, r.office].filter(Boolean).join(' · ')}
                     </div>
