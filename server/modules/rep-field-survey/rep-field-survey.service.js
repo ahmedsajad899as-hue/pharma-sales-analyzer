@@ -898,6 +898,18 @@ export async function confirmEntry(user, entryId, body) {
     patch.addDoctors = body.doctors;
   }
 
+  // تعديلات صريحة من النموذج: عند «نعم، هذا هو» تُملأ الحقول ببيانات السجل
+  // فيعدّلها المندوب مباشرة — المُرسَل هنا هو ما تغيّر فعلاً فقط، ويستبدل
+  // القيمة (لا يُكمِّل)، والصيدليات القائمة كاملةً بعد التعديل.
+  const edits = body?.edits && typeof body.edits === 'object' ? body.edits : null;
+  if (edits) {
+    for (const k of ['name', 'areaName', 'notes']) if (edits[k] !== undefined) patch[k] = edits[k];
+    if (current.kind === 'doctor') {
+      for (const k of ['specialty', 'className']) if (edits[k] !== undefined) patch[k] = edits[k];
+      if (Array.isArray(edits.nearPharmacies)) patch.nearPharmacies = cleanNearPharmacies(edits.nearPharmacies);
+    }
+  }
+
   let result = { entry: current, pharmaciesCreated: 0, nearby: null };
   if (Object.keys(patch).length) result = await updateEntry(user, entryId, patch);
 

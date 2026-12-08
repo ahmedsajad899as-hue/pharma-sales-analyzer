@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx';
 import { useAuth, isMarketerUser } from '../context/AuthContext';
 import RepFieldSurveyMap from '../components/RepFieldSurveyMap';
 import RepSurveyCompareModal from '../components/RepSurveyCompareModal';
+import SurveyLocationPreview from '../components/SurveyLocationPreview';
 
 // ════════════════════════════════════════════════════════════════════════════
 // سيرفي المندوب العلمي الميداني
@@ -479,6 +480,9 @@ export default function RepFieldSurveyPage() {
   const [dismissedQ, setDismissedQ] = useState('');   // «لا، اسم جديد» لهذا النص
   const [confirming, setConfirming] = useState<Entry | null>(null);
   const [confirmMoveLoc, setConfirmMoveLoc] = useState(false);
+  const [confirmMapOpen, setConfirmMapOpen] = useState(false);
+  // ما كان في النموذج قبل «نعم، هذا هو» — يُستعاد عند «رجوع»
+  const [preConfirm, setPreConfirm] = useState<{ form: typeof EMPTY_FORM; doctorNear: string[] } | null>(null);
   const typedQ = normName(form.name);
   const suggestions = useMemo(() => {
     if (!suggestOn || typedQ.length < 2) return [];
@@ -508,25 +512,58 @@ export default function RepFieldSurveyPage() {
   // الموقع البعيد عن موقعه الحالي أكثر من 100م يُقترح تحديثه تلقائياً
   useEffect(() => { setConfirmMoveLoc(confirmDist != null && confirmDist > 100); }, [confirming?.id, confirmDist != null && confirmDist > 100]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // «نعم، هذا هو» تملأ الحقول ببيانات السجل الموجود فيعدّلها المندوب مباشرة إن احتاج
   const pickSuggestion = (e: Entry) => {
+    setPreConfirm({ form, doctorNear });
+    setForm({
+      name: e.name,
+      specialty: e.specialty ?? '',
+      className: e.className ?? '',
+      areaName: e.areaName,
+      notes: e.notes ?? '',
+    });
+    if (e.kind === 'doctor') setDoctorNear(e.nearPharmacies.length ? [...e.nearPharmacies] : []);
+    setConfirmMapOpen(false);
     setConfirming(e);
     setFormError('');
     setNotice(null);
     setDup(null);
   };
 
+  const cancelConfirm = () => {
+    if (preConfirm) { setForm(preConfirm.form); setDoctorNear(preConfirm.doctorNear); }
+    setPreConfirm(null);
+    setConfirming(null);
+    setConfirmMapOpen(false);
+    setFormError('');
+  };
+
+  // الحقول التي غيّرها المندوب عن بيانات السجل الموجود
+  const confirmEdits = useMemo(() => {
+    if (!confirming) return {} as Record<string, unknown>;
+    const ed: Record<string, unknown> = {};
+    const t = (v: string) => v.trim();
+    if (t(form.name) && t(form.name) !== confirming.name) ed.name = t(form.name);
+    if (t(form.areaName) && t(form.areaName) !== confirming.areaName) ed.areaName = t(form.areaName);
+    if (t(form.notes) !== (confirming.notes ?? '')) ed.notes = t(form.notes) || null;
+    if (confirming.kind === 'doctor') {
+      if (t(form.specialty) !== (confirming.specialty ?? '')) ed.specialty = t(form.specialty) || null;
+      if (t(form.className) !== (confirming.className ?? '')) ed.className = t(form.className) || null;
+      const near = doctorNear.map(p => p.trim()).filter(Boolean);
+      if (near.join('|') !== confirming.nearPharmacies.join('|')) ed.nearPharmacies = near;
+    }
+    return ed;
+  }, [confirming, form, doctorNear]);
+  const EDIT_LABELS: Record<string, string> = { name: 'الاسم', areaName: 'المنطقة', notes: 'الملاحظات', specialty: 'الاختصاص', className: 'الكلاس', nearPharmacies: 'الصيدليات' };
+
   const sendConfirm = async () => {
     if (!confirming) return;
+    if (confirming.kind === 'doctor' && confirmEdits.name !== undefined && !String(confirmEdits.name).trim()) { setFormError('اسم الطبيب مطلوب.'); return; }
     if (confirmMoveLoc && !coords) { setFormError('حدّد موقعك الحالي أولاً لتصحيح موقع السجل.'); return; }
     const body: Record<string, unknown> = {};
     if (confirmMoveLoc && coords) Object.assign(body, coords);
-    if (confirming.kind === 'doctor') {
-      body.nearPharmacies = doctorNear.filter(p => p.trim());
-      if (form.specialty.trim()) body.specialty = form.specialty.trim();
-      if (form.className.trim()) body.className = form.className.trim();
-    } else {
-      body.doctors = nearby.filter(d => d.name.trim());
-    }
+    if (Object.keys(confirmEdits).length) body.edits = confirmEdits;
+    if (confirming.kind === 'pharmacy') body.doctors = nearby.filter(d => d.name.trim());
     setSaving(true);
     setFormError('');
     try {
@@ -535,10 +572,12 @@ export default function RepFieldSurveyPage() {
       if (!r.ok || !j.success) throw new Error(j.message || 'تعذّر التأكيد.');
       const lines = ['لم يُنشأ سجل جديد — أُضيف تأكيدك إلى السجل الموجود.'];
       if (j.data?.locationUpdated) lines.push('تم تصحيح الموقع إلى موقعك الحالي.');
+      const changed = Object.keys(confirmEdits).map(k => EDIT_LABELS[k] ?? k);
+      if (changed.length) lines.push(`تم تحديث: ${changed.join('، ')}.`);
       if (j.data?.pharmaciesCreated) lines.push(`أُضيفت ${j.data.pharmaciesCreated} صيدلية جديدة وربطت بالطبيب.`);
       if (j.data?.nearby?.created) lines.push(`أُضيف ${j.data.nearby.created} طبيب قريب.`);
       rememberArea(form.areaName);
-      setNotice({ kind: confirming.kind, name: confirming.name, lines, confirmed: true });
+      setNotice({ kind: confirming.kind, name: String(confirmEdits.name ?? confirming.name), lines, confirmed: true });
       resetAfterSave();
       load();
     } catch (e: any) {
@@ -550,6 +589,8 @@ export default function RepFieldSurveyPage() {
 
   const resetAfterSave = () => {
     setConfirming(null);
+    setPreConfirm(null);
+    setConfirmMapOpen(false);
     setDismissedQ('');
     setForm(f => ({ ...EMPTY_FORM, areaName: f.areaName }));
     setDoctorNear([]);
@@ -573,6 +614,8 @@ export default function RepFieldSurveyPage() {
     setNotice(null);
     setDup(null);
     setConfirming(null);
+    setPreConfirm(null);
+    setConfirmMapOpen(false);
     setDismissedQ('');
   };
 
@@ -909,7 +952,7 @@ export default function RepFieldSurveyPage() {
           <div className="rfs-form-grid">
             <div className="form-group">
               <label className="form-label">{nameLabel} *</label>
-              <input className="form-input" list={suggestOn ? undefined : (kind === 'doctor' ? 'rfs-doctor-names' : 'rfs-pharmacy-names')} value={form.name} disabled={!!confirming}
+              <input className="form-input" list={suggestOn ? undefined : (kind === 'doctor' ? 'rfs-doctor-names' : 'rfs-pharmacy-names')} value={form.name}
                 onChange={e => setField('name', e.target.value)} placeholder={kind === 'doctor' ? 'مثال: أحمد علي' : 'مثال: الأمل'} />
               <div className="rfs-muted">{kind === 'doctor' ? 'اكتب الاسم مباشرة بدون «د.» أو «دكتور».' : 'اكتب الاسم مباشرة بدون كلمة «صيدلية».'} {suggestOn ? 'إن ظهر لك الاسم مسجَّلاً سابقاً فأكّده بدل إدخاله من جديد.' : 'إن ظهر الاسم ضمن الاقتراحات فاختره لتفادي تكرار نفس الاسم بصياغة مختلفة.'}</div>
               {showSuggest && (
@@ -1063,9 +1106,23 @@ export default function RepFieldSurveyPage() {
               <strong>تأكيد {confirming.kind === 'doctor' ? 'الطبيب' : 'الصيدلية'} الموجود «{confirming.name}» — بدون إدخال جديد</strong>
               <div className="rfs-muted">
                 {confirming.areaName} · سجّله {confirming.userId === user?.id ? 'أنت' : (confirming.repName ?? '—')}
-                {confirming.kind === 'doctor' && doctorNear.some(p => p.trim()) && <> · ستُضاف الصيدليات: {doctorNear.filter(p => p.trim()).join('، ')}</>}
                 {confirming.kind === 'pharmacy' && nearby.some(d => d.name.trim()) && <> · سيُضاف الأطباء: {nearby.filter(d => d.name.trim()).map(d => d.name).join('، ')}</>}
               </div>
+              <div className="rfs-muted">
+                {Object.keys(confirmEdits).length
+                  ? <>سيُحدَّث: <strong>{Object.keys(confirmEdits).map(k => EDIT_LABELS[k] ?? k).join('، ')}</strong></>
+                  : 'الحقول أعلاه مملوءة ببيانات السجل — عدّل ما تحتاج قبل التأكيد.'}
+              </div>
+              <div>
+                <button type="button" className="btn btn--secondary btn--sm" onClick={() => setConfirmMapOpen(o => !o)}>
+                  {confirmMapOpen ? 'إخفاء الموقع' : '🗺️ عرض الموقع المحدد'}
+                </button>
+                {' '}<a className="rfs-muted" href={mapsUrl(confirming.latitude, confirming.longitude)} target="_blank" rel="noreferrer">فتح في Google Maps</a>
+              </div>
+              {confirmMapOpen && (
+                <SurveyLocationPreview latitude={confirming.latitude} longitude={confirming.longitude}
+                  label={confirming.name} kind={confirming.kind} me={coords} />
+              )}
               <label>
                 <input type="checkbox" checked={confirmMoveLoc} onChange={e => setConfirmMoveLoc(e.target.checked)} />
                 تصحيح موقعه إلى موقعي الحالي
@@ -1077,7 +1134,7 @@ export default function RepFieldSurveyPage() {
                 <button className="btn btn--primary" onClick={sendConfirm} disabled={saving || (confirmMoveLoc && !coords)}>
                   {saving ? 'جارٍ التأكيد…' : 'تأكيد'}
                 </button>
-                <button className="btn btn--secondary" disabled={saving} onClick={() => { setConfirming(null); setFormError(''); }}>رجوع</button>
+                <button className="btn btn--secondary" disabled={saving} onClick={cancelConfirm}>رجوع</button>
               </div>
             </div>
           )}
