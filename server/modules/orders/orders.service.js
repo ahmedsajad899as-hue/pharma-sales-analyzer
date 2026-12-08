@@ -124,6 +124,10 @@ function vowelSkeletonFamily(brand, catalog) {
   return new Set(hits.map(c => brandWord(c.name))).size === 1 ? hits : [];
 }
 // [/vowel-skel]
+// [1209] أسماء علمية/شائعة يكتبها المندوب بدل الاسم التجاري: [ما يُكتب، ما في الكتالوج].
+const GENERIC_SYNONYMS = [
+  [/\bvit(?:amin)?\.?\s*-?\s*k\s*1?\b/i, /phyt\w*men\w*d|vitamin\s*-?\s*k\b|\bvit\.?\s*k\b/i],
+];
 // حرفان متجاوران مقلوبان فقط («osteron» = «osetron»، ذي قار 2026-11-23). ليفنشتاين يعدّها
 // تعديلين (0.71 < 0.75) وهي خطأ كتابة واحد. ≥5 أحرف كي لا تتساوى علامات قصيرة.
 function oneSwap(a, b) {
@@ -185,6 +189,11 @@ export function brandDoseFallback(name, catalog) {
   // [1208] «Glutathione» = «GLUTHION 600mg» (الديوانية 2026-12-08): هيكل ≥5 حروف (GLTHN) يكفي بلا جرعة —
   // ما زال يشترط علامة واحدة في الكتالوج كله، وأكثر من صنف لها = اقتراحات بلا ربط.
   if (!family.length && (doseNumbers(name).length || latinSkeleton(brand).length >= 5)) family = vowelSkeletonFamily(brand, catalog);
+  // [1209] الاسم العلمي بدل التجاري: «Vit k adult» = «Phytmenodine K1 2mg» (النجف 2026-12-09).
+  if (!family.length) {
+    const syn = GENERIC_SYNONYMS.find(([inName]) => inName.test(name));
+    if (syn) family = catalog.filter(c => syn[1].test(c.name));
+  }
   // اسم عربي والكتالوج لاتيني («ديتركس iv» ← DAYTRIX، كروب ميسان 2026-11-21): هيكل
   // الحروف الساكنة. يُربط فقط إن طابق علامةً لاتينية **واحدة** تماماً — علامتان بنفس
   // الهيكل، أو فرق حرف، = اقتراحات بلا ربط.
@@ -1446,9 +1455,20 @@ export async function splitRowsByOwner(rows, user) {
   // [1208] رسالة واحدة لمندوب واحد = طلبية واحدة (السماوة 2026-12-08، «ص الحرمين»: Azitro+Pandev عند مدير
   // وLosapres عند آخر فانقسمت لطلبيتين وكلتاهما للمندوب نفسه). تبقى كاملةً عند مدير المندوب بين المالكين،
   // وإلا عند صاحب أكثر الأصناف.
-  const together = await keepOneRepTogether(rows, realKeep, [...byManager.values()], user);
+  // [1209] «Voranex 10p ⏎ Atropine 10p ⏎ Vit k adult 5p» (النجف 2026-12-09): الصنفان المربوطان حُوِّلا للمدير
+  // وبقي «Vit k adult» غير المربوط وحده طلبيةً عند حساب الكروب — فبدا للمراجِع أن الصنفين لم يُقرآ.
+  // الصنف غير المربوط لا مالك له، فيتبع طلبيته: يلتحق بالمحوَّلة الأكبر ليربطه مراجِعها.
+  const forwards = [...byManager.values()];
+  let keepRows = realKeep;
+  if (forwards.length && keepRows.length && keepRows.every(r => r._itemId == null)) {
+    const target = forwards.reduce((a, b) => (b.rows.length > a.rows.length ? b : a));
+    const joined = new Set([...target.rows, ...keepRows]);
+    target.rows = rows.filter(r => joined.has(r));
+    keepRows = [];
+  }
+  const together = await keepOneRepTogether(rows, keepRows, forwards, user);
   if (together) return together;
-  return { keep: realKeep, forwards: [...byManager.values()] };
+  return { keep: keepRows, forwards };
 }
 
 const repNameKey = (s) => String(s ?? '').trim().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ');

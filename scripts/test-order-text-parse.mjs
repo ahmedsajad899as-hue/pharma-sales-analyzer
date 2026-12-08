@@ -706,5 +706,33 @@ check('منطقة الموديل غير المذكورة في سطر المذخ�
 }
 // [/1208]
 
+// [1209] 7 حالات من صاحب المشروع 2026-12-09 (ذي قار، كربلاء، الأنبار، الموصل، النجف).
+{
+  const { makeFormNumberQty } = await import('../server/lib/formNumberQty.js');
+  const formNumberQty = makeFormNumberQty(['Cafoline 50mg 5ml IM IV', 'Potafast 50 mg']);
+  const show = (s) => {
+    const r = parseOrderText(s);
+    return [r.header.pharmacy, r.header.warehouse, r.itemLines.map(l => { const p = parseItemLine(l, { formNumberQty }); return p ? `${p.name}=${p.quantity}+${p.bonus ?? 0}` : `✗ ${l}`; })];
+  };
+  const C = [
+    ['#1 «صيدليه الجوهره» مكرّرة أولاً وآخراً', 'صيدليه الجوهره\nVomibreak\n20ق\nBiogest 200\n10ق\nصيدليه الجوهره\nمذخر سما الفرات\n@229880172130377', ['الجوهره', 'سما الفرات', ['Vomibreak=20+0', 'Biogest 200=10+0']]],
+    ['#2 «5p + 1pبونص»', 'Liv-ellez cap\n5p + 1pبونص\nElle digest cap\n5p + 1p بونص\nص الغسق\nم امازون', ['الغسق', 'امازون', ['Liv-ellez cap=5+1', 'Elle digest cap=5+1']]],
+    ['#2 «بونص 5p + 1p»', 'Liv-ellez cap\nبونص 5p + 1p\nص الغسق\nم امازون', ['الغسق', 'امازون', ['Liv-ellez cap=5+1']]],
+    ['#3 «العدد 40 ( تجهز مع البونص )»', 'صيدلية مسك المركزية\nAzitro sus\nالعدد 40 ( تجهز مع البونص )\nتجهز من مذخر الاسطورة\nتم الرفع على تطبيق ميركاتو ✅', ['مسك المركزية', 'الاسطورة', ['Azitro sus=40+0']]],
+    ['#4 جملة ملاحظة فيها «٣٠ قطعة» ليست صنفاً', 'Azitro 250 mg tab\n30 قطعة\nصيدلية شيماء\nمذخر دجلة\n@229880172130377\nابو طيبة الغالي ضروري تطلع الطلبية كاملة ٣٠ قطعة سوا', ['شيماء', 'دجلة', ['Azitro 250 mg tab=30+0']]],
+    ['#5 «30 cafoline»', 'ص ارواد / مذخر الدواء الشافي\n30 cafoline', ['ارواد', 'الدواء الشافي', ['cafoline=30+0']]],
+    ['#6 «ترانزيت الشامل» = مذخر الشامل', 'Potafast 100p\nص الاسرة\nترانزيت الشامل', ['الاسرة', 'الشامل', ['Potafast=100+0']]],
+    ['#7 «ترانزيت م الشامل»', 'Voranex 10p\nAtropine 10p\nVit k adult 5p\nص زهرة الحياة\nترانزيت م الشامل', ['زهرة الحياة', 'الشامل', ['Voranex=10+0', 'Atropine=10+0', 'Vit k adult=5+0']]],
+  ];
+  for (const [label, text, want] of C) check(`1209 ${label}`, show(text), want);
+  check('1209 «ترانزيت الى صيدلية النور» ليس مذخراً', parseOrderText('Pandev 40 (10)\nص الامل\nترانزيت الى صيدلية النور').header.warehouse, null);
+  check('1209 «30 Pandev» جرعة معروفة ⇒ لا حسم', parseItemLine('40 Pandev', { formNumberQty: makeFormNumberQty(['Pandev 40mg']) }), null);
+  const cat = [{ id: 1, name: 'Phytmenodine K1 2mg' }, { id: 2, name: 'Atropin Sulfat 1mg Amp' }, { id: 3, name: 'VORANEX Vial' }, { id: 4, name: 'Cafoline 50mg 5ml IM IV' }];
+  check('1209 «Vit k adult» ← Phytmenodine K1', brandDoseFallback('Vit k adult', cat)?.canonicalItem?.id, 1);
+  check('1209 «Atropine» ← Atropin Sulfat', brandDoseFallback('Atropine', cat)?.canonicalItem?.id, 2);
+  check('1209 «cafoline» ← Cafoline 50mg', brandDoseFallback('cafoline', cat)?.canonicalItem?.id, 4);
+}
+// [/1209]
+
 console.log(failed ? `\n✗ ${failed} فشل` : '\n✓ كلها ناجحة');
 process.exit(failed ? 1 : 0);
