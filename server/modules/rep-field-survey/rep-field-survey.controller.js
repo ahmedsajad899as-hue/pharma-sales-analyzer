@@ -57,3 +57,31 @@ export async function deleteEntry(req, res, next) {
     res.json({ success: true, data });
   } catch (err) { next(err); }
 }
+
+// POST /api/rep-field-survey/entries/:id/confirm — «نعم، هذا هو» بدل سجل جديد
+export async function confirmEntry(req, res, next) {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ success: false, code: 'VALIDATION_ERROR', message: 'معرّف غير صالح' });
+    const data = await svc.confirmEntry(req.user, id, req.body ?? {});
+    res.json({ success: true, data });
+  } catch (err) { next(err); }
+}
+
+// GET /api/rep-field-survey/compare?repUserId= — مقارنة سيرفي مندوب بالسيرفي السابق لمناطقه
+export async function compare(req, res, next) {
+  try {
+    const repUserId = Number(req.query.repUserId);
+    if (!Number.isInteger(repUserId) || repUserId <= 0) return res.status(400).json({ success: false, code: 'VALIDATION_ERROR', message: 'اختر مندوباً' });
+    const data = await svc.compareRepSurvey(req.user, repUserId);
+    res.json({ success: true, data });
+  } catch (err) { next(err); }
+}
+
+// POST /api/rep-field-survey/compare/merge { keepId, dropId, useName, useLocation }
+export async function compareMerge(req, res, next) {
+  try {
+    const data = await svc.mergeComparedEntries(req.user, req.body ?? {});
+    res.json({ success: true, data });
+  } catch (err) { next(err); }
+}

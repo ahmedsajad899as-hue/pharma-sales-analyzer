@@ -3271,6 +3271,10 @@ model RepFieldSurveyEntry {
   // مَن عدّل آخر مرة — السجل صار قابلاً للتعديل من كل مندوبي المكتب العاملين
   // على نفس المنطقة، لا من مالكه وحده، فلا بد من أثر للمسؤولية.
   editedById  Int?
+  // مندوبون أكّدوا هذا الاسم من الاقتراحات (أو دُمج سجلهم المستقل فيه) بدل
+  // إنشاء سجل مكرر — أثر مَن زاره فعلاً، لا مالكاً ثانياً للسجل.
+  confirmedByIds Int[] @default([])
+  confirmedAt DateTime?
 
   parent   RepFieldSurveyEntry?  @relation("RepFieldNearby", fields: [parentId], references: [id], onDelete: Cascade)
   children RepFieldSurveyEntry[] @relation("RepFieldNearby")

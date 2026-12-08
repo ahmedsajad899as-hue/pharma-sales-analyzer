@@ -7,6 +7,7 @@ import * as XLSX from 'xlsx';
 import { useSuperAdmin } from '../../context/SuperAdminContext';
 import { UI } from './OfficesPage';
 import { Bar, Stat, statGrid, ghost, solid, inputSm, th, td, TAG, Empty } from './saKit';
+import RepSurveyCompareModal from '../../components/RepSurveyCompareModal';
 
 interface Entry {
   id: number;
@@ -64,6 +65,14 @@ export default function RepFieldSurveyAdmin({ onBack }: { onBack: () => void }) 
   const [editing, setEditing] = useState<{ id: number; field: Field; value: string } | null>(null);
   const [saving, setSaving] = useState<number | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
+  // مقارنة سيرفي مندوب (عادةً في الوضع المستقل) بالسيرفي السابق لمناطقه
+  const [compareOpen, setCompareOpen] = useState(false);
+  const compareReps = useMemo(() => {
+    const m = new Map<number, { userId: number; name: string; company: string | null }>();
+    for (const e of rows) if (!m.has(e.userId)) m.set(e.userId, { userId: e.userId, name: e.repName, company: e.company ?? null });
+    return [...m.values()].sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  }, [rows]);
+  const compareHeaders = useCallback(() => H, [H]);
 
   const load = useCallback(async () => {
     setLoading(true); setErr(null);
@@ -225,6 +234,7 @@ export default function RepFieldSurveyAdmin({ onBack }: { onBack: () => void }) 
     <div style={{ direction: 'rtl' }}>
       <Bar end={<>
         <button style={ghost()} onClick={load} disabled={loading}>{loading ? '…' : '⟳ تحديث'}</button>
+        <button style={ghost()} onClick={() => setCompareOpen(true)} disabled={!rows.length}>⚖ مقارنة بالسيرفي السابق</button>
         <button style={solid('#15803d')} onClick={exportXlsx} disabled={!filtered.length}>⬇ تصدير إكسل ({filtered.length})</button>
       </>}>
         <button style={ghost()} onClick={onBack}>→ السيرفيات</button>
@@ -322,6 +332,16 @@ export default function RepFieldSurveyAdmin({ onBack }: { onBack: () => void }) 
             </div>
           )}
         </div>
+      )}
+      {compareOpen && (
+        <RepSurveyCompareModal
+          apiBase="/api/super-admin/rep-field-survey"
+          headers={compareHeaders}
+          reps={compareReps}
+          initialRepId={rep ? Number(rep) : null}
+          onClose={() => setCompareOpen(false)}
+          onChanged={load}
+        />
       )}
     </div>
   );

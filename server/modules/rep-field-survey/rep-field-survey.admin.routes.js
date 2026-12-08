@@ -34,4 +34,17 @@ router.delete('/entries/:id', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// مقارنة سيرفي مندوب بالسيرفي السابق لمناطقه + دمج زوج (نفس خدمة المدير، بلا قيد فريق)
+const SA_VIEWER = { id: null, role: 'admin' };
+router.get('/compare', async (req, res, next) => {
+  try {
+    const repUserId = Number(req.query.repUserId);
+    if (!Number.isInteger(repUserId) || repUserId <= 0) return res.status(400).json({ success: false, message: 'اختر مندوباً' });
+    res.json({ success: true, data: await svc.compareRepSurvey(SA_VIEWER, repUserId) });
+  } catch (err) { next(err); }
+});
+router.post('/compare/merge', async (req, res, next) => {
+  try { res.json({ success: true, data: await svc.mergeComparedEntries(SA_VIEWER, req.body ?? {}) }); } catch (err) { next(err); }
+});
+
 export default router;

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { useAuth, isMarketerUser } from '../context/AuthContext';
 import RepFieldSurveyMap from '../components/RepFieldSurveyMap';
+import RepSurveyCompareModal from '../components/RepSurveyCompareModal';
 
 // ════════════════════════════════════════════════════════════════════════════
 // سيرفي المندوب العلمي الميداني
@@ -31,6 +32,9 @@ export interface Entry {
   createdAt: string;
   editedAt: string | null;
   editedByName: string | null;
+  // مندوبون أكّدوا هذا الاسم من الاقتراحات بدل إدخاله مكرراً
+  confirmedByNames?: string[];
+  confirmedByMe?: boolean;
   // المالك، أو زميل مكتب يشاركه نفس المنطقة، أو مدير فريقه — الخادم هو من يقرّر
   canEdit: boolean;
 }
@@ -40,7 +44,7 @@ interface NearbyRow { name: string; specialty: string; className: string }
 interface Coords { latitude: number; longitude: number; accuracy: number }
 interface DupMatch { id: number; name: string; areaName: string; nearPharmacies: string[]; repName?: string | null }
 interface DupState { kind: Kind; endpoint: string; body: Record<string, unknown>; matches: DupMatch[] }
-interface Notice { kind: Kind; name: string; lines: string[] }
+interface Notice { kind: Kind; name: string; lines: string[]; confirmed?: boolean }
 
 // دقة الموقع: ننتظر حتى تتحسن القراءة، ونرفض ما هو أسوأ من الحد
 const TARGET_ACC_M = 15;
@@ -57,6 +61,58 @@ const mapsUrl = (lat: number, lng: number) => `https://www.google.com/maps?q=${l
 const normArea = (s: string) => s.trim().replace(/\s+/g, ' ');
 
 const EMPTY_FORM = { name: '', specialty: '', className: '', areaName: '', notes: '' };
+
+// ── اقتراح الأسماء الموجودة أثناء الكتابة (الوضع المشترك) ─────────────────
+// تطبيع عربي بسيط: بلا «د./دكتور/صيدلية»، توحيد الألف والتاء المربوطة والياء،
+// بلا تشكيل، و«ال» التعريف لا تفرّق («النور» = «نور»).
+const NAME_PREFIX_RE = /^\s*(الدكتورة|الدكتور|دكتورة|دكتور|د\s*\.|د\s|صيدلية|صيدليه)\s*/;
+function normName(s: string): string {
+  let v = String(s ?? '').trim();
+  for (let i = 0; i < 3 && NAME_PREFIX_RE.test(v); i++) v = v.replace(NAME_PREFIX_RE, '');
+  return v
+    .replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ـ/g, '')
+    .replace(/[ً-ٰٟ]/g, '')
+    .toLowerCase().replace(/\s+/g, ' ').trim()
+    .split(' ').map(w => w.replace(/^ال(?=..)/, '')).join(' ');
+}
+function lev(a: string, b: string): number {
+  if (a === b) return 0;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i];
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = a[i - 1] === b[j - 1] ? prev[j - 1] : 1 + Math.min(prev[j], cur[j - 1], prev[j - 1]);
+    }
+    prev = cur;
+  }
+  return prev[b.length];
+}
+const wordSim = (a: string, b: string) => 1 - lev(a, b) / Math.max(a.length, b.length, 1);
+/** درجة 0..100 لمدى قرب الاسم المكتوب (q) من اسم مسجَّل (n) — كلاهما مطبَّع. */
+function suggestScore(q: string, n: string): number {
+  if (!q || !n) return 0;
+  if (q === n) return 100;
+  if (q.replace(/ /g, '') === n.replace(/ /g, '')) return 95;
+  if (n.startsWith(q)) return 85;
+  const qt = q.split(' '), nt = n.split(' ');
+  // كل كلمة مكتوبة بداية كلمة في الاسم (أو قريبة منها إملائياً)
+  const used = new Set<number>();
+  let hit = 0;
+  for (const t of qt) {
+    let best = -1, bestS = 0;
+    nt.forEach((w, i) => {
+      if (used.has(i)) return;
+      const s = w.startsWith(t) ? 1 : (t.length >= 3 ? wordSim(t, w.slice(0, Math.max(t.length, w.length))) : 0);
+      if (s > bestS) { bestS = s; best = i; }
+    });
+    if (best >= 0 && bestS >= 0.75) { hit++; used.add(best); }
+  }
+  if (hit === qt.length) return 60 + Math.round(20 * (hit / nt.length));
+  if (n.includes(q) && q.length >= 3) return 55;
+  if (q.length >= 4 && wordSim(q, n) >= 0.75) return 50;
+  return 0;
+}
+const SUGGEST_MAX = 5;
 
 // الكلاس: خيارات ثابتة فقط. الاختصاص: نفس القائمة لكن تقبل كتابة اسم جديد أيضاً
 const CLASS_OPTIONS = ['A', 'B', 'C'];
@@ -298,6 +354,9 @@ export default function RepFieldSurveyPage() {
   const [kindFilter, setKindFilter] = useState<'all' | Kind>('all');
   const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
   const [search, setSearch]       = useState('');
+  // وضع السيرفي للمندوب (من الخادم): مشترك = يرى الزملاء + اقتراحات، مستقل = من الصفر
+  const [mode, setMode]           = useState<'shared' | 'independent'>('shared');
+  const [compareOpen, setCompareOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -309,6 +368,7 @@ export default function RepFieldSurveyPage() {
       if (!r.ok || !j.success) throw new Error(j.message || 'تعذّر تحميل السيرفي');
       setEntries(isMarketer ? j.data.entries.filter((e: Entry) => e.kind === 'pharmacy') : j.data.entries);
       setReps(j.data.reps);
+      setMode(j.data.mode === 'independent' ? 'independent' : 'shared');
     } catch (e: any) {
       setLoadError(e.message);
     } finally {
@@ -413,7 +473,84 @@ export default function RepFieldSurveyPage() {
 
   const setField = (k: keyof typeof EMPTY_FORM, v: string) => setForm(f => ({ ...f, [k]: v }));
 
+  // ── الاقتراحات + «نعم، هذا هو» (الوضع المشترك فقط) ─────────────────────
+  // المندوب في الوضع المستقل لا يرى إلا سجلاته أصلاً ولا تُقترح عليه أسماء.
+  const suggestOn = canRecord && mode === 'shared';
+  const [dismissedQ, setDismissedQ] = useState('');   // «لا، اسم جديد» لهذا النص
+  const [confirming, setConfirming] = useState<Entry | null>(null);
+  const [confirmMoveLoc, setConfirmMoveLoc] = useState(false);
+  const typedQ = normName(form.name);
+  const suggestions = useMemo(() => {
+    if (!suggestOn || typedQ.length < 2) return [];
+    const area = normName(form.areaName);
+    return entries
+      .filter(e => e.kind === kind)
+      .map(e => {
+        let sc = suggestScore(typedQ, normName(e.name));
+        if (sc && area && normName(e.areaName) === area) sc += 10;
+        return { e, sc };
+      })
+      .filter(x => x.sc > 0)
+      .sort((a, b) => b.sc - a.sc)
+      .slice(0, SUGGEST_MAX)
+      .map(x => x.e);
+  }, [suggestOn, typedQ, form.areaName, entries, kind]);
+  const showSuggest = suggestions.length > 0 && !confirming && dismissedQ !== typedQ;
+
+  const distanceTo = (e: Entry): number | null => {
+    if (!coords) return null;
+    const R = 6371000, toR = (d: number) => d * Math.PI / 180;
+    const h = Math.sin(toR(e.latitude - coords.latitude) / 2) ** 2
+      + Math.cos(toR(coords.latitude)) * Math.cos(toR(e.latitude)) * Math.sin(toR(e.longitude - coords.longitude) / 2) ** 2;
+    return Math.round(2 * R * Math.asin(Math.min(1, Math.sqrt(h))));
+  };
+  const confirmDist = confirming ? distanceTo(confirming) : null;
+  // الموقع البعيد عن موقعه الحالي أكثر من 100م يُقترح تحديثه تلقائياً
+  useEffect(() => { setConfirmMoveLoc(confirmDist != null && confirmDist > 100); }, [confirming?.id, confirmDist != null && confirmDist > 100]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const pickSuggestion = (e: Entry) => {
+    setConfirming(e);
+    setFormError('');
+    setNotice(null);
+    setDup(null);
+  };
+
+  const sendConfirm = async () => {
+    if (!confirming) return;
+    if (confirmMoveLoc && !coords) { setFormError('حدّد موقعك الحالي أولاً لتصحيح موقع السجل.'); return; }
+    const body: Record<string, unknown> = {};
+    if (confirmMoveLoc && coords) Object.assign(body, coords);
+    if (confirming.kind === 'doctor') {
+      body.nearPharmacies = doctorNear.filter(p => p.trim());
+      if (form.specialty.trim()) body.specialty = form.specialty.trim();
+      if (form.className.trim()) body.className = form.className.trim();
+    } else {
+      body.doctors = nearby.filter(d => d.name.trim());
+    }
+    setSaving(true);
+    setFormError('');
+    try {
+      const r = await fetch(`/api/rep-field-survey/entries/${confirming.id}/confirm`, { method: 'POST', headers: H(), body: JSON.stringify(body) });
+      const j = await r.json();
+      if (!r.ok || !j.success) throw new Error(j.message || 'تعذّر التأكيد.');
+      const lines = ['لم يُنشأ سجل جديد — أُضيف تأكيدك إلى السجل الموجود.'];
+      if (j.data?.locationUpdated) lines.push('تم تصحيح الموقع إلى موقعك الحالي.');
+      if (j.data?.pharmaciesCreated) lines.push(`أُضيفت ${j.data.pharmaciesCreated} صيدلية جديدة وربطت بالطبيب.`);
+      if (j.data?.nearby?.created) lines.push(`أُضيف ${j.data.nearby.created} طبيب قريب.`);
+      rememberArea(form.areaName);
+      setNotice({ kind: confirming.kind, name: confirming.name, lines, confirmed: true });
+      resetAfterSave();
+      load();
+    } catch (e: any) {
+      setFormError(e.message);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const resetAfterSave = () => {
+    setConfirming(null);
+    setDismissedQ('');
     setForm(f => ({ ...EMPTY_FORM, areaName: f.areaName }));
     setDoctorNear([]);
     setNearby([]);
@@ -435,6 +572,8 @@ export default function RepFieldSurveyPage() {
     setFormError('');
     setNotice(null);
     setDup(null);
+    setConfirming(null);
+    setDismissedQ('');
   };
 
   const captureLocation = async () => {
@@ -688,7 +827,9 @@ export default function RepFieldSurveyPage() {
         <div>
           <h1 className="page-title">{isMarketer ? 'سيرفي الصيدليات' : 'سيرفي المندوب العلمي'}</h1>
           <div className="page-subtitle">
-            {isRep
+            {isRep && mode === 'independent'
+              ? `سيرفي مستقل: سجّل كل ${isMarketer ? 'الصيدليات' : 'الأطباء والصيدليات'} في مناطقك من جديد مع موقع كل اسم بدقة. تظهر لك سجلاتك فقط.`
+              : isRep
               ? `سجّل ${isMarketer ? 'الصيدليات' : 'الأطباء والصيدليات'} في مناطقك، مع تحديد موقع كل اسم بدقة. تظهر لك أيضاً أسماء زملاء مكتبك المسجَّلة في نفس مناطقك، ويمكنكم تعديلها جميعاً.`
               : canRecord
               ? `سجّل ${isMarketer ? 'الصيدليات' : 'الأطباء والصيدليات'} بنفسك، مع تحديد موقع كل اسم بدقة. تظهر لك أيضاً سجلات مندوبي فريقك ويمكنك تعديلها.`
@@ -697,6 +838,9 @@ export default function RepFieldSurveyPage() {
         </div>
         <div className="rfs-actions">
           <button className="btn btn--secondary btn--sm" onClick={load} disabled={loading}>تحديث</button>
+          {!isRep && reps.length > 0 && (
+            <button className="btn btn--secondary btn--sm" onClick={() => setCompareOpen(true)}>مقارنة بالسيرفي السابق</button>
+          )}
           {canExport && (
             <button className="btn btn--primary btn--sm" onClick={exportExcel} disabled={!visible.length}>تصدير Excel</button>
           )}
@@ -753,7 +897,7 @@ export default function RepFieldSurveyPage() {
 
           {notice && (
             <div className="alert rfs-notice">
-              <strong>تم حفظ {notice.kind === 'doctor' ? 'الطبيب' : 'الصيدلية'} «{notice.name}»</strong>
+              <strong>{notice.confirmed ? 'تم تأكيد' : 'تم حفظ'} {notice.kind === 'doctor' ? 'الطبيب' : 'الصيدلية'} «{notice.name}»</strong>
               {notice.lines.map((l, i) => <div key={i} className="rfs-muted">{l}</div>)}
             </div>
           )}
@@ -761,8 +905,39 @@ export default function RepFieldSurveyPage() {
           <div className="rfs-form-grid">
             <div className="form-group">
               <label className="form-label">{nameLabel} *</label>
-              <input className="form-input" list={kind === 'doctor' ? 'rfs-doctor-names' : 'rfs-pharmacy-names'} value={form.name} onChange={e => setField('name', e.target.value)} placeholder={kind === 'doctor' ? 'مثال: أحمد علي' : 'مثال: الأمل'} />
-              <div className="rfs-muted">{kind === 'doctor' ? 'اكتب الاسم مباشرة بدون «د.» أو «دكتور».' : 'اكتب الاسم مباشرة بدون كلمة «صيدلية».'} إن ظهر الاسم ضمن الاقتراحات فاختره لتفادي تكرار نفس الاسم بصياغة مختلفة.</div>
+              <input className="form-input" list={suggestOn ? undefined : (kind === 'doctor' ? 'rfs-doctor-names' : 'rfs-pharmacy-names')} value={form.name} disabled={!!confirming}
+                onChange={e => setField('name', e.target.value)} placeholder={kind === 'doctor' ? 'مثال: أحمد علي' : 'مثال: الأمل'} />
+              <div className="rfs-muted">{kind === 'doctor' ? 'اكتب الاسم مباشرة بدون «د.» أو «دكتور».' : 'اكتب الاسم مباشرة بدون كلمة «صيدلية».'} {suggestOn ? 'إن ظهر لك الاسم مسجَّلاً سابقاً فأكّده بدل إدخاله من جديد.' : 'إن ظهر الاسم ضمن الاقتراحات فاختره لتفادي تكرار نفس الاسم بصياغة مختلفة.'}</div>
+              {showSuggest && (
+                <div className="rfs-suggest">
+                  <div className="rfs-suggest-title">هل تقصد {kind === 'doctor' ? 'هذا الطبيب' : 'هذه الصيدلية'}؟ (مسجَّل سابقاً)</div>
+                  {suggestions.map(s => {
+                    const dist = distanceTo(s);
+                    return (
+                      <div className="rfs-suggest-item" key={s.id}>
+                        <div>
+                          <strong>{s.name}</strong>
+                          <div className="rfs-muted">
+                            {[s.areaName, ...(s.kind === 'doctor' ? [s.specialty, s.className ? `كلاس ${s.className}` : ''] : [])].filter(Boolean).join(' · ')}
+                          </div>
+                          {s.kind === 'doctor'
+                            ? s.nearPharmacies.length > 0 && <div className="rfs-muted">الصيدليات: {s.nearPharmacies.join('، ')}</div>
+                            : nearbyOf(s.id).length > 0 && <div className="rfs-muted">أطباء قريبون: {nearbyOf(s.id).map(d => d.name).join('، ')}</div>}
+                          <div className="rfs-muted">
+                            سجّله: {s.userId === user?.id ? 'أنا' : (s.repName ?? '—')}
+                            {dist != null && <> · يبعد عنك {dist} م</>}
+                            {' · '}<a href={mapsUrl(s.latitude, s.longitude)} target="_blank" rel="noreferrer">موقعه</a>
+                          </div>
+                        </div>
+                        <button type="button" className="btn btn--primary btn--sm" onClick={() => pickSuggestion(s)}>نعم، هذا هو</button>
+                      </div>
+                    );
+                  })}
+                  <div className="rfs-suggest-foot">
+                    <button type="button" className="btn btn--secondary btn--sm" onClick={() => setDismissedQ(typedQ)}>لا، {kind === 'doctor' ? 'طبيب' : 'صيدلية'} جديد{kind === 'doctor' ? '' : 'ة'}</button>
+                  </div>
+                </div>
+              )}
             </div>
             <div className="form-group">
               <label className="form-label">المنطقة *</label>
@@ -879,13 +1054,39 @@ export default function RepFieldSurveyPage() {
             </div>
           )}
 
-          {formError && <div className="alert alert--error">{formError}</div>}
+          {confirming && (
+            <div className="rfs-confirm">
+              <strong>تأكيد {confirming.kind === 'doctor' ? 'الطبيب' : 'الصيدلية'} الموجود «{confirming.name}» — بدون إدخال جديد</strong>
+              <div className="rfs-muted">
+                {confirming.areaName} · سجّله {confirming.userId === user?.id ? 'أنت' : (confirming.repName ?? '—')}
+                {confirming.kind === 'doctor' && doctorNear.some(p => p.trim()) && <> · ستُضاف الصيدليات: {doctorNear.filter(p => p.trim()).join('، ')}</>}
+                {confirming.kind === 'pharmacy' && nearby.some(d => d.name.trim()) && <> · سيُضاف الأطباء: {nearby.filter(d => d.name.trim()).map(d => d.name).join('، ')}</>}
+              </div>
+              <label>
+                <input type="checkbox" checked={confirmMoveLoc} onChange={e => setConfirmMoveLoc(e.target.checked)} />
+                تصحيح موقعه إلى موقعي الحالي
+                {confirmDist != null && <span className={confirmDist > 100 ? 'rfs-compare-far' : 'rfs-muted'}> (الموقع المسجَّل يبعد عنك {confirmDist} م)</span>}
+              </label>
+              {confirmMoveLoc && !coords && <div className="rfs-muted">اضغط «تحديد الموقع» أعلاه أولاً — يُحفظ موقعك الحالي بدل القديم.</div>}
+              {formError && <div className="alert alert--error">{formError}</div>}
+              <div className="rfs-confirm-actions">
+                <button className="btn btn--primary" onClick={sendConfirm} disabled={saving || (confirmMoveLoc && !coords)}>
+                  {saving ? 'جارٍ التأكيد…' : 'تأكيد'}
+                </button>
+                <button className="btn btn--secondary" disabled={saving} onClick={() => { setConfirming(null); setFormError(''); }}>رجوع</button>
+              </div>
+            </div>
+          )}
 
-          <div className="rfs-submit">
-            <button className="btn btn--primary" onClick={submit} disabled={saving || !coords || !!dup}>
-              {saving ? 'جارٍ الحفظ…' : `حفظ ${kind === 'doctor' ? 'الطبيب' : 'الصيدلية'}`}
-            </button>
-          </div>
+          {!confirming && formError && <div className="alert alert--error">{formError}</div>}
+
+          {!confirming && (
+            <div className="rfs-submit">
+              <button className="btn btn--primary" onClick={submit} disabled={saving || !coords || !!dup}>
+                {saving ? 'جارٍ الحفظ…' : `حفظ ${kind === 'doctor' ? 'الطبيب' : 'الصيدلية'}`}
+              </button>
+            </div>
+          )}
         </section>
       )}
 
@@ -998,7 +1199,12 @@ export default function RepFieldSurveyPage() {
                     <td>{e.name}</td>
                     <td>{e.areaName}</td>
                     <td className="rfs-muted">{detailText(e)}</td>
-                    <td>{e.userId === user?.id ? 'أنا' : (e.repName ?? '—')}</td>
+                    <td>
+                      {e.userId === user?.id ? 'أنا' : (e.repName ?? '—')}
+                      {(e.confirmedByNames?.length ?? 0) > 0 && (
+                        <div className="rfs-muted" title={`أكّده: ${e.confirmedByNames!.join('، ')}`}>✔ أكّده {e.confirmedByNames!.length}</div>
+                      )}
+                    </td>
                     <td>
                       <a href={mapsUrl(e.latitude, e.longitude)} target="_blank" rel="noreferrer">عرض</a>
                     </td>
@@ -1087,6 +1293,17 @@ export default function RepFieldSurveyPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {compareOpen && (
+        <RepSurveyCompareModal
+          apiBase="/api/rep-field-survey"
+          headers={H}
+          reps={reps.filter(r => r.userId !== user?.id)}
+          initialRepId={repFilter || null}
+          onClose={() => setCompareOpen(false)}
+          onChanged={load}
+        />
       )}
 
       {/* اقتراحات الحقول — على مستوى الصفحة لتخدم نموذج التسجيل (المندوب)

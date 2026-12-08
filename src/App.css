@@ -3788,6 +3788,27 @@ select.comm-input { cursor: pointer; }
 .rfs-dup { border-right-color: var(--c-accent); background: var(--c-accent-light); color: var(--c-text-primary); border: 1px solid var(--c-purple-border); margin-top: 14px; }
 .rfs-dup-list { margin: 8px 0 10px; padding-inline-start: 18px; font-size: 13.5px; display: flex; flex-direction: column; gap: 4px; }
 .rfs-dup-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+/* اقتراح الأسماء الموجودة أثناء الكتابة (الوضع المشترك) */
+.rfs-suggest { margin-top: 8px; border: 1px solid var(--c-purple-border); background: var(--c-accent-light); border-radius: var(--radius-md); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.rfs-suggest-title { font-weight: 700; font-size: 13px; }
+.rfs-suggest-item { background: var(--c-surface, #fff); border: 1px solid var(--c-border); border-radius: var(--radius-md); padding: 8px 10px; display: flex; align-items: center; gap: 10px; justify-content: space-between; flex-wrap: wrap; font-size: 13px; }
+.rfs-suggest-item strong { font-size: 14px; }
+.rfs-suggest-foot { display: flex; justify-content: flex-end; }
+.rfs-confirm { margin-top: 14px; border: 1px solid var(--c-green-border, #86efac); background: var(--c-green-light, #f0fdf4); border-radius: var(--radius-md); padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 13.5px; }
+.rfs-confirm label { display: flex; align-items: center; gap: 8px; }
+.rfs-confirm-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.rfs-mode-note { border-right: 3px solid var(--c-warning, #f59e0b); background: var(--c-warning-light, #fffbeb); padding: 8px 12px; border-radius: var(--radius-md); font-size: 13px; margin-bottom: 10px; }
+/* نافذة المقارنة */
+.rfs-compare-modal { max-width: 1100px; width: 96vw; }
+.rfs-compare-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.rfs-compare-top .form-input { max-width: 360px; }
+.rfs-compare-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
+.rfs-compare-stats > div { background: var(--c-bg); border-radius: var(--radius-md); padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; }
+.rfs-compare-stats strong { font-size: 18px; }
+.rfs-compare-stats span { font-size: 12px; color: var(--c-text-secondary); }
+.rfs-compare-merge { display: flex; flex-direction: column; gap: 6px; min-width: 190px; font-size: 12.5px; }
+.rfs-compare-merge label { display: flex; flex-direction: column; gap: 2px; }
+.rfs-compare-far { color: var(--c-danger, #dc2626); font-weight: 600; font-size: 12.5px; }
 
 /* ── سيرفي المندوب العلمي: خريطة السجلات (RepFieldSurveyMap) ──────────────── */
 .rfs-map-shell {
