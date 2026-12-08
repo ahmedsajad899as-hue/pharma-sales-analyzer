@@ -30,6 +30,12 @@ assert.ok(NEW_USER_ENABLED_OPT_IN.every(k => optIn.has(k)));
 const perms = newUserPermissions();
 const isOn = (k) => !perms.disabledFeatures.includes(k) && (!optIn.has(k) || perms.enabledFeatures.includes(k));
 const on = [...allKeys].filter(isOn).sort();
-assert.deepEqual(on, ['call_log', 'daily_map', 'dashboard_page', 'home_page', 'rep_orders', 'rep_orders_viber_liq', 'rep_orders_viber_wh']);
+assert.deepEqual(on, ['call_log', 'daily_map', 'dashboard_page', 'home_page', 'rep_field_survey_shared', 'rep_orders', 'rep_orders_viber_liq', 'rep_orders_viber_wh']);
+
+// المندوب الجديد: سيرفي المندوب وحده
+const repPerms = newUserPermissions('scientific_rep');
+const repOn = [...allKeys].filter(k => !repPerms.disabledFeatures.includes(k) && (!optIn.has(k) || repPerms.enabledFeatures.includes(k)))
+  .filter(k => pageKeys.includes(k)).sort();
+assert.deepEqual(repOn, ['rep_field_survey'], 'المندوب الجديد يجب أن يرى سيرفي المندوب وحده');
 
 console.log(`✓ ${allKeys.size} مفتاحاً مصنَّفاً؛ المفعَّل لحساب جديد: ${on.join(', ')}`);

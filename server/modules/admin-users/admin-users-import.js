@@ -351,7 +351,7 @@ export async function commitUsersImport(req, res) {
           username, passwordHash, passwordEncrypted, displayName: displayName || null, phone: phone || null,
           role: ROLE_VALUES.has(role) ? role : 'scientific_rep',
           officeId,
-          permissions: JSON.stringify(buildDefaultPermissions()),
+          permissions: JSON.stringify(buildDefaultPermissions(undefined, ROLE_VALUES.has(role) ? role : 'scientific_rep')),
         },
         select: { id: true },
       });

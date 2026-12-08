@@ -9,7 +9,7 @@
 /** ميزات عادية تبقى مفعّلة. سجل الزيارة وخريطتها جزء من صفحة الكولات اليومية. */
 // خانتا «لكوديشن/مذاخر» داخل «فايبر / واتساب» تبقيان مفعّلتين: اللوحة نفسها اشتراك
 // (rep_orders_viber_import)، وإطفاؤهما معاً يُخفيها حتى لو فُعّلت.
-export const NEW_USER_KEPT_FEATURES = ['home_page', 'dashboard_page', 'call_log', 'daily_map', 'rep_orders_viber_liq', 'rep_orders_viber_wh'];
+export const NEW_USER_KEPT_FEATURES = ['home_page', 'dashboard_page', 'call_log', 'daily_map', 'rep_orders_viber_liq', 'rep_orders_viber_wh', 'rep_field_survey_shared'];
 
 /** ميزات اشتراك (OPT_IN_FEATURES) تُفعَّل صراحةً؛ بقية ميزات الاشتراك مطفأة أصلاً. */
 export const NEW_USER_ENABLED_OPT_IN = ['rep_orders'];
@@ -46,8 +46,20 @@ export const NEW_USER_DISABLED_FEATURES = [
   'ai_assistant', 'switch_account',
 ];
 
-/** صلاحيات حساب جديد قبل أي تخصيص. */
-export function newUserPermissions() {
+/** أدوار «المندوب»: حسابه الجديد كل صفحاته مطفأة عدا «سيرفي المندوب» (قرار 2026-12-08).
+ *  المسوق (فارمسي لاين) دوره الفعلي scientific_rep فيدخل هنا أيضاً. */
+export const REP_ONLY_SURVEY_ROLES = new Set(['scientific_rep', 'commercial_rep']);
+export const REP_KEPT_FEATURES = ['rep_field_survey', 'rep_field_survey_shared'];
+
+/** صلاحيات حساب جديد قبل أي تخصيص. role اختياري: المندوب يبدأ بسيرفي المندوب وحده. */
+export function newUserPermissions(role) {
+  if (REP_ONLY_SURVEY_ROLES.has(role)) {
+    return {
+      disabledFeatures: [...NEW_USER_DISABLED_FEATURES, ...NEW_USER_KEPT_FEATURES].filter(k => !REP_KEPT_FEATURES.includes(k)),
+      enabledFeatures: [],
+      requireGps: true,
+    };
+  }
   return {
     disabledFeatures: [...NEW_USER_DISABLED_FEATURES],
     enabledFeatures: [...NEW_USER_ENABLED_OPT_IN],

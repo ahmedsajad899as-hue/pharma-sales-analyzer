@@ -37,7 +37,7 @@ async function createAccount(name, role, officeId) {
         passwordEncrypted: encryptPassword(SEAT_PASSWORD),
         role,
         officeId,
-        permissions: JSON.stringify(buildDefaultPermissions()),
+        permissions: JSON.stringify(buildDefaultPermissions(undefined, role)),
       },
       select: { id: true, username: true },
     });

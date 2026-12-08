@@ -219,8 +219,8 @@ export async function getUserPassword(req, res) {
 // ── Create user ───────────────────────────────────────────────────────────
 // Shared with the bulk-import path (admin-users-import.js) so both single-create
 // and bulk-create apply the exact same default permission set.
-export function buildDefaultPermissions(customPermissions) {
-  const defaultPerms = newUserPermissions();
+export function buildDefaultPermissions(customPermissions, role) {
+  const defaultPerms = newUserPermissions(role);
   return customPermissions ? { ...defaultPerms, ...customPermissions } : defaultPerms;
 }
 
@@ -264,7 +264,7 @@ export async function createUser(req, res) {
   const conflict = await findUsernameConflict(username);
   if (conflict) return res.status(409).json(conflict);
 
-  const mergedPerms = buildDefaultPermissions(permissions);
+  const mergedPerms = buildDefaultPermissions(permissions, role);
 
   const passwordHash = await bcrypt.hash(password, 12);
   const passwordEncrypted = encryptPassword(password);
