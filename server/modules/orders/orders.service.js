@@ -100,7 +100,8 @@ const PACK_RE = /\b\d+\s*(?:x\s*\d+\s*)?(?:tabs?|tablets?|caps?|capsules?|amps?|
 // «1.2g» = 1200) — طلبية كربلاء 2026-11-21: «Amoklavin 1g» رُبط بـ«falkon 1.2g» لأن 1 = 1.
 // الرقم بلا وحدة («Devit 50») يبقى كما هو ويقابله «×1000» في doseHit.
 function doseNumbers(s) {
-  const joined = String(s ?? '').replace(/\b([1-9]\d{0,2})[.,'](\d{3})(?!\d)/g, '$1$2');
+  const joined = String(s ?? '').replace(/\b([1-9]\d{0,2})[.,'](\d{3})(?!\d)/g, '$1$2')
+    .replace(/(\d),(\d{1,2})(?!\d)/g, '$1.$2'); // [1210] «50/12,5 MG» فاصلة عشرية = 12.5 لا [12, 5]
   const key = normalizeItemKey(joined).replace(PACK_RE, ' ');
   return [...key.matchAll(/(\d+(?:\.\d+)?)(\s*(?:g|gm|gr|gram|grams)(?![a-z]))?/g)]
     .map(m => (m[2] ? Math.round(Number(m[1]) * 1000 * 1000) / 1000 : Number(m[1])));
@@ -246,6 +247,19 @@ export function brandDoseFallback(name, catalog) {
   const doseHit = (c) => dosesOf(c.name).some(n => n === q || n === q * 1000 || truncatedDose(n, q) || qSums.includes(n))
     || compositeDoseSums(c.name).includes(q); // «457» ⇒ «400/57MG SUSP»
   let hits = q != null ? family.filter(doseHit) : family;
+  // [1210] «Amoklavin 626» (البصرة): خطأ رقم واحد في جرعة ≥100 = 625 — فقط إن لم تطابق أيّ جرعة تماماً.
+  if (q != null && !hits.length && q >= 100) hits = family.filter(c => dosesOf(c.name).some(n => Math.abs(n - q) === 1));
+  // [1210] «Losapres 50/12.5»، «Losapres 50/1.5» (السماوة): جرعة مركّبة «N/M» = الصنف المركّب
+  // («LOSAPRES PLUS 50/12,5 MG») لا المفرد «LOSAPRES 50MG» — والجرعة الثانية المكتوبة خطأً لا تمنعه.
+  if (hits.length !== 1 && /\d\s*\/\s*\d/.test(name)) {
+    // لا تطابق (الجرعة الثانية خطأ «1.5») ⇒ المركّب من العائلة كلها، ويُربط فقط إن انفرد.
+    const combo = (hits.length ? hits : family).filter(c => /\d\s*\/\s*\d/.test(c.name));
+    if (combo.length) {
+      const all = dosesOf(name);
+      const exact = combo.filter(c => all.every(d => dosesOf(c.name).some(n => n === d || truncatedDose(n, d))));
+      hits = exact.length ? exact : combo;
+    }
+  }
   // الشكل الصيدلاني («Azitro sus» ← «AZITRO Susp 200mg/5ml» لا «Azitro 500mg Tab»)
   // يحسم ما بقي ملتبساً بعد الجرعة.
   const f = formOf(name);

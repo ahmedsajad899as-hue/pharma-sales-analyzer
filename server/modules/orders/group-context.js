@@ -137,6 +137,9 @@ export function sameNameAcrossScripts(a, b, { minLen = 4 } = {}) {
  */
 export function pickRepBySenderName(senderName, candidates, provinceId = null) {
   if (!String(senderName ?? '').trim()) return null;
+  // [1210] الاسم نفسه حرفياً («زيد رعد» = «زيد رعد»): هيكله قصير (D+RD) فلا تكفيه المطابقة بالهيكل.
+  const same = candidates.filter(c => repNameKey(c.name) === repNameKey(senderName));
+  if (same.length === 1) return same[0];
   let hits = candidates.filter(c => sameNameAcrossScripts(senderName, c.name));
   if (provinceId != null && hits.length) {
     const inProv = hits.filter(c => c.provinces.has(provinceId));
@@ -203,12 +206,17 @@ async function loadOfficeReps(user) {
         id: true, username: true, displayName: true,
         provinceAssignments: { select: { provinceId: true } },
         areaAssignments: { select: { area: { select: { id: true, name: true, provinceId: true } } } },
+        itemAssignments: { select: { itemId: true } }, // [1210]
+        companyAssignments: { select: { companyId: true } },
       },
     }),
     user.officeId
       ? prisma.provinceRepAssignment.findMany({
           where: { isActive: true, team: { officeId: user.officeId, isActive: true }, rep: { isActive: true } },
-          select: { repUserId: true, team: { select: { provinceId: true } }, rep: { select: { id: true, username: true, displayName: true } } },
+          select: {
+            repUserId: true, team: { select: { provinceId: true } }, rep: { select: { id: true, username: true, displayName: true } },
+            companyId: true, items: { select: { itemId: true } }, // [1210]
+          },
         })
       : Promise.resolve([]),
     // مناطق بلا محافظة تُنسب لها بالاسم (areaProvinceResolver — «ناصريه» ← ذي قار).
@@ -219,15 +227,22 @@ async function loadOfficeReps(user) {
   const provinceOfArea = areaProvinceResolver(linkedAreas, provinceIdByKey, normalizeAreaName);
   const byId = new Map();
   const add = (u) => {
-    if (!byId.has(u.id)) byId.set(u.id, { id: u.id, name: u.displayName?.trim() || u.username, provinces: new Set() });
+    if (!byId.has(u.id)) byId.set(u.id, { id: u.id, name: u.displayName?.trim() || u.username, provinces: new Set(), items: new Set(), companies: new Set() });
     return byId.get(u.id);
   };
   for (const r of reps) {
     const c = add(r);
     r.provinceAssignments.forEach(p => c.provinces.add(p.provinceId));
     r.areaAssignments.forEach(a => { const pid = a.area ? provinceOfArea(a.area) : null; if (pid != null) c.provinces.add(pid); });
+    (r.itemAssignments || []).forEach(i => c.items.add(i.itemId));
+    (r.companyAssignments || []).forEach(x => { if (x.companyId != null) c.companies.add(x.companyId); });
   }
-  for (const t of teamAssigns) add(t.rep).provinces.add(t.team.provinceId);
+  for (const t of teamAssigns) {
+    const c = add(t.rep);
+    c.provinces.add(t.team.provinceId);
+    if (t.companyId != null) c.companies.add(t.companyId);
+    (t.items || []).forEach(i => c.items.add(i.itemId));
+  }
   return [...byId.values()];
 }
 
@@ -238,16 +253,54 @@ async function loadOfficeReps(user) {
  * يُستدعى مرتين: للمنطقة قبل تخمين المندوب، وللمندوب بعده.
  */
 export async function fillAreaFromGroup(rows, chatTitle) {
-  if (!rows?.length || !String(chatTitle ?? '').trim() || rows.every(r => r.area)) return null;
+  if (!rows?.length || !String(chatTitle ?? '').trim()) return null;
   try {
     const [areaIndex, provinceIndex] = await Promise.all([loadKnownAreaIndex(), loadProvinceIndex()]);
     const hit = areaFromTitle(chatTitle, areaIndex, provinceIndex);
     if (!hit) return null;
     for (const r of rows) if (!r.area) { r.area = hit.area; r._areaSource = 'group'; }
+    await preferGroupArea(rows, hit, areaIndex, provinceIndex);
     return hit;
   } catch (e) {
     console.error('[orders] منطقة من اسم الكروب:', e?.message);
     return null;
+  }
+}
+
+/**
+ * [1210] منطقة الكروب أولى من نصّ لا يُعرف منطقةً (الحلة 2026-12-09: «صيدلية سلامتك / شارع 40»
+ * وضعت «شارع 40» منطقةً فخُمِّن التيم ليدر). صاحب المشروع: المنطقة = ما عُيِّن للمندوب — لمندوبي
+ * المحافظات اسم المحافظة كما في اسم الكروب — وإلا المكتوب. فالمكتوب يُستبدل بمنطقة الكروب إن:
+ *  • لم يكن منطقة مسجّلة ولا محافظة («شارع 40»)؛ أو
+ *  • كان منطقة مسجّلة في **محافظة أخرى** («الخضراء» في كروب البصرة) — وهو حينها غالباً اسم المذخر
+ *    في آخر الرسالة، فيُنقل للمذخر إن كان فارغاً.
+ * المنطقة المسجّلة في محافظة الكروب نفسها (أو غير معروفة المحافظة) تبقى كما كُتبت.
+ */
+async function preferGroupArea(rows, hit, areaIndex, provinceIndex) {
+  let groupProvinceId = hit.provinceId ?? null;
+  if (groupProvinceId == null && hit.kind === 'area') {
+    const a = await prisma.area.findFirst({ where: { name: hit.area, provinceId: { not: null } }, select: { provinceId: true } });
+    groupProvinceId = a?.provinceId ?? null;
+  }
+  const groupKey = normalizeAreaName(hit.area);
+  for (const r of rows) {
+    if (!r?.area || r._areaSource === 'group') continue;
+    const k = normalizeAreaName(String(r.area));
+    if (!k || k === groupKey) continue;
+    const prov = provinceIndex.get(k);
+    if (prov) continue; // اسم محافظة مكتوب — يُترك (تخمين المندوب يفهمه)
+    const canon = areaIndex.get(k);
+    if (!canon) {
+      r._areaWritten = r.area; r.area = hit.area; r._areaSource = 'group';
+      continue;
+    }
+    if (groupProvinceId == null) continue;
+    const rowsOfArea = await prisma.area.findMany({ where: { name: canon }, select: { provinceId: true } });
+    const pids = new Set(rowsOfArea.map(a => a.provinceId).filter(id => id != null));
+    if (pids.size && !pids.has(groupProvinceId)) {
+      if (!String(r.warehouse ?? '').trim()) r.warehouse = String(r.area).trim();
+      r._areaWritten = r.area; r.area = hit.area; r._areaSource = 'group';
+    }
   }
 }
 
@@ -260,8 +313,16 @@ export async function fillAreaFromGroup(rows, chatTitle) {
 // 'area' = مندوب خُمِّن من المنطقة وحدها والصنف غير مربوط (#ميسان 2026-11-23) — ملء خانة أيضاً.
 export const repSlotOpen = (r) => !r?.scientificRep || r._repPick === 'leader' || r._repPick === 'area';
 
+// [1210] المرسل مندوب على **نفس الشركة أو الصنف** ⇒ هو صاحب الطلبية ولو حسم التخمين مندوباً آخر
+// (الحلة 2026-12-09: أرسلها «زيد رعد» فنُسبت لـ«محمد لؤي» وكلاهما على الشركة والأصناف نفسها).
+const senderCovers = (rep, r) => Boolean(rep && r
+  && ((r._itemId != null && rep.items?.has(r._itemId))
+    || (r._scientificCompanyId != null && rep.companies?.has(r._scientificCompanyId))));
+const repNameKey = (s) => normalizeAreaName(String(s ?? '')).replace(/\s+/g, ' ').trim();
+const senderMayOverride =(r) => r && r._repSource !== 'sender' && r._repPick !== 'memory';
+
 export async function fillRepFromSenderName(rows, { user, senderName, chatTitle }) {
-  if (!rows?.length || !user || !String(senderName ?? '').trim() || !rows.some(repSlotOpen)) return null;
+  if (!rows?.length || !user || !String(senderName ?? '').trim()) return null;
   try {
     const [candidates, provinceIndex, areaIndex] = await Promise.all([loadOfficeReps(user), loadProvinceIndex(), loadKnownAreaIndex()]);
     const hit = areaFromTitle(chatTitle, areaIndex, provinceIndex);
@@ -278,7 +339,14 @@ export async function fillRepFromSenderName(rows, { user, senderName, chatTitle 
     const rep = pickRepBySenderName(senderName, candidates, provinceId);
     let any = null;
     for (const r of rows) {
-      if (!repSlotOpen(r)) continue;
+      if (!repSlotOpen(r)) {
+        if (rep && senderMayOverride(r) && repNameKey(r.scientificRep) !== repNameKey(rep.name) && senderCovers(rep, r)) {
+          r._repGuessed = r.scientificRep;
+          r.scientificRep = rep.name; r._repSource = 'sender'; delete r._repPick; delete r._repNote;
+          any ??= rep;
+        }
+        continue;
+      }
       // [sender-owner] أصحاب الصنف أولاً (الصف يحملهم في _repCandidates)، ثم مندوبو المكتب.
       const owners = Array.isArray(r._repCandidates) ? r._repCandidates.filter(c => c?.name) : [];
       const pick = (owners.length > 1 ? pickSenderAmongOwners(senderName, owners) : null) || rep;

@@ -734,5 +734,31 @@ check('منطقة الموديل غير المذكورة في سطر المذخ�
 }
 // [/1209]
 
+// [1210] 7 حالات من صاحب المشروع 2026-12-09 (الحلة، واسط، الأنبار، البصرة، السماوة).
+{
+  const { splitMultiPharmacyText } = await import('../server/modules/orders/order-text-parse.js');
+  const { pickRepBySenderName } = await import('../server/modules/orders/group-context.js');
+  const segs = (s) => (splitMultiPharmacyText(s) || []).map(x => { const r = parseOrderText(x); return [r.header.pharmacy, r.header.warehouse, r.itemLines.map(l => { const p = parseItemLine(l); return p ? `${p.name}=${p.quantity}+${p.bonus ?? 0}` : `✗ ${l}`; })]; });
+  check('1210 #2 طلبيتان لصيدليتين في رسالة واحدة',
+    segs('صيدلية / مريم\nSciomir 6amp 5+1\nمذخر الكوت\n\nص / الضفاف\nDaytrix 1g IV 10+1\nمذخر الكوت'),
+    [['مريم', 'الكوت', ['Sciomir 6amp=5+1']], ['الضفاف', 'الكوت', ['Daytrix 1g IV=10+1']]]);
+  check('1210 #2 الصيدلية بعد الأصناف (طلبيتان)',
+    segs('Pandev 40 (10)\nص النور\nمذخر الكندي\nAzitro 500mg (5)\nص الامل\nمذخر سنايا'),
+    [['النور', 'الكندي', ['Pandev 40=10+0']], ['الامل', 'سنايا', ['Azitro 500mg=5+0']]]);
+  check('1210 الصيدلية نفسها مكرّرة ليست طلبيتين', splitMultiPharmacyText('ص النور\nPandev 40 (10)\nصيدليه النور'), null);
+  check('1210 #3 «العدد. 10»', parseOrderText('صيدلية رسل\n\nSelovit 300.000\nالعدد 200\n\nPandev 40mg\nالعدد. 10\n\nمذخر الاسطوره\n✅ تم الرفع ع ميركاتو').itemLines.map(l => parseItemLine(l)),
+    [{ name: 'Selovit 300.000', quantity: 200, bonus: null }, { name: 'Pandev 40mg', quantity: 10, bonus: null }]);
+  const cat = [{ id: 1, name: 'AMOKLAVIN BID 625 500 125MG 10CAP' }, { id: 2, name: 'AMOKLAVIN BID 1000MG' }, { id: 3, name: 'AMOKLAVIN BID 457MG SYRUP' },
+    { id: 4, name: 'LOSAPRES PLUS 50/12,5 MG 28 TAB' }, { id: 5, name: 'LOSAPRES 50MG' }];
+  check('1210 #4 «Amoklavin 626» ← 625', brandDoseFallback('Amoklavin 626', cat)?.canonicalItem?.id, 1);
+  check('1210 «Amoklavin 1000» يبقى 1000', brandDoseFallback('Amoklavin 1000', cat)?.canonicalItem?.id, 2);
+  check('1210 #5 «Losapres 50/12.5» ← PLUS', brandDoseFallback('Losapres 50/12.5', cat)?.canonicalItem?.id, 4);
+  check('1210 #7 «Losapres 50/1.5» ← PLUS', brandDoseFallback('Losapres 50/1.5', cat)?.canonicalItem?.id, 4);
+  check('1210 «Losapres 50mg» بلا «/» لا يُربط بالمركّب', brandDoseFallback('Losapres 50mg', cat)?.canonicalItem?.id === 4, false);
+  const reps = [{ id: 1, name: 'زيد رعد', provinces: new Set([7]) }, { id: 2, name: 'محمد لؤي', provinces: new Set([7]) }];
+  check('1210 #6 المرسل «زيد رعد» = المندوب «زيد رعد»', pickRepBySenderName('زيد رعد', reps, null)?.id, 1);
+}
+// [/1210]
+
 console.log(failed ? `\n✗ ${failed} فشل` : '\n✓ كلها ناجحة');
 process.exit(failed ? 1 : 0);

@@ -533,6 +533,43 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
   return { header, itemLines };
 }
 
+// [1210] رسالة واحدة بطلبيتين لصيدليتين (واسط 2026-12-09):
+//   «صيدلية / مريم ⏎ Sciomir 6amp 5+1 ⏎ مذخر الكوت ⏎⏎ ص / الضفاف ⏎ Daytrix 1g IV 10+1 ⏎ مذخر الكوت»
+// كانت تُقرأ «صيدليتان ⇒ لا حسم» فتضيع الصيدلية. تُقطع الرسالة عند بداية كل طلبية: سطر صيدلية
+// جديد بعد أن اكتملت طلبية (صيدلية + صنف) قبله، أو — إن كانت الصيدلية تُكتب بعد الأصناف — سطر صنف
+// بعد أن اكتملت. يُعيد مقاطع النصّ، أو null إن لم تكن الرسالة كذلك أو لم يحسم كل مقطع صيدلية وأصنافاً.
+export function splitMultiPharmacyText(text, opts = {}) {
+  const whole = parseOrderText(text, opts);
+  if (whole.header.pharmacyLines < 2) return null;
+  const kindOf = (l) => {
+    const t = tidy(toLatinDigits(l));
+    if (!t || MENTION_LINE_RE.test(t) || matchQtyOnly(t)) return 'other';
+    const p = parseOrderText(t, opts);
+    if (p.header.pharmacyLines > 0 || PHARMACY_LABEL_ONLY_RE.test(t)) return 'ph';
+    return p.itemLines.length && HAS_LATIN.test(t) ? 'item' : 'other';
+  };
+  const segs = [];
+  let cur = [], hasPh = false, hasItem = false, phAfterItem = false;
+  const cut = () => { if (cur.some(l => tidy(l))) segs.push(cur.join('\n')); cur = []; hasPh = hasItem = phAfterItem = false; };
+  for (const line of String(text).split(/\r?\n/)) {
+    const k = kindOf(line);
+    if (k === 'ph') {
+      if (hasPh && hasItem && !phAfterItem) cut();
+      if (hasItem) phAfterItem = true;
+      hasPh = true;
+    } else if (k === 'item') {
+      if (hasPh && hasItem && phAfterItem) cut();
+      hasItem = true;
+    }
+    cur.push(line);
+  }
+  cut();
+  if (segs.length < 2) return null;
+  const ok = segs.every(s => { const p = parseOrderText(s, opts); return p.header.pharmacy && p.header.pharmacyLines === 1 && p.itemLines.length; });
+  return ok ? segs : null;
+}
+// [/1210]
+
 // ─── أسطر الأصناف ───────────────────────────────────────────────────────────
 // «ق» = قطعة («Nasomista 20 ق»، كروب الديوانية 2026-11-17).
 // «عدد 10» سطراً وحده تحت الصنف (كروب Basra nasq، 2026-11-18).
@@ -566,7 +603,8 @@ export function wordQty(s) {
   return t;
 }
 // [1209] «العدد 40 ( تجهز مع البونص )» (الأنبار): ملاحظة بين قوسين بعد الكمية تُحذف.
-const matchQtyOnly = (l) => stripBonusWord(tidy(wordQty(l).replace(INLINE_PAREN_NOTE_RE, ' '))).match(QTY_ONLY_RE);
+// [1210] «العدد. 10» (الأنبار): نقطة/نقطتان بعد كلمة الوحدة قبل الرقم.
+const matchQtyOnly = (l) => stripBonusWord(tidy(wordQty(l).replace(INLINE_PAREN_NOTE_RE, ' ').replace(/(?<=[؀-ۿa-z])\s*[.:،]+\s*(?=\d)/gi, ' '))).match(QTY_ONLY_RE);
 // «السراي 10 قطع» — كمية بوحدتها (إلزامية) في ذيل اسم الصيدلية.
 const PHARMACY_QTY_TAIL_RE = new RegExp(String.raw`^(.*?[؀-ۿ].*?)\s+(\(?\s*\d+\s*(?:\+\s*\d+\s*)?${COUNT_UNIT}\s*\)?)$`, 'i');
 const ARABIC_NOTE_WORD_RE = /(?:^|\s)(?:ضروري|ضرورى|تطلع|يطلع|تنزل|ينزل|(?:ال)?طلبي[ةه]|سوا|سوه|سويه|سوية|يرجى|ارجو|أرجو|الرجاء|مستعجل|عاجل[ةه]?)(?:\s|$)/;

@@ -17,7 +17,7 @@ import { callAI } from '../../lib/geminiAi.js';
 import { parseInvoiceJson, splitPharmacyArea, isCopiedFromPrompt } from '../sales/sales.service.js';
 import { normalizeItemKey, normalizeAreaName } from '../../lib/itemResolver.js';
 import { MAX_ORDER_TEXT_LEN, stripTriggerPrefix, isFeedbackText } from './order-trigger.js';
-import { reconcileRowsWithText, normKey, KNOWN_WAREHOUSES, parseOrderText, parseItemLine } from './order-text-parse.js';
+import { reconcileRowsWithText, normKey, KNOWN_WAREHOUSES, parseOrderText, parseItemLine, splitMultiPharmacyText } from './order-text-parse.js';
 import prisma from '../../lib/prisma.js';
 import { loadFormNumberQty } from '../../lib/formNumberQty.js';
 
@@ -123,7 +123,9 @@ export const buildOrderTextPrompt = (todayISO) => `أنت خبير في قراء
 - «5p + 1p بونص» تحت الصنف: quantity 5 و bonus 1. «العدد 40 ( تجهز مع البونص )»: quantity 40 (ما بين القوسين ملاحظة).
 - «ترانزيت الشامل» = warehouse «الشامل» (كلمة ترانزيت ليست من الاسم). اسم الصيدلية المكرّر أول الرسالة وآخرها صيدلية واحدة.
 - جملة ملاحظة عربية («ابو طيبة الغالي ضروري تطلع الطلبية كاملة ٣٠ قطعة سوا») ليست صنفاً ولو فيها رقم.
-- «30 cafoline»: 30 كمية. «Vit k» = Phytmenodine K1.`;
+- «30 cafoline»: 30 كمية. «Vit k» = Phytmenodine K1.
+- رسالة فيها أكثر من صيدلية («صيدلية / مريم … مذخر الكوت» ثم «ص / الضفاف … مذخر الكوت»): كل صيدلية بصفوفها وأصنافها هي — لا تُهمل الصيدلية.
+- «العدد. 10» = 10. «Losapres 50/12.5» أو «50/1.5» = LOSAPRES PLUS.`;
 
 /** يحوّل الأرقام الهندية إلى عادية ثم إلى رقم، أو null. */
 const num = (v) => {
@@ -293,6 +295,17 @@ export async function parseOrderRowsWithoutAi(text, { todayISO, fallbackHeader =
   const raw = String(text ?? '').trim();
   if (!raw || raw.length > MAX_ORDER_TEXT_LEN) return null;
   if (!fallbackHeader?.pharmacy && isFeedbackText(raw)) return null; // [1208] وعد توفير/زيارة طبيب لا طلبية
+  // [1210] طلبيتان لصيدليتين في رسالة واحدة ⇒ كل مقطع يُقرأ وحده (صفوف كل صيدلية = بطاقة طلبية).
+  const segs = fallbackHeader ? null : await splitByPharmacy(raw);
+  if (segs) {
+    const parts = [];
+    for (const s of segs) {
+      const r = await parseOrderRowsWithoutAi(s, { todayISO });
+      if (!r?.length) return null;
+      parts.push(r);
+    }
+    return shareWarehouse(parts);
+  }
   const { header, itemLines, formNumberQty } = await parseTextShape(raw, fallbackHeader);
   if (!header.pharmacy || !itemLines.length) return null;
   const items = itemLines.map(l => parseItemLine(l, { formNumberQty }));
@@ -327,17 +340,35 @@ export async function headerFromOrderText(text) {
     : null;
 }
 
-/** تصنيف أسطر النص مع أسماء المذاخر والمناطق المسجّلة (مشترك بين القراءتين أدناه). */
-async function parseTextShape(raw, fallbackHeader = null) {
-  const [known, areas, formNumberQty] = await Promise.all([loadKnownWarehouseKeys(), loadKnownAreaIndex(), loadFormNumberQty()]);
-  const shape = parseOrderText(raw, {
+/** خيارات المحلل: أسماء المذاخر والمناطق المسجّلة. */
+async function shapeOpts() {
+  const [known, areas] = await Promise.all([loadKnownWarehouseKeys(), loadKnownAreaIndex()]);
+  return {
     isKnownWarehouse: (t) => {
       const k = normKey(t);
       return known.has(k) || known.has(normKey(t.replace(/^(?:دواء|ادوية|أدوية)\s+/, '')));
     },
     areaOf: (t) => areas.get(normalizeAreaName(t)) ?? null,
-  });
+  };
+}
+
+/** تصنيف أسطر النص مع أسماء المذاخر والمناطق المسجّلة (مشترك بين القراءتين أدناه). */
+async function parseTextShape(raw, fallbackHeader = null) {
+  const [opts, formNumberQty] = await Promise.all([shapeOpts(), loadFormNumberQty()]);
+  const shape = parseOrderText(raw, opts);
   return { ...shape, header: withFallbackHeader(shape.header, fallbackHeader), formNumberQty };
+}
+
+// [1210] مقاطع رسالة بطلبيات لعدة صيدليات (null = طلبية واحدة).
+async function splitByPharmacy(raw) {
+  return splitMultiPharmacyText(raw, await shapeOpts());
+}
+// مذخر كُتب مرة واحدة لكل الطلبيات («… ⏎ مذخر الكوت» في آخرها فقط) يملأ ما خلا منه.
+function shareWarehouse(parts) {
+  const whs = [...new Set(parts.flat().map(r => r.warehouse).filter(Boolean))];
+  const rows = parts.flat();
+  if (whs.length === 1) for (const r of rows) if (!r.warehouse) r.warehouse = whs[0];
+  return rows;
 }
 
 const shapeRows =(header, items, todayISO) => {
@@ -374,6 +405,12 @@ export async function parseOrderRowsForReview(text, { todayISO, fallbackHeader =
   if (!raw || raw.length > MAX_ORDER_TEXT_LEN) return null;
   // [feedback] «موافقة الدكتورة … على أيتم Colastin-L 20 mg» — ملاحظة مندوب لا طلبية.
   if (!fallbackHeader?.pharmacy && isFeedbackText(raw)) return null;
+  const segs = fallbackHeader ? null : await splitByPharmacy(raw); // [1210]
+  if (segs) {
+    const parts = [];
+    for (const s of segs) parts.push(await parseOrderRowsForReview(s, { todayISO }) || []);
+    if (parts.every(p => p.length)) return shareWarehouse(parts);
+  }
   const { header, itemLines, formNumberQty } = await parseTextShape(raw, fallbackHeader);
   if (!itemLines.length || itemLines.length > REVIEW_MAX_ITEMS) return null;
   const items = itemLines.map(l => parseItemLine(l, { formNumberQty }) || { name: l, quantity: null, bonus: null });
@@ -455,7 +492,9 @@ export async function extractOrderRowsByMode(text, { mode = 'both', todayISO, th
 //     «Glutathione» = GLUTHION، ووعد توفير بعد زيارة طبيب ليس طلبية.
 // 28 (2026-12-09): الصيدلية نفسها مكرّرة ليست ثانية، «5p + 1pبونص»، «العدد 40 ( ملاحظة )»، جملة ملاحظة بكمية
 //     ليست صنفاً، «30 cafoline»، «ترانزيت الشامل» = مذخر الشامل، «Vit k» = Phytmenodine.
-export const TEXT_PARSE_VERSION = 28;
+// 29 (2026-12-09): رسالة بطلبيات لعدة صيدليات تُقسَّم (طلبية لكل صيدلية)، «العدد. 10»، «Amoklavin 626» = 625،
+//     «Losapres 50/1.5» = PLUS 50/12.5.
+export const TEXT_PARSE_VERSION = 29;
 
 /**
  * القراءة الحتمية للنصّ تغلب اجتهاد الموديل حيث يحسم الشكل: ترويسة متعدّدة الأسطر
