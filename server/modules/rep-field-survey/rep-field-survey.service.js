@@ -703,6 +703,7 @@ export async function listEntries(user, { repUserId = null, kind = null } = {}) 
     throw new AppError('لا تملك صلاحية عرض هذا السيرفي', 403, 'FORBIDDEN');
   }
 
+  const teamIds = userIds; // قبل التضييق بمندوب واحد — لقائمة الفلتر
   if (repUserId) {
     if (userIds && !userIds.includes(repUserId)) {
       throw new AppError('هذا المندوب ليس ضمن فريقك', 403, 'FORBIDDEN');
@@ -755,6 +756,13 @@ export async function listEntries(user, { repUserId = null, kind = null } = {}) 
   // يشاركونه مناطقه (مع شركة كلٍّ منهم — فالزملاء قد يكونون على شركات مختلفة).
   let repsOut = reps.map(r => ({ userId: r.userId, name: r.name ?? ownerName.get(r.userId) ?? null, company: r.company?.name ?? null }));
   if (!scope) {
+    // الفلتر يعرض فقط من شارك فعلاً في إدخال السيرفي (له سجل واحد على الأقل)
+    const contributors = teamIds && teamIds.length
+      ? new Set((await prisma.repFieldSurveyEntry.findMany({
+        where: { userId: { in: teamIds } }, distinct: ['userId'], select: { userId: true },
+      })).map(o => o.userId))
+      : new Set();
+    repsOut = repsOut.filter(r => contributors.has(r.userId));
     // أسماء من خارج الفريق (موظف المكتب) لم تُحمَّل في people لأن لا سجلات لها بعد
     const missing = repsOut.filter(r => !r.name).map(r => r.userId);
     if (missing.length) {
@@ -769,7 +777,13 @@ export async function listEntries(user, { repUserId = null, kind = null } = {}) 
         const g = groups.get(r.userId);
         return { ...r, company: g?.company ?? r.company, province: g?.province ?? 'بغداد', role: g?.role ?? null };
       })
-      .sort((a, b) => (a.userId === user.id ? -1 : b.userId === user.id ? 1 : String(a.name).localeCompare(String(b.name), 'ar')));
+      // داخل كل شركة: بغداد أولاً ثم باقي المحافظات، ثم بالاسم
+      .sort((a, b) => {
+        if (a.userId === user.id) return -1;
+        if (b.userId === user.id) return 1;
+        const pa = a.province === 'بغداد' ? '' : a.province, pb = b.province === 'بغداد' ? '' : b.province;
+        return pa.localeCompare(pb, 'ar') || String(a.name).localeCompare(String(b.name), 'ar');
+      });
   }
   if (scope) {
     const visibleOwnerIds = [...new Set(rows.map(r => r.userId))];

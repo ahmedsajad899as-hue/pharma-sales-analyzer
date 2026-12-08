@@ -1279,7 +1279,7 @@ export default function RepFieldSurveyPage() {
                       {list.map(r => (
                         <option key={r.userId} value={r.userId}>
                           {r.userId === user?.id ? `${r.name} (أنا)` : r.name}
-                          {groupBy === 'company' ? (r.province && r.province !== 'بغداد' ? ` — ${r.province}` : '') : (r.company ? ` — ${r.company}` : '')}
+                          {groupBy === 'company' ? (r.province ? ` — ${r.province}` : '') : (r.company ? ` — ${r.company}` : '')}
                         </option>
                       ))}
                     </optgroup>
