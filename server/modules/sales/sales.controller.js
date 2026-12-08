@@ -281,7 +281,9 @@ export async function addManualSales(req, res, next) {
 
     // الطلبية يراها مدير الشركة وموظف المكتب معاً: من يحفظ أولاً يحجزها، والثاني
     // يُرفَض بـ409 بدل أن تُحفَظ مرتين. الحجز يُحرَّر إن فشل الحفظ.
+    const t0 = Date.now(); const tm = {}; // [1211] توقيت خطوات الحفظ — يُسجَّل إن طال
     const releaseClaim = await claimPendingOrders(reviewerId, orderIds, req.user?.displayName || req.user?.username);
+    tm.claim = Date.now() - t0;
     const partitions = new Map(); // ownerId → rows
     const results = [];
     try {
@@ -309,6 +311,7 @@ export async function addManualSales(req, res, next) {
 
     let firstPart = true;
     for (const [ownerId, ownerRows] of partitions) {
+      const tIns = Date.now();
       const result = await insertManualSales({
         rows:       ownerRows,
         target:     tgt,
@@ -318,6 +321,8 @@ export async function addManualSales(req, res, next) {
         rememberItems: firstPart && Array.isArray(rememberItems) ? rememberItems : [],
       });
       firstPart = false;
+      tm.insert = (tm.insert || 0) + (Date.now() - tIns);
+      const tPost = Date.now();
       const owner = ownerId === reviewerId
         ? req.user
         : await prisma.user.findUnique({ where: { id: ownerId }, select: { id: true, role: true } });
@@ -333,6 +338,7 @@ export async function addManualSales(req, res, next) {
           console.error('[shareWithItemAssignees]', shareErr);
         }
       }
+      tm.share = (tm.share || 0) + (Date.now() - tPost);
       results.push(result);
     }
     } catch (saveErr) {
@@ -341,7 +347,11 @@ export async function addManualSales(req, res, next) {
     }
 
     // الطلبية "استُهلكت" — نفس نمط commitVisitsImport، best-effort لا يُسقط الحفظ.
+    const tCons = Date.now();
     if (reviewerId) for (const id of orderIds) await consumePendingOrder(reviewerId, id);
+    tm.consume = Date.now() - tCons;
+    const total = Date.now() - t0;
+    if (total > 1500) console.log(`[manual-save] ${total}ms rows=${rows.length} orders=${orderIds.length} parts=${partitions.size} ${Object.entries(tm).map(([k, v]) => `${k}=${v}`).join(' ')}`);
 
     const first = results[0] || {};
     const data = results.length <= 1 ? first : {

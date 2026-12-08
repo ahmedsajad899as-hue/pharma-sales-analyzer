@@ -454,7 +454,14 @@ function AppInner() {
   // one of the sci-rep's areas within the active file(s). Debounced.
   useEffect(() => {
     if (!token || activeFileIds.length === 0) return;
+    // نفس الملفات خلال 10 دقائق ⇒ لا إعادة (كان يُطلب عند كل فتح/تبويب ويُثقل السيرفر).
+    const key = [...activeFileIds].sort((a, b) => a - b).join(',');
+    try {
+      const last = JSON.parse(localStorage.getItem('sciCommSync') || 'null');
+      if (last?.key === key && Date.now() - last.at < 10 * 60_000) return;
+    } catch { /* ignore */ }
     const t = setTimeout(() => {
+      try { localStorage.setItem('sciCommSync', JSON.stringify({ key, at: Date.now() })); } catch { /* ignore */ }
       fetch('/api/scientific-reps/sync-commercials-by-file', {
         method: 'POST',
         headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },

@@ -760,5 +760,39 @@ check('منطقة الموديل غير المذكورة في سطر المذخ�
 }
 // [/1210]
 
+// [1211] 8 حالات من صاحب المشروع 2026-12-09 (النجف، السماوة، كربلاء، البصرة).
+{
+  const { isWarehouseStockList } = await import('../server/modules/orders/order-text-parse.js');
+  const { pickRepBySenderName, pickSenderAmongOwners, senderIsLeader } = await import('../server/modules/orders/group-context.js');
+  const show = (s) => { const r = parseOrderText(s); return [r.header.pharmacy, r.header.warehouse, r.itemLines.map(l => { const p = parseItemLine(l); return p ? `${p.name}=${p.quantity}+${p.bonus ?? 0}` : `✗ ${l}`; })]; };
+  check('1211 #1 «=10» بعد الجرعة + الصنف الثاني', show('صيدلية النور\nDevit-3 50.000 =10\nDemeprazol 20mg=10\nمذخر الكندي'),
+    ['النور', 'الكندي', ['Devit-3 50.000=10+0', 'Demeprazol 20mg=10+0']]);
+  check('1211 #2 «= 20» بفراغات', show('ص الامل\nDevit-3 50,000 = 20\nAzitro 500 mg = 10\nم الشامل'),
+    ['الامل', 'الشامل', ['Devit-3 50000=20+0', 'Azitro 500 mg=10+0']]);
+  check('1211 «= 10+2» بونص', parseItemLine('Pandev 40mg = 10+2'), { name: 'Pandev 40mg', quantity: 10, bonus: 2 });
+  check('1211 #3 المرسل «مصطفى علي تيم ليدر» قائد لا مندوب', senderIsLeader('مصطفى علي تيم ليدر'), true);
+  check('1211 «علي ليدر» ليس اسماً عادياً… واسم عادي ليس قائداً', senderIsLeader('مصطفى صفاء'), false);
+  check('1211 «Ali TL»', senderIsLeader('Ali TL'), true);
+  check('1211 «Tlal» ليس TL', senderIsLeader('Tlal Ahmed'), false);
+  const najaf = [{ id: 1, name: 'مصطفى صفاء', provinces: new Set([5]) }, { id: 2, name: 'حسين ثابت', provinces: new Set([5]) }];
+  check('1211 #3 لا نسبة بالاسم الأول لمرسل قائد', pickRepBySenderName('مصطفى علي تيم ليدر', najaf, 5), null);
+  check('1211 #3 الاسم الأول وحده يبقى للخانة الفارغة', pickRepBySenderName('مصطفى علي', najaf, 5)?.id, 1);
+  check('1211 #3 لكن لا يُسقط تخميناً قائماً (strong)', pickRepBySenderName('مصطفى علي', najaf, 5, { strong: true }), null);
+  check('1211 #3 قائد بين أصحاب الصنف = لا أحد', pickSenderAmongOwners('مصطفى علي تيم ليدر', najaf), null);
+  check('1211 #3 «Devit 5,000 cap 100p» يُقرأ', show('Devit 5,000 cap 100p\nAzitro 500mg tab 50p\nصيدلية محمد جواد الغزالي\nترانزيت مذخر الشامل'),
+    ['محمد جواد الغزالي', 'الشامل', ['Devit 5000 cap=100+0', 'Azitro 500mg tab=50+0']]);
+  const stock = 'مذخر الرافدين\nباراسيتامول شراب عدد 20 باكيت\nاموكسيسيلين 500 عدد 10 باكيت\nفولتارين امبول عدد 5 باكيت\nسيتريزين شراب عدد 10 قطعه\nاوميبرازول 20 عدد 10 باكيت\nبروفين 400 عدد 20 باكيت\nديكلوفيناك جل عدد 10 قطعه\nفيتامين سي عدد 5 باكيت';
+  check('1211 #4-6 قائمة مذخر بلا صيدلية = ليست طلبية مندوب', isWarehouseStockList(stock), true);
+  check('1211 طلبية مندوب طويلة بصيدلية ليست قائمة مذخر', isWarehouseStockList(`ص النور\n${stock}`), false);
+  check('1211 طلبية لاتينية قصيرة بلا صيدلية ليست قائمة مذخر', isWarehouseStockList('Pandev 40 (10)\nAzitro 500 (5)\nم الشامل'), false);
+  check('1211 #7 سطران بعد الأصناف = صيدلية ثم مذخر', show('Ziver\n10p\nنور الصباح\nهورمان'), ['نور الصباح', 'هورمان', ['Ziver=10+0']]);
+  check('1211 #8 «عدد 50 Amikaver amp 5»', parseItemLine('عدد 50 Amikaver amp 5'), { name: 'Amikaver amp 5', quantity: 50, bonus: null });
+  const cat = [{ id: 1, name: 'Amikaver 500mg 2ml 1 amp' }, { id: 2, name: 'Amikaver 500mg 2ml 5 amp' }, { id: 3, name: 'Amikaver 100mg 2ml 1 amp' }];
+  check('1211 #8 «Amikaver amp 5» ← 5 amp', brandDoseFallback('Amikaver amp 5', cat)?.canonicalItem?.id, 2);
+  check('1211 «Amikaver 500mg amp 5» ← 5 amp', brandDoseFallback('Amikaver 500mg amp 5', cat)?.canonicalItem?.id, 2);
+  check('1211 «Amikaver amp 500mg» جرعة لا عدد', brandDoseFallback('Amikaver amp 500mg', cat)?.canonicalItem?.id === 2, false);
+}
+// [/1211]
+
 console.log(failed ? `\n✗ ${failed} فشل` : '\n✓ كلها ناجحة');
 process.exit(failed ? 1 : 0);

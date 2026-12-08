@@ -88,11 +88,11 @@ export async function closeMergeBatch(batchId, { rowsAdded, rowsSkipped, monthsL
  * لم يعد يعتمد على uploadedAt لهذه الملفات (راجع salesMonths.js).
  */
 export async function refreshCumulativeFile(fileId) {
-  const [total, salesCount, returnsCount] = await Promise.all([
-    prisma.sale.count({ where: { uploadedFileId: fileId } }),
-    prisma.sale.count({ where: { uploadedFileId: fileId, recordType: 'sale' } }),
-    prisma.sale.count({ where: { uploadedFileId: fileId, recordType: 'return' } }),
-  ]);
+  // [1211] مسح واحد بدل ثلاثة على ملف قد يحمل عشرات الآلاف (كان يُبطئ «حفظ في اللكوديشن»).
+  const groups = await prisma.sale.groupBy({ by: ['recordType'], where: { uploadedFileId: fileId }, _count: { _all: true } });
+  const countOf = (t) => groups.find(g => g.recordType === t)?._count?._all ?? 0;
+  const total = groups.reduce((s, g) => s + (g._count?._all ?? 0), 0);
+  const salesCount = countOf('sale'), returnsCount = countOf('return');
   const fileType = salesCount > 0 && returnsCount > 0 ? 'auto' : returnsCount > 0 ? 'returns' : 'sales';
   return prisma.uploadedFile.update({
     where: { id: fileId },

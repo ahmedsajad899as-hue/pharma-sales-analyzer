@@ -460,6 +460,17 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
       header.pharmacyLines = 1;
       pharmacyIdx = cands[0].idx;
       loose.splice(loose.indexOf(cands[0]), 1);
+    } else if (looseOnly && cands.length === 2 && lastItemIdx >= 0
+        && cands.every(l => l.idx > lastItemIdx && !/[-/–]/.test(l.text))
+        && cands[1].idx === cands[0].idx + 1 && cands[1].idx === lastContentIdx) {
+      // [1211] «Ziver ⏎ 10p ⏎ نور الصباح ⏎ هورمان» (2026-12-09): سطران عربيان بلا عنوان بعد الأصناف
+      // في ذيل الرسالة = الصيدلية ثم المذخر (الترتيب الغالب: ص ثم م).
+      header.pharmacy = cands[0].text;
+      header.pharmacyLines = 1;
+      pharmacyIdx = cands[0].idx;
+      header.warehouse = cleanWarehouseName(cands[1].text) || cands[1].text;
+      loose.splice(loose.indexOf(cands[1]), 1);
+      loose.splice(loose.indexOf(cands[0]), 1);
     }
   }
   // [/1201]
@@ -538,6 +549,20 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
 // كانت تُقرأ «صيدليتان ⇒ لا حسم» فتضيع الصيدلية. تُقطع الرسالة عند بداية كل طلبية: سطر صيدلية
 // جديد بعد أن اكتملت طلبية (صيدلية + صنف) قبله، أو — إن كانت الصيدلية تُكتب بعد الأصناف — سطر صنف
 // بعد أن اكتملت. يُعيد مقاطع النصّ، أو null إن لم تكن الرسالة كذلك أو لم يحسم كل مقطع صيدلية وأصنافاً.
+/**
+ * [1211] طلبية **مذخر** لا مندوب (السماوة 2026-12-09، «علاء غازي سماوه»: «مذخر الرافدين» في الرأس ثم
+ * قائمة أصناف عربية طويلة «… عدد 10 باكيت» بلا صيدلية). صاحب المشروع: «مثل هكذا طلبية تهمل».
+ * بلا سطر صيدلية، و: 10 أصناف فأكثر، أو 6 فأكثر أغلبها بأسماء عربية (المندوب يكتب العلامات لاتينية).
+ */
+export function isWarehouseStockList(text, opts = {}) {
+  const { header, itemLines } = parseOrderText(text, opts);
+  if (header.pharmacy || header.pharmacyLines > 0) return false;
+  if (itemLines.length >= 10) return true;
+  if (itemLines.length < 6) return false;
+  const arabic = itemLines.filter(l => !HAS_LATIN.test(l)).length;
+  return arabic / itemLines.length >= 0.6;
+}
+
 export function splitMultiPharmacyText(text, opts = {}) {
   const whole = parseOrderText(text, opts);
   if (whole.header.pharmacyLines < 2) return null;
@@ -668,6 +693,9 @@ const DOSE_NUM_END = /^(.*[a-z].*?(?:\d(?:\.\d+)?\s*(?:mg|mcg|g|gm|ml|iu|amps?|t
 // [1201b] «50 biogest 200mg»، «100 Amuklavin 625mg»: رقم بلا وحدة قبل اسم لاتيني **يحمل جرعة بوحدتها**
 // = كمية (الجرعة محسومة فلا يلتبس الرقم بها). بلا جرعة يبقى ملتبساً («5 FU cream»).
 const LATIN_QTY_START = /^(\d{1,4})\s+(?=[a-z].*\d(?:\.\d+)?\s*(?:mg|mcg|g|gm|ml|iu)\b)/i;
+// [1211] «Devit-3 50.000 =10»، «Azitro 500 mg = 10»، «Demeprazol 20mg=10» (2026-12-09): «=» فاصل صريح
+// بين الاسم (بجرعته) والكمية — ما بعده كمية بلا لبس مهما كان قبله رقماً.
+const EQ_QTY_END = new RegExp(String.raw`^(.*?[a-z؀-ۿ].*?)\s*[=＝]+\s*(\d+)\s*(?:\+\s*(\d+)\s*)?${COUNT_UNIT}?\s*$`, 'i');
 const FORM_NUM_END = /^(.*?[a-z].*?\s(?:tabs?|tablets?|caps?|capsules?|amps?|ampoules?|vials?|syr|syrup|susp?|suspension|sachets?|supp|drops?|gel|cream|spray|inj))\.?\s*(\d{1,3})$/i;
 
 /**
@@ -684,7 +712,10 @@ export function parseItemLine(line, opts = {}) {
     .replace(/(^|\s)\.+(?=\s|\d)/g, '$1').replace(/(\d)\.(?=\s)/g, '$1')));
   const strict = opts.strict === true; // [1208] بلا قواعد الرقم المجرّد (جرعة أم كمية؟)
   let m, name, quantity, bonus = null;
-  if ((m = s.match(PAREN_QTY_END)) || (m = s.match(CLOSE_QTY_END))) {
+  if ((m = s.match(EQ_QTY_END))) { // [1211] «Devit-3 50.000 =10»، «Demeprazol 20mg=10»
+    quantity = Number(m[2]); name = m[1];
+    if (m[3] != null) bonus = Number(m[3]);
+  } else if ((m = s.match(PAREN_QTY_END)) || (m = s.match(CLOSE_QTY_END))) {
     quantity = Number(m[1]); name = s.slice(0, m.index);
     if (m[2] != null) bonus = Number(m[2]);
   } else if ((m = s.match(PAREN_QTY_START))) {

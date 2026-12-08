@@ -14,6 +14,7 @@ import prisma from '../../lib/prisma.js';
 import { normalizeAreaName } from '../../lib/itemResolver.js';
 import { provinceIdByNameKey, areaProvinceResolver } from '../../lib/repGuessRules.js';
 import { loadKnownAreaIndex } from './order-extract.js';
+import { isPharmacyRep } from '../../lib/pharmacyRep.js';
 
 // ─── اسم الكروب ← منطقة/محافظة ───────────────────────────────────────────────
 
@@ -135,8 +136,17 @@ export function sameNameAcrossScripts(a, b, { minLen = 4 } = {}) {
  * provinceId: إن عُرفت المحافظة من الكروب ضُيِّق عليها أولاً.
  * @param {{ id:number, name:string, provinces:Set<number> }[]} candidates
  */
-export function pickRepBySenderName(senderName, candidates, provinceId = null) {
+// [1211] لقب وظيفي في اسم واتساب («مصطفى علي تيم ليدر»، النجف 2026-12-09): المرسل قائد فريق/مشرف
+// لا مندوب — نسبته لمندوب باسمه الأول («مصطفى صفاء» المسوّق) خطأ؛ الطلبية لصاحب الصنف.
+export const SENDER_ROLE_RE = /(?:^|[\s\-_|(])(?:تيم\s*ليدر|تيمليدر|ليدر|مشرف|مدير|سوبر\s*فايزر|سوبرفايزر|t\.?\s*l\.?|team\s*lead(?:er)?|leader|supervisor|manager)(?=$|[\s\-_|)])/i;
+export function senderIsLeader(senderName) {
+  return SENDER_ROLE_RE.test(String(senderName ?? '').trim());
+}
+
+/** opts.strong: بلا طبقة «الاسم الأول وحده» — للمطابقة التي تُسقط تخميناً قائماً. */
+export function pickRepBySenderName(senderName, candidates, provinceId = null, opts = {}) {
   if (!String(senderName ?? '').trim()) return null;
+  if (senderIsLeader(senderName)) return null; // [1211]
   // [1210] الاسم نفسه حرفياً («زيد رعد» = «زيد رعد»): هيكله قصير (D+RD) فلا تكفيه المطابقة بالهيكل.
   const same = candidates.filter(c => repNameKey(c.name) === repNameKey(senderName));
   if (same.length === 1) return same[0];
@@ -150,7 +160,7 @@ export function pickRepBySenderName(senderName, candidates, provinceId = null) {
     // المكتب، لكنه يكفي إن انفرد به مندوب واحد في محافظة الكروب.
     hits = candidates.filter(c => c.provinces.has(provinceId) && sameNameAcrossScripts(senderName, c.name, { minLen: 3 }));
   }
-  if (hits.length === 0 && provinceId != null) {
+  if (hits.length === 0 && provinceId != null && !opts.strong) {
     // الاسم الأول وحده (ذي قار 2026-11-23): «Zain Fadhel» = «زين العابدين» — المسجَّل اسمٌ
     // مركّب بلا اسم الأب، وواتساب يحمل الأول المختصر + الأب. يكفي إن انفرد به مندوب واحد
     // في محافظة الكروب («Hassan …» يطابق حسن وحسين معاً ⇒ لا حسم).
@@ -170,6 +180,7 @@ export function pickRepBySenderName(senderName, candidates, provinceId = null) {
  */
 export function pickSenderAmongOwners(senderName, owners) {
   if (!String(senderName ?? '').trim() || !owners?.length) return null;
+  if (senderIsLeader(senderName)) return null; // [1211]
   for (const minLen of [4, 3]) {
     const hits = owners.filter(c => sameNameAcrossScripts(senderName, c.name, { minLen }));
     if (hits.length === 1) return hits[0];
@@ -208,13 +219,15 @@ async function loadOfficeReps(user) {
         areaAssignments: { select: { area: { select: { id: true, name: true, provinceId: true } } } },
         itemAssignments: { select: { itemId: true } }, // [1210]
         companyAssignments: { select: { companyId: true } },
+        linkedRep: { select: { repKind: true } }, // [1211] المسوّقون خارج كروب المندوبين العلميين
       },
     }),
     user.officeId
       ? prisma.provinceRepAssignment.findMany({
           where: { isActive: true, team: { officeId: user.officeId, isActive: true }, rep: { isActive: true } },
           select: {
-            repUserId: true, team: { select: { provinceId: true } }, rep: { select: { id: true, username: true, displayName: true } },
+            repUserId: true, team: { select: { provinceId: true } },
+            rep: { select: { id: true, username: true, displayName: true, linkedRep: { select: { repKind: true } } } },
             companyId: true, items: { select: { itemId: true } }, // [1210]
           },
         })
@@ -230,7 +243,9 @@ async function loadOfficeReps(user) {
     if (!byId.has(u.id)) byId.set(u.id, { id: u.id, name: u.displayName?.trim() || u.username, provinces: new Set(), items: new Set(), companies: new Set() });
     return byId.get(u.id);
   };
+  // [1211] المسوّق (مندوب فارمسي لاين) ليس مرشّحاً لاسم المرسل: «مصطفى علي تيم ليدر» نُسبت لـ«مصطفى صفاء».
   for (const r of reps) {
+    if (isPharmacyRep(r.linkedRep)) continue;
     const c = add(r);
     r.provinceAssignments.forEach(p => c.provinces.add(p.provinceId));
     r.areaAssignments.forEach(a => { const pid = a.area ? provinceOfArea(a.area) : null; if (pid != null) c.provinces.add(pid); });
@@ -238,6 +253,7 @@ async function loadOfficeReps(user) {
     (r.companyAssignments || []).forEach(x => { if (x.companyId != null) c.companies.add(x.companyId); });
   }
   for (const t of teamAssigns) {
+    if (isPharmacyRep(t.rep?.linkedRep)) continue;
     const c = add(t.rep);
     c.provinces.add(t.team.provinceId);
     if (t.companyId != null) c.companies.add(t.companyId);
@@ -336,11 +352,14 @@ export async function fillRepFromSenderName(rows, { user, senderName, chatTitle 
       const ids = new Set(rows.map(r => r?.area ? provinceIndex.get(normalizeAreaName(r.area))?.id : null).filter(id => id != null));
       if (ids.size === 1) provinceId = [...ids][0];
     }
+    if (senderIsLeader(senderName)) { console.log(`[orders] sender=leader "${senderName}" — يُترك لصاحب الصنف`); return null; } // [1211]
     const rep = pickRepBySenderName(senderName, candidates, provinceId);
+    // [1211] إسقاط تخمين قائم يحتاج مطابقة قوية (لا الاسم الأول وحده).
+    const strongRep = rep && pickRepBySenderName(senderName, candidates, provinceId, { strong: true });
     let any = null;
     for (const r of rows) {
       if (!repSlotOpen(r)) {
-        if (rep && senderMayOverride(r) && repNameKey(r.scientificRep) !== repNameKey(rep.name) && senderCovers(rep, r)) {
+        if (strongRep && senderMayOverride(r) && repNameKey(r.scientificRep) !== repNameKey(rep.name) && senderCovers(rep, r)) {
           r._repGuessed = r.scientificRep;
           r.scientificRep = rep.name; r._repSource = 'sender'; delete r._repPick; delete r._repNote;
           any ??= rep;

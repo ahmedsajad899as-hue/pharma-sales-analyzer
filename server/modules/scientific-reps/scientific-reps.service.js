@@ -507,18 +507,47 @@ export async function assignAreasByName(id, areaNames, userId = null) {
  * @param {number[]} fileIds - active uploaded file ids
  * @returns {{ updated: number }}
  */
-export async function syncCommercialsByActiveFiles(fileIds) {
-  if (!Array.isArray(fileIds) || fileIds.length === 0) return { updated: 0, reason: 'no-files' };
+// [1211] بطء الحفظ (2026-12-09): هذا النداء يأتي من App.tsx عند كل فتح للتطبيق ولكل مستخدم —
+// 1542 نداءً بمتوسط 5.2 ثانية (أقصى 51) على المعالج الوحيد، فيبطئ ما يتزامن معه (حفظ اللكوديشن).
+// الثقيل فيه استعلام أزواج (منطقة × مندوب) على مبيعات الملفات: يُخبَّأ ببصمة الملفات (عدد الصفوف +
+// آخر رفعة) لمدة PAIRS_TTL_MS، والنداءات المتزامنة بنفس الملفات تنتظر نداءً واحداً.
+const PAIRS_TTL_MS = 30 * 60_000;
+const pairsCache = new Map(); // key → { at, fp, pairs }
+const syncInflight = new Map(); // key → Promise
+export function syncCommercialsByActiveFiles(fileIds) {
+  if (!Array.isArray(fileIds) || fileIds.length === 0) return Promise.resolve({ updated: 0, reason: 'no-files' });
+  const key = [...new Set(fileIds.map(Number))].sort((a, b) => a - b).join(',');
+  if (syncInflight.has(key)) return syncInflight.get(key);
+  const run = syncCommercialsByActiveFilesNow(fileIds, key).finally(() => syncInflight.delete(key));
+  syncInflight.set(key, run);
+  return run;
+}
 
+async function loadAreaRepPairs(derivableFiles, key) {
+  const fp = derivableFiles.map(f => `${f.id}:${f.rowCount}:${f.mergeBatches?.[0]?.id ?? 0}`).join('|');
+  const hit = pairsCache.get(key);
+  if (hit && hit.fp === fp && Date.now() - hit.at < PAIRS_TTL_MS) return hit.pairs;
+  const pairs = await prisma.sale.findMany({
+    where: { uploadedFileId: { in: derivableFiles.map(f => f.id) }, isHidden: false }, // Sale.areaId is required → no null filter
+    select: { areaId: true, representativeId: true },
+    distinct: ['areaId', 'representativeId'],
+  });
+  if (pairsCache.size > 200) pairsCache.clear();
+  pairsCache.set(key, { at: Date.now(), fp, pairs });
+  return pairs;
+}
+
+async function syncCommercialsByActiveFilesNow(fileIds, key) {
   // ملفات ميركاتو مستثناة من الاشتقاق: «اسم المندوب» فيها مندوب علمي لا تجاري،
   // فاشتقاق روابط تجارية منها كان يربط المندوبين العلميين ببعضهم عبر تقاطع
   // المناطق — وهو تحديداً ما يجعل مبيعات مندوب تُحتسب لزميله في نفس المنطقة.
   const activeFiles = await prisma.uploadedFile.findMany({
     where:  { id: { in: fileIds } },
-    select: { id: true, sourceSystem: true },
+    select: { id: true, sourceSystem: true, rowCount: true, mergeBatches: { select: { id: true }, orderBy: { id: 'desc' }, take: 1 } },
+    orderBy: { id: 'asc' },
   });
-  const derivableFileIds = activeFiles.filter(f => f.sourceSystem !== 'mercato').map(f => f.id);
-  if (derivableFileIds.length === 0) return { updated: 0, reason: 'mercato-only' };
+  const derivableFiles = activeFiles.filter(f => f.sourceSystem !== 'mercato');
+  if (derivableFiles.length === 0) return { updated: 0, reason: 'mercato-only' };
 
   const reps = await prisma.scientificRepresentative.findMany({
     select: { id: true, areas: { select: { area: { select: { name: true } } } } },
@@ -545,11 +574,7 @@ export async function syncCommercialsByActiveFiles(fileIds) {
   }
 
   // distinct (areaId, representativeId) appearing in the active files (sales + returns)
-  const pairs = await prisma.sale.findMany({
-    where: { uploadedFileId: { in: derivableFileIds }, isHidden: false }, // Sale.areaId is required → no null filter
-    select: { areaId: true, representativeId: true },
-    distinct: ['areaId', 'representativeId'],
-  });
+  const pairs = await loadAreaRepPairs(derivableFiles, key);
   const areaToReps = new Map(); // areaId → Set(repId)
   for (const p of pairs) {
     if (p.representativeId == null) continue;
