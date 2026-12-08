@@ -14,6 +14,7 @@ import prisma from './prisma.js';
 const PACK_RE = /\b\d+\s*(?:x\s*\d+\s*)?(?:tabs?|tablets?|caps?|capsules?|amps?|ampoules?|vials?|sachets?|pcs?|strips?|supp|film)\b/gi;
 
 const brandOf = (s) => (String(s ?? '').toLowerCase().match(/[a-z]{3,}/) || [])[0] || '';
+const skeleton = (b) => b.replace(/[aeiouy]/g, '').replace(/(.)\1+/g, '$1'); // [1208] مثل latinSkeleton في orders.service.js
 
 /** أرقام الجرعة في اسم كتالوج: «1G» = 1000، «312.5MG» = 312.5، «50.000IU» = 50000. */
 export function catalogDoses(name) {
@@ -38,9 +39,18 @@ export function makeFormNumberQty(names) {
     const set = doses.get(b);
     for (const d of catalogDoses(nm)) set.add(d);
   }
+  // [1208] «Glutathione 4» ← GLUTHION: علامة مكتوبة بحروف علة مختلفة تُعرف بهيكلها الساكن (≥5)
+  // إن طابق علامةً واحدة فقط في الكتالوج.
+  const bySkel = new Map();
+  for (const b of doses.keys()) {
+    const sk = skeleton(b);
+    if (sk.length < 5) continue;
+    bySkel.set(sk, bySkel.has(sk) ? null : b);
+  }
   return (name, n) => {
     if (!Number.isFinite(n) || n <= 0 || n > 999) return false;
-    const set = doses.get(brandOf(name));
+    const b0 = brandOf(name);
+    const set = doses.get(b0) ?? (b0.length >= 5 ? doses.get(bySkel.get(skeleton(b0))) : undefined);
     if (!set) return false; // علامة مجهولة ⇒ لا نحسم
     for (const d of set) {
       if (d === n || d === n * 1000 || (Math.floor(d) === n && d - n < 1)) return false;

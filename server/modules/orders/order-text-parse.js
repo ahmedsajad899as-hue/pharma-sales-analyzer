@@ -126,7 +126,8 @@ const PHARMACIST_TYPO_RE = /^صيدلي\s+([؀-ۿ][؀-ۿ\s]*)$/;
 const PHARMACY_THEN_WAREHOUSE_RE = new RegExp(String.raw`^${PH_WORD}${PH_TAIL}([؀-ۿ][؀-ۿ\s]*?)\s*[-/–،,|]\s*(?:من\s+)?(?:ال)?(?:مذخر|مثخر|مدخر|م)(?:\s*[.:：\-/]\s*|\s+)(\S.*)$`);
 // [1206] «تم السحب من قبل الصيدلية» (كربلاء): الصيدلية سحبت بنفسها — حالة لا ترويسة، ويكفي دليلاً
 // على أن السطر العربي الوحيد الآخر («جود كربلاء») هو الصيدلية.
-const PULLED_BY_PHARMACY_RE = /^(?:تم\s+)?(?:ال)?(?:سحب|تجهيز|استلام)(?:ها|ه)?\s+(?:من\s+)?(?:قبل\s+)?(?:ال)?صيدلي[ةه]\s*[.!]*$/;
+// [1208] «تم التوفير من قبل الصيدلية» (كربلاء) كذلك.
+const PULLED_BY_PHARMACY_RE = /^(?:تم\s+)?(?:ال)?(?:سحب|تجهيز|استلام|توفير)(?:ها|ه)?\s+(?:من\s+)?(?:قبل\s+)?(?:ال)?صيدلي[ةه]\s*[.!]*$/;
 // «الحرية ص. العترة»: منطقة ثم «ص» في منتصف السطر.
 const EMBEDDED_PHARMACY_RE = new RegExp(String.raw`^(\S.*?)\s+${PH_WORD}${PH_TAIL}(\S.*)$`);
 // «مذخر الناقوس»، «من مذخر النور»، «تم التجهيز من مذخر اسبرين»، «المذخر: اوزون».
@@ -136,7 +137,8 @@ const AREA_LINE_RE = /^(?:ال)?منطق[ةه](?:\s*[:：\-/]\s*|\s+)(\S.*)$/;
 // «م. الضامن» — «م» وحدها بادئة المذخر في كروبات المحافظات (الديوانية، 2026-11-17).
 // تُعدّ بادئة فقط متبوعةً بفاصل أو مسافة، فلا تقصّ أول «منصور» أو «مستشفى».
 // «تجهز من م الغدير» (السماوة 2026-12-01): فعل التجهيز و«من» قبل «م» اختياريان.
-const WAREHOUSE_PREFIX_RE = /^(?:(?:تم\s+)?(?:ال)?(?:تجهز|تجهزت|يجهز|تجهيز|جهزت|جهز|سحب)\s+)?(?:من\s+)?م(?:\s*[.:：\-/]\s*|\s+)(\S.*)$/;
+// [1208] «ترانزيت م. الغدير ⬅️ ص. هالة معن» (الديوانية 2026-12-08): «ترانزيت» قبل «م» — المذخر الغدير.
+const WAREHOUSE_PREFIX_RE = /^(?:(?:ال)?ترانزيت\s+)?(?:(?:تم\s+)?(?:ال)?(?:تجهز|تجهزت|يجهز|تجهيز|جهزت|جهز|سحب)\s+)?(?:(?:ال)?ترانزيت\s+)?(?:من\s+)?م(?:\s*[.:：\-/]\s*|\s+)(\S.*)$/;
 // [1201] «Dydrofem tab 20pcs مذخر امازون» (كربلاء 2026-12-01): المذخر في ذيل سطر الصنف اللاتيني.
 const ITEM_TAIL_WAREHOUSE_RE = /^(.*[a-z].*?)\s+(?:من\s+)?(?:ال)?(?:مذخر|م)(?:\s*[.:：\-/]\s*|\s+)([؀-ۿ].*)$/i;
 // «تم سحب صيدلية السراي» (الناصرية): فعل قبل «صيدلية» ليس منطقة.
@@ -146,7 +148,8 @@ const PHARMACY_VERB_RE = /^(?:تم\s+)?(?:ال)?(?:سحب|تجهيز|توفير|
 const PHARMACY_LABEL_ONLY_RE = /^(?:ال)?صيدلي[ةه]$/;
 // [1205] «وتحويلهن دايركت إلى صيدلية اليوم» (الأنبار): «إلى/من صيدلية …» في جملة ملاحظة لا صيدلية ثانية.
 // [1206] «ابو طيبه ابو الصيدلية راح يسحبه» (ذي قار): «ابو/صاحب الصيدلية» = صاحبها، لا صيدلية ثانية.
-const NOTE_BEFORE_PHARMACY_RE = /(?:^|\s)(?:الى|إلى|لل|من|عن|ب|ابو|أبو|ام|أم|صاحب|مالك|مدير|موظف|دكتور|دكتورة)$/;
+// [1208] «سيتم التواصل مع الصيدلية لتوفير المادة» (ذي قار): «مع الصيدلية» ملاحظة.
+const NOTE_BEFORE_PHARMACY_RE = /(?:^|\s)(?:الى|إلى|لل|من|عن|ب|مع|ابو|أبو|ام|أم|صاحب|مالك|مدير|موظف|دكتور|دكتورة)$/;
 const BONUS_LINE_RE = /^(?:ال)?بونص\s*[:：]?\s*(\d+)\s*([%٪])?$/;
 // [/1201]
 // [1201b] «م القمة 50 biogest 200mg» (الحلة 2026-12-01): «م/مذخر» واسم عربي (1–3 كلمات) في **أول**
@@ -269,7 +272,7 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
   let pharmacyLabel = false; // [1205]
   let pulledByPharmacy = false; // [1206]
   // [/1201]
-  lines.forEach((line, idx) => {
+  const handle = (line, idx) => {
     let m;
     // «@244168991453375» — إشارة واتساب لعضو، ليست صنفاً ولا ترويسة.
     if (MENTION_LINE_RE.test(line)) return;
@@ -290,8 +293,10 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
     lastContentIdx = idx;
     // «10 قطعة» وحدها في سطر بعد «Amikavir 5 amp» (كروب الديوانية #220، 2026-11-17):
     // هي كمية الصنف الذي فوقها، و«5 amp» حجم العبوة في اسمه. تُلصق بسطره بين قوسين.
-    if ((m = line.match(QTY_ONLY_RE)) && qtyTarget >= 0 && qtyTarget === itemLines.length - 1
-        && !parseItemLine(itemLines[qtyTarget])) {
+    // [1208] «Devit-3   5000 ⏎ 10 قطع» (ذي قار): الرقم المجرّد في سطر الصنف جرعة حين يليه سطر كمية —
+    // قُرئ «5000» كمية فانزاحت كميات ما بعده وضاع الصنف. strict = بلا قواعد الرقم المجرّد.
+    if ((m = matchQtyOnly(line)) && qtyTarget >= 0 && qtyTarget === itemLines.length - 1
+        && !parseItemLine(itemLines[qtyTarget], { strict: true })) {
       itemLines[qtyTarget] += ` (${m[1]}${m[2] != null ? `+${m[2]}` : ''})`;
       qtyTarget = -1;
       lastItemIdx = idx;
@@ -310,7 +315,7 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
     // [arabic-item-qty] «ديدروفوم» ⏎ «٣٠ق» (2026-11-23): اسم صنف عربي بلا رقم في سطر وكميته في
     // السطر التالي. كان الاسم يُعدّ ترويسة (منطقة) و«30ق» صنفاً بكمية 0. سطر الكمية الوحيد يجعل
     // السطر العربي فوقه صنفاً — ما لم يكن منطقة مسجّلة أو مذخراً معروفاً أو جملة.
-    if ((m = line.match(QTY_ONLY_RE)) && loose.length && loose[loose.length - 1].idx === idx - 1) {
+    if ((m = matchQtyOnly(line)) && loose.length && loose[loose.length - 1].idx === idx - 1) {
       const prev = loose[loose.length - 1];
       if (prev.text.split(/\s+/).length <= 3 && !areaOf(prev.text) && !isKnownWarehouse(prev.text)
           && !TAIL_NOT_WAREHOUSE_RE.test(` ${prev.text} `)) {
@@ -323,8 +328,8 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
     }
     // [/arabic-item-qty]
     // [1201] كمية وحدها قبل أن يُكتب صنفها — تنتظر سطر الصنف التالي.
-    if ((m = line.match(QTY_ONLY_RE)) && pendingQty == null) {
-      pendingQty = { text: `${m[1]}${m[2] != null ? `+${m[2]}` : ''}`, raw: line, idx };
+    if ((m = matchQtyOnly(line)) && pendingQty == null) {
+      pendingQty = { text: `${m[1]}${m[2] != null ? `+${m[2]}` : ''}`, raw: wordQty(line), idx };
       return;
     }
     if (!HAS_LATIN.test(line)) line = line.replace(PHARMACY_VERB_RE, ''); // اللاتيني لـINLINE_PHARMACY_RE
@@ -340,6 +345,10 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
     if ((m = line.match(WAREHOUSE_LINE_RE)) && !HAS_LATIN.test(line)) {
       // «تجهز ترانزيت من مذخر الناقوس بسبب عدم الانضمام…» ← «الناقوس» فقط.
       header.warehouse ??= cleanWarehouseName(m[1]);
+      // [1208] ما قبل «مذخر» في السطر نفسه: «صيدلية الفستق مذخر امازون» (كربلاء) — الصيدلية؛
+      // «قطعة وحدة من مذخر الرواد» (الحلة) — كمية الصنف أعلاه. غيرهما («تجهز ترانزيت من») يُهمل.
+      const pre = tidy(line.slice(0, m.index).replace(/\s+(?:من|و)$/, ''));
+      if (pre && (matchQtyOnly(pre) || PHARMACY_LINE_RE.test(pre))) handle(pre, idx);
       return;
     }
     // «م. الضامن ص. علاء» في سطر واحد بلا سهم يكمل لفرع «ص» المضمَّنة أدناه.
@@ -358,13 +367,16 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
     }
     // [/1205]
     if ((m = line.match(PHARMACY_LINE_RE))) {
+      // [1208] «صيدلية السراي 10 قطع» (ذي قار): كمية الصنف أعلاه في ذيل سطر الصيدلية — ليست من اسمها.
+      const qt = HAS_LATIN.test(m[1]) ? null : wordQty(tidy(m[1])).match(PHARMACY_QTY_TAIL_RE);
       header.pharmacyLines++;
       if (header.pharmacy == null) {
-        let ph = tidy(m[1]);
+        let ph = qt ? tidy(qt[1]) : tidy(m[1]);
         const wh = HAS_LATIN.test(ph) || HAS_DIGIT.test(ph) ? null : ph.match(PHARMACY_TAIL_WAREHOUSE_RE);
         if (wh) { ph = tidy(wh[1]); header.warehouse ??= cleanWarehouseName(wh[2]); }
         header.pharmacy = ph; pharmacyIdx = idx;
       }
+      if (qt) handle(qt[2], idx);
       return;
     }
     // «تم تجهيز صيدلية الفيحاء Amuklavin 625mg» ⏎ «عدد 50»: الصيدلية ترويسة والباقي صنف.
@@ -374,7 +386,7 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
       line = tidy(m[3]);
     }
     // [trailing-pharmacy]
-    if ((m = line.match(TRAILING_PHARMACY_RE))) {
+    if ((m = line.match(TRAILING_PHARMACY_RE)) && !NOTE_BEFORE_PHARMACY_RE.test(m[1])) { // [1208] «… مع الصيدلية لتوفير المادة»
       header.pharmacyLines++;
       if (header.pharmacy == null) {
         let ph = tidy(m[2]);
@@ -418,15 +430,20 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
     }
     qtyTarget = -1; // [1201] سطر عربي حرّ يقطع انتظار الكمية
     if (line.split(/\s+/).length <= MAX_HEADER_WORDS) loose.push({ text: line, idx });
-  });
+  };
+  lines.forEach(handle);
   // [1201] كمية لم يأتِ بعدها صنف: تبقى سطراً كما كانت (يراها المراجِع).
   if (pendingQty) itemLines.push(pendingQty.raw);
 
   // [1201] بلا «ص» والمذخر مُعلَّم: سطر عربي حرّ **وحيد** (ليس منطقة ولا ملاحظة ولا المذخر نفسه)
   // هو الصيدلية — «مركز روما لزراعه الشعر»، «م. الضامن ⬅️ هديل»، «ابن حيان ⏎ مذخر الراية».
-  if (header.pharmacy == null && header.pharmacyLines === 0 && (header.warehouse || pulledByPharmacy) && itemLines.length) {
-    const sameWh = (t) => { const w = warehouseOf(t); return w != null && normKey(w) === normKey(header.warehouse); };
-    const cands = loose.filter(l => !areaOf(l.text) && !sameWh(l.text) && !TAIL_NOT_WAREHOUSE_RE.test(` ${l.text} `));
+  // [1208] «Ziver 10p ⏎ العقيق» (كربلاء، صاحب المشروع: «بعض الأحيان لا تُذكر ص أو صيدلية قبل الاسم»):
+  // بلا مذخر أيضاً — السطر العربي القصير الوحيد (ليس منطقة ولا مذخراً معروفاً ولا جملة) هو الصيدلية.
+  const looseOnly = !header.warehouse && !pulledByPharmacy;
+  if (header.pharmacy == null && header.pharmacyLines === 0 && itemLines.length) {
+    const sameWh = (t) => { const w = warehouseOf(t); return w != null && (looseOnly || normKey(w) === normKey(header.warehouse)); };
+    const cands = loose.filter(l => !areaOf(l.text) && !sameWh(l.text) && !TAIL_NOT_WAREHOUSE_RE.test(` ${l.text} `)
+      && (!looseOnly || (l.text.split(/\s+/).length <= 4 && !LOOSE_NOT_PHARMACY_RE.test(l.text))));
     // «سر الدواء/ الحارثية» بفاصل: صيدلية ومنطقة أم العكس؟ يبقى للموديل كما كان.
     if (cands.length === 1 && !/[-/–]/.test(cands[0].text)) {
       header.pharmacy = cands[0].text;
@@ -510,10 +527,37 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
 // «ق» = قطعة («Nasomista 20 ق»، كروب الديوانية 2026-11-17).
 // «عدد 10» سطراً وحده تحت الصنف (كروب Basra nasq، 2026-11-18).
 // «باكيت» = علبة («Osteron 8mg / 4ml / 5 باكيت»، ذي قار 2026-11-23).
-const COUNT_UNIT = String.raw`(?:p|pc|pcs|psc|pk|pkt|pack|packs|box|boxes|(?:ال)?عدد|ع|علب[ةه]?|علب|حب[ةه]|شريط|قطع[ةه]?|باكيت(?:ات)?|بايكت|بكيت|باكت|بكت|ق)`;
+const COUNT_UNIT = String.raw`(?:p|pc|pcs|psc|pk|pkt|pack|packs|box|boxes|(?:ال)?عدد|ع|علب[ةه]?|علب|حب[ةه]|حبات|شريط|قطع[ةه]?|باكيت(?:ات)?|بايكت|بكيت|باكت|بكت|امبول(?:[ةه]|ات)?|قنين[ةه]|ق)`;
 // سطر كمية وحده: «10 قطعة»، «(10)»، «10+2 علبة»، «10».
 // والوحدة قبل الرقم «ع 10» (#228).
 const QTY_ONLY_RE = new RegExp(String.raw`^\(?\s*(?:${COUNT_UNIT}\s*)?(\d+)\s*(?:\+\s*(\d+)\s*)?${COUNT_UNIT}?\s*\)?$`, 'i');
+// [1208] الكمية بالحروف بجوار وحدتها: «قطعة وحدة» = 1 (الحلة 2026-12-08)، «قطعتين» = 2، «ثلاث علب» = 3.
+// تُحوَّل أرقاماً للقراءة فقط (سطر الصنف يبقى كما كُتب). بلا وحدة لا تحويل («خمسة» وحدها اسم محتمل).
+const AR_UNIT_SG = String.raw`(?:قطع[ةه]|علب[ةه]|حب[ةه]|شريط|باكيت|امبول[ةه]?|قنين[ةه])`;
+const AR_UNIT_DUAL = { قطعتين: 'قطعة', علبتين: 'علبة', حبتين: 'حبة', شريطين: 'شريط', باكيتين: 'باكيت', امبولتين: 'امبولة', قنينتين: 'قنينة' };
+const AR_NUM_WORDS = [
+  ['واحد[ةه]?|وحد[ةه]', 1], ['اثنين|اثنان|ثنين|تنين', 2], ['ثلاث[ةه]?|تلات[ةه]?', 3], ['اربع[ةه]?|أربع[ةه]?', 4],
+  ['خمس[ةه]?', 5], ['ست[ةه]?', 6], ['سبع[ةه]?', 7], ['ثمان[يى][ةه]?|ثمن[ةه]?', 8], ['تسع[ةه]?', 9], ['عشر[ةه]?', 10],
+  ['عشرين', 20], ['ثلاثين|تلاثين', 30], ['اربعين|أربعين', 40], ['خمسين', 50], ['مي[ةه]|مئ[ةه]', 100],
+];
+const AR_PLURAL_UNIT = String.raw`(?:قطع|علب|حبات|اشرطة|شرايط|باكيتات|امبولات|قناني)`;
+export function wordQty(s) {
+  let t = String(s ?? '');
+  if (!/[؀-ۿ]/.test(t)) return t;
+  t = t.replace(new RegExp(String.raw`(^|\s)(${Object.keys(AR_UNIT_DUAL).join('|')})(?=\s|$)`, 'g'), (_, a, w) => `${a}2 ${AR_UNIT_DUAL[w]}`);
+  for (const [w, n] of AR_NUM_WORDS) {
+    // «قطعة وحدة»/«علبة واحدة» (الوحدة أولاً) و«ثلاث قطع»/«قطعة واحدة» (العدد أولاً).
+    t = t.replace(new RegExp(String.raw`(^|\s)(${AR_UNIT_SG})\s+(?:${w})(?=\s|$)`, 'g'), `$1${n} $2`)
+      .replace(new RegExp(String.raw`(^|\s)(?:${w})\s+(${AR_UNIT_SG}|${AR_PLURAL_UNIT})(?=\s|$)`, 'g'), `$1${n} $2`);
+  }
+  return t;
+}
+const matchQtyOnly = (l) => wordQty(l).match(QTY_ONLY_RE);
+// «السراي 10 قطع» — كمية بوحدتها (إلزامية) في ذيل اسم الصيدلية.
+const PHARMACY_QTY_TAIL_RE = new RegExp(String.raw`^(.*?[؀-ۿ].*?)\s+(\(?\s*\d+\s*(?:\+\s*\d+\s*)?${COUNT_UNIT}\s*\)?)$`, 'i');
+// سطر عربي حرّ لا يُعدّ اسم صيدلية: جملة حالة/وعد/مجاملة.
+const LOOSE_NOT_PHARMACY_RE = /^(?:تم|سيتم|سوف|راح|رح|يتم|ويتم|يرجى|ارجو|أرجو|الرجاء|رجاء|شكرا|مشكور|بعد|قبل|مع|حسب|عند|اليوم|باجر|غدا|هسه|هسة|ان|إن|اذا|إذا|لان|لأن|كول|زيار[ةه]|موافق[ةه]?|الموافق[ةه]|ملاحظ[ةه]|صباح|مساء|السلام|سلام|هلا|مرحبا|اهلا|أهلا|تحياتي|الحمد|يا|استاذ|أستاذ|دكتور|د)(?:\s|$)/;
+// [/1208]
 // «(5)»، «(10p)»، «( 10 علبة )» في آخر السطر.
 // والبونص داخل القوس «(30+3)»، والقوس الختامي اختياري («Potafast (10+1» كما كتبها مندوب،
 // 2026-11-11). القوس الافتتاحي إلزامي هنا — بدونه يبقى «Pandev 40» تركيزاً لا كمية.
@@ -539,6 +583,8 @@ const UNIT_WRAP_QTY_END = new RegExp(String.raw`\s${COUNT_UNIT}\s*(\d+)\s*${COUN
 // الوحدة (أو البونص «10+1») إلزامية: رقم وحده في أول السطر قد يكون جزءاً من الاسم.
 const UNIT_QTY_START = new RegExp(String.raw`^(\d+)\s*(?:\+\s*(\d+)\s*)?${COUNT_UNIT}\s+(?=\S)`, 'i');
 const PLUS_QTY_START = /^(\d+)\s*\+\s*(\d+)\s+(?=\S)/;
+// [1208] «ق 50 Genthaver 1 Amp» (ميسان): الوحدة ثم الرقم ثم الاسم.
+const UNIT_BEFORE_QTY_START = new RegExp(String.raw`^${COUNT_UNIT}\s*[.:]?\s*(\d+)\s*(?:\+\s*(\d+)\s*)?\s+(?=[a-z؀-ۿ])`, 'i');
 // «5 ديفيت 50,000» — رقم بلا وحدة قبل اسم **عربي** (كروب ميسان، 2026-11-23). الاسم العربي
 // لا يبدأ برقم، فالرقم كمية؛ وما بعد الاسم جرعة. اللاتيني يبقى ملتبساً («5 FU cream»).
 const ARABIC_QTY_START = /^(\d+)\s+(?=[ء-ي]{3,})/;
@@ -578,7 +624,11 @@ const FORM_NUM_END = /^(.*?[a-z].*?\s(?:tabs?|tablets?|caps?|capsules?|amps?|amp
  */
 export function parseItemLine(line, opts = {}) {
   // [1201] «Selovita >>10p» (السماوة): «>>» فاصل بين الاسم والكمية.
-  const s = tidy(toLatinDigits(line).replace(/>+/g, ' '));
+  // [1208] «Osetron Amp 8mg/4ml .10 ق»، «ق 10. Osetron …» (ميسان): نقطة فاصلة ملتصقة بالكمية — تُحذف
+  // (لا تمسّ العشري «0.5mg»: النقطة هنا أول كلمة أو بعد رقم يليه فراغ). والكمية بالحروف «قطعتين».
+  const s = tidy(wordQty(toLatinDigits(line).replace(/>+/g, ' '))
+    .replace(/(^|\s)\.+(?=\s|\d)/g, '$1').replace(/(\d)\.(?=\s)/g, '$1'));
+  const strict = opts.strict === true; // [1208] بلا قواعد الرقم المجرّد (جرعة أم كمية؟)
   let m, name, quantity, bonus = null;
   if ((m = s.match(PAREN_QTY_END)) || (m = s.match(CLOSE_QTY_END))) {
     quantity = Number(m[1]); name = s.slice(0, m.index);
@@ -593,8 +643,8 @@ export function parseItemLine(line, opts = {}) {
     bonus = m[3] ? Math.round(quantity * Number(m[2]) / 100) : Number(m[2]); // [1205] «+30%»
   } else if ((m = s.match(UNIT_WRAP_QTY_END)) || (m = s.match(UNIT_QTY_END)) || (m = s.match(UNIT_FIRST_QTY_END))) {
     quantity = Number(m[1]); name = s.slice(0, m.index);
-  } else if ((m = s.match(UNIT_QTY_START)) || (m = s.match(PLUS_QTY_START)) || (m = s.match(ARABIC_QTY_START))
-      || (m = s.match(LATIN_QTY_START))) { // [1201b]
+  } else if ((m = s.match(UNIT_QTY_START)) || (m = s.match(UNIT_BEFORE_QTY_START)) || (m = s.match(PLUS_QTY_START))
+      || (m = s.match(ARABIC_QTY_START)) || (m = s.match(LATIN_QTY_START))) { // [1201b] [1208]
     quantity = Number(m[1]); name = s.slice(m[0].length);
     if (m[2] != null) bonus = Number(m[2]);
   } else if ((m = s.match(COUNT_WORD_START_QTY_END)) && NAME_FORM_OR_DOSE_RE.test(m[1])) {
@@ -605,9 +655,12 @@ export function parseItemLine(line, opts = {}) {
     // ما قبل الكمية + ما بعدها = الاسم بجرعته («Amoklavin 1g»).
     quantity = Number(m[1]); name = `${s.slice(0, m.index)} ${s.slice(m.index + m[0].length)}`;
     if (m[2] != null) bonus = Number(m[2]);
+  } else if (strict) {
+    return null;
   } else if ((m = s.match(DOSE_NUM_END))) {
     quantity = Number(m[2]); name = m[1]; // [1201]
-  } else if ((m = s.match(BRAND_DOSE_NUM_END))) {
+  } else if ((m = s.match(BRAND_DOSE_NUM_END)) && Number(m[2]) < 1000) {
+    // [1208] «Devit-3 5000» وحده: 5000 جرعة لا كمية (رقم ألفي بلا وحدة لا يُقرأ كمية).
     quantity = Number(m[2]); name = m[1]; // [1205]
   } else if ((m = s.match(FORM_NUM_END)) && typeof opts.formNumberQty === 'function'
       && opts.formNumberQty(tidy(m[1]), Number(m[2]))) {

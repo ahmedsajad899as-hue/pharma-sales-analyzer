@@ -672,5 +672,39 @@ check('منطقة الموديل غير المذكورة في سطر المذخ�
 }
 // [/1206b]
 
+// [1208] 11 حالة من صاحب المشروع 2026-12-08 (السماوة، ميسان، ذي قار، كربلاء، الحلة، الديوانية).
+{
+  const { makeFormNumberQty } = await import('../server/lib/formNumberQty.js');
+  const { isFeedbackText } = await import('../server/modules/orders/order-trigger.js');
+  const formNumberQty = makeFormNumberQty(['GLUTHION 600mg', 'Pandev 40mg', 'DEVIT 3 5000 I.U']);
+  const show = (s) => {
+    const r = parseOrderText(s);
+    return [r.header.pharmacy, r.header.warehouse, r.itemLines.map(l => { const p = parseItemLine(l, { formNumberQty }); return p ? `${p.name}=${p.quantity}+${p.bonus ?? 0}` : `✗ ${l}`; })];
+  };
+  const C = [
+    ['#1 «عدد Azitro susp > 30» صيدلية واحدة', 'ص الحرمين\nعدد Azitro susp > 30\nعدد Pandev 40 mg > 10\nعدد Losapres 50/12.5 > 10\n\nجهزت م الرافدين ..', ['الحرمين', 'الرافدين', ['Azitro susp=30+0', 'Pandev 40 mg=10+0', 'Losapres 50/12.5=10+0']]],
+    ['#3 «8mg/4ml .10 ق» نقطة ملتصقة', 'Genthaver 1 Amp . 50 ق\nSelovita Amp . 30ق\nOsetron Amp 8mg/4ml .10 ق\nص الكندي\nمذخر الجنوب\n@35532415484068', ['الكندي', 'الجنوب', ['Genthaver 1 Amp=50+0', 'Selovita Amp=30+0', 'Osetron Amp 8mg/4ml=10+0']]],
+    ['#3 «ق 10. Osetron …» الوحدة أولاً', 'ق 50 . Genthaver 1 Amp\nق.30 . Selovita Amp\nق 10. Osetron Amp 8mg/4ml\nص الكندي\nمذخر الجنوب', ['الكندي', 'الجنوب', ['Genthaver 1 Amp=50+0', 'Selovita Amp=30+0', 'Osetron Amp 8mg/4ml=10+0']]],
+    ['#4 «Devit-3   5000 ⏎ 10 قطع» جرعة لا كمية', '- Candexil plus 16/12.5 mg\n20 قطعة\n\n- Devit-3  50,000\n10 قطع\n\n- Devit-3   5000\n10 قطع\n\n- Devit-3  10,000\n10 قطع\n\n- Degastrol 30 mg\n10 قطع\n\nصيدلية سلسبيل\nمذخر دجلة\n@229880172130377', ['سلسبيل', 'دجلة', ['Candexil plus 16/12.5 mg=20+0', 'Devit-3 50000=10+0', 'Devit-3 5000=10+0', 'Devit-3 10000=10+0', 'Degastrol 30 mg=10+0']]],
+    ['#5 «صيدلية الفستق مذخر امازون»', '20 pcs dydrofem tab\n20 pcs vomibreak tab\nصيدلية الفستق مذخر امازون', ['الفستق', 'امازون', ['dydrofem tab=20+0', 'vomibreak tab=20+0']]],
+    ['#6 «صيدلية جمانه مذخر الراية»', 'Biogest 200mg 50 pcs\nDydrofem tab 10mg 200pcs\nصيدلية جمانه مذخر الراية', ['جمانه', 'الراية', ['Biogest 200mg=50+0', 'Dydrofem tab 10mg=200+0']]],
+    ['#7 «قطعة وحدة من مذخر الرواد» = 1', 'صيدلية الاختيار\n\nGerolin\nقطعة وحدة من مذخر الرواد', ['الاختيار', 'الرواد', ['Gerolin=1+0']]],
+    ['#8 «ترانزيت م. الغدير» + «Glutathione 4»', 'Glutathione 4\nترانزيت م. الغدير ⬅️ ص. هالة معن', ['هالة معن', 'الغدير', ['Glutathione=4+0']]],
+    ['#9 «العقيق» بلا «ص»', 'Ziver 10p\nالعقيق\nتم التوفير من قبل الصيدلية', ['العقيق', null, ['Ziver=10+0']]],
+    ['#10 «صيدلية السراي 10 قطع»', 'تم سحب Amuklavin syrp 457mg\nصيدلية السراي 10 قطع', ['السراي', null, ['Amuklavin syrp 457mg=10+0']]],
+  ];
+  for (const [label, text, want] of C) check(`1208 ${label}`, show(text), want);
+  check('1208 #9 سطر وحيد بلا مذخر = الصيدلية', parseOrderText('Pandev 40 (10)\nالنور').header.pharmacy, 'النور');
+  check('1208 «قطعتين» = 2', parseItemLine('Gerolin قطعتين'), { name: 'Gerolin', quantity: 2, bonus: null });
+  check('1208 «ثلاث علب» = 3', parseItemLine('Pandev 40 ثلاث علب'), { name: 'Pandev 40', quantity: 3, bonus: null });
+  check('1208 «Devit-3 5000» وحده لا كمية 5000', parseItemLine('Devit-3 5000'), null);
+  const fbText = 'بعد كول علمي للدكتور علي فاخر الزيدي / اخصائي الكسور والعظام كلاس A+\nتم الموافقة على توفير أيتم devit-3 50,000 سيتم التواصل مع الصيدلية لتوفير المادة';
+  check('1208 #11 وعد توفير بعد زيارة طبيب ليس طلبية', isFeedbackText(fbText), true);
+  check('1208 #11 «مع الصيدلية لتوفير المادة» ليست صيدلية', parseOrderText(fbText).header.pharmacy, null);
+  check('1208 «تم توفير عدد 10 devit» طلبية', isFeedbackText('تم توفير عدد 10\ndevit-3 50,000\nصيدلية ديماس'), false);
+  check('1208 «Glutathione» ← GLUTHION (هيكل بلا جرعة)', brandDoseFallback('Glutathione', [{ id: 1, name: 'GLUTHION 600mg' }, { id: 2, name: 'Pandev 40mg' }])?.canonicalItem?.id, 1);
+}
+// [/1208]
+
 console.log(failed ? `\n✗ ${failed} فشل` : '\n✓ كلها ناجحة');
 process.exit(failed ? 1 : 0);

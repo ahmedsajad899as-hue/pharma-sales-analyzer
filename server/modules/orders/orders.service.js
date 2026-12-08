@@ -182,7 +182,9 @@ export function brandDoseFallback(name, catalog) {
     return b === brand || (b.length >= 4 && similarity(b, brand) >= 0.75) || oneSwap(b, brand);
   });
   // [vowel-skel] Senral ← Sineral — فقط إن كُتبت جرعة: الجرعة تؤكّد الصنف أدناه.
-  if (!family.length && doseNumbers(name).length) family = vowelSkeletonFamily(brand, catalog);
+  // [1208] «Glutathione» = «GLUTHION 600mg» (الديوانية 2026-12-08): هيكل ≥5 حروف (GLTHN) يكفي بلا جرعة —
+  // ما زال يشترط علامة واحدة في الكتالوج كله، وأكثر من صنف لها = اقتراحات بلا ربط.
+  if (!family.length && (doseNumbers(name).length || latinSkeleton(brand).length >= 5)) family = vowelSkeletonFamily(brand, catalog);
   // اسم عربي والكتالوج لاتيني («ديتركس iv» ← DAYTRIX، كروب ميسان 2026-11-21): هيكل
   // الحروف الساكنة. يُربط فقط إن طابق علامةً لاتينية **واحدة** تماماً — علامتان بنفس
   // الهيكل، أو فرق حرف، = اقتراحات بلا ربط.
@@ -1441,7 +1443,43 @@ export async function splitRowsByOwner(rows, user) {
   const isNoteLeftover = (r) => r._itemId == null && !(Number(r.quantity) > 0)
     && !/[a-z\d]/i.test(String(r.item ?? '')) && !(candidatesByRow.get(r) || []).length;
   const realKeep = byManager.size ? keep.filter(r => !isNoteLeftover(r)) : keep;
+  // [1208] رسالة واحدة لمندوب واحد = طلبية واحدة (السماوة 2026-12-08، «ص الحرمين»: Azitro+Pandev عند مدير
+  // وLosapres عند آخر فانقسمت لطلبيتين وكلتاهما للمندوب نفسه). تبقى كاملةً عند مدير المندوب بين المالكين،
+  // وإلا عند صاحب أكثر الأصناف.
+  const together = await keepOneRepTogether(rows, realKeep, [...byManager.values()], user);
+  if (together) return together;
   return { keep: realKeep, forwards: [...byManager.values()] };
+}
+
+const repNameKey = (s) => String(s ?? '').trim().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ');
+async function keepOneRepTogether(rows, keep, forwards, user) {
+  if (forwards.length + (keep.length ? 1 : 0) < 2) return null;
+  const reps = new Set(rows.filter(Boolean).map(r => repNameKey(r.scientificRep)).filter(Boolean));
+  if (reps.size !== 1) return null;
+  const rep = [...reps][0];
+  let managerIds = new Set();
+  try {
+    const users = await prisma.user.findMany({
+      where: { officeId: user.officeId, role: 'scientific_rep', isActive: true },
+      select: { displayName: true, username: true, managersOfUser: { select: { managerId: true } } },
+    });
+    const u = users.find(x => repNameKey(x.displayName) === rep || repNameKey(x.username) === rep);
+    managerIds = new Set((u?.managersOfUser || []).map(m => m.managerId));
+  } catch (e) { console.error('[orders] مدراء المندوب (دمج الطلبية):', e?.message); }
+  const inAny = new Set([...keep, ...forwards.flatMap(f => f.rows)]);
+  const all = rows.filter(r => inAny.has(r)); // ترتيب الرسالة
+  const ofRep = forwards.filter(f => managerIds.has(f.managerId));
+  let dest = ofRep.length === 1 ? ofRep[0] : null;
+  if (!dest) {
+    const most = Math.max(keep.length, ...forwards.map(f => f.rows.length));
+    // التعادل: صاحب أول صنف في الرسالة.
+    const firstOwner = (g) => Math.min(...g.map(r => rows.indexOf(r)));
+    const cands = [...(keep.length === most ? [{ keepGroup: true, rows: keep }] : []), ...forwards.filter(f => f.rows.length === most)];
+    cands.sort((a, b) => firstOwner(a.rows) - firstOwner(b.rows));
+    dest = cands[0];
+  }
+  console.log(`[orders] طلبية مندوب واحد (${rep}) لم تُقسَّم — ${all.length} صنف عند ${dest.keepGroup ? 'حساب الكروب' : dest.managerName}`);
+  return dest.keepGroup ? { keep: all, forwards: [] } : { keep: [], forwards: [{ ...dest, rows: all }] };
 }
 
 const displayNameOf = (u) => u?.displayName?.trim() || u?.username || '';
