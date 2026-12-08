@@ -40,7 +40,7 @@ export interface Entry {
   canEdit: boolean;
 }
 
-interface RepOption { userId: number; name: string; company: string | null }
+interface RepOption { userId: number; name: string; company: string | null; province?: string | null; role?: string | null }
 interface NearbyRow { name: string; specialty: string; className: string }
 interface Coords { latitude: number; longitude: number; accuracy: number }
 interface DupMatch { id: number; name: string; areaName: string; nearPharmacies: string[]; repName?: string | null }
@@ -352,6 +352,9 @@ export default function RepFieldSurveyPage() {
   const [loading, setLoading]     = useState(true);
   const [loadError, setLoadError] = useState('');
   const [repFilter, setRepFilter] = useState<number | ''>('');
+  // تقسيم فلتر المندوبين: حسب الشركة الرئيسية أو حسب المحافظة/بغداد
+  const [groupBy, setGroupBy] = useState<'company' | 'province'>('company');
+  const [groupFilter, setGroupFilter] = useState('');
   const [kindFilter, setKindFilter] = useState<'all' | Kind>('all');
   const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
   const [search, setSearch]       = useState('');
@@ -448,15 +451,41 @@ export default function RepFieldSurveyPage() {
     areas:      areaSummary.length,
   }), [entries, areaSummary]);
 
+  // START rep-groups
+  const NO_COMPANY = 'بدون شركة';
+  const groupOf = useCallback(
+    (r: RepOption) => (groupBy === 'company' ? (r.company || NO_COMPANY) : (r.province || 'بغداد')),
+    [groupBy],
+  );
+  const hasGroups = reps.some(r => r.province);
+  const repGroups = useMemo(() => {
+    const m = new Map<string, RepOption[]>();
+    for (const r of reps) {
+      const g = groupOf(r);
+      m.set(g, [...(m.get(g) ?? []), r]);
+    }
+    // بغداد أولاً في تقسيم المحافظات، و«بدون شركة» آخراً
+    return [...m.entries()].sort(([a], [b]) => {
+      const w = (x: string) => (x === 'بغداد' ? -1 : x === NO_COMPANY ? 1 : 0);
+      return w(a) - w(b) || a.localeCompare(b, 'ar');
+    });
+  }, [reps, groupOf]);
+  const groupUserIds = useMemo(() => {
+    if (!groupFilter) return null;
+    return new Set(reps.filter(r => groupOf(r) === groupFilter).map(r => r.userId));
+  }, [reps, groupOf, groupFilter]);
+  // END rep-groups
+
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
     return entries.filter(e => {
       if (kindFilter !== 'all' && e.kind !== kindFilter) return false;
+      if (groupUserIds && !groupUserIds.has(e.userId)) return false;
       if (!q) return true;
       return [e.name, e.areaName, e.specialty, e.repName, ...e.nearPharmacies]
         .some(v => (v ?? '').toLowerCase().includes(q));
     });
-  }, [entries, kindFilter, search]);
+  }, [entries, kindFilter, search, groupUserIds]);
 
   // ── نموذج التسجيل (للمندوب فقط) ────────────────────────────────────────
   const [kind, setKind]           = useState<Kind>(isMarketer ? 'pharmacy' : 'doctor');
@@ -1204,14 +1233,41 @@ export default function RepFieldSurveyPage() {
               <button className={`tab ${viewMode === 'list' ? 'tab--active' : ''}`} onClick={() => setViewMode('list')}>📋 قائمة</button>
               <button className={`tab ${viewMode === 'map' ? 'tab--active' : ''}`} onClick={() => setViewMode('map')}>🗺️ خريطة</button>
             </div>
+            {reps.length > 1 && hasGroups && (
+              <>
+                <div className="tabs">
+                  <button className={`tab ${groupBy === 'company' ? 'tab--active' : ''}`} onClick={() => { setGroupBy('company'); setGroupFilter(''); }}>🏢 حسب الشركة</button>
+                  <button className={`tab ${groupBy === 'province' ? 'tab--active' : ''}`} onClick={() => { setGroupBy('province'); setGroupFilter(''); }}>📍 حسب المحافظة</button>
+                </div>
+                <select className="form-input" value={groupFilter} onChange={e => {
+                  setGroupFilter(e.target.value);
+                  const r = reps.find(x => x.userId === repFilter);
+                  if (r && e.target.value && groupOf(r) !== e.target.value) setRepFilter('');
+                }}>
+                  <option value="">{groupBy === 'company' ? 'كل الشركات' : 'كل المحافظات + بغداد'}</option>
+                  {repGroups.map(([g, list]) => <option key={g} value={g}>{g} ({list.length})</option>)}
+                </select>
+              </>
+            )}
             {reps.length > 1 && (
               <select className="form-input" value={repFilter} onChange={e => setRepFilter(e.target.value ? Number(e.target.value) : '')}>
-                <option value="">كل المندوبين</option>
-                {reps.map(r => (
-                  <option key={r.userId} value={r.userId}>
-                    {r.userId === user?.id ? `${r.name} (أنا)` : r.name}{r.company ? ` — ${r.company}` : ''}
-                  </option>
-                ))}
+                <option value="">{groupFilter ? `كل مندوبي ${groupFilter}` : 'كل المندوبين'}</option>
+                {hasGroups
+                  ? repGroups.filter(([g]) => !groupFilter || g === groupFilter).map(([g, list]) => (
+                    <optgroup key={g} label={`${g} (${list.length})`}>
+                      {list.map(r => (
+                        <option key={r.userId} value={r.userId}>
+                          {r.userId === user?.id ? `${r.name} (أنا)` : r.name}
+                          {groupBy === 'company' ? (r.province && r.province !== 'بغداد' ? ` — ${r.province}` : '') : (r.company ? ` — ${r.company}` : '')}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))
+                  : reps.map(r => (
+                    <option key={r.userId} value={r.userId}>
+                      {r.userId === user?.id ? `${r.name} (أنا)` : r.name}{r.company ? ` — ${r.company}` : ''}
+                    </option>
+                  ))}
               </select>
             )}
             {!isMarketer && (

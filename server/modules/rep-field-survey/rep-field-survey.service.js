@@ -156,6 +156,79 @@ async function officeIdsOf(userId) {
   ])];
 }
 
+// ─── موظف المكتب: يرى سيرفي كل من سجّل في مكتبه ─────────────────────────────
+// (طلب المستخدم 2026-12-08) لا يقتصر على المندوبين المعيَّنين له في
+// getManagerRoster: كل سجل لأي شخص (مندوب، تيم ليدر، مدير…) ينتمي لمكتبه —
+// بـ User.officeId أو بشركة من شركات المكتب — يظهر له ويعدّله. بلا مكتب = الكل.
+// START office-wide-survey
+const OFFICE_WIDE_ROLES = new Set(['office_employee']);
+
+async function officeSurveyOwnerIds(user) {
+  const owners = await prisma.repFieldSurveyEntry.findMany({ distinct: ['userId'], select: { userId: true } });
+  const ids = owners.map(o => o.userId);
+  const officeIds = await officeIdsOf(user.id);
+  if (!officeIds.length || !ids.length) return ids;
+  const inOffice = await prisma.user.findMany({
+    where: {
+      id: { in: ids },
+      OR: [
+        { officeId: { in: officeIds } },
+        { companyAssignments: { some: { company: { officeId: { in: officeIds } } } } },
+      ],
+    },
+    select: { id: true },
+  });
+  return inOffice.map(u => u.id);
+}
+
+/** من يرى المدير سجلاتهم: فريقه (getManagerRoster) + لموظف المكتب كل مكتبه. */
+async function viewerOwnerIds(user) {
+  const roster = await getManagerRoster(user);
+  const ids = new Set(roster.reps.map(r => r.userId));
+  if (OFFICE_WIDE_ROLES.has(user.role)) for (const id of await officeSurveyOwnerIds(user)) ids.add(id);
+  return { roster, ids };
+}
+
+/**
+ * الشركة الرئيسية والمحافظة لكل صاحب سجل — لتقسيم فلتر المندوبين.
+ * المحافظة = فريق محافظة نشط هو فيه (أو يقوده)، وإلا «بغداد».
+ */
+async function ownerGroups(userIds) {
+  if (!userIds.length) return new Map();
+  const [assignments, provAssign, led, users] = await Promise.all([
+    prisma.userCompanyAssignment.findMany({
+      where: { userId: { in: userIds } },
+      select: { userId: true, isPrimary: true, company: { select: { name: true } } },
+    }),
+    prisma.provinceRepAssignment.findMany({
+      where: { repUserId: { in: userIds }, isActive: true, team: { isActive: true } },
+      select: { repUserId: true, team: { select: { province: { select: { name: true } } } } },
+    }),
+    prisma.provinceTeam.findMany({
+      where: { leaderUserId: { in: userIds }, isActive: true },
+      select: { leaderUserId: true, province: { select: { name: true } } },
+    }),
+    prisma.user.findMany({ where: { id: { in: userIds } }, select: { id: true, role: true } }),
+  ]);
+  const out = new Map(userIds.map(id => [id, { company: null, province: null, role: null }]));
+  for (const u of users) out.get(u.id).role = u.role;
+  for (const a of assignments) {
+    const g = out.get(a.userId);
+    if (a.company?.name && (a.isPrimary || !g.company)) g.company = a.company.name;
+  }
+  for (const a of provAssign) {
+    const g = out.get(a.repUserId);
+    if (!g.province && a.team?.province?.name) g.province = a.team.province.name;
+  }
+  for (const t of led) {
+    const g = out.get(t.leaderUserId);
+    if (!g.province && t.province?.name) g.province = t.province.name;
+  }
+  for (const g of out.values()) if (!g.province) g.province = 'بغداد';
+  return out;
+}
+// END office-wide-survey
+
 /** معرّف المنطقة القانوني (كتالوج السوبر أدمن + AreaAlias) لاسم منطقة واحد. */
 async function resolveAreaId(name) {
   const trimmed = String(name ?? '').trim();
@@ -515,8 +588,8 @@ export async function updateEntry(user, entryId, body) {
     // فريقه فقط (نفس قائمة العرض)، والأدمن الكل
     // + سجلاته هو (التيم ليدر يسجّل بنفسه)
     if (user.role !== 'admin' && current.userId !== user.id) {
-      const roster = await getManagerRoster(user);
-      if (!roster.reps.some(r => r.userId === current.userId)) {
+      const { ids } = await viewerOwnerIds(user);
+      if (!ids.has(current.userId)) {
         throw new AppError('السجل غير موجود أو لا تملك صلاحية تعديله', 404, 'NOT_FOUND');
       }
     }
@@ -614,8 +687,11 @@ export async function listEntries(user, { repUserId = null, kind = null } = {}) 
     userIds = [user.id, ...scope.peerIds];
   } else if (VIEWER_ROLES.has(user.role)) {
     if (user.role !== 'admin') {
-      const roster = await getManagerRoster(user);
+      const { roster, ids } = await viewerOwnerIds(user);
       reps = roster.reps;
+      // موظف المكتب: + كل من سجّل في مكتبه (يُكمَّل اسمه أدناه من ownerName)
+      const inRoster = new Set(reps.map(r => r.userId));
+      reps = [...reps, ...[...ids].filter(id => !inRoster.has(id)).map(id => ({ userId: id, name: null, company: null }))];
       userIds = reps.map(r => r.userId);
       // التيم ليدر يرى ما سجّله بنفسه أيضاً، ويظهر اسمه أول فلتر المندوبين
       if (user.role === TEAM_LEADER_ROLE && !userIds.includes(user.id)) {
@@ -677,7 +753,24 @@ export async function listEntries(user, { repUserId = null, kind = null } = {}) 
 
   // قائمة المندوبين للفلتر: للمدير فريقه، وللمندوب نفسه + زملاء المكتب الذين
   // يشاركونه مناطقه (مع شركة كلٍّ منهم — فالزملاء قد يكونون على شركات مختلفة).
-  let repsOut = reps.map(r => ({ userId: r.userId, name: r.name, company: r.company?.name ?? null }));
+  let repsOut = reps.map(r => ({ userId: r.userId, name: r.name ?? ownerName.get(r.userId) ?? null, company: r.company?.name ?? null }));
+  if (!scope) {
+    // أسماء من خارج الفريق (موظف المكتب) لم تُحمَّل في people لأن لا سجلات لها بعد
+    const missing = repsOut.filter(r => !r.name).map(r => r.userId);
+    if (missing.length) {
+      const extra = await prisma.user.findMany({ where: { id: { in: missing } }, select: { id: true, displayName: true, username: true } });
+      const nm = new Map(extra.map(u => [u.id, u.displayName || u.username]));
+      repsOut = repsOut.map(r => (r.name ? r : { ...r, name: nm.get(r.userId) ?? '—' }));
+    }
+    // تقسيم الفلتر حسب الشركة الرئيسية والمحافظة/بغداد
+    const groups = await ownerGroups(repsOut.map(r => r.userId));
+    repsOut = repsOut
+      .map(r => {
+        const g = groups.get(r.userId);
+        return { ...r, company: g?.company ?? r.company, province: g?.province ?? 'بغداد', role: g?.role ?? null };
+      })
+      .sort((a, b) => (a.userId === user.id ? -1 : b.userId === user.id ? 1 : String(a.name).localeCompare(String(b.name), 'ar')));
+  }
   if (scope) {
     const visibleOwnerIds = [...new Set(rows.map(r => r.userId))];
     const companyRows = visibleOwnerIds.length
@@ -958,8 +1051,8 @@ async function assertCanReviewRep(viewer, repUserId) {
   if (viewer?.role === 'admin') return;
   if (!VIEWER_ROLES.has(viewer?.role)) throw new AppError('المقارنة للإدارة فقط', 403, 'FORBIDDEN');
   if (viewer.id === repUserId) return;
-  const roster = await getManagerRoster(viewer);
-  if (!roster.reps.some(r => r.userId === repUserId)) throw new AppError('هذا المندوب ليس ضمن فريقك', 403, 'FORBIDDEN');
+  const { ids } = await viewerOwnerIds(viewer);
+  if (!ids.has(repUserId)) throw new AppError('هذا المندوب ليس ضمن فريقك', 403, 'FORBIDDEN');
 }
 
 export async function compareRepSurvey(viewer, repUserId) {
