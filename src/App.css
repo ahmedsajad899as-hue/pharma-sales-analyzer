@@ -3799,7 +3799,16 @@ select.comm-input { cursor: pointer; }
 .rfs-confirm-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .rfs-mode-note { border-right: 3px solid var(--c-warning, #f59e0b); background: var(--c-warning-light, #fffbeb); padding: 8px 12px; border-radius: var(--radius-md); font-size: 13px; margin-bottom: 10px; }
 /* نافذة المقارنة */
-.rfs-compare-modal { max-width: 1100px; width: 96vw; }
+.rfs-compare-modal { max-width: 1400px; width: 98vw; }
+/* مقارنة السيرفي: النافذة بأقصى ارتفاع، والجدول لا يُضغط داخل جسم النافذة
+   (overflow:hidden على table-wrapper كان يقلّصه لارتفاع صغير ويقصّ الأسماء
+   بلا تمرير) — كل المحتوى بطوله والتمرير على جسم النافذة. */
+.rfs-modal.rfs-compare-modal { height: calc(100vh - 24px); max-height: calc(100vh - 24px); }
+.rfs-compare-modal > .modal-body { padding: 14px 18px; gap: 10px; }
+.rfs-compare-modal > .modal-body > * { flex-shrink: 0; }
+.rfs-compare-modal .table-wrapper { overflow: visible; margin-bottom: 8px; }
+.rfs-compare-modal .table-wrapper thead th { position: sticky; top: -14px; z-index: 2; background: #f3f6fb; }
+@media (max-width: 768px) { .rfs-modal.rfs-compare-modal { height: 94vh; max-height: 94vh; } }
 /* النوافذ الطويلة (المقارنة/التأكيدات/التفاصيل) كانت أطول من الشاشة و.modal-overlay
    ثابتة بلا تمرير — فلا تنزل ولا تصعد. الآن جسم النافذة يتمرّر داخلها. */
 .rfs-modal { display: flex; flex-direction: column; max-height: calc(100vh - 40px); }
