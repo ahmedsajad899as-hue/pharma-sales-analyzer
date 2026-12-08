@@ -1150,14 +1150,35 @@ export default function RepFieldSurveyPage() {
               </div>
               {confirmMapOpen && (
                 <SurveyLocationPreview latitude={confirming.latitude} longitude={confirming.longitude}
-                  label={confirming.name} kind={confirming.kind} me={coords} />
+                  label={confirming.name} kind={confirming.kind} me={coords} correcting={confirmMoveLoc} />
               )}
               <label>
-                <input type="checkbox" checked={confirmMoveLoc} onChange={e => setConfirmMoveLoc(e.target.checked)} />
+                <input type="checkbox" checked={confirmMoveLoc} onChange={e => {
+                  const on = e.target.checked;
+                  setConfirmMoveLoc(on);
+                  // التصحيح يعرض الخريطة بالموقعين ويلتقط موقعي الحالي تلقائياً
+                  if (on) {
+                    setConfirmMapOpen(true);
+                    if (!coords && locState !== 'loading') captureLocation();
+                  }
+                }} />
                 تصحيح موقعه إلى موقعي الحالي
                 {confirmDist != null && <span className={confirmDist > 100 ? 'rfs-compare-far' : 'rfs-muted'}> (الموقع المسجَّل يبعد عنك {confirmDist} م)</span>}
               </label>
-              {confirmMoveLoc && !coords && <div className="rfs-muted">اضغط «تحديد الموقع» أعلاه أولاً — يُحفظ موقعك الحالي بدل القديم.</div>}
+              {confirmMoveLoc && !coords && (
+                locState === 'loading'
+                  ? <div className="rfs-muted">جارٍ تحديد موقعك الحالي… الدقة: {liveAcc != null ? `±${Math.round(liveAcc)} م` : 'بانتظار الإشارة'}</div>
+                  : <div className="rfs-muted">
+                      {locError && <span style={{ whiteSpace: 'pre-line' }}>{locError} </span>}
+                      <button type="button" className="btn btn--secondary btn--sm" onClick={captureLocation}>📍 تحديد موقعي الحالي</button>
+                    </div>
+              )}
+              {confirmMoveLoc && coords && (
+                <div className="rfs-muted">
+                  الموقع الجديد محدد (دقة ±{Math.round(coords.accuracy)} م) — يظهر بالأخضر على الخريطة.{' '}
+                  <button type="button" className="btn btn--secondary btn--sm" onClick={captureLocation}>إعادة التحديد</button>
+                </div>
+              )}
               {formError && <div className="alert alert--error">{formError}</div>}
               <div className="rfs-confirm-actions">
                 <button className="btn btn--primary" onClick={sendConfirm} disabled={saving || (confirmMoveLoc && !coords)}>
