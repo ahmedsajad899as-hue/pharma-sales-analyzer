@@ -18,6 +18,7 @@ import { normalizeRepName } from '../scientific-reps/scientific-reps.service.js'
 import { similarity } from '../../lib/fuzzyMatch.js';
 import { distanceMeters } from '../../lib/geo.js';
 import { userFeatureOn } from '../../lib/userFeatures.js';
+import { SPECIALTY_GROUPS, SPECIALTY_SET, canonicalSpecialty } from '../../lib/doctorSpecialties.js';
 
 export const FIELD_REP_ROLE = 'scientific_rep';
 // التيم ليدر ينزل للميدان مع فريقه فيسجّل أطباء/صيدليات بنفسه كالمندوب تماماً —
@@ -82,12 +83,21 @@ async function specialtyRenameMap() {
   }
   return specRenameCache;
 }
-/** الاختصاص المُدخَل (اختياري) بعد تطبيق قواعد التصحيح المعتمدة. */
-async function surveySpecialty(value) {
+/**
+ * الاختصاص المُدخَل (اختياري): من القائمة الموحّدة فقط (doctorSpecialties.js).
+ * كتابة قديمة/حرّة تُردّ لاسمها الموحّد (قاعدة تصحيح معتمدة أو canonicalSpecialty)،
+ * وما لا يُعرف يُرفض — إلا إذا لم يتغيّر عن قيمة السجل الحالية (سجل قديم).
+ */
+async function surveySpecialty(value, current = null) {
   const v = optionalText(value);
   if (!v) return v;
   const s = normAreaText(v);
-  return (await specialtyRenameMap()).get(s) ?? s;
+  if (current != null && s === normAreaText(current)) return current;
+  const mapped = (await specialtyRenameMap()).get(s) ?? s;
+  if (SPECIALTY_SET.has(mapped)) return mapped;
+  const canon = canonicalSpecialty(mapped);
+  if (canon) return canon;
+  throw new AppError(`الاختصاص «${s}» غير موجود في القائمة — اختر اختصاصاً من القائمة`, 400, 'VALIDATION_ERROR');
 }
 /** اسم المنطقة المُدخَل بعد التحقق + تطبيق قواعد التصحيح المعتمدة. */
 async function surveyAreaName(value) {
@@ -704,7 +714,7 @@ export async function updateEntry(user, entryId, body, { skipLog = false } = {})
   if (body?.areaName !== undefined) data.areaName = await surveyAreaName(body.areaName);
   if (body?.notes !== undefined) data.notes = optionalText(body.notes, 1000);
   if (current.kind === 'doctor') {
-    if (body?.specialty !== undefined) data.specialty = await surveySpecialty(body.specialty);
+    if (body?.specialty !== undefined) data.specialty = await surveySpecialty(body.specialty, current.specialty);
     if (body?.className !== undefined) data.className = optionalText(body.className, 100);
     if (body?.nearPharmacies !== undefined) {
       data.nearPharmacies = cleanNearPharmacies(body.nearPharmacies);
@@ -946,6 +956,7 @@ export async function listEntries(user, { repUserId = null, kind = null } = {}) 
     }),
     reps: repsOut,
     mode,
+    specialtyGroups: SPECIALTY_GROUPS,
   };
 }
 
@@ -1027,6 +1038,11 @@ async function renameSurveySpecialty(user, body) {
   const from = normAreaText(requireText(body?.from, 'الاختصاص الحالي مطلوب'));
   const to = normAreaText(requireText(body?.to, 'الاختصاص الجديد مطلوب'));
   if (from === to) throw new AppError('الاسم الجديد مطابق للحالي', 400, 'VALIDATION_ERROR');
+  if (!SPECIALTY_SET.has(to)) throw new AppError('اختر الاختصاص الجديد من القائمة الموحّدة', 400, 'VALIDATION_ERROR');
+  return applySpecialtyRename(user, from, to);
+}
+
+async function applySpecialtyRename(user, from, to) {
   const distinct = await prisma.repFieldSurveyEntry.findMany({
     where: { kind: 'doctor', specialty: { not: null } }, distinct: ['specialty'], select: { specialty: true },
   });
@@ -1043,6 +1059,42 @@ async function renameSurveySpecialty(user, body) {
   ]);
   specRenameCache = null;
   return { from, to, updated: updated.count };
+}
+
+/**
+ * توحيد الاختصاصات تلقائياً: كل اختصاص مكتوب بصيغة غير موحّدة يُردّ لاسمه في
+ * القائمة (canonicalSpecialty). apply=false → معاينة فقط (من ← إلى + العدد،
+ * وما تعذّر فهمه)؛ apply=true → يُطبَّق على كل الأطباء ويُحفظ كقواعد للإدخال اللاحق.
+ */
+export async function autoMergeSpecialties(user, { apply = false } = {}) {
+  if (!canRenameAreas(user)) {
+    throw new AppError('توحيد الاختصاصات متاح لموظف المكتب والمدراء فقط', 403, 'FORBIDDEN');
+  }
+  const groups = await prisma.repFieldSurveyEntry.groupBy({
+    by: ['specialty'], where: { kind: 'doctor', specialty: { not: null } }, _count: { _all: true },
+  });
+  const byNorm = new Map();
+  for (const g of groups) {
+    const k = normAreaText(g.specialty);
+    if (!k) continue;
+    byNorm.set(k, (byNorm.get(k) ?? 0) + g._count._all);
+  }
+  const renames = await specialtyRenameMap();
+  const changes = [];
+  const unmapped = [];
+  for (const [name, count] of byNorm) {
+    if (SPECIALTY_SET.has(name)) continue;
+    const to = SPECIALTY_SET.has(renames.get(name)) ? renames.get(name) : canonicalSpecialty(name);
+    if (to) changes.push({ from: name, to, count });
+    else unmapped.push({ name, count });
+  }
+  changes.sort((a, b) => a.to.localeCompare(b.to, 'ar') || b.count - a.count);
+  unmapped.sort((a, b) => b.count - a.count);
+  let updated = 0;
+  if (apply) {
+    for (const c of changes) updated += (await applySpecialtyRename(user, c.from, c.to)).updated;
+  }
+  return { changes, unmapped, applied: !!apply, updated };
 }
 
 const SA_EDITOR = { id: null, role: 'admin' }; // updateEntry: admin = بلا قيد فريق
@@ -1555,7 +1607,9 @@ export async function mergeComparedEntries(viewer, body) {
   }
   if (!keep.notes && drop.notes) patch.notes = drop.notes;
   if (keep.kind === 'doctor') {
-    if (!keep.specialty && drop.specialty) patch.specialty = drop.specialty;
+    // اختصاص قديم غير موحّد لا يُنقل كما هو (يُرفض في updateEntry) — بل باسمه الموحّد إن عُرف
+    const dropSpec = drop.specialty && (SPECIALTY_SET.has(drop.specialty) ? drop.specialty : canonicalSpecialty(drop.specialty));
+    if (!keep.specialty && dropSpec) patch.specialty = dropSpec;
     if (!keep.className && drop.className) patch.className = drop.className;
     const [kb, db] = await Promise.all([migrateLegacyParent(keep), migrateLegacyParent(drop)]);
     const union = dedupeNames([...kb.nearPharmacies, ...db.nearPharmacies]).slice(0, MAX_NEAR_PHARMACIES);

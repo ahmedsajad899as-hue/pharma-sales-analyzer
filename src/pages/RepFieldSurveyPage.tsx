@@ -116,12 +116,10 @@ function suggestScore(q: string, n: string): number {
 }
 const SUGGEST_MAX = 5;
 
-// الكلاس: خيارات ثابتة فقط. الاختصاص: نفس القائمة لكن تقبل كتابة اسم جديد أيضاً
+// الكلاس: خيارات ثابتة فقط. الاختصاص: اختيار من القائمة الموحّدة فقط (تأتي من
+// الخادم — server/lib/doctorSpecialties.js) فلا يُكتب نفس الاختصاص بصيغ مختلفة.
 const CLASS_OPTIONS = ['A', 'B', 'C'];
-const SPECIALTY_OPTIONS = [
-  'باطنية', 'قلبية', 'نسائية', 'تنفسية', 'كسور', 'مفاصل',
-  'جراحة أعصاب', 'استشارة أعصاب', 'أطفال', 'جراحة', 'أورام', 'ENT',
-];
+interface SpecialtyGroup { group: string; items: string[] }
 
 // تذكّر المنطقة الأخيرة لمدة 4 ساعات من آخر اختيار لها (تفضيل على هذا المتصفح فقط)
 const AREA_MEMORY_KEY = 'rfs-remembered-area';
@@ -361,6 +359,7 @@ export default function RepFieldSurveyPage() {
   const [search, setSearch]       = useState('');
   // وضع السيرفي للمندوب (من الخادم): مشترك = يرى الزملاء + اقتراحات، مستقل = من الصفر
   const [mode, setMode]           = useState<'shared' | 'independent'>('shared');
+  const [specialtyGroups, setSpecialtyGroups] = useState<SpecialtyGroup[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
   // «السيرفي» أو «التأكيدات» (كل من أكّد اسماً موجوداً + مراجعة التعديلات)
   const [pageTab, setPageTab] = useState<'survey' | 'confirmations'>('survey');
@@ -376,6 +375,7 @@ export default function RepFieldSurveyPage() {
       setEntries(isMarketer ? j.data.entries.filter((e: Entry) => e.kind === 'pharmacy') : j.data.entries);
       setReps(j.data.reps);
       setMode(j.data.mode === 'independent' ? 'independent' : 'shared');
+      if (Array.isArray(j.data.specialtyGroups)) setSpecialtyGroups(j.data.specialtyGroups);
     } catch (e: any) {
       setLoadError(e.message);
     } finally {
@@ -465,10 +465,50 @@ export default function RepFieldSurveyPage() {
     return [...map.entries()].map(([name, doctors]) => ({ name, doctors })).sort((a, b) => b.doctors - a.doctors);
   }, [entries]);
   const knownAreas = useMemo(() => areaSummary.map(a => a.area), [areaSummary]);
-  const knownSpecialties = useMemo(
-    () => [...new Set([...SPECIALTY_OPTIONS, ...specialtySummary.map(x => x.name).filter(n => n !== NO_SPECIALTY)])],
-    [specialtySummary],
+  const specialtySet = useMemo(() => new Set(specialtyGroups.flatMap(g => g.items)), [specialtyGroups]);
+  // حقل الاختصاص: قائمة منسدلة فقط. قيمة قديمة خارج القائمة تبقى ظاهرة «(قديم)»
+  // حتى يُختار بديلها — لا كتابة حرّة.
+  const specialtySelect = (value: string, onChange: (v: string) => void, opts: { className?: string; placeholder?: string; disabled?: boolean } = {}) => (
+    <select
+      className={opts.className ?? 'form-input'}
+      value={value}
+      disabled={opts.disabled}
+      onChange={e => onChange(e.target.value)}
+    >
+      <option value="">{opts.placeholder ?? '— اختر الاختصاص —'}</option>
+      {value && !specialtySet.has(value) && <option value={value}>{value} (قديم)</option>}
+      {specialtyGroups.map(g => (
+        <optgroup key={g.group} label={g.group}>
+          {g.items.map(it => <option key={it} value={it}>{it}</option>)}
+        </optgroup>
+      ))}
+    </select>
   );
+
+  // ── توحيد الاختصاصات تلقائياً: معاينة (من ← إلى) ثم تطبيق على كل الأطباء ──
+  interface MergePreview { changes: { from: string; to: string; count: number }[]; unmapped: { name: string; count: number }[] }
+  const [mergePreview, setMergePreview] = useState<MergePreview | null>(null);
+  const [mergeBusy, setMergeBusy] = useState(false);
+  const runAutoMerge = async (apply: boolean) => {
+    if (apply && mergePreview && !window.confirm(`توحيد ${mergePreview.changes.length} صيغة اختصاص (${mergePreview.changes.reduce((n, c) => n + c.count, 0)} طبيب) عند كل المندوبين؟\nوأي إدخال لاحق بهذه الصيغ يُصحَّح تلقائياً.`)) return;
+    setMergeBusy(true);
+    try {
+      const r = await fetch('/api/rep-field-survey/specialties/auto-merge', { method: 'POST', headers: H(), body: JSON.stringify({ apply }) });
+      const j = await r.json();
+      if (!r.ok || !j.success) throw new Error(j.message || 'تعذّر توحيد الاختصاصات');
+      if (apply) {
+        setMergePreview(null);
+        window.alert(`تم توحيد ${j.data.updated} طبيب.`);
+        await load();
+      } else {
+        setMergePreview(j.data);
+      }
+    } catch (err: any) {
+      window.alert(err.message);
+    } finally {
+      setMergeBusy(false);
+    }
+  };
   const submitRename = async () => {
     if (!renaming) return;
     const { field, from } = renaming;
@@ -498,16 +538,20 @@ export default function RepFieldSurveyPage() {
   const renameCell = (field: RenameField, value: string, editable = true) => (
     renaming?.field === field && renaming.from === value ? (
       <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-        <input
-          className="form-input"
-          autoFocus
-          list={field === 'area' ? 'rfs-area-names' : 'rfs-specialty-names'}
-          value={renaming.to}
-          disabled={renameBusy}
-          onChange={e => setRenaming({ field, from: value, to: e.target.value })}
-          onKeyDown={e => { if (e.key === 'Enter') submitRename(); if (e.key === 'Escape') setRenaming(null); }}
-          style={{ minWidth: 140, padding: '4px 8px' }}
-        />
+        {field === 'specialty' ? (
+          specialtySelect(renaming.to, v => setRenaming({ field, from: value, to: v }), { disabled: renameBusy })
+        ) : (
+          <input
+            className="form-input"
+            autoFocus
+            list="rfs-area-names"
+            value={renaming.to}
+            disabled={renameBusy}
+            onChange={e => setRenaming({ field, from: value, to: e.target.value })}
+            onKeyDown={e => { if (e.key === 'Enter') submitRename(); if (e.key === 'Escape') setRenaming(null); }}
+            style={{ minWidth: 140, padding: '4px 8px' }}
+          />
+        )}
         <button type="button" className="btn btn--primary btn--sm" onClick={submitRename} disabled={renameBusy}>{renameBusy ? '…' : 'حفظ'}</button>
         <button type="button" className="btn btn--sm" onClick={() => setRenaming(null)} disabled={renameBusy}>إلغاء</button>
       </span>
@@ -518,7 +562,7 @@ export default function RepFieldSurveyPage() {
           <button
             type="button"
             title={field === 'area' ? 'تصحيح اسم المنطقة لكل السجلات' : 'تصحيح اسم الاختصاص لكل الأطباء'}
-            onClick={() => setRenaming({ field, from: value, to: value })}
+            onClick={() => setRenaming({ field, from: value, to: field === 'specialty' && !specialtySet.has(value) ? '' : value })}
             style={{ all: 'unset', cursor: 'pointer', marginInlineStart: 8, opacity: 0.55, fontSize: 13 }}
           >✏️</button>
         )}
@@ -1125,7 +1169,7 @@ export default function RepFieldSurveyPage() {
               <>
                 <div className="form-group">
                   <label className="form-label">الاختصاص</label>
-                  <input className="form-input" list="rfs-specialty-options" value={form.specialty} onChange={e => setField('specialty', e.target.value)} placeholder="اختر أو اكتب اختصاصاً جديداً" />
+                  {specialtySelect(form.specialty, v => setField('specialty', v))}
                 </div>
                 <div className="form-group">
                   <label className="form-label">الكلاس <span className="rfs-muted">(اختياري)</span></label>
@@ -1165,8 +1209,7 @@ export default function RepFieldSurveyPage() {
                 <div className="rfs-nearby-row" key={i}>
                   <input className="form-input" list="rfs-doctor-names" placeholder="اسم الطبيب" value={d.name}
                     onChange={e => setNearby(nearby.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} />
-                  <input className="form-input" list="rfs-specialty-options" placeholder="الاختصاص" value={d.specialty}
-                    onChange={e => setNearby(nearby.map((x, j) => j === i ? { ...x, specialty: e.target.value } : x))} />
+                  {specialtySelect(d.specialty, v => setNearby(nearby.map((x, j) => j === i ? { ...x, specialty: v } : x)), { placeholder: 'الاختصاص' })}
                   <select className="form-input" value={d.className}
                     onChange={e => setNearby(nearby.map((x, j) => j === i ? { ...x, className: e.target.value } : x))}>
                     <option value="">كلاس (اختياري)</option>
@@ -1337,8 +1380,52 @@ export default function RepFieldSurveyPage() {
         {canRenameArea && (
           <>
             <datalist id="rfs-area-names">{knownAreas.map(n => <option key={n} value={n} />)}</datalist>
-            <datalist id="rfs-specialty-names">{knownSpecialties.map(n => <option key={n} value={n} />)}</datalist>
           </>
+        )}
+        {areaSummaryOpen && summaryTab === 'specialty' && !isMarketer && canRenameArea && (
+          <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+              <button type="button" className="btn btn--secondary btn--sm" disabled={mergeBusy} onClick={() => runAutoMerge(false)}>
+                {mergeBusy && !mergePreview ? 'جارٍ الفحص…' : '🔀 توحيد الاختصاصات المتشابهة'}
+              </button>
+              <span className="rfs-muted" style={{ fontSize: 12.5 }}>يعرض الصيغ المختلفة لنفس الاختصاص واسمها الموحّد قبل التطبيق.</span>
+            </div>
+            {mergePreview && (
+              <div style={{ border: '1px solid var(--c-border-light)', borderRadius: 10, padding: 10, background: 'var(--c-bg)' }}>
+                {mergePreview.changes.length === 0 ? (
+                  <div className="rfs-muted">كل الاختصاصات موحّدة — لا يوجد ما يُدمج.</div>
+                ) : (
+                  <>
+                    <strong>سيُوحَّد {mergePreview.changes.length} صيغة ({mergePreview.changes.reduce((n, c) => n + c.count, 0)} طبيب):</strong>
+                    <div style={{ maxHeight: 260, overflowY: 'auto', marginTop: 6 }}>
+                      {Object.entries(mergePreview.changes.reduce<Record<string, { from: string; count: number }[]>>((acc, c) => {
+                        (acc[c.to] ??= []).push({ from: c.from, count: c.count });
+                        return acc;
+                      }, {})).map(([to, list]) => (
+                        <div key={to} style={{ padding: '4px 0', borderBottom: '1px dashed var(--c-border-light)', fontSize: 13 }}>
+                          <strong>{to}</strong> ← <span className="rfs-muted">{list.map(x => `${x.from} (${x.count})`).join('، ')}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </>
+                )}
+                {mergePreview.unmapped.length > 0 && (
+                  <div style={{ marginTop: 8, fontSize: 13 }}>
+                    <strong>لم يُفهم ({mergePreview.unmapped.length}) — صحّحها يدوياً بـ ✏️:</strong>{' '}
+                    <span className="rfs-muted">{mergePreview.unmapped.map(x => `${x.name} (${x.count})`).join('، ')}</span>
+                  </div>
+                )}
+                <div style={{ display: 'flex', gap: 8, marginTop: 10 }}>
+                  {mergePreview.changes.length > 0 && (
+                    <button type="button" className="btn btn--primary btn--sm" disabled={mergeBusy} onClick={() => runAutoMerge(true)}>
+                      {mergeBusy ? 'جارٍ التوحيد…' : 'تطبيق التوحيد عند الكل'}
+                    </button>
+                  )}
+                  <button type="button" className="btn btn--sm" disabled={mergeBusy} onClick={() => setMergePreview(null)}>إغلاق</button>
+                </div>
+              </div>
+            )}
+          </div>
         )}
         {!areaSummaryOpen ? null : summaryTab === 'specialty' && !isMarketer ? (
           specialtySummary.length === 0 && !loading ? (
@@ -1600,9 +1687,6 @@ export default function RepFieldSurveyPage() {
       <datalist id="rfs-area-options">
         {areaSuggestions.map(a => <option key={a} value={a} />)}
       </datalist>
-      <datalist id="rfs-specialty-options">
-        {SPECIALTY_OPTIONS.map(s => <option key={s} value={s} />)}
-      </datalist>
       <datalist id="rfs-doctor-names">
         {knownDoctorNames.map(n => <option key={n} value={n} />)}
       </datalist>
@@ -1640,7 +1724,7 @@ export default function RepFieldSurveyPage() {
                   <>
                     <div className="form-group">
                       <label className="form-label">الاختصاص</label>
-                      <input className="form-input" list="rfs-specialty-options" value={editForm.specialty} onChange={e => setEditForm({ ...editForm, specialty: e.target.value })} placeholder="اختر أو اكتب اختصاصاً جديداً" />
+                      {specialtySelect(editForm.specialty, v => setEditForm({ ...editForm, specialty: v }))}
                     </div>
                     <div className="form-group">
                       <label className="form-label">الكلاس <span className="rfs-muted">(اختياري)</span></label>
@@ -1684,13 +1768,11 @@ export default function RepFieldSurveyPage() {
                                   autoFocus
                                   onChange={e => setEditDoctorNames({ ...editDoctorNames, [d.id]: { ...editDoctorNames[d.id], name: e.target.value } })}
                                 />
-                                <input
-                                  className="rfs-doctor-chip-input rfs-doctor-chip-input--sub"
-                                  list="rfs-specialty-options"
-                                  placeholder="الاختصاص"
-                                  value={editDoctorNames[d.id].specialty}
-                                  onChange={e => setEditDoctorNames({ ...editDoctorNames, [d.id]: { ...editDoctorNames[d.id], specialty: e.target.value } })}
-                                />
+                                {specialtySelect(
+                                  editDoctorNames[d.id].specialty,
+                                  v => setEditDoctorNames({ ...editDoctorNames, [d.id]: { ...editDoctorNames[d.id], specialty: v } }),
+                                  { className: 'rfs-doctor-chip-input rfs-doctor-chip-input--sub', placeholder: 'الاختصاص' },
+                                )}
                                 <button
                                   type="button"
                                   className="rfs-doctor-chip-btn"
@@ -1725,8 +1807,7 @@ export default function RepFieldSurveyPage() {
                     <div className="rfs-nearby-row" key={i}>
                       <input className="form-input" list="rfs-doctor-names" placeholder="اسم الطبيب" value={d.name}
                         onChange={e => setEditAddDoctors(editAddDoctors.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} />
-                      <input className="form-input" list="rfs-specialty-options" placeholder="الاختصاص" value={d.specialty}
-                        onChange={e => setEditAddDoctors(editAddDoctors.map((x, j) => j === i ? { ...x, specialty: e.target.value } : x))} />
+                      {specialtySelect(d.specialty, v => setEditAddDoctors(editAddDoctors.map((x, j) => j === i ? { ...x, specialty: v } : x)), { placeholder: 'الاختصاص' })}
                       <select className="form-input" value={d.className}
                         onChange={e => setEditAddDoctors(editAddDoctors.map((x, j) => j === i ? { ...x, className: e.target.value } : x))}>
                         <option value="">كلاس (اختياري)</option>

@@ -113,3 +113,11 @@ export async function renameArea(req, res, next) {
     res.json({ success: true, data });
   } catch (err) { next(err); }
 }
+
+// POST /api/rep-field-survey/specialties/auto-merge  { apply?: boolean }
+export async function autoMergeSpecialties(req, res, next) {
+  try {
+    const data = await svc.autoMergeSpecialties(req.user, { apply: req.body?.apply === true });
+    res.json({ success: true, data });
+  } catch (err) { next(err); }
+}
