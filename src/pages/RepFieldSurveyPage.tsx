@@ -447,27 +447,45 @@ export default function RepFieldSurveyPage() {
     return [...map.values()].sort((a, b) => (b.doctors + b.pharmacies) - (a.doctors + a.pharmacies));
   }, [entries]);
 
-  // ── تصحيح اسم منطقة (موظف المكتب والمدراء): يُعمَّم على كل السجلات بالاسم
-  // القديم عند الكل، ويُعتمد لما يُكتب لاحقاً — الخادم يتحقق من الصلاحية.
+  // ── تصحيح اسم منطقة / اختصاص طبيب (موظف المكتب والمدراء): يُعمَّم على كل
+  // السجلات بالاسم القديم عند الكل، ويُعتمد لما يُكتب لاحقاً — الخادم يتحقق.
   const canRenameArea = ['company_manager', 'office_manager', 'office_hr', 'office_employee', 'supervisor', 'manager', 'admin'].includes(user?.role ?? '');
-  const [renaming, setRenaming] = useState<{ from: string; to: string } | null>(null);
+  type RenameField = 'area' | 'specialty';
+  const [summaryTab, setSummaryTab] = useState<RenameField>('area');
+  const [renaming, setRenaming] = useState<{ field: RenameField; from: string; to: string } | null>(null);
   const [renameBusy, setRenameBusy] = useState(false);
+  const NO_SPECIALTY = 'بدون اختصاص';
+  const specialtySummary = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const e of entries) {
+      if (e.kind !== 'doctor') continue;
+      const key = e.specialty ? normArea(e.specialty) : NO_SPECIALTY;
+      map.set(key, (map.get(key) ?? 0) + 1);
+    }
+    return [...map.entries()].map(([name, doctors]) => ({ name, doctors })).sort((a, b) => b.doctors - a.doctors);
+  }, [entries]);
   const knownAreas = useMemo(() => areaSummary.map(a => a.area), [areaSummary]);
+  const knownSpecialties = useMemo(
+    () => [...new Set([...SPECIALTY_OPTIONS, ...specialtySummary.map(x => x.name).filter(n => n !== NO_SPECIALTY)])],
+    [specialtySummary],
+  );
   const submitRename = async () => {
     if (!renaming) return;
+    const { field, from } = renaming;
     const to = normArea(renaming.to);
-    if (!to || to === renaming.from) { setRenaming(null); return; }
-    const row = areaSummary.find(a => a.area === renaming.from);
-    const n = row ? row.doctors + row.pharmacies : 0;
-    const merge = knownAreas.includes(to) ? `
-(«${to}» موجودة أصلاً — ستُدمج السجلات معها)` : '';
-    if (!window.confirm(`تعديل المنطقة «${renaming.from}» إلى «${to}»؟
-سيُطبَّق على ${n} سجل لكل المندوبين، وأي إدخال لاحق باسم «${renaming.from}» يُصحَّح تلقائياً.${merge}`)) return;
+    if (!to || to === from) { setRenaming(null); return; }
+    const isArea = field === 'area';
+    const row = isArea ? areaSummary.find(a => a.area === from) : null;
+    const n = isArea ? (row ? row.doctors + row.pharmacies : 0) : (specialtySummary.find(x => x.name === from)?.doctors ?? 0);
+    const exists = isArea ? knownAreas.includes(to) : specialtySummary.some(x => x.name === to);
+    const label = isArea ? 'المنطقة' : 'الاختصاص';
+    const merge = exists ? `\n(«${to}» موجود أصلاً — ستُدمج السجلات معه)` : '';
+    if (!window.confirm(`تعديل ${label} «${from}» إلى «${to}»؟\nسيُطبَّق على ${n} سجل لكل المندوبين، وأي إدخال لاحق باسم «${from}» يُصحَّح تلقائياً.${merge}`)) return;
     setRenameBusy(true);
     try {
-      const r = await fetch('/api/rep-field-survey/areas/rename', { method: 'POST', headers: H(), body: JSON.stringify({ from: renaming.from, to }) });
+      const r = await fetch('/api/rep-field-survey/areas/rename', { method: 'POST', headers: H(), body: JSON.stringify({ field, from, to }) });
       const j = await r.json();
-      if (!r.ok || !j.success) throw new Error(j.message || 'تعذّر تعديل اسم المنطقة');
+      if (!r.ok || !j.success) throw new Error(j.message || `تعذّر تعديل ${label}`);
       setRenaming(null);
       await load();
     } catch (err: any) {
@@ -476,6 +494,37 @@ export default function RepFieldSurveyPage() {
       setRenameBusy(false);
     }
   };
+  // خلية الاسم: نص + ✏️، أو حقل تعديل عند الضغط
+  const renameCell = (field: RenameField, value: string, editable = true) => (
+    renaming?.field === field && renaming.from === value ? (
+      <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+        <input
+          className="form-input"
+          autoFocus
+          list={field === 'area' ? 'rfs-area-names' : 'rfs-specialty-names'}
+          value={renaming.to}
+          disabled={renameBusy}
+          onChange={e => setRenaming({ field, from: value, to: e.target.value })}
+          onKeyDown={e => { if (e.key === 'Enter') submitRename(); if (e.key === 'Escape') setRenaming(null); }}
+          style={{ minWidth: 140, padding: '4px 8px' }}
+        />
+        <button type="button" className="btn btn--primary btn--sm" onClick={submitRename} disabled={renameBusy}>{renameBusy ? '…' : 'حفظ'}</button>
+        <button type="button" className="btn btn--sm" onClick={() => setRenaming(null)} disabled={renameBusy}>إلغاء</button>
+      </span>
+    ) : (
+      <>
+        {value}
+        {canRenameArea && editable && (
+          <button
+            type="button"
+            title={field === 'area' ? 'تصحيح اسم المنطقة لكل السجلات' : 'تصحيح اسم الاختصاص لكل الأطباء'}
+            onClick={() => setRenaming({ field, from: value, to: value })}
+            style={{ all: 'unset', cursor: 'pointer', marginInlineStart: 8, opacity: 0.55, fontSize: 13 }}
+          >✏️</button>
+        )}
+      </>
+    )
+  );
 
   const totals = useMemo(() => ({
     all:        entries.length,
@@ -1273,19 +1322,52 @@ export default function RepFieldSurveyPage() {
           style={{ all: 'unset', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, width: '100%', boxSizing: 'border-box' }}
         >
           <span style={{ display: 'inline-block', transition: 'transform .15s', transform: areaSummaryOpen ? 'rotate(90deg)' : 'rotate(180deg)', fontSize: 12, opacity: 0.6 }}>▶</span>
-          <span className="section-title" style={{ margin: 0 }}>{canRecord ? 'الإحصائيات' : 'الإحصاء حسب المنطقة'}</span>
+          <span className="section-title" style={{ margin: 0 }}>{canRecord ? 'الإحصائيات' : isMarketer ? 'الإحصاء حسب المنطقة' : 'الإحصاء حسب المنطقة والاختصاص'}</span>
           <span style={{ marginInlineStart: 'auto', fontSize: 13, opacity: 0.7 }}>
             {totals.all} سجل{!isMarketer ? ` · ${totals.doctors} طبيب` : ''} · {totals.pharmacies} صيدلية · {areaSummary.length} منطقة
           </span>
         </button>
         {areaSummaryOpen && canRecord && <div style={{ marginTop: 10 }}>{statsGrid}</div>}
-        {!areaSummaryOpen ? null : areaSummary.length === 0 && !loading ? (
+        {areaSummaryOpen && !isMarketer && (
+          <div className="tabs" style={{ marginTop: 10 }}>
+            <button className={`tab ${summaryTab === 'area' ? 'tab--active' : ''}`} onClick={() => { setSummaryTab('area'); setRenaming(null); }}>📍 حسب المنطقة</button>
+            <button className={`tab ${summaryTab === 'specialty' ? 'tab--active' : ''}`} onClick={() => { setSummaryTab('specialty'); setRenaming(null); }}>🩺 حسب الاختصاص</button>
+          </div>
+        )}
+        {canRenameArea && (
+          <>
+            <datalist id="rfs-area-names">{knownAreas.map(n => <option key={n} value={n} />)}</datalist>
+            <datalist id="rfs-specialty-names">{knownSpecialties.map(n => <option key={n} value={n} />)}</datalist>
+          </>
+        )}
+        {!areaSummaryOpen ? null : summaryTab === 'specialty' && !isMarketer ? (
+          specialtySummary.length === 0 && !loading ? (
+            <div className="empty-row">لا يوجد أطباء بعد.</div>
+          ) : (
+            <div className="table-wrapper" style={{ marginTop: 10 }}>
+              <table>
+                <thead>
+                  <tr><th>الاختصاص</th><th>أطباء</th></tr>
+                </thead>
+                <tbody>
+                  {specialtySummary.map(x => (
+                    <tr key={x.name}>
+                      <td>{renameCell('specialty', x.name, x.name !== NO_SPECIALTY)}</td>
+                      <td><strong>{x.doctors}</strong></td>
+                    </tr>
+                  ))}
+                  <tr className="rfs-total-row">
+                    <td>المجموع</td>
+                    <td>{totals.doctors}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          )
+        ) : areaSummary.length === 0 && !loading ? (
           <div className="empty-row">لا توجد سجلات بعد.</div>
         ) : (
           <div className="table-wrapper" style={{ marginTop: 10 }}>
-            {canRenameArea && (
-              <datalist id="rfs-area-names">{knownAreas.map(n => <option key={n} value={n} />)}</datalist>
-            )}
             <table>
               <thead>
                 <tr><th>المنطقة</th>{!isMarketer && <th>أطباء</th>}<th>صيدليات</th><th>الإجمالي</th></tr>
@@ -1293,36 +1375,7 @@ export default function RepFieldSurveyPage() {
               <tbody>
                 {areaSummary.map(a => (
                   <tr key={a.area}>
-                    <td>
-                      {renaming?.from === a.area ? (
-                        <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
-                          <input
-                            className="form-input"
-                            autoFocus
-                            list="rfs-area-names"
-                            value={renaming.to}
-                            disabled={renameBusy}
-                            onChange={e => setRenaming({ from: a.area, to: e.target.value })}
-                            onKeyDown={e => { if (e.key === 'Enter') submitRename(); if (e.key === 'Escape') setRenaming(null); }}
-                            style={{ minWidth: 140, padding: '4px 8px' }}
-                          />
-                          <button type="button" className="btn btn--primary btn--sm" onClick={submitRename} disabled={renameBusy}>{renameBusy ? '…' : 'حفظ'}</button>
-                          <button type="button" className="btn btn--sm" onClick={() => setRenaming(null)} disabled={renameBusy}>إلغاء</button>
-                        </span>
-                      ) : (
-                        <>
-                          {a.area}
-                          {canRenameArea && (
-                            <button
-                              type="button"
-                              title="تصحيح اسم المنطقة لكل السجلات"
-                              onClick={() => setRenaming({ from: a.area, to: a.area })}
-                              style={{ all: 'unset', cursor: 'pointer', marginInlineStart: 8, opacity: 0.55, fontSize: 13 }}
-                            >✏️</button>
-                          )}
-                        </>
-                      )}
-                    </td>
+                    <td>{renameCell('area', a.area)}</td>
                     {!isMarketer && <td>{a.doctors}</td>}
                     <td>{a.pharmacies}</td>
                     <td><strong>{a.doctors + a.pharmacies}</strong></td>

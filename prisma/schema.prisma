@@ -3300,6 +3300,19 @@ model RepSurveyAreaRename {
   @@map("rep_survey_area_renames")
 }
 
+// تصحيح أسماء اختصاصات الأطباء في سيرفي المندوب — نفس فكرة RepSurveyAreaRename:
+// يُعمَّم على كل السجلات القائمة ويُطبَّق تلقائياً على كل إدخال لاحق.
+model RepSurveySpecialtyRename {
+  id          Int      @id @default(autoincrement())
+  fromName    String   @unique
+  toName      String
+  createdById Int?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("rep_survey_specialty_renames")
+}
+
 // ════════════════════════════════════════════════════════════════════════════
 // سجل التأكيدات — كل «نعم، هذا هو» من مندوب على اسم موجود = صف مستقل (لا يُستبدل):
 // مَن أكّد، متى، وأين كان (موقعه لحظة التأكيد + بعده عن موقع السجل). وإن غيّر

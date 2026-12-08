@@ -72,6 +72,23 @@ async function areaRenameMap() {
   }
   return areaRenameCache;
 }
+let specRenameCache = null;
+let specRenameAt = 0;
+async function specialtyRenameMap() {
+  if (!specRenameCache || Date.now() - specRenameAt > 60_000) {
+    specRenameAt = Date.now();
+    const rows = await prisma.repSurveySpecialtyRename.findMany({ select: { fromName: true, toName: true } });
+    specRenameCache = new Map(rows.map(r => [r.fromName, r.toName]));
+  }
+  return specRenameCache;
+}
+/** الاختصاص المُدخَل (اختياري) بعد تطبيق قواعد التصحيح المعتمدة. */
+async function surveySpecialty(value) {
+  const v = optionalText(value);
+  if (!v) return v;
+  const s = normAreaText(v);
+  return (await specialtyRenameMap()).get(s) ?? s;
+}
 /** اسم المنطقة المُدخَل بعد التحقق + تطبيق قواعد التصحيح المعتمدة. */
 async function surveyAreaName(value) {
   const s = normAreaText(requireText(value, 'المنطقة مطلوبة'));
@@ -500,7 +517,7 @@ export async function createDoctorEntry(user, body) {
       userId: user.id,
       kind: 'doctor',
       name,
-      specialty: optionalText(body?.specialty),
+      specialty: await surveySpecialty(body?.specialty),
       className: optionalText(body?.className, 100),
       areaName,
       notes: optionalText(body?.notes, 1000),
@@ -551,7 +568,7 @@ async function attachNearbyDoctors(ownerId, pharmacyName, areaName, coords, doct
     const k = doctorKey(dName);
     if (seenKeys.has(k)) continue;
     seenKeys.add(k);
-    nearbyInput.push({ name: dName, specialty: optionalText(d?.specialty), className: optionalText(d?.className, 100) });
+    nearbyInput.push({ name: dName, specialty: await surveySpecialty(d?.specialty), className: optionalText(d?.className, 100) });
   }
   const counts = { created: 0, linkedOwn: 0, failed: 0 };
   if (!nearbyInput.length) return { nearbyCount: 0, counts };
@@ -687,7 +704,7 @@ export async function updateEntry(user, entryId, body, { skipLog = false } = {})
   if (body?.areaName !== undefined) data.areaName = await surveyAreaName(body.areaName);
   if (body?.notes !== undefined) data.notes = optionalText(body.notes, 1000);
   if (current.kind === 'doctor') {
-    if (body?.specialty !== undefined) data.specialty = optionalText(body.specialty);
+    if (body?.specialty !== undefined) data.specialty = await surveySpecialty(body.specialty);
     if (body?.className !== undefined) data.className = optionalText(body.className, 100);
     if (body?.nearPharmacies !== undefined) {
       data.nearPharmacies = cleanNearPharmacies(body.nearPharmacies);
@@ -980,6 +997,7 @@ export async function renameSurveyArea(user, body) {
   if (!canRenameAreas(user)) {
     throw new AppError('تعديل أسماء المناطق متاح لموظف المكتب والمدراء فقط', 403, 'FORBIDDEN');
   }
+  if (body?.field === 'specialty') return renameSurveySpecialty(user, body);
   const from = normAreaText(requireText(body?.from, 'اسم المنطقة الحالي مطلوب'));
   const to = normAreaText(requireText(body?.to, 'اسم المنطقة الجديد مطلوب'));
   if (from === to) throw new AppError('الاسم الجديد مطابق للحالي', 400, 'VALIDATION_ERROR');
@@ -1001,6 +1019,29 @@ export async function renameSurveyArea(user, body) {
     }),
   ]);
   areaRenameCache = null;
+  return { from, to, updated: updated.count };
+}
+
+// نفس الفكرة لاختصاص الطبيب (طلب المستخدم 2026-12-09): «باطنيه» ← «باطنية»
+async function renameSurveySpecialty(user, body) {
+  const from = normAreaText(requireText(body?.from, 'الاختصاص الحالي مطلوب'));
+  const to = normAreaText(requireText(body?.to, 'الاختصاص الجديد مطلوب'));
+  if (from === to) throw new AppError('الاسم الجديد مطابق للحالي', 400, 'VALIDATION_ERROR');
+  const distinct = await prisma.repFieldSurveyEntry.findMany({
+    where: { kind: 'doctor', specialty: { not: null } }, distinct: ['specialty'], select: { specialty: true },
+  });
+  const raw = distinct.map(d => d.specialty).filter(v => normAreaText(v) === from);
+  const [updated] = await prisma.$transaction([
+    prisma.repFieldSurveyEntry.updateMany({ where: { kind: 'doctor', specialty: { in: raw.length ? raw : [from] } }, data: { specialty: to } }),
+    prisma.repSurveySpecialtyRename.updateMany({ where: { toName: from }, data: { toName: to } }),
+    prisma.repSurveySpecialtyRename.deleteMany({ where: { fromName: to } }),
+    prisma.repSurveySpecialtyRename.upsert({
+      where: { fromName: from },
+      create: { fromName: from, toName: to, createdById: user.id ?? null },
+      update: { toName: to, createdById: user.id ?? null },
+    }),
+  ]);
+  specRenameCache = null;
   return { from, to, updated: updated.count };
 }
 
