@@ -821,6 +821,41 @@ export default function RepFieldSurveyPage() {
     ? [e.specialty, e.className, e.nearPharmacies.length ? `قرب: ${e.nearPharmacies.join('، ')}` : ''].filter(Boolean).join(' · ') || '—'
     : `${nearbyOf(e.id).length} طبيب قريب${e.notes ? ` · ${e.notes}` : ''}`;
 
+  const statsGrid = (
+    <div className="stats-grid stats-grid--4">
+          <div className="stat-card">
+            <div className="stat-card-icon stat-card-icon--blue">∑</div>
+            <div className="stat-card-body">
+              <div className="stat-card-value">{totals.all}</div>
+              <div className="stat-card-label">إجمالي المسجَّل</div>
+            </div>
+          </div>
+          {!isMarketer && (
+            <div className="stat-card">
+              <div className="stat-card-icon stat-card-icon--green">👨‍⚕️</div>
+              <div className="stat-card-body">
+                <div className="stat-card-value">{totals.doctors}</div>
+                <div className="stat-card-label">أطباء</div>
+              </div>
+            </div>
+          )}
+          <div className="stat-card">
+            <div className="stat-card-icon stat-card-icon--purple">💊</div>
+            <div className="stat-card-body">
+              <div className="stat-card-value">{totals.pharmacies}</div>
+              <div className="stat-card-label">صيدليات</div>
+            </div>
+          </div>
+          <div className="stat-card">
+            <div className="stat-card-icon stat-card-icon--amber">📍</div>
+            <div className="stat-card-body">
+              <div className="stat-card-value">{totals.areas}</div>
+              <div className="stat-card-label">مناطق</div>
+            </div>
+          </div>
+        </div>
+  );
+
   return (
     <div className="page rfs-page">
       <div className="page-header">
@@ -849,38 +884,7 @@ export default function RepFieldSurveyPage() {
 
       {loadError && <div className="alert alert--error">{loadError}</div>}
 
-      <div className="stats-grid stats-grid--4">
-        <div className="stat-card">
-          <div className="stat-card-icon stat-card-icon--blue">∑</div>
-          <div className="stat-card-body">
-            <div className="stat-card-value">{totals.all}</div>
-            <div className="stat-card-label">إجمالي المسجَّل</div>
-          </div>
-        </div>
-        {!isMarketer && (
-          <div className="stat-card">
-            <div className="stat-card-icon stat-card-icon--green">👨‍⚕️</div>
-            <div className="stat-card-body">
-              <div className="stat-card-value">{totals.doctors}</div>
-              <div className="stat-card-label">أطباء</div>
-            </div>
-          </div>
-        )}
-        <div className="stat-card">
-          <div className="stat-card-icon stat-card-icon--purple">💊</div>
-          <div className="stat-card-body">
-            <div className="stat-card-value">{totals.pharmacies}</div>
-            <div className="stat-card-label">صيدليات</div>
-          </div>
-        </div>
-        <div className="stat-card">
-          <div className="stat-card-icon stat-card-icon--amber">📍</div>
-          <div className="stat-card-body">
-            <div className="stat-card-value">{totals.areas}</div>
-            <div className="stat-card-label">مناطق</div>
-          </div>
-        </div>
-      </div>
+      {!canRecord && statsGrid}
 
       {/* ── نموذج التسجيل ── */}
       {canRecord && (
@@ -1099,11 +1103,12 @@ export default function RepFieldSurveyPage() {
           style={{ all: 'unset', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 8, width: '100%', boxSizing: 'border-box' }}
         >
           <span style={{ display: 'inline-block', transition: 'transform .15s', transform: areaSummaryOpen ? 'rotate(90deg)' : 'rotate(180deg)', fontSize: 12, opacity: 0.6 }}>▶</span>
-          <span className="section-title" style={{ margin: 0 }}>الإحصاء حسب المنطقة</span>
+          <span className="section-title" style={{ margin: 0 }}>{canRecord ? 'الإحصائيات' : 'الإحصاء حسب المنطقة'}</span>
           <span style={{ marginInlineStart: 'auto', fontSize: 13, opacity: 0.7 }}>
-            {areaSummary.length} منطقة · {totals.all} سجل
+            {totals.all} سجل{!isMarketer ? ` · ${totals.doctors} طبيب` : ''} · {totals.pharmacies} صيدلية · {areaSummary.length} منطقة
           </span>
         </button>
+        {areaSummaryOpen && canRecord && <div style={{ marginTop: 10 }}>{statsGrid}</div>}
         {!areaSummaryOpen ? null : areaSummary.length === 0 && !loading ? (
           <div className="empty-row">لا توجد سجلات بعد.</div>
         ) : (
