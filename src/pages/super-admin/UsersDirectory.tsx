@@ -22,6 +22,21 @@ const nameOf = (u: { displayName?: string; username: string }) => u.displayName 
 const isAdminUser = (u: UserRow) => (!u.officeId && !isMarketer(u)) || ADMIN_ROLES.includes(u.role);
 const isOfficeLevel = (u: UserRow) => OFFICE_SCOPED_ROLES.has(u.role) || u.role === 'product_manager';
 
+// ── الحسابات الجديدة: «اليوم» بتوقيت المتصفح (بغداد عند المستخدمين). ──────────────
+const REP_ROLES = new Set(['scientific_rep', 'team_leader', 'commercial_rep', 'commercial_team_leader']);
+const isRepUser = (u: UserRow) => REP_ROLES.has(u.role) || (isMarketer(u) && u.role !== 'company_manager');
+const dayStart = (daysBack = 0) => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - daysBack); return d.getTime(); };
+const createdMs = (u: UserRow) => (u.createdAt ? new Date(u.createdAt).getTime() : 0);
+const isNewToday = (u: UserRow) => createdMs(u) >= dayStart();
+const fmtCreated = (iso?: string) => {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  const time = d.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  if (d.getTime() >= dayStart()) return `اليوم ${time}`;
+  if (d.getTime() >= dayStart(1)) return `أمس ${time}`;
+  return `${d.toLocaleDateString('en-GB')} ${time}`;
+};
+
 const VIEW_KEY = 'sa_users_view';
 const OFFICE_KEY = 'sa_users_office';
 
@@ -111,7 +126,8 @@ function UserLine({ u, level = 0, compact, opts }: { u: UserRow; level?: number;
       <div className="ud-name">
         <span className={`ud-avatar${u.isActive ? '' : ' is-off'}`}>{nameOf(u).trim().charAt(0).toUpperCase()}</span>
         <div className="ud-name-text">
-          <div className="ud-name-main"><span>{nameOf(u)}</span>{opts?.tag && <span className="ud-tag" title={opts.tag}>{opts.tag}</span>}</div>
+          <div className="ud-name-main"><span>{nameOf(u)}</span>{opts?.tag && <span className="ud-tag" title={opts.tag}>{opts.tag}</span>}
+            {isNewToday(u) && <span className="ud-tag is-new" title={`حساب جديد · أُنشئ ${fmtCreated(u.createdAt)}`}>جديد</span>}</div>
           <div className="ud-name-sub" title={sub}>{sub}</div>
         </div>
       </div>
@@ -178,6 +194,10 @@ function UserDrawer({ u, users, onClose, onGoPlace, onOpenProfile, onEdit, onTog
               <dt>المكتب</dt><dd>{u.office?.name || '—'}</dd>
               <dt>الهاتف</dt><dd dir="ltr" style={{ textAlign: 'right' }}>{u.phone || '—'}</dd>
               {u.side && <><dt>القسم</dt><dd>{u.side}</dd></>}
+              <dt>تاريخ الإنشاء</dt><dd>{fmtCreated(u.createdAt)}</dd>
+              {(u.provinceAssignments?.length ?? 0) > 0 && <><dt>المحافظات</dt><dd>{u.provinceAssignments!.map(p => p.province.name).join('، ')}</dd></>}
+              {u._count?.areaAssignments != null && <><dt>المناطق</dt><dd>{u._count.areaAssignments || '—'}</dd></>}
+              {u._count?.itemAssignments != null && <><dt>الايتمات</dt><dd>{u._count.itemAssignments || '—'}</dd></>}
               {u._count?.doctorVisits != null && <><dt>زيارات الأطباء</dt><dd>{u._count.doctorVisits.toLocaleString('en-US')}</dd></>}
             </dl>
           </section>
@@ -259,6 +279,8 @@ export default function UsersDirectory(props: Props) {
   const [roleFilter, setRoleFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<'' | 'active' | 'off'>('');
   const [provFilter, setProvFilter] = useState<'all' | 'vacant' | 'full' | 'none'>('all');
+  const [newRange, setNewRange] = useState<0 | 2 | 6>(0);
+  const [newRepsOnly, setNewRepsOnly] = useState(true);
   const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
   const [companiesOpen, setCompaniesOpen] = useState(() => (localStorage.getItem(VIEW_KEY) || '').startsWith('compan'));
   const searchRef = useRef<HTMLInputElement>(null);
@@ -808,6 +830,64 @@ export default function UsersDirectory(props: Props) {
     </>;
   };
 
+  // «الحسابات الجديدة»: المندوبون الذين أُنشئت حساباتهم اليوم (أو آخر 3/7 أيام) بكل
+  // تفاصيلهم، والجهة زر ينقل إلى شركتهم أو محافظتهم حيث يظهرون بوسم «جديد».
+  const newToday = users.filter(u => isNewToday(u) && isRepUser(u));
+  const renderNew = () => {
+    const since = dayStart(newRange);
+    const list = users.filter(u => createdMs(u) >= since && (!newRepsOnly || isRepUser(u)))
+      .filter(match).sort((a, b) => createdMs(b) - createdMs(a));
+    const segs: [typeof newRange, string][] = [[0, 'اليوم'], [2, '3 أيام'], [6, 'أسبوع']];
+    return <>
+      {paneHead('الحسابات الجديدة', `${list.length} ${newRepsOnly ? 'مندوب' : 'حساب'}`, (
+        <div className="ud-pane-tools">
+          <div className="ud-seg" role="group" aria-label="المدة">
+            {segs.map(([k, l]) => <button key={k} type="button" className={newRange === k ? 'is-active' : undefined} aria-pressed={newRange === k} onClick={() => setNewRange(k)}>{l}</button>)}
+          </div>
+          <div className="ud-seg" role="group" aria-label="النوع">
+            <button type="button" className={newRepsOnly ? 'is-active' : undefined} aria-pressed={newRepsOnly} onClick={() => setNewRepsOnly(true)}>المندوبون</button>
+            <button type="button" className={!newRepsOnly ? 'is-active' : undefined} aria-pressed={!newRepsOnly} onClick={() => setNewRepsOnly(false)}>كل الحسابات</button>
+          </div>
+          {filterTools}
+        </div>
+      ))}
+      <div className="ud-table">
+        <div className="ud-cols-new ud-thead"><div>الاسم</div><div>الدور</div><div>الجهة</div><div>المدير</div><div>المكتب</div><div>الهاتف</div><div>أُنشئ</div><div>الحالة</div><div /></div>
+        {list.map(u => {
+          const place = placeOf(u);
+          const mgrs = (u.managersOfUser ?? []).map(m => nameOf(m.manager));
+          const companies = (u.companyAssignments ?? []).map(ca => ca.company.name);
+          return (
+            <div key={u.id} role="button" tabIndex={0} className={`ud-cols-new ud-row${u.isActive ? '' : ' is-off'}`}
+              onClick={() => setDrawerId(u.id)} onKeyDown={e => { if (e.key === 'Enter' && e.target === e.currentTarget) setDrawerId(u.id); }}>
+              <div className="ud-name">
+                <span className={`ud-avatar${u.isActive ? '' : ' is-off'}`}>{nameOf(u).trim().charAt(0).toUpperCase()}</span>
+                <div className="ud-name-text">
+                  <div className="ud-name-main"><span>{nameOf(u)}</span></div>
+                  <div className="ud-name-sub" title={companies.join('، ')}>@{u.username}{companies.length ? ` · ${companies.join('، ')}` : ''}</div>
+                </div>
+              </div>
+              <div className="ud-cell">{roleLabelOf(u)}</div>
+              <div className="ud-cell" onClick={e => e.stopPropagation()}>
+                <button type="button" className="ud-dlink" title={`الانتقال إلى ${place.label}`} onClick={() => go(place.view, place.officeId)}>{place.label}</button><More names={place.more} />
+              </div>
+              <div className="ud-cell is-muted">{mgrs.length ? <>{mgrs[0]}<More names={mgrs.slice(1)} /></> : '—'}</div>
+              <div className="ud-cell is-muted">{u.office?.name || '—'}</div>
+              <div className="ud-cell is-muted" dir="ltr" style={{ textAlign: 'right' }}>{u.phone || '—'}</div>
+              <div className="ud-cell is-muted">{fmtCreated(u.createdAt)}</div>
+              <Status active={u.isActive} />
+              <div className="ud-actions" onClick={e => e.stopPropagation()}>
+                <button type="button" className="ud-icon-btn" title="إجراءات" aria-haspopup="menu" aria-label={`إجراءات ${nameOf(u)}`}
+                  onClick={e => setMenu({ anchor: e.currentTarget, items: userMenu(u) })}><IconMore /></button>
+              </div>
+            </div>
+          );
+        })}
+        {!list.length && <div className="ud-empty">{newRange === 0 ? 'لم يُنشأ حساب مندوب اليوم' : 'لا توجد حسابات جديدة في هذه المدة'}</div>}
+      </div>
+    </>;
+  };
+
   const renderSearch = () => {
     const shown = sortUsers(visible);
     const provMatches = provList.filter(p => p.name.toLowerCase().includes(q));
@@ -828,6 +908,7 @@ export default function UsersDirectory(props: Props) {
   const [viewKind, viewArg] = view.split(':');
   const renderView = () => {
     switch (viewKind) {
+      case 'new': return renderNew();
       case 'admin': return renderAdmin();
       case 'office': return renderOffice();
       case 'companies': return renderCompanies();
@@ -863,6 +944,7 @@ export default function UsersDirectory(props: Props) {
           : officeName}
       </div>
       {railItem('all', 'كل المستخدمين', visible.length, isActive('all'))}
+      {railItem('new', 'المندوبون الجدد اليوم', countOf(newToday), isActive('new'))}
       <div className="ud-rail-group">الإدارة</div>
       {adminUsers.length > 0 && railItem('admin', 'حسابات إدارة التطبيق', countOf(adminUsers), isActive('admin'))}
       {officeStaff.length > 0 && railItem('office', 'إدارة المكتب', countOf(officeStaff), isActive('office'))}

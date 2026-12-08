@@ -43,7 +43,9 @@ export interface UserRow {
   id: number; username: string; displayName?: string; role: string; phone?: string;
   isActive: boolean; officeId?: number; office?: { id: number; name: string };
   permissions?: string | null;
-  _count?: { companyAssignments?: number; areas?: number; doctorVisits?: number };
+  _count?: { companyAssignments?: number; areas?: number; doctorVisits?: number; areaAssignments?: number; itemAssignments?: number };
+  createdAt?: string;
+  provinceAssignments?: { province: { id: number; name: string } }[];
   companyAssignments?: { companyId: number; isPrimary?: boolean; company: { id: number; name: string } }[];
   managersOfUser?:     { managerId: number; manager: { id: number; username: string; displayName?: string } }[];
   linkedRep?:          { id?: number; name?: string; repKind?: string; officeSource?: string | null } | null;

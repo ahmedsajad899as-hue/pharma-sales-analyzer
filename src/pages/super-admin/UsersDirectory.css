@@ -226,3 +226,8 @@
 }
 @media (hover: none) { .ud-actions .ud-eye { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .ud-pane, .ud-menu, .ud-drawer, .ud-scrim { animation: none; } .ud-progress::after { animation: none; width: 100%; } }
+
+/* الحسابات الجديدة: وسم «جديد» في كل القوائم + جدول قسم «المندوبون الجدد اليوم» */
+.ud-tag.is-new { background: #dcfce7; color: #15803d; }
+.ud-cols-new { display: grid; grid-template-columns: minmax(170px, 1.5fr) 96px minmax(100px, 1fr) minmax(90px, 1fr) minmax(80px, .8fr) 104px 96px 62px 34px; align-items: center; column-gap: 10px; }
+.ud-cols-new .ud-dlink { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -53,9 +53,11 @@ export async function listAllUsers(req, res) {
     select: {
       id: true, username: true, displayName: true, role: true,
       isActive: true, phone: true, officeId: true, linkedRepId: true,
+      createdAt: true,
       linkedRep: { select: { repKind: true, officeSource: true } },
       office: { select: { id: true, name: true } },
-      _count: { select: { companyAssignments: true, doctorVisits: true } },
+      _count: { select: { companyAssignments: true, doctorVisits: true, areaAssignments: true, itemAssignments: true } },
+      provinceAssignments: { select: { province: { select: { id: true, name: true } } } },
       companyAssignments: { include: { company: { select: { id: true, name: true } } } },
       managersOfUser:     { include: { manager: { select: { id: true, username: true, displayName: true } } } },
     },
