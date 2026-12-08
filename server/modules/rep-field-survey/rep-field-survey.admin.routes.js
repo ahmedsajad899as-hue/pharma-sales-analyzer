@@ -47,4 +47,18 @@ router.post('/compare/merge', async (req, res, next) => {
   try { res.json({ success: true, data: await svc.mergeComparedEntries(SA_VIEWER, req.body ?? {}) }); } catch (err) { next(err); }
 });
 
+// سجل التأكيدات + مراجعة تعديلات المندوبين (اعتماد / إلغاء وإرجاع القديم)
+router.get('/confirmations', async (req, res, next) => {
+  try {
+    const status = ['pending', 'approved', 'reverted', 'none', 'changes'].includes(req.query.status) ? req.query.status : null;
+    res.json({ success: true, data: await svc.listConfirmations(SA_VIEWER, { status }) });
+  } catch (err) { next(err); }
+});
+router.post('/confirmations/:id/review', async (req, res, next) => {
+  try {
+    const id = idOf(req, res); if (id == null) return;
+    res.json({ success: true, data: await svc.reviewConfirmation(SA_VIEWER, id, req.body ?? {}) });
+  } catch (err) { next(err); }
+});
+
 export default router;

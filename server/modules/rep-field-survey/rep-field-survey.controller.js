@@ -85,3 +85,31 @@ export async function compareMerge(req, res, next) {
     res.json({ success: true, data });
   } catch (err) { next(err); }
 }
+
+const CONF_STATUSES = new Set(['pending', 'approved', 'reverted', 'none', 'changes']);
+
+// GET /api/rep-field-survey/confirmations?status=&repUserId= — سجل التأكيدات والتعديلات
+export async function listConfirmations(req, res, next) {
+  try {
+    const status = CONF_STATUSES.has(req.query.status) ? req.query.status : null;
+    const repUserId = req.query.repUserId ? Number(req.query.repUserId) : null;
+    res.json({ success: true, data: await svc.listConfirmations(req.user, { status, repUserId }) });
+  } catch (err) { next(err); }
+}
+
+// POST /api/rep-field-survey/confirmations/:id/review { action: approve|revert, note? }
+export async function reviewConfirmation(req, res, next) {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ success: false, code: 'VALIDATION_ERROR', message: 'معرّف غير صالح' });
+    res.json({ success: true, data: await svc.reviewConfirmation(req.user, id, req.body ?? {}) });
+  } catch (err) { next(err); }
+}
+
+// POST /api/rep-field-survey/areas/rename  { from, to }
+export async function renameArea(req, res, next) {
+  try {
+    const data = await svc.renameSurveyArea(req.user, req.body);
+    res.json({ success: true, data });
+  } catch (err) { next(err); }
+}

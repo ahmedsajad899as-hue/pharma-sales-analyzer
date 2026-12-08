@@ -8,6 +8,7 @@ import { useSuperAdmin } from '../../context/SuperAdminContext';
 import { UI } from './OfficesPage';
 import { Bar, Stat, statGrid, ghost, solid, inputSm, th, td, TAG, Empty } from './saKit';
 import RepSurveyCompareModal from '../../components/RepSurveyCompareModal';
+import RepSurveyConfirmations from '../../components/RepSurveyConfirmations';
 
 interface Entry {
   id: number;
@@ -67,6 +68,7 @@ export default function RepFieldSurveyAdmin({ onBack }: { onBack: () => void }) 
   const [flash, setFlash] = useState<string | null>(null);
   // مقارنة سيرفي مندوب (عادةً في الوضع المستقل) بالسيرفي السابق لمناطقه
   const [compareOpen, setCompareOpen] = useState(false);
+  const [confOpen, setConfOpen] = useState(false);
   const compareReps = useMemo(() => {
     const m = new Map<number, { userId: number; name: string; company: string | null }>();
     for (const e of rows) if (!m.has(e.userId)) m.set(e.userId, { userId: e.userId, name: e.repName, company: e.company ?? null });
@@ -235,6 +237,7 @@ export default function RepFieldSurveyAdmin({ onBack }: { onBack: () => void }) 
       <Bar end={<>
         <button style={ghost()} onClick={load} disabled={loading}>{loading ? '…' : '⟳ تحديث'}</button>
         <button style={ghost()} onClick={() => setCompareOpen(true)} disabled={!rows.length}>⚖ مقارنة بالسيرفي السابق</button>
+        <button style={ghost()} onClick={() => setConfOpen(true)}>✔ التأكيدات والتعديلات</button>
         <button style={solid('#15803d')} onClick={exportXlsx} disabled={!filtered.length}>⬇ تصدير إكسل ({filtered.length})</button>
       </>}>
         <button style={ghost()} onClick={onBack}>→ السيرفيات</button>
@@ -331,6 +334,19 @@ export default function RepFieldSurveyAdmin({ onBack }: { onBack: () => void }) 
               <button style={ghost()} onClick={() => setLimit(l => l + PAGE)}>عرض المزيد ({(filtered.length - limit).toLocaleString('en-US')} متبقٍ)</button>
             </div>
           )}
+        </div>
+      )}
+      {confOpen && (
+        <div className="modal-overlay rfs-modal-overlay" onClick={() => setConfOpen(false)}>
+          <div className="modal rfs-modal rfs-compare-modal" onClick={e => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>تأكيدات المندوبين ومراجعة تعديلاتهم</h2>
+              <button className="modal-close" onClick={() => setConfOpen(false)}>✕</button>
+            </div>
+            <div className="modal-body">
+              <RepSurveyConfirmations apiBase="/api/super-admin/rep-field-survey" headers={compareHeaders} onChanged={load} />
+            </div>
+          </div>
         </div>
       )}
       {compareOpen && (

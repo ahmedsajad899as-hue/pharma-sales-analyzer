@@ -57,6 +57,27 @@ function requireText(value, missingMessage, max = 200) {
   return s.slice(0, max);
 }
 
+// ─── تصحيح أسماء المناطق (RepSurveyAreaRename) ─────────────────────────────
+// موظف المكتب/المدير يصحّح اسم منطقة كتبه المندوبون خطأً: renameSurveyArea
+// يعمّمه على كل السجلات، ويحفظ قاعدة تطبّقها surveyAreaName على كل إدخال لاحق.
+const normAreaText = (s) => String(s ?? '').trim().replace(/s+/g, ' ');
+// Map<fromName, toName> — مؤقتة دقيقة واحدة (قد يعمل الخادم بأكثر من نسخة)
+let areaRenameCache = null;
+let areaRenameAt = 0;
+async function areaRenameMap() {
+  if (!areaRenameCache || Date.now() - areaRenameAt > 60_000) {
+    areaRenameAt = Date.now();
+    const rows = await prisma.repSurveyAreaRename.findMany({ select: { fromName: true, toName: true } });
+    areaRenameCache = new Map(rows.map(r => [r.fromName, r.toName]));
+  }
+  return areaRenameCache;
+}
+/** اسم المنطقة المُدخَل بعد التحقق + تطبيق قواعد التصحيح المعتمدة. */
+async function surveyAreaName(value) {
+  const s = normAreaText(requireText(value, 'المنطقة مطلوبة'));
+  return (await areaRenameMap()).get(s) ?? s;
+}
+
 function optionalText(value, max = 200) {
   const s = String(value ?? '').trim();
   return s ? s.slice(0, max) : null;
@@ -435,7 +456,7 @@ async function findNameMatches(user, kind, name, areaName, scope) {
 export async function createDoctorEntry(user, body) {
   assertFieldRep(user);
   const name = requireDoctorName(body?.name);
-  const areaName = requireText(body?.areaName, 'المنطقة مطلوبة');
+  const areaName = await surveyAreaName(body?.areaName);
   const coords = requireCoords(body);
   const nearPharmacies = cleanNearPharmacies([
     ...(Array.isArray(body?.nearPharmacies) ? body.nearPharmacies : []),
@@ -499,7 +520,7 @@ export async function createDoctorEntry(user, body) {
 export async function createPharmacyEntry(user, body) {
   assertFieldRep(user);
   const name = requirePharmacyName(body?.name);
-  const areaName = requireText(body?.areaName, 'المنطقة مطلوبة');
+  const areaName = await surveyAreaName(body?.areaName);
   const notes = optionalText(body?.notes, 1000);
   const coords = requireCoords(body);
 
@@ -571,6 +592,61 @@ async function attachNearbyDoctors(ownerId, pharmacyName, areaName, coords, doct
   return { nearbyCount: nearbyInput.length, counts };
 }
 
+// ─── سجل التأكيدات والتعديلات (RepFieldSurveyConfirmation) ───────────────────
+const OWN_EDIT_GRACE_MS = 24 * 60 * 60 * 1000;
+const TRACKED_FIELDS = ['name', 'areaName', 'notes', 'specialty', 'className', 'nearPharmacies'];
+const sameVal = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
+
+/** الفرق بين السجل الحالي والقيم الجديدة: { field: { from, to } } — الموقع كحقل واحد. */
+function diffEntry(current, data) {
+  const out = {};
+  for (const k of TRACKED_FIELDS) {
+    if (data[k] === undefined) continue;
+    const from = k === 'nearPharmacies' ? (current.nearPharmacies ?? []) : (current[k] ?? null);
+    const to = data[k] ?? null;
+    if (!sameVal(from, to)) out[k] = { from, to };
+  }
+  if (data.latitude !== undefined) {
+    const d = distanceMeters(current.latitude, current.longitude, data.latitude, data.longitude);
+    if (d == null || d > 1) {
+      out.location = {
+        from: { latitude: current.latitude, longitude: current.longitude, accuracy: current.accuracy },
+        to: { latitude: data.latitude, longitude: data.longitude, accuracy: data.accuracy },
+        distanceM: d == null ? null : Math.round(d),
+      };
+    }
+  }
+  return out;
+}
+
+async function logConfirmation({ entry, userId, source, changes, coords }) {
+  const hasChanges = changes && Object.keys(changes).length > 0;
+  const d = coords ? distanceMeters(coords.latitude, coords.longitude, entry.latitude, entry.longitude) : null;
+  try {
+    return await prisma.repFieldSurveyConfirmation.create({
+      data: {
+        entryId: entry.id,
+        entryOwnerId: entry.userId,
+        userId,
+        kind: entry.kind,
+        entryName: entry.name,
+        areaName: entry.areaName,
+        latitude: coords?.latitude ?? null,
+        longitude: coords?.longitude ?? null,
+        accuracy: coords?.accuracy ?? null,
+        distanceM: d == null ? null : Math.round(d),
+        source,
+        changes: hasChanges ? changes : undefined,
+        reviewStatus: hasChanges ? 'pending' : 'none',
+      },
+    });
+  } catch (err) {
+    // السجل نفسه حُفظ — فشل الأثر لا يُفشل عمل المندوب
+    console.error('[rep-field-survey] confirmation log failed', entry.id, err?.message);
+    return null;
+  }
+}
+
 // ─── Update ──────────────────────────────────────────────────
 
 /**
@@ -578,7 +654,7 @@ async function attachNearbyDoctors(ownerId, pharmacyName, areaName, coords, doct
  * - تغيير اسم الصيدلية يُحدِّث الأطباء الذين يذكرونها.
  * - تعديل منطقة الصيدلية أو موقعها يسري إلى الأطباء المرتبطين بها بالطريقة القديمة فقط.
  */
-export async function updateEntry(user, entryId, body) {
+export async function updateEntry(user, entryId, body, { skipLog = false } = {}) {
   const isManager = user?.role !== FIELD_REP_ROLE && VIEWER_ROLES.has(user?.role);
   if (!isManager) assertFieldRep(user);
   const current = await prisma.repFieldSurveyEntry.findUnique({ where: { id: entryId } });
@@ -608,7 +684,7 @@ export async function updateEntry(user, entryId, body) {
   if (body?.name !== undefined) {
     data.name = current.kind === 'doctor' ? requireDoctorName(body.name) : requirePharmacyName(body.name);
   }
-  if (body?.areaName !== undefined) data.areaName = requireText(body.areaName, 'المنطقة مطلوبة');
+  if (body?.areaName !== undefined) data.areaName = await surveyAreaName(body.areaName);
   if (body?.notes !== undefined) data.notes = optionalText(body.notes, 1000);
   if (current.kind === 'doctor') {
     if (body?.specialty !== undefined) data.specialty = optionalText(body.specialty);
@@ -621,6 +697,9 @@ export async function updateEntry(user, entryId, body) {
   if (body?.latitude !== undefined || body?.longitude !== undefined) {
     Object.assign(data, requireCoords(body));
   }
+
+  // ما تغيّر فعلاً (قبل/بعد) — يُسجَّل للمراجعة إن كان المُعدِّل مندوباً
+  const changes = diffEntry(current, data);
 
   const row = await prisma.$transaction(async tx => {
     const updated = await tx.repFieldSurveyEntry.update({ where: { id: entryId }, data });
@@ -665,7 +744,21 @@ export async function updateEntry(user, entryId, body) {
       latitude: row.latitude, longitude: row.longitude, accuracy: row.accuracy,
     }, body.addDoctors)).counts;
   }
-  return { entry: row, pharmaciesCreated, nearby };
+  if (nearby?.created || nearby?.linkedOwn) {
+    changes.addedDoctors = { from: null, to: (body.addDoctors ?? []).map(d => String(d?.name ?? '').trim()).filter(Boolean) };
+  }
+
+  // تعديل مندوب/تيم ليدر من نافذة التعديل (لا من التأكيد — ذاك يُسجَّل في confirmEntry):
+  // على سجل زميل، أو على سجله بعد مرور يوم على إنشائه (تصحيح فوري لخطأ إملائي
+  // في سجل أنشأه للتو لا يُغرق طابور المراجعة).
+  if (!skipLog && FIELD_CREATOR_ROLES.has(user?.role) && Object.keys(changes).length
+    && (current.userId !== user.id || Date.now() - new Date(current.createdAt).getTime() > OWN_EDIT_GRACE_MS)) {
+    await logConfirmation({
+      entry: current, userId: user.id, source: 'edit', changes,
+      coords: data.latitude !== undefined ? { latitude: data.latitude, longitude: data.longitude, accuracy: data.accuracy } : null,
+    });
+  }
+  return { entry: row, pharmaciesCreated, nearby, changes };
 }
 
 // ─── Read ────────────────────────────────────────────────────
@@ -870,6 +963,47 @@ export async function deleteEntry(user, entryId) {
 // ما زال معزولاً: لا يلمس السيرفي الرئيسي ولا الزيارات ولا الكولات.
 // ════════════════════════════════════════════════════════════════════════════
 
+// ════════════════════════════════════════════════════════════════════════════
+// تصحيح اسم منطقة — موظف المكتب والمدراء (طلب المستخدم 2026-12-09)
+// ────────────────────────────────────────────────────────────────────────────
+// «حارثيه» ← «الحارثية»: كل سجلات السيرفي (أطباء وصيدليات، لكل المندوبين)
+// المكتوبة بالاسم القديم تصير بالاسم الجديد فيراه الكل، وتُحفظ القاعدة فما
+// يُكتب لاحقاً بالاسم القديم يُصحَّح تلقائياً عند الحفظ.
+// ════════════════════════════════════════════════════════════════════════════
+const AREA_RENAME_ROLES = new Set(['company_manager', 'office_manager', 'office_hr', 'office_employee', 'supervisor', 'manager', 'admin']);
+
+export function canRenameAreas(user) {
+  return AREA_RENAME_ROLES.has(user?.role);
+}
+
+export async function renameSurveyArea(user, body) {
+  if (!canRenameAreas(user)) {
+    throw new AppError('تعديل أسماء المناطق متاح لموظف المكتب والمدراء فقط', 403, 'FORBIDDEN');
+  }
+  const from = normAreaText(requireText(body?.from, 'اسم المنطقة الحالي مطلوب'));
+  const to = normAreaText(requireText(body?.to, 'اسم المنطقة الجديد مطلوب'));
+  if (from === to) throw new AppError('الاسم الجديد مطابق للحالي', 400, 'VALIDATION_ERROR');
+
+  // الأسماء المخزَّنة قد تحمل فراغات زائدة — المطابقة بعد التطبيع كما في العرض
+  const distinct = await prisma.repFieldSurveyEntry.findMany({ distinct: ['areaName'], select: { areaName: true } });
+  const raw = distinct.map(d => d.areaName).filter(a => normAreaText(a) === from);
+
+  const [updated] = await prisma.$transaction([
+    prisma.repFieldSurveyEntry.updateMany({ where: { areaName: { in: raw.length ? raw : [from] } }, data: { areaName: to } }),
+    // سلسلة: قواعد كانت تشير إلى الاسم القديم تشير الآن للجديد
+    prisma.repSurveyAreaRename.updateMany({ where: { toName: from }, data: { toName: to } }),
+    // منع الحلقة: لو كان الاسم الجديد نفسه مصحَّحاً سابقاً إلى غيره
+    prisma.repSurveyAreaRename.deleteMany({ where: { fromName: to } }),
+    prisma.repSurveyAreaRename.upsert({
+      where: { fromName: from },
+      create: { fromName: from, toName: to, createdById: user.id ?? null },
+      update: { toName: to, createdById: user.id ?? null },
+    }),
+  ]);
+  areaRenameCache = null;
+  return { from, to, updated: updated.count };
+}
+
 const SA_EDITOR = { id: null, role: 'admin' }; // updateEntry: admin = بلا قيد فريق
 
 export async function adminStats() {
@@ -987,6 +1121,11 @@ export async function confirmEntry(user, entryId, body) {
     if (!(await inSharedScope(scope, current))) throw new AppError('السجل غير موجود', 404, 'NOT_FOUND');
   }
 
+  // موقع المندوب لحظة التأكيد — إلزامي، فهو دليل أنه كان عند الطبيب/الصيدلية فعلاً
+  const confirmerRaw = body?.confirmer ?? (body?.latitude !== undefined ? body : null);
+  if (!confirmerRaw) throw new AppError('حدّد موقعك الحالي أولاً — التأكيد يُحفظ مع موقعك', 400, 'LOCATION_REQUIRED');
+  const confirmer = requireCoords(confirmerRaw);
+
   const patch = {};
   if (body?.latitude !== undefined || body?.longitude !== undefined) {
     Object.assign(patch, requireCoords(body)); // نفس شرط الدقة كالتسجيل الجديد
@@ -1017,8 +1156,9 @@ export async function confirmEntry(user, entryId, body) {
     }
   }
 
-  let result = { entry: current, pharmaciesCreated: 0, nearby: null };
-  if (Object.keys(patch).length) result = await updateEntry(user, entryId, patch);
+  let result = { entry: current, pharmaciesCreated: 0, nearby: null, changes: {} };
+  if (Object.keys(patch).length) result = await updateEntry(user, entryId, patch, { skipLog: true });
+  await logConfirmation({ entry: current, userId: user.id, source: 'confirm', changes: result.changes, coords: confirmer });
 
   const ids = current.confirmedByIds ?? [];
   const entry = await prisma.repFieldSurveyEntry.update({
@@ -1028,7 +1168,167 @@ export async function confirmEntry(user, entryId, body) {
       confirmedAt: new Date(),
     },
   });
-  return { ...result, entry, locationUpdated: patch.latitude !== undefined };
+  return { ...result, entry, locationUpdated: patch.latitude !== undefined, flagged: Object.keys(result.changes ?? {}).length > 0 };
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// صفحة «التأكيدات» — كل تأكيد/تعديل من المندوبين، ومراجعة التعديلات
+// ────────────────────────────────────────────────────────────────────────────
+// يرى: المندوب تأكيداته وتأكيدات زملائه في مناطقه + ما أُكّد من سجلاته؛ المدير
+// والتيم ليدر ما يخص فريقه (المؤكِّد أو صاحب السجل)؛ الأدمن الكل.
+// يراجع (اعتماد / إلغاء التعديل وإرجاع القديم): موظف المكتب، مدير الشركة، السوبر أدمن.
+// ════════════════════════════════════════════════════════════════════════════
+const REVIEW_ROLES = new Set(['office_employee', 'company_manager', 'admin']);
+
+/** null = بلا قيد (أدمن)، Set = أصحاب السجلات/المؤكِّدون الذين يراجعهم، false = لا يراجع. */
+async function reviewScopeOf(user) {
+  if (user?.role === 'admin') return null;
+  if (!REVIEW_ROLES.has(user?.role)) return false;
+  return (await viewerOwnerIds(user)).ids;
+}
+
+export async function listConfirmations(user, { status = null, repUserId = null } = {}) {
+  let where = {};
+  let rowFilter = null;
+  if (user.role === FIELD_REP_ROLE) {
+    const scope = await resolveRepSharedScope(user);
+    const ids = [user.id, ...scope.peerIds];
+    where = { OR: [{ userId: { in: ids } }, { entryOwnerId: user.id }] };
+    rowFilter = async (rows) => {
+      const peerRows = rows.filter(r => r.userId !== user.id && r.entryOwnerId !== user.id);
+      const areaIdByName = await canonicalAreaIdMap(peerRows.map(r => r.areaName));
+      return rows.filter(r => r.userId === user.id || r.entryOwnerId === user.id
+        || scopeHasArea(scope, areaIdByName.get(String(r.areaName ?? '').trim())));
+    };
+  } else if (VIEWER_ROLES.has(user.role)) {
+    if (user.role !== 'admin') {
+      const { ids } = await viewerOwnerIds(user);
+      const list = [...new Set([...ids, user.id])];
+      where = { OR: [{ userId: { in: list } }, { entryOwnerId: { in: list } }] };
+    }
+  } else {
+    throw new AppError('لا تملك صلاحية عرض التأكيدات', 403, 'FORBIDDEN');
+  }
+  if (repUserId) where = { AND: [where, { userId: repUserId }] };
+  const statusWhere = status === 'changes' ? { reviewStatus: { not: 'none' } } : status ? { reviewStatus: status } : {};
+
+  let rows = await prisma.repFieldSurveyConfirmation.findMany({
+    where: { AND: [where, statusWhere] },
+    orderBy: { createdAt: 'desc' },
+    take: 3000,
+  });
+  if (rowFilter) rows = await rowFilter(rows);
+
+  const review = await reviewScopeOf(user);
+  const canReview = (r) => review === null || (review !== false && (review.has(r.entryOwnerId) || review.has(r.userId)));
+
+  const peopleIds = [...new Set(rows.flatMap(r => [r.userId, r.entryOwnerId, r.reviewedById]).filter(Boolean))];
+  const entryIds = [...new Set(rows.map(r => r.entryId))];
+  const [people, entries] = await Promise.all([
+    peopleIds.length ? prisma.user.findMany({ where: { id: { in: peopleIds } }, select: { id: true, displayName: true, username: true } }) : [],
+    entryIds.length ? prisma.repFieldSurveyEntry.findMany({ where: { id: { in: entryIds } }, select: { id: true, name: true, areaName: true, latitude: true, longitude: true } }) : [],
+  ]);
+  const nameOf = new Map(people.map(p => [p.id, p.displayName || p.username]));
+  const entryOf = new Map(entries.map(e => [e.id, e]));
+
+  // عدد المؤكِّدين المختلفين لكل سجل
+  const confirmersOf = new Map();
+  for (const r of rows) {
+    if (r.source !== 'confirm') continue;
+    const set = confirmersOf.get(r.entryId) ?? new Set();
+    set.add(r.userId);
+    confirmersOf.set(r.entryId, set);
+  }
+
+  const items = rows.map(r => {
+    const e = entryOf.get(r.entryId);
+    return {
+      id: r.id,
+      entryId: r.entryId,
+      entryExists: !!e,
+      kind: r.kind,
+      name: e?.name ?? r.entryName,
+      nameAtConfirm: r.entryName,
+      areaName: e?.areaName ?? r.areaName,
+      entryLatitude: e?.latitude ?? null,
+      entryLongitude: e?.longitude ?? null,
+      userId: r.userId,
+      userName: r.userId === user.id ? 'أنا' : (nameOf.get(r.userId) ?? `#${r.userId}`),
+      ownerId: r.entryOwnerId,
+      ownerName: r.entryOwnerId === user.id ? 'أنا' : (nameOf.get(r.entryOwnerId) ?? `#${r.entryOwnerId}`),
+      latitude: r.latitude,
+      longitude: r.longitude,
+      accuracy: r.accuracy,
+      distanceM: r.distanceM,
+      source: r.source,
+      changes: r.changes ?? null,
+      reviewStatus: r.reviewStatus,
+      reviewedByName: r.reviewStatus === 'approved' || r.reviewStatus === 'reverted'
+        ? (r.reviewedById ? (nameOf.get(r.reviewedById) ?? '—') : 'السوبر أدمن') : null,
+      reviewedAt: r.reviewedAt,
+      reviewNote: r.reviewNote,
+      createdAt: r.createdAt,
+      confirmersCount: confirmersOf.get(r.entryId)?.size ?? 0,
+      canReview: r.reviewStatus === 'pending' && !!e && canReview(r),
+    };
+  });
+  return {
+    items,
+    pendingCount: items.filter(i => i.reviewStatus === 'pending').length,
+    canReview: review !== false,
+  };
+}
+
+/** اعتماد تعديل مندوب، أو إلغاؤه وإرجاع القيم القديمة (ما لم تتغيّر بعده). */
+export async function reviewConfirmation(user, confirmationId, { action, note } = {}) {
+  if (action !== 'approve' && action !== 'revert') throw new AppError('إجراء غير صالح', 400, 'VALIDATION_ERROR');
+  const review = await reviewScopeOf(user);
+  if (review === false) throw new AppError('مراجعة التعديلات لموظف المكتب ومدير الشركة والسوبر أدمن', 403, 'FORBIDDEN');
+  const c = await prisma.repFieldSurveyConfirmation.findUnique({ where: { id: confirmationId } });
+  if (!c) throw new AppError('السجل غير موجود', 404, 'NOT_FOUND');
+  if (review !== null && !review.has(c.entryOwnerId) && !review.has(c.userId)) throw new AppError('السجل غير موجود', 404, 'NOT_FOUND');
+  if (c.reviewStatus !== 'pending') throw new AppError('تمت مراجعة هذا التعديل سابقاً', 409, 'ALREADY_REVIEWED');
+
+  const reverted = [], skipped = [];
+  if (action === 'revert') {
+    const entry = await prisma.repFieldSurveyEntry.findUnique({ where: { id: c.entryId } });
+    if (!entry) throw new AppError('السجل حُذف — لا يمكن إرجاع القيم', 404, 'NOT_FOUND');
+    const changes = c.changes ?? {};
+    const patch = {};
+    for (const [k, ch] of Object.entries(changes)) {
+      if (k === 'addedDoctors') { skipped.push(k); continue; } // إضافة أطباء: تُحذف من السجلات يدوياً إن لزم
+      if (k === 'location') {
+        const d = distanceMeters(entry.latitude, entry.longitude, ch.to?.latitude, ch.to?.longitude);
+        if (d != null && d <= 2) {
+          Object.assign(patch, {
+            latitude: ch.from.latitude, longitude: ch.from.longitude,
+            accuracy: Math.min(Number(ch.from.accuracy) || 0, MAX_ACCURACY_M),
+          });
+          reverted.push(k);
+        } else skipped.push(k);
+        continue;
+      }
+      const cur = k === 'nearPharmacies' ? entry.nearPharmacies : entry[k];
+      // تغيّر بعد هذا التعديل (عدّله غيره لاحقاً) — لا نمحو التعديل الأحدث
+      if (!sameVal(cur, ch.to)) { skipped.push(k); continue; }
+      patch[k] = ch.from;
+      reverted.push(k);
+    }
+    // الاسم والمنطقة لا يُسمح أن يكونا فارغين — القيمة القديمة كانت صالحة دائماً
+    if (Object.keys(patch).length) {
+      await updateEntry({ id: user.id ?? null, role: 'admin' }, c.entryId, patch, { skipLog: true });
+    }
+  }
+  const updated = await prisma.repFieldSurveyConfirmation.update({
+    where: { id: confirmationId },
+    data: {
+      reviewStatus: action === 'approve' ? 'approved' : 'reverted',
+      reviewedById: user.id ?? null,
+      reviewedAt: new Date(),
+      reviewNote: optionalText(note, 500),
+    },
+  });
+  return { item: updated, reverted, skipped };
 }
 
 // ════════════════════════════════════════════════════════════════════════════

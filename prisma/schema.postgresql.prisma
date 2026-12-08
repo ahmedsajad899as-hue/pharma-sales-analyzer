@@ -3293,6 +3293,56 @@ model RepFieldSurveyEntry {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
+// تصحيح أسماء مناطق سيرفي المندوب — موظف المكتب/المدير يصحّح اسماً كتبه
+// المندوبون خطأً («حارثيه» ← «الحارثية»): يُعمَّم على كل السجلات القائمة،
+// ويُحفظ هنا فكل إدخال لاحق بالاسم الخاطئ يُصحَّح تلقائياً.
+// ════════════════════════════════════════════════════════════════════════════
+model RepSurveyAreaRename {
+  id          Int      @id @default(autoincrement())
+  fromName    String   @unique
+  toName      String
+  createdById Int?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("rep_survey_area_renames")
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// سجل التأكيدات — كل «نعم، هذا هو» من مندوب على اسم موجود = صف مستقل (لا يُستبدل):
+// مَن أكّد، متى، وأين كان (موقعه لحظة التأكيد + بعده عن موقع السجل). وإن غيّر
+// شيئاً من معلومات الاسم أثناء التأكيد (أو عدّل سجلاً ليس له) تُحفظ القيم قبل/بعد
+// في changes وتُعلَّم «بانتظار المراجعة» ليعتمدها موظف المكتب/مدير الشركة/السوبر
+// أدمن أو يلغيها فتعود القيم القديمة. entryId بلا FK: حذف السجل لا يمحو الأثر.
+// ════════════════════════════════════════════════════════════════════════════
+model RepFieldSurveyConfirmation {
+  id           Int       @id @default(autoincrement())
+  entryId      Int
+  entryOwnerId Int
+  userId       Int
+  kind         String
+  entryName    String
+  areaName     String
+  latitude     Float?
+  longitude    Float?
+  accuracy     Float?
+  distanceM    Int?
+  source       String    @default("confirm") // confirm | edit
+  changes      Json?
+  reviewStatus String    @default("none") // none | pending | approved | reverted
+  reviewedById Int?
+  reviewedAt   DateTime?
+  reviewNote   String?
+  createdAt    DateTime  @default(now())
+
+  @@index([entryId])
+  @@index([userId, createdAt])
+  @@index([entryOwnerId])
+  @@index([reviewStatus])
+  @@map("rep_field_survey_confirmations")
+}
+
+// ════════════════════════════════════════════════════════════════════════════
 // متابعة المندوبين (Rep Followup) — ثلاث جداول:
 //   1) RepFollowupStandard  معايير المكتب (الأرقام التي يُحاسَب عليها المندوب)
 //   2) RepFollowupOverride  استثناء لمندوب واحد (حقل فارغ = يورث الافتراضي)

@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx';
 import { useAuth, isMarketerUser } from '../context/AuthContext';
 import RepFieldSurveyMap from '../components/RepFieldSurveyMap';
 import RepSurveyCompareModal from '../components/RepSurveyCompareModal';
+import RepSurveyConfirmations from '../components/RepSurveyConfirmations';
 import SurveyLocationPreview from '../components/SurveyLocationPreview';
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -361,6 +362,8 @@ export default function RepFieldSurveyPage() {
   // وضع السيرفي للمندوب (من الخادم): مشترك = يرى الزملاء + اقتراحات، مستقل = من الصفر
   const [mode, setMode]           = useState<'shared' | 'independent'>('shared');
   const [compareOpen, setCompareOpen] = useState(false);
+  // «السيرفي» أو «التأكيدات» (كل من أكّد اسماً موجوداً + مراجعة التعديلات)
+  const [pageTab, setPageTab] = useState<'survey' | 'confirmations'>('survey');
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -554,6 +557,8 @@ export default function RepFieldSurveyPage() {
     if (e.kind === 'doctor') setDoctorNear(e.nearPharmacies.length ? [...e.nearPharmacies] : []);
     setConfirmMapOpen(false);
     setConfirming(e);
+    // التأكيد يُحفظ مع موقع المندوب لحظتها — يُلتقط تلقائياً
+    if (!coords && locState !== 'loading') captureLocation();
     setFormError('');
     setNotice(null);
     setDup(null);
@@ -588,8 +593,8 @@ export default function RepFieldSurveyPage() {
   const sendConfirm = async () => {
     if (!confirming) return;
     if (confirming.kind === 'doctor' && confirmEdits.name !== undefined && !String(confirmEdits.name).trim()) { setFormError('اسم الطبيب مطلوب.'); return; }
-    if (confirmMoveLoc && !coords) { setFormError('حدّد موقعك الحالي أولاً لتصحيح موقع السجل.'); return; }
-    const body: Record<string, unknown> = {};
+    if (!coords) { setFormError('حدّد موقعك الحالي أولاً — التأكيد يُحفظ مع موقعك.'); return; }
+    const body: Record<string, unknown> = { confirmer: coords };
     if (confirmMoveLoc && coords) Object.assign(body, coords);
     if (Object.keys(confirmEdits).length) body.edits = confirmEdits;
     if (confirming.kind === 'pharmacy') body.doctors = nearby.filter(d => d.name.trim());
@@ -602,7 +607,7 @@ export default function RepFieldSurveyPage() {
       const lines = ['لم يُنشأ سجل جديد — أُضيف تأكيدك إلى السجل الموجود.'];
       if (j.data?.locationUpdated) lines.push('تم تصحيح الموقع إلى موقعك الحالي.');
       const changed = Object.keys(confirmEdits).map(k => EDIT_LABELS[k] ?? k);
-      if (changed.length) lines.push(`تم تحديث: ${changed.join('، ')}.`);
+      if (changed.length) lines.push(`تم تحديث: ${changed.join('، ')} — يظهر التعديل في «التأكيدات» لمراجعته من المكتب.`);
       if (j.data?.pharmaciesCreated) lines.push(`أُضيفت ${j.data.pharmaciesCreated} صيدلية جديدة وربطت بالطبيب.`);
       if (j.data?.nearby?.created) lines.push(`أُضيف ${j.data.nearby.created} طبيب قريب.`);
       rememberArea(form.areaName);
@@ -956,6 +961,24 @@ export default function RepFieldSurveyPage() {
 
       {loadError && <div className="alert alert--error">{loadError}</div>}
 
+      <div className="tabs rfs-page-tabs">
+        <button className={`tab ${pageTab === 'survey' ? 'tab--active' : ''}`} onClick={() => setPageTab('survey')}>📋 السيرفي</button>
+        <button className={`tab ${pageTab === 'confirmations' ? 'tab--active' : ''}`} onClick={() => setPageTab('confirmations')}>✔ التأكيدات</button>
+      </div>
+
+      {pageTab === 'confirmations' && (
+        <section className="card rfs-card">
+          <div className="section-title">التأكيدات</div>
+          <div className="rfs-muted" style={{ marginBottom: 8 }}>
+            كل اسم أكّده مندوب (مَن، متى، وموقعه أثناء التأكيد). التأكيد الذي غيّر معلومات الاسم يظهر «بانتظار المراجعة»
+            حتى يعتمده موظف المكتب أو مدير الشركة أو السوبر أدمن، أو يلغيه فتعود المعلومات القديمة.
+          </div>
+          <RepSurveyConfirmations apiBase="/api/rep-field-survey" headers={H} onChanged={load} />
+        </section>
+      )}
+
+      {pageTab === 'survey' && <>
+
       {!canRecord && statsGrid}
 
       {/* ── نموذج التسجيل ── */}
@@ -1165,6 +1188,16 @@ export default function RepFieldSurveyPage() {
                 تصحيح موقعه إلى موقعي الحالي
                 {confirmDist != null && <span className={confirmDist > 100 ? 'rfs-compare-far' : 'rfs-muted'}> (الموقع المسجَّل يبعد عنك {confirmDist} م)</span>}
               </label>
+              {!confirmMoveLoc && (
+                coords
+                  ? <div className="rfs-muted">📍 موقعك الحالي محدد (±{Math.round(coords.accuracy)} م) — يُحفظ مع التأكيد.</div>
+                  : locState === 'loading'
+                  ? <div className="rfs-muted">جارٍ تحديد موقعك لحفظه مع التأكيد… الدقة: {liveAcc != null ? `±${Math.round(liveAcc)} م` : 'بانتظار الإشارة'}</div>
+                  : <div className="rfs-muted">
+                      {locError && <span style={{ whiteSpace: 'pre-line' }}>{locError} </span>}
+                      <button type="button" className="btn btn--secondary btn--sm" onClick={captureLocation}>📍 تحديد موقعي (مطلوب للتأكيد)</button>
+                    </div>
+              )}
               {confirmMoveLoc && !coords && (
                 locState === 'loading'
                   ? <div className="rfs-muted">جارٍ تحديد موقعك الحالي… الدقة: {liveAcc != null ? `±${Math.round(liveAcc)} م` : 'بانتظار الإشارة'}</div>
@@ -1181,7 +1214,7 @@ export default function RepFieldSurveyPage() {
               )}
               {formError && <div className="alert alert--error">{formError}</div>}
               <div className="rfs-confirm-actions">
-                <button className="btn btn--primary" onClick={sendConfirm} disabled={saving || (confirmMoveLoc && !coords)}>
+                <button className="btn btn--primary" onClick={sendConfirm} disabled={saving || !coords}>
                   {saving ? 'جارٍ التأكيد…' : 'تأكيد'}
                 </button>
                 <button className="btn btn--secondary" disabled={saving} onClick={cancelConfirm}>رجوع</button>
@@ -1433,6 +1466,8 @@ export default function RepFieldSurveyPage() {
           </div>
         </div>
       )}
+
+      </>}
 
       {compareOpen && (
         <RepSurveyCompareModal

@@ -3800,6 +3800,20 @@ select.comm-input { cursor: pointer; }
 .rfs-mode-note { border-right: 3px solid var(--c-warning, #f59e0b); background: var(--c-warning-light, #fffbeb); padding: 8px 12px; border-radius: var(--radius-md); font-size: 13px; margin-bottom: 10px; }
 /* نافذة المقارنة */
 .rfs-compare-modal { max-width: 1100px; width: 96vw; }
+/* النوافذ الطويلة (المقارنة/التأكيدات/التفاصيل) كانت أطول من الشاشة و.modal-overlay
+   ثابتة بلا تمرير — فلا تنزل ولا تصعد. الآن جسم النافذة يتمرّر داخلها. */
+.rfs-modal { display: flex; flex-direction: column; max-height: calc(100vh - 40px); }
+.rfs-modal > .modal-header, .rfs-modal > .modal-footer { flex-shrink: 0; }
+.rfs-modal > .modal-body { overflow-y: auto; min-height: 0; overscroll-behavior: contain; }
+@media (max-width: 768px) { .rfs-modal { max-height: 92vh; } }
+.rfs-page-tabs { margin: 0 0 12px; }
+.rfs-conf-table td { vertical-align: top; }
+.rfs-conf-pending { background: var(--c-warning-bg, #fffbeb); }
+.rfs-conf-changes { display: flex; flex-direction: column; gap: 3px; font-size: 12.5px; min-width: 200px; }
+.rfs-conf-old { color: var(--c-danger, #dc2626); text-decoration: line-through; }
+.rfs-conf-new { color: var(--c-success, #15803d); font-weight: 600; }
+.rfs-conf-actions { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+@media (max-width: 768px) { .rfs-conf-table { overflow-x: auto; } .rfs-conf-table table { min-width: 720px; } }
 .rfs-compare-top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .rfs-compare-top .form-input { max-width: 360px; }
 .rfs-compare-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
