@@ -650,6 +650,7 @@ export default function RepFieldSurveyPage() {
   const [photo, setPhoto]         = useState<Blob | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
   const [photoBusy, setPhotoBusy] = useState(false);
+  const [notesOpen, setNotesOpen] = useState(false); // الملاحظات مطوية حتى يضغطها المندوب
   const pickPhoto = async (file: File | undefined, apply: (b: Blob | null, url: string | null) => void) => {
     if (!file) return;
     setPhotoBusy(true);
@@ -875,6 +876,7 @@ export default function RepFieldSurveyPage() {
     setLocError('');
     setLiveAcc(null);
     clearPhoto();
+    setNotesOpen(false);
   };
 
   const switchKind = (k: Kind) => {
@@ -894,6 +896,7 @@ export default function RepFieldSurveyPage() {
     setConfirmMapOpen(false);
     setDismissedQ('');
     clearPhoto();
+    setNotesOpen(false);
   };
 
   const captureLocation = async () => {
@@ -1073,7 +1076,6 @@ export default function RepFieldSurveyPage() {
       name: editForm.name.trim(),
       areaName: editForm.areaName.trim(),
       notes: editForm.notes.trim() || null,
-      phone: editForm.phone.trim() || null,
     };
     if (editing.kind === 'doctor') {
       body.specialty = editForm.specialty.trim() || null;
@@ -1451,28 +1453,16 @@ export default function RepFieldSurveyPage() {
                 </div>
               </>
             )}
-            <div className="form-group">
-              <label className="form-label">الهاتف <span className="rfs-muted">(اختياري)</span></label>
-              <input className="form-input" type="tel" inputMode="tel" dir="ltr" value={form.phone} onChange={e => setField('phone', e.target.value)} placeholder="07xx xxx xxxx" />
-            </div>
-            <div className="form-group">
-              <label className="form-label">صورة الواجهة <span className="rfs-muted">(اختياري)</span></label>
-              {photoPreview ? (
-                <div className="rfs-photo-row">
-                  <img src={photoPreview} alt="" className="rfs-photo-thumb" />
-                  <button type="button" className="btn btn--secondary btn--sm" onClick={clearPhoto}>إزالة</button>
-                </div>
-              ) : (
-                <label className="btn btn--secondary btn--sm rfs-photo-btn">
-                  {photoBusy ? 'جارٍ التجهيز…' : '📷 التقاط صورة'}
-                  <input type="file" accept="image/*" capture="environment" hidden disabled={photoBusy}
-                    onChange={e => { pickPhoto(e.target.files?.[0], (b, u) => { setPhoto(b); setPhotoPreview(u); }); e.target.value = ''; }} />
-                </label>
-              )}
-            </div>
+            {/* الهاتف والصورة أُلغيا من النموذج حالياً (طلب المستخدم 12-09) — الخادم ما زال يقبلهما */}
             <div className="form-group rfs-span-full">
-              <label className="form-label">ملاحظات</label>
-              <input className="form-input" value={form.notes} onChange={e => setField('notes', e.target.value)} />
+              {notesOpen || form.notes.trim() ? (
+                <>
+                  <label className="form-label">ملاحظات</label>
+                  <input className="form-input" autoFocus={notesOpen && !form.notes} value={form.notes} onChange={e => setField('notes', e.target.value)} />
+                </>
+              ) : (
+                <button type="button" className="rfs-add-more rfs-notes-toggle" onClick={() => setNotesOpen(true)}>+ إضافة ملاحظة</button>
+              )}
             </div>
           </div>
 
@@ -2040,21 +2030,6 @@ export default function RepFieldSurveyPage() {
                     </div>
                   </>
                 )}
-                <div className="form-group">
-                  <label className="form-label">الهاتف</label>
-                  <input className="form-input" type="tel" inputMode="tel" dir="ltr" value={editForm.phone} onChange={e => setEditForm({ ...editForm, phone: e.target.value })} />
-                </div>
-                <div className="form-group">
-                  <label className="form-label">صورة الواجهة</label>
-                  <div className="rfs-photo-row">
-                    {(editPhoto?.url || editing.photoUrl) && <img src={editPhoto?.url || editing.photoUrl!} alt="" className="rfs-photo-thumb" />}
-                    <label className="btn btn--secondary btn--sm rfs-photo-btn">
-                      {photoBusy ? 'جارٍ التجهيز…' : (editPhoto || editing.photoUrl) ? '📷 تغيير الصورة' : '📷 التقاط صورة'}
-                      <input type="file" accept="image/*" capture="environment" hidden disabled={photoBusy}
-                        onChange={e => { pickPhoto(e.target.files?.[0], (b, u) => setEditPhoto(b && u ? { blob: b, url: u } : null)); e.target.value = ''; }} />
-                    </label>
-                  </div>
-                </div>
                 <div className="form-group rfs-span-full">
                   <label className="form-label">ملاحظات</label>
                   <input className="form-input" value={editForm.notes} onChange={e => setEditForm({ ...editForm, notes: e.target.value })} />
