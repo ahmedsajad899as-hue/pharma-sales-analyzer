@@ -125,6 +125,26 @@ function optionalPhoto(value) {
   return s;
 }
 
+/**
+ * وقت الإدخال الفعلي من الهاتف (الإرسال المؤجَّل بدون إنترنت قد يصل بعد ساعات).
+ * يُقبل فقط إن كان خلال آخر 7 أيام ولا يسبق الآن بأكثر من 5 دقائق (ساعة هاتف
+ * خاطئة)؛ غير ذلك = وقت الخادم.
+ */
+function clientTime(value) {
+  const t = Date.parse(String(value ?? ''));
+  if (!Number.isFinite(t)) return undefined;
+  const now = Date.now();
+  if (t > now + 5 * 60 * 1000 || t < now - 7 * 24 * 60 * 60 * 1000) return undefined;
+  return new Date(Math.min(t, now));
+}
+
+/** بداية اليوم الحالي بتوقيت بغداد (UTC+3، بلا توقيت صيفي). */
+function baghdadDayStart(now = new Date()) {
+  const shifted = new Date(now.getTime() + 3 * 3600 * 1000);
+  shifted.setUTCHours(0, 0, 0, 0);
+  return new Date(shifted.getTime() - 3 * 3600 * 1000);
+}
+
 function optionalCloseReason(value) {
   const s = String(value ?? '').trim();
   if (!s) return null;
@@ -560,6 +580,7 @@ export async function createDoctorEntry(user, body) {
       notes: optionalText(body?.notes, 1000),
       phone: optionalPhone(body?.phone),
       photoUrl: optionalPhoto(body?.photoUrl),
+      createdAt: clientTime(body?.capturedAt),
       nearPharmacies,
       ...coords,
     },
@@ -589,7 +610,8 @@ export async function createPharmacyEntry(user, body) {
   const pharmacy = await prisma.repFieldSurveyEntry.create({
     data: {
       userId: user.id, kind: 'pharmacy', name, areaName, notes,
-      phone: optionalPhone(body?.phone), photoUrl: optionalPhoto(body?.photoUrl), ...coords,
+      phone: optionalPhone(body?.phone), photoUrl: optionalPhoto(body?.photoUrl),
+      createdAt: clientTime(body?.capturedAt), ...coords,
     },
   });
   const { nearbyCount, counts } = await attachNearbyDoctors(user.id, name, areaName, coords, body?.doctors);
@@ -678,7 +700,7 @@ function diffEntry(current, data) {
   return out;
 }
 
-async function logConfirmation({ entry, userId, source, changes, coords }) {
+async function logConfirmation({ entry, userId, source, changes, coords, at }) {
   const hasChanges = changes && Object.keys(changes).length > 0;
   const d = coords ? distanceMeters(coords.latitude, coords.longitude, entry.latitude, entry.longitude) : null;
   try {
@@ -697,6 +719,7 @@ async function logConfirmation({ entry, userId, source, changes, coords }) {
         source,
         changes: hasChanges ? changes : undefined,
         reviewStatus: hasChanges ? 'pending' : 'none',
+        createdAt: at ?? undefined,
       },
     });
   } catch (err) {
@@ -893,6 +916,14 @@ export async function listEntries(user, { repUserId = null, kind = null } = {}) 
     ? allRows.filter(r => r.userId === user.id || scopeHasArea(scope, peerAreaIdByName.get(String(r.areaName ?? '').trim())))
     : allRows;
 
+  // «قائمة منطقتي»: ما أنجزه هذا المستخدم اليوم (بتوقيت بغداد) — أكّده، أو علّمه
+  // مغلقاً، أو عدّله، أو سجّله بنفسه اليوم.
+  const dayStart = baghdadDayStart();
+  const doneToday = new Set((await prisma.repFieldSurveyConfirmation.findMany({
+    where: { userId: user.id, createdAt: { gte: dayStart } },
+    select: { entryId: true },
+  })).map(c => c.entryId));
+
   // صيدليات كل مندوب بمفتاح الاسم — لربط الطبيب بالصيدليات المسجَّلة فعلاً
   const pharmaIdsByKey = new Map();
   for (const r of rows) {
@@ -991,6 +1022,7 @@ export async function listEntries(user, { repUserId = null, kind = null } = {}) 
         editedByName: r.editedById ? (ownerName.get(r.editedById) ?? null) : null,
         confirmedByNames: (r.confirmedByIds ?? []).map(id => (id === user.id ? 'أنا' : ownerName.get(id) ?? '—')),
         confirmedByMe: (r.confirmedByIds ?? []).includes(user.id),
+        doneToday:    doneToday.has(r.id) || (r.userId === user.id && r.createdAt >= dayStart),
         // التعديل متاح للمالك ولزملاء المكتب في مناطقه المشتركة، وللمدير على
         // سجلات فريقه. rows أصلاً مُصفّاة لهذا النطاق (المندوب: الفلتر أعلاه،
         // المدير: getManagerRoster) فكل صفّ هنا قابل للتعديل.
@@ -1301,14 +1333,14 @@ export async function confirmEntry(user, entryId, body) {
 
   let result = { entry: current, pharmaciesCreated: 0, nearby: null, changes: {} };
   if (Object.keys(patch).length) result = await updateEntry(user, entryId, patch, { skipLog: true });
-  await logConfirmation({ entry: current, userId: user.id, source: 'confirm', changes: result.changes, coords: confirmer });
+  await logConfirmation({ entry: current, userId: user.id, source: 'confirm', changes: result.changes, coords: confirmer, at: clientTime(body?.capturedAt) });
 
   const ids = current.confirmedByIds ?? [];
   const entry = await prisma.repFieldSurveyEntry.update({
     where: { id: entryId },
     data: {
       confirmedByIds: ids.includes(user.id) || current.userId === user.id ? ids : [...ids, user.id],
-      confirmedAt: new Date(),
+      confirmedAt: clientTime(body?.capturedAt) ?? new Date(),
     },
   });
   return { ...result, entry, locationUpdated: patch.latitude !== undefined, flagged: Object.keys(result.changes ?? {}).length > 0 };
@@ -1327,8 +1359,10 @@ export async function closeEntry(user, entryId, body) {
   const note = optionalText(body?.note, 500);
   if (note) patch.notes = current.notes ? `${current.notes}\n${note}`.slice(0, 1000) : note;
   const result = await updateEntry(user, entryId, patch, { skipLog: true });
+  const at = clientTime(body?.capturedAt);
+  if (reason && at) await prisma.repFieldSurveyEntry.update({ where: { id: entryId }, data: { closedAt: at } });
   if (Object.keys(result.changes ?? {}).length) {
-    await logConfirmation({ entry: current, userId: user.id ?? 0, source: 'close', changes: result.changes, coords });
+    await logConfirmation({ entry: current, userId: user.id ?? 0, source: 'close', changes: result.changes, coords, at: clientTime(body?.capturedAt) });
   }
   return result;
 }

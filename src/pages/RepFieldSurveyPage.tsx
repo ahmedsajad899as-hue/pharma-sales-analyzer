@@ -46,6 +46,8 @@ export interface Entry {
   // مندوبون أكّدوا هذا الاسم من الاقتراحات بدل إدخاله مكرراً
   confirmedByNames?: string[];
   confirmedByMe?: boolean;
+  // أنجزه المستخدم الحالي اليوم (أكّده/أغلقه/عدّله/سجّله) — لـ«قائمة منطقتي»
+  doneToday?: boolean;
   // المالك، أو زميل مكتب يشاركه نفس المنطقة، أو مدير فريقه — الخادم هو من يقرّر
   canEdit: boolean;
 }
@@ -60,6 +62,8 @@ interface Notice { kind: Kind; name: string; lines: string[]; confirmed?: boolea
 // دقة الموقع: ننتظر حتى تتحسن القراءة، ونرفض ما هو أسوأ من الحد
 const TARGET_ACC_M = 15;
 const WAIT_MS = 25000;
+// بدون إنترنت يفقد الهاتف «المساعدة» (A-GPS) فيتأخر أول تثبيت للأقمار — ننتظر أطول
+const OFFLINE_WAIT_MS = 60000;
 const MAX_ACC_M = 50; // يطابق الحد في الخادم
 
 const fmtDateTime = (iso: string) =>
@@ -304,9 +308,9 @@ function captureWatch(onLive: (acc: number) => void): Promise<Coords> {
         }
         // أخطاء مؤقتة (إشارة ضعيفة): ننتظر قراءة أخرى حتى المهلة
       },
-      { enableHighAccuracy: true, maximumAge: 0, timeout: WAIT_MS },
+      { enableHighAccuracy: true, maximumAge: 0, timeout: navigator.onLine ? WAIT_MS : OFFLINE_WAIT_MS },
     );
-    timer = window.setTimeout(finish, WAIT_MS);
+    timer = window.setTimeout(finish, navigator.onLine ? WAIT_MS : OFFLINE_WAIT_MS);
   });
 }
 
@@ -681,6 +685,15 @@ export default function RepFieldSurveyPage() {
 
   const setField = (k: keyof typeof EMPTY_FORM, v: string) => setForm(f => ({ ...f, [k]: v }));
 
+  // ── «قائمة منطقتي»: الأسماء المعروفة في منطقة يمر عليها المندوب واحداً واحداً ──
+  const [formTab, setFormTab] = useState<'new' | 'list'>('new');
+  const [listArea, setListArea] = useState(() => readRememberedArea());
+  const [listKind, setListKind] = useState<'all' | Kind>('all');
+  const [listOpenOnly, setListOpenOnly] = useState(false);
+  const [returnToList, setReturnToList] = useState(false);
+  // تحديث فوري للسجل محلياً (يظهر منجزاً حتى لو أُرسل لاحقاً بدون إنترنت)
+  const markLocal = (id: number, patch: Partial<Entry>) => setEntries(list => list.map(x => (x.id === id ? { ...x, ...patch } : x)));
+
   // ── الاقتراحات + «نعم، هذا هو» (الوضع المشترك فقط) ─────────────────────
   // المندوب في الوضع المستقل لا يرى إلا سجلاته أصلاً ولا تُقترح عليه أسماء.
   const suggestOn = canRecord && mode === 'shared';
@@ -716,6 +729,35 @@ export default function RepFieldSurveyPage() {
     return Math.round(2 * R * Math.asin(Math.min(1, Math.sqrt(h))));
   };
   const confirmDist = confirming ? distanceTo(confirming) : null;
+
+  const listAreas = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const e of entries) m.set(e.areaName, (m.get(e.areaName) ?? 0) + 1);
+    for (const a of areaOptions) if (!m.has(a)) m.set(a, 0);
+    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], 'ar'));
+  }, [entries, areaOptions]);
+  const checklist = useMemo(() => {
+    const area = normName(listArea);
+    if (!area) return [];
+    return entries
+      .filter(e => normName(e.areaName) === area && (listKind === 'all' || e.kind === listKind))
+      .map(e => ({ e, done: !!e.doneToday, dist: distanceTo(e) }))
+      .sort((a, b) => Number(a.done) - Number(b.done)
+        || (a.dist ?? 1e9) - (b.dist ?? 1e9)
+        || a.e.name.localeCompare(b.e.name, 'ar'));
+  }, [entries, listArea, listKind, coords]); // eslint-disable-line react-hooks/exhaustive-deps
+  const checklistDone = checklist.filter(x => x.done).length;
+  const checklistShown = listOpenOnly ? checklist.filter(x => !x.done) : checklist;
+
+  // «✅ موجود» من القائمة = نفس مسار «نعم، هذا هو»: النموذج يُملأ ببياناته
+  // ويُلتقط الموقع، ثم «تأكيد»
+  const confirmFromList = (e: Entry) => {
+    setFormTab('new');
+    setReturnToList(true);
+    if (e.kind !== kind) switchKind(e.kind);
+    pickSuggestion(e);
+    window.setTimeout(() => document.querySelector('.rfs-confirm')?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 50);
+  };
   // الموقع البعيد عن موقعه الحالي أكثر من 100م يُقترح تحديثه تلقائياً
   useEffect(() => { setConfirmMoveLoc(confirmDist != null && confirmDist > 100); }, [confirming?.id, confirmDist != null && confirmDist > 100]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -741,6 +783,7 @@ export default function RepFieldSurveyPage() {
   };
 
   const cancelConfirm = () => {
+    if (returnToList) { setFormTab('list'); setReturnToList(false); }
     if (preConfirm) { setForm(preConfirm.form); setDoctorNear(preConfirm.doctorNear); }
     setPreConfirm(null);
     setConfirming(null);
@@ -771,7 +814,8 @@ export default function RepFieldSurveyPage() {
     if (!confirming) return;
     if (confirming.kind === 'doctor' && confirmEdits.name !== undefined && !String(confirmEdits.name).trim()) { setFormError('اسم الطبيب مطلوب.'); return; }
     if (!coords) { setFormError('حدّد موقعك الحالي أولاً — التأكيد يُحفظ مع موقعك.'); return; }
-    const body: Record<string, unknown> = { confirmer: coords };
+    // وقت الإدخال الفعلي — الإرسال المؤجَّل (بدون إنترنت) قد يصل بعد ساعات
+    const body: Record<string, unknown> = { confirmer: coords, capturedAt: new Date().toISOString() };
     if (confirmMoveLoc && coords) Object.assign(body, coords);
     if (Object.keys(confirmEdits).length) body.edits = confirmEdits;
     if (confirming.kind === 'pharmacy') body.doctors = nearby.filter(d => d.name.trim());
@@ -784,9 +828,11 @@ export default function RepFieldSurveyPage() {
       }, H);
       if (res.queued) {
         rememberArea(form.areaName);
+        markLocal(confirming.id, { doneToday: true, closedReason: null });
         setNotice({ kind: confirming.kind, name: confirming.name, lines: [QUEUED_LINE], confirmed: true });
         resetAfterSave();
         refreshOutbox();
+        if (returnToList) { setFormTab('list'); setReturnToList(false); }
         return;
       }
       const j = res.json;
@@ -800,8 +846,10 @@ export default function RepFieldSurveyPage() {
       if (j.data?.nearby?.created) lines.push(`أُضيف ${j.data.nearby.created} طبيب قريب.`);
       rememberArea(form.areaName);
       setNotice({ kind: confirming.kind, name: String(confirmEdits.name ?? confirming.name), lines, confirmed: true });
+      markLocal(confirming.id, { doneToday: true, closedReason: null });
       resetAfterSave();
       load();
+      if (returnToList) { setFormTab('list'); setReturnToList(false); }
     } catch (e: any) {
       setFormError(e.message);
     } finally {
@@ -904,6 +952,7 @@ export default function RepFieldSurveyPage() {
       areaName: form.areaName.trim(),
       notes: form.notes.trim() || null,
       phone: form.phone.trim() || null,
+      capturedAt: new Date().toISOString(),
       latitude: coords.latitude,
       longitude: coords.longitude,
       accuracy: coords.accuracy,
@@ -945,10 +994,11 @@ export default function RepFieldSurveyPage() {
     try {
       const res = await sendOrQueue({
         userId: user!.id, kind: 'close', label: `${reason ?? 'إعادة فتح'}: ${outboxLabel(e.kind, e.name, e.areaName)}`,
-        endpoint: `/api/rep-field-survey/entries/${e.id}/close`, body: { reason, confirmer: coords ?? undefined },
+        endpoint: `/api/rep-field-survey/entries/${e.id}/close`, body: { reason, confirmer: coords ?? undefined, capturedAt: new Date().toISOString() },
       }, H);
-      if (res.queued) { refreshOutbox(); alert(QUEUED_LINE); setViewing(null); return; }
+      if (res.queued) { markLocal(e.id, { doneToday: true, closedReason: reason }); refreshOutbox(); alert(QUEUED_LINE); setViewing(null); return; }
       if (res.status >= 400 || !res.json?.success) throw new Error(res.json?.message || 'تعذّر الحفظ.');
+      markLocal(e.id, { doneToday: true, closedReason: reason });
       setViewing(null);
       load();
     } catch (er: any) {
@@ -1215,6 +1265,11 @@ export default function RepFieldSurveyPage() {
       {/* ── نموذج التسجيل ── */}
       {canRecord && (
         <section className="card rfs-card">
+          <div className="tabs rfs-form-tabs">
+            <button className={`tab ${formTab === 'new' ? 'tab--active' : ''}`} onClick={() => setFormTab('new')}>➕ إدخال جديد</button>
+            <button className={`tab ${formTab === 'list' ? 'tab--active' : ''}`} onClick={() => { setFormTab('list'); if (!listArea && form.areaName) setListArea(form.areaName); }}>📋 قائمة منطقتي</button>
+          </div>
+          {formTab === 'new' && <>
           <div className="rfs-card-head">
             <div className="section-title">تسجيل جديد</div>
             {!isMarketer && (
@@ -1224,6 +1279,8 @@ export default function RepFieldSurveyPage() {
               </div>
             )}
           </div>
+
+          </>}
 
           {(!online || outbox.length > 0) && (
             <div className={`rfs-outbox ${online ? '' : 'rfs-outbox--off'}`}>
@@ -1258,6 +1315,70 @@ export default function RepFieldSurveyPage() {
             </div>
           )}
 
+          {formTab === 'list' && (
+            <div className="rfs-checklist">
+              <div className="rfs-checklist-controls">
+                <select className="form-input" value={listArea} onChange={e => { setListArea(e.target.value); if (e.target.value) rememberArea(e.target.value); }}>
+                  <option value="">اختر المنطقة…</option>
+                  {listAreas.map(([a, n]) => <option key={a} value={a}>{a} ({n})</option>)}
+                </select>
+                {!isMarketer && (
+                  <select className="form-input" value={listKind} onChange={e => setListKind(e.target.value as 'all' | Kind)}>
+                    <option value="all">الكل</option>
+                    <option value="doctor">أطباء</option>
+                    <option value="pharmacy">صيدليات</option>
+                  </select>
+                )}
+                <label className="rfs-muted rfs-checklist-toggle">
+                  <input type="checkbox" checked={listOpenOnly} onChange={e => setListOpenOnly(e.target.checked)} /> غير المنجز فقط
+                </label>
+                {!coords && locState !== 'loading' && (
+                  <button className="btn btn--secondary btn--sm" onClick={captureLocation}>📍 رتّب حسب الأقرب لي</button>
+                )}
+              </div>
+              {listArea && checklist.length > 0 && (
+                <div className="rfs-checklist-progress">
+                  <div className="rfs-checklist-bar"><span style={{ width: `${Math.round(100 * checklistDone / checklist.length)}%` }} /></div>
+                  <strong>أنجزت اليوم {checklistDone} من {checklist.length}</strong>
+                </div>
+              )}
+              {!listArea ? (
+                <div className="rfs-muted">اختر المنطقة لعرض الأطباء والصيدليات المسجّلين فيها. مُرّ عليهم واحداً واحداً: ✅ إن كان موجوداً، ❌ إن أُغلق أو لم تجده. ما لا تجده في القائمة سجّله من «إدخال جديد».</div>
+              ) : checklist.length === 0 ? (
+                <div className="rfs-muted">لا توجد أسماء مسجّلة في هذه المنطقة بعد — سجّلها من «إدخال جديد».</div>
+              ) : (
+                <div className="rfs-checklist-items">
+                  {checklistShown.map(({ e, done, dist }) => (
+                    <div key={e.id} className={`rfs-checklist-item ${done ? 'rfs-checklist-item--done' : ''} ${e.closedReason ? 'rfs-checklist-item--closed' : ''}`}>
+                      <div className="rfs-checklist-main">
+                        <strong>{done ? '✔ ' : ''}{e.kind === 'doctor' ? 'د. ' : 'ص. '}{e.name}</strong>
+                        {e.closedReason && <span className="badge badge--red" style={{ marginInlineStart: 6 }}>{e.closedReason}</span>}
+                        <div className="rfs-muted">
+                          {e.kind === 'doctor'
+                            ? [e.specialty, e.className, e.nearPharmacies.length ? `قرب: ${e.nearPharmacies.join('، ')}` : ''].filter(Boolean).join(' · ') || '—'
+                            : `${nearbyOf(e.id).length} طبيب قريب`}
+                          {dist != null && <> · <span className={dist > 300 ? 'rfs-compare-far' : ''}>{dist < 1000 ? `${dist} م` : `${(dist / 1000).toFixed(1)} كم`}</span></>}
+                          {' · '}<a href={mapsUrl(e.latitude, e.longitude)} target="_blank" rel="noreferrer">الخريطة</a>
+                        </div>
+                      </div>
+                      <div className="rfs-checklist-actions">
+                        <button className="btn btn--primary btn--sm" onClick={() => confirmFromList(e)}>✅ موجود</button>
+                        {!e.closedReason && (
+                          <select className="form-input rfs-close-select--sm" value="" disabled={closing}
+                            onChange={ev => ev.target.value && markClosed(e, ev.target.value)}>
+                            <option value="">❌ مغلق…</option>
+                            {CLOSE_REASONS.map(r => <option key={r} value={r}>{r}</option>)}
+                          </select>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+
+          {formTab === 'new' && <>
           <div className="rfs-form-grid">
             <div className="form-group">
               <label className="form-label">{nameLabel} *</label>
@@ -1384,6 +1505,7 @@ export default function RepFieldSurveyPage() {
                 <>
                   <strong>جارٍ تحديد الموقع بدقة…</strong>
                   <div className="rfs-muted">الدقة الحالية: {liveAcc != null ? `±${Math.round(liveAcc)} م` : 'بانتظار الإشارة'} · الهدف ±{TARGET_ACC_M} م</div>
+                  {!online && <div className="rfs-muted">بدون إنترنت يحتاج الـGPS وقتاً أطول (حتى دقيقة) — قف في مكان مفتوح.</div>}
                 </>
               ) : coords ? (
                 <>
@@ -1506,6 +1628,7 @@ export default function RepFieldSurveyPage() {
               </button>
             </div>
           )}
+          </>}
         </section>
       )}
 

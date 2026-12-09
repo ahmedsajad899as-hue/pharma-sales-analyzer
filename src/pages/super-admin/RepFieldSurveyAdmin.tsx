@@ -24,6 +24,10 @@ interface Entry {
   className: string | null;
   areaName: string;
   notes: string | null;
+  phone?: string | null;
+  photoUrl?: string | null;
+  closedReason?: string | null;
+  closedAt?: string | null;
   nearPharmacies: string[];
   linkedDoctors: number;
   latitude: number;
@@ -34,7 +38,7 @@ interface Entry {
   editedByName: string | null;
 }
 
-type Field = 'name' | 'specialty' | 'className' | 'areaName' | 'notes' | 'nearPharmacies' | 'latitude' | 'longitude';
+type Field = 'name' | 'specialty' | 'className' | 'areaName' | 'notes' | 'nearPharmacies' | 'latitude' | 'longitude' | 'phone';
 type SortKey = 'id' | 'kind' | 'name' | 'specialty' | 'className' | 'areaName' | 'repName' | 'company' | 'office' | 'createdAt' | 'editedAt';
 
 const ROLE: Record<string, string> = { scientific_rep: 'مندوب', team_leader: 'تيم ليدر' };
@@ -174,6 +178,9 @@ export default function RepFieldSurveyAdmin({ onBack }: { onBack: () => void }) 
       'الصيدليات القريبة': r.nearPharmacies.join('، '),
       'أطباء مرتبطون': r.kind === 'pharmacy' ? r.linkedDoctors : '',
       'ملاحظات': r.notes ?? '',
+      'الهاتف': r.phone ?? '',
+      'الحالة': r.closedReason ?? 'موجود',
+      'الصورة': r.photoUrl ? `${window.location.origin}${r.photoUrl}` : '',
       'المندوب': r.repName,
       'الصفة': ROLE[r.repRole ?? ''] ?? r.repRole ?? '',
       'الشركة': r.company ?? '',
@@ -284,6 +291,8 @@ export default function RepFieldSurveyAdmin({ onBack }: { onBack: () => void }) 
                 {thCell("المنطقة", "areaName", 110)}
                 {thCell("الصيدليات القريبة / الأطباء", undefined, 180)}
                 {thCell("ملاحظات", undefined, 160)}
+                {thCell("الهاتف", undefined, 110)}
+                {thCell("الحالة / الصورة", undefined, 100)}
                 {thCell("المندوب", "repName", 120)}
                 {thCell("الشركة", "company", 110)}
                 {thCell("المكتب", "office", 90)}
@@ -308,6 +317,11 @@ export default function RepFieldSurveyAdmin({ onBack }: { onBack: () => void }) 
                     ? cell(e, "nearPharmacies", 180)
                     : <td style={{ ...td, color: UI.muted }}>{e.linkedDoctors ? `${e.linkedDoctors} طبيب` : '—'}</td>}
                   {cell(e, "notes", 160)}
+                  {cell(e, "phone", 110)}
+                  <td style={td}>
+                    {e.closedReason ? <span style={TAG.bad}>{e.closedReason}</span> : <span style={TAG.ok}>موجود</span>}
+                    {e.photoUrl && <a href={e.photoUrl} target="_blank" rel="noreferrer" style={{ marginInlineStart: 6 }}><img src={e.photoUrl} alt="" style={{ width: 34, height: 34, objectFit: 'cover', borderRadius: 6, verticalAlign: 'middle' }} /></a>}
+                  </td>
                   <td style={td}>
                     {e.repName}
                     {e.repRole === 'team_leader' && <span style={{ ...TAG.violet, marginInlineStart: 4 }}>TL</span>}

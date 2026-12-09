@@ -4122,3 +4122,20 @@ body.rfs-map-fullscreen-lock { overflow: hidden; }
 .rfs-outbox-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding-top: 8px; border-top: 1px dashed currentColor; }
 .rfs-outbox-actions { display: flex; gap: 6px; flex-wrap: wrap; }
 .rfs-close-select { width: auto; min-width: 180px; }
+
+/* «قائمة منطقتي» — يوم السيرفي */
+.rfs-form-tabs { margin-bottom: 12px; }
+.rfs-checklist { display: flex; flex-direction: column; gap: 10px; }
+.rfs-checklist-controls { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.rfs-checklist-controls select { width: auto; min-width: 140px; flex: 1 1 160px; }
+.rfs-checklist-toggle { display: inline-flex; align-items: center; gap: 6px; }
+.rfs-checklist-progress { display: flex; align-items: center; gap: 10px; font-size: 13.5px; }
+.rfs-checklist-bar { flex: 1; height: 8px; border-radius: 6px; background: var(--c-border); overflow: hidden; }
+.rfs-checklist-bar span { display: block; height: 100%; background: var(--c-success, #16a34a); }
+.rfs-checklist-items { display: flex; flex-direction: column; gap: 6px; }
+.rfs-checklist-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; border: 1px solid var(--c-border); border-radius: var(--radius-md); padding: 8px 10px; background: var(--c-surface, #fff); font-size: 13.5px; }
+.rfs-checklist-item--done { opacity: .6; background: var(--c-green-light, #f0fdf4); }
+.rfs-checklist-item--closed { border-color: #fca5a5; }
+.rfs-checklist-main { flex: 1 1 200px; min-width: 0; }
+.rfs-checklist-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.rfs-close-select--sm { width: auto; min-width: 110px; padding: 4px 8px; font-size: 12.5px; }
