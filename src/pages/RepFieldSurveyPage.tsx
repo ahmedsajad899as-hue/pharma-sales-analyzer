@@ -1278,7 +1278,7 @@ export default function RepFieldSurveyPage() {
 
       {/* ── نموذج التسجيل ── */}
       {canRecord && (
-        <section className="card rfs-card">
+        <section className="card rfs-card rfs-record-card">
           {checklistOn && (
             <div className="tabs rfs-form-tabs">
               <button className={`tab ${formTab === 'new' ? 'tab--active' : ''}`} onClick={() => setFormTab('new')}>➕ إدخال جديد</button>
@@ -1396,11 +1396,11 @@ export default function RepFieldSurveyPage() {
 
           {(formTab === 'new' || !checklistOn) && <>
           <div className="rfs-form-grid">
-            <div className="form-group">
+            <div className="form-group rfs-m-full">
               <label className="form-label">{nameLabel} *</label>
               <input className="form-input" list={suggestOn ? undefined : (kind === 'doctor' ? 'rfs-doctor-names' : 'rfs-pharmacy-names')} value={form.name}
                 onChange={e => setField('name', e.target.value)} placeholder={kind === 'doctor' ? 'مثال: أحمد علي' : 'مثال: الأمل'} />
-              <div className="rfs-muted">{kind === 'doctor' ? 'اكتب الاسم مباشرة بدون «د.» أو «دكتور».' : 'اكتب الاسم مباشرة بدون كلمة «صيدلية».'} {suggestOn ? 'إن ظهر لك الاسم مسجَّلاً سابقاً فأكّده بدل إدخاله من جديد.' : 'إن ظهر الاسم ضمن الاقتراحات فاختره لتفادي تكرار نفس الاسم بصياغة مختلفة.'}</div>
+              <div className="rfs-muted rfs-m-hide">{kind === 'doctor' ? 'اكتب الاسم مباشرة بدون «د.» أو «دكتور».' : 'اكتب الاسم مباشرة بدون كلمة «صيدلية».'} {suggestOn ? 'إن ظهر لك الاسم مسجَّلاً سابقاً فأكّده بدل إدخاله من جديد.' : 'إن ظهر الاسم ضمن الاقتراحات فاختره لتفادي تكرار نفس الاسم بصياغة مختلفة.'}</div>
               {showSuggest && (
                 <div className="rfs-suggest">
                   <div className="rfs-suggest-title">هل تقصد {kind === 'doctor' ? 'هذا الطبيب' : 'هذه الصيدلية'}؟ (مسجَّل سابقاً)</div>
@@ -1432,7 +1432,7 @@ export default function RepFieldSurveyPage() {
                 </div>
               )}
             </div>
-            <div className="form-group">
+            <div className="form-group rfs-m-full">
               <label className="form-label">المنطقة *</label>
               <input className="form-input" list="rfs-area-options" value={form.areaName} onChange={e => { setField('areaName', e.target.value); if (areaOptions.includes(e.target.value)) rememberArea(e.target.value); }} placeholder="اختر أو اكتب اسم المنطقة" />
             </div>
@@ -1479,7 +1479,7 @@ export default function RepFieldSurveyPage() {
           {kind === 'doctor' && (
             <div className="rfs-nearby">
               <div className="form-label">الصيدليات القريبة من الطبيب</div>
-              <div className="rfs-muted">اكتب كل صيدلية قريبة ثم اضغط إضافة. الطبيب يبقى سجلاً واحداً مهما عددت صيدلياته.</div>
+              <div className="rfs-muted rfs-m-hide">اكتب كل صيدلية قريبة ثم اضغط إضافة. الطبيب يبقى سجلاً واحداً مهما عددت صيدلياته.</div>
               <div style={{ marginTop: 8 }}>
                 <PharmacyFields value={doctorNear} onChange={setDoctorNear} placeholder="اسم الصيدلية القريبة" listId="rfs-pharmacy-names" />
               </div>
@@ -1491,7 +1491,7 @@ export default function RepFieldSurveyPage() {
               <div className="rfs-nearby-head">
                 <div>
                   <div className="form-label">الأطباء القريبون من الصيدلية</div>
-                  <div className="rfs-muted">يُحفظون في الأرشيف بنفس موقع الصيدلية. الطبيب المسجَّل مسبقاً بنفس الاسم يُربط بهذه الصيدلية.</div>
+                  <div className="rfs-muted rfs-m-hide">يُحفظون في الأرشيف بنفس موقع الصيدلية. الطبيب المسجَّل مسبقاً بنفس الاسم يُربط بهذه الصيدلية.</div>
                 </div>
                 <button className="btn btn--secondary btn--sm" onClick={() => setNearby([...nearby, { name: '', specialty: '', className: '' }])}>+ إضافة طبيب</button>
               </div>
@@ -1534,7 +1534,7 @@ export default function RepFieldSurveyPage() {
               ) : locState === 'error' ? (
                 <span style={{ whiteSpace: 'pre-line' }}>{locError}</span>
               ) : (
-                <span className="rfs-muted">الموقع إلزامي — يُلتقط بقراءات متواصلة حتى تتحسن الدقة، وأفضل نتيجة عند الهاتف مع GPS مفعّل.</span>
+                <span className="rfs-muted"><span className="rfs-m-hide">الموقع إلزامي — يُلتقط بقراءات متواصلة حتى تتحسن الدقة، وأفضل نتيجة عند الهاتف مع GPS مفعّل.</span><span className="rfs-m-only">الموقع إلزامي *</span></span>
               )}
             </div>
             <button className="btn btn--secondary btn--sm" onClick={captureLocation} disabled={locState === 'loading'}>
