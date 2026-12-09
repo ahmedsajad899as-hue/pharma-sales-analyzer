@@ -78,6 +78,12 @@ const fmtShortDate = (iso: string) => {
   return `${d.getUTCFullYear()}/${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
 };
 
+// وقت مختصر خفيف: 9:30 (12 ساعة، بلا ص/م)
+const fmtShortTime = (iso: string) => {
+  const d = new Date(new Date(iso).getTime() + 3 * 3600 * 1000);
+  return `${d.getUTCHours() % 12 || 12}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
+};
+
 const mapsUrl = (lat: number, lng: number) => `https://www.google.com/maps?q=${lat},${lng}`;
 const normArea = (s: string) => s.trim().replace(/\s+/g, ' ');
 
@@ -1858,7 +1864,7 @@ export default function RepFieldSurveyPage() {
                     {/* اسم المندوب كاتب السجل لا يظهر هنا لحساب المندوب — موجود في «تفاصيل» */}
                     {!isRep && <>{e.userId === user?.id ? 'أنا' : (e.repName ?? '—')} · </>}
                     {(e.confirmedByNames?.length ?? 0) > 0 && <>✔ {e.confirmedByNames!.length} · </>}
-                    <span dir="ltr">{fmtShortDate(e.createdAt)}</span>
+                    <span dir="ltr">{fmtShortDate(e.createdAt)}</span> <span className="rfs-time" dir="ltr">{fmtShortTime(e.createdAt)}</span>
                   </span>
                   <span className="rfs-card-item-actions">
                     <a href={mapsUrl(e.latitude, e.longitude)} target="_blank" rel="noreferrer">🗺</a>
@@ -1917,7 +1923,7 @@ export default function RepFieldSurveyPage() {
                       <a href={mapsUrl(e.latitude, e.longitude)} target="_blank" rel="noreferrer">عرض</a>
                     </td>
                     <td className="rfs-muted">
-                      <span dir="ltr">{fmtShortDate(e.createdAt)}</span>
+                      <span dir="ltr">{fmtShortDate(e.createdAt)}</span> <span className="rfs-time" dir="ltr">{fmtShortTime(e.createdAt)}</span>
                       {e.editedAt && <div>معدّل: <span dir="ltr">{fmtShortDate(e.editedAt)}</span></div>}
                     </td>
                     <td className="rfs-actions-cell">

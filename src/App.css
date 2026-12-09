@@ -4193,3 +4193,4 @@ body.rfs-map-fullscreen-lock { overflow: hidden; }
   .rfs-card-item-actions a { text-decoration: none; font-size: 15px; padding: 0 4px; }
 }
 .rfs-sep { color: #dc2626; font-weight: 700; }
+.rfs-time { opacity: .65; font-size: .92em; margin-inline-start: 4px; }
