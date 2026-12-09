@@ -72,6 +72,12 @@ const fmtDateTime = (iso: string) =>
     hour: '2-digit', minute: '2-digit',
   });
 
+// تاريخ مختصر للقوائم: 2026/12/8 (بتوقيت بغداد) — الوقت الكامل يبقى في «تفاصيل»
+const fmtShortDate = (iso: string) => {
+  const d = new Date(new Date(iso).getTime() + 3 * 3600 * 1000);
+  return `${d.getUTCFullYear()}/${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
+};
+
 const mapsUrl = (lat: number, lng: number) => `https://www.google.com/maps?q=${lat},${lng}`;
 const normArea = (s: string) => s.trim().replace(/\s+/g, ' ');
 
@@ -1183,7 +1189,7 @@ export default function RepFieldSurveyPage() {
   // ── عرض ────────────────────────────────────────────────────────────────
   const nameLabel = kind === 'doctor' ? 'اسم الطبيب' : 'اسم الصيدلية';
   // الاختصاص / الكلاس / الصيدلية — فاصلة «/» حمراء بين الأجزاء
-  const doctorParts = (e: Entry) => [e.specialty, e.className, e.nearPharmacies.length ? `صيدلية: ${e.nearPharmacies.join('، ')}` : ''].filter(Boolean) as string[];
+  const doctorParts = (e: Entry) => [e.specialty, e.className, e.nearPharmacies.length ? `ص: ${e.nearPharmacies.join('، ')}` : ''].filter(Boolean) as string[];
   const withSlashes = (parts: string[]) => parts.length
     ? parts.map((p, i) => <span key={i}>{i > 0 && <span className="rfs-sep"> / </span>}{p}</span>)
     : '—';
@@ -1545,7 +1551,7 @@ export default function RepFieldSurveyPage() {
                   <li key={m.id}>
                     {m.name} · {m.areaName}
                     {m.repName && <span className="rfs-muted"> · مسجَّل لدى {m.repName}</span>}
-                    {m.nearPharmacies.length > 0 && <span className="rfs-muted"> · صيدلية: {m.nearPharmacies.join('، ')}</span>}
+                    {m.nearPharmacies.length > 0 && <span className="rfs-muted"> · ص: {m.nearPharmacies.join('، ')}</span>}
                   </li>
                 ))}
               </ul>
@@ -1852,7 +1858,7 @@ export default function RepFieldSurveyPage() {
                     {/* اسم المندوب كاتب السجل لا يظهر هنا لحساب المندوب — موجود في «تفاصيل» */}
                     {!isRep && <>{e.userId === user?.id ? 'أنا' : (e.repName ?? '—')} · </>}
                     {(e.confirmedByNames?.length ?? 0) > 0 && <>✔ {e.confirmedByNames!.length} · </>}
-                    {fmtDateTime(e.createdAt)}
+                    <span dir="ltr">{fmtShortDate(e.createdAt)}</span>
                   </span>
                   <span className="rfs-card-item-actions">
                     <a href={mapsUrl(e.latitude, e.longitude)} target="_blank" rel="noreferrer">🗺</a>
@@ -1911,8 +1917,8 @@ export default function RepFieldSurveyPage() {
                       <a href={mapsUrl(e.latitude, e.longitude)} target="_blank" rel="noreferrer">عرض</a>
                     </td>
                     <td className="rfs-muted">
-                      {fmtDateTime(e.createdAt)}
-                      {e.editedAt && <div>معدّل: {fmtDateTime(e.editedAt)}</div>}
+                      <span dir="ltr">{fmtShortDate(e.createdAt)}</span>
+                      {e.editedAt && <div>معدّل: <span dir="ltr">{fmtShortDate(e.editedAt)}</span></div>}
                     </td>
                     <td className="rfs-actions-cell">
                       <button className="btn btn--secondary btn--sm" onClick={() => setViewing(e)}>تفاصيل</button>
