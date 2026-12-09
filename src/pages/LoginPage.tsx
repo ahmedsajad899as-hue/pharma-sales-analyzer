@@ -1,4 +1,4 @@
-import { useState, FormEvent } from 'react';
+import { useState, useEffect, FormEvent } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import OrdineLogo from '../components/OrdineLogo';
@@ -13,6 +13,11 @@ export default function LoginPage() {
   const [error, setError]       = useState('');
   const [loading, setLoading]   = useState(false);
   const [quick, setQuick]       = useState(false);
+  // زر الدخول السريع يظهر فقط حين يفعّله السوبر أدمن (المفتاح العام في server/modules/auth/quickLogin.js)
+  const [quickOn, setQuickOn]   = useState(false);
+  useEffect(() => {
+    fetch('/api/auth/quick/enabled').then(r => r.json()).then(d => setQuickOn(!!d.enabled)).catch(() => {});
+  }, []);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -110,6 +115,7 @@ export default function LoginPage() {
           </button>
         </form>
 
+        {quickOn && <>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '16px 0 10px', color: '#94a3b8', fontSize: 12 }}>
           <div style={{ flex: 1, height: 1, background: '#e2e8f0' }} />أو<div style={{ flex: 1, height: 1, background: '#e2e8f0' }} />
         </div>
@@ -117,6 +123,7 @@ export default function LoginPage() {
           style={{ width: '100%', padding: '11px 14px', borderRadius: 10, border: '1.5px solid #1a56db', background: 'rgba(26,86,219,0.06)', color: '#1a56db', fontWeight: 800, fontSize: 14, cursor: 'pointer' }}>
           👤 أنا مندوب — الدخول باختيار اسمي
         </button>
+        </>}
         </>)}
       </div>
     </div>

@@ -11,7 +11,7 @@ import {
 } from './admin-users.controller.js';
 import { previewUsersImport, commitUsersImport } from './admin-users-import.js';
 import { createProvinceSeats, createProvinceMarketers, saveProvinceRepSeats, saveProvinceSeatSplit, provinceSeatOptions } from './province-seats.js';
-import { saQuickLogin } from '../auth/quickLogin.js';
+import { saQuickLogin, saQuickLoginSetting } from '../auth/quickLogin.js';
 import { requireSuperAdmin } from '../../middleware/superAdminMiddleware.js';
 import { userSalesStart } from '../../lib/repPeriods.js';
 
@@ -21,6 +21,8 @@ const upload = multer({ dest: 'uploads/' });
 router.use(requireSuperAdmin);
 
 router.get('/',            listAllUsers);
+router.get('/quick-login-setting', saQuickLoginSetting); // المفتاح العام للدخول السريع — قبل '/:id'
+router.put('/quick-login-setting', saQuickLoginSetting);
 router.get('/province-structure', listProvinceStructure); // قبل '/:id'
 router.put('/province-structure/leader', setProvinceLeader);
 router.post('/province-structure/seats', createProvinceSeats);

@@ -15,6 +15,39 @@ const JWT_EXPIRES = process.env.JWT_EXPIRES || '365d';
 export const QUICK_ROLES = ['scientific_rep', 'commercial_rep'];
 export const LOCK_MS = 24 * 60 * 60 * 1000;
 
+// المفتاح العام: الميزة مطفأة للجميع حتى يفعّلها السوبر أدمن. وجود صف بهذا المفتاح في
+// migration_flags = مفعّلة (لا نحتاج جدول إعدادات جديداً لقيمة واحدة).
+const ENABLED_KEY = 'setting:quick_rep_login_enabled';
+let enabledCache = { at: 0, on: false };
+export async function isQuickLoginEnabled() {
+  if (Date.now() - enabledCache.at < 30_000) return enabledCache.on;
+  const row = await prisma.migrationFlag.findUnique({ where: { key: ENABLED_KEY } });
+  enabledCache = { at: Date.now(), on: !!row };
+  return enabledCache.on;
+}
+async function setQuickLoginEnabled(on) {
+  if (on) await prisma.migrationFlag.upsert({ where: { key: ENABLED_KEY }, update: {}, create: { key: ENABLED_KEY } });
+  else await prisma.migrationFlag.deleteMany({ where: { key: ENABLED_KEY } });
+  enabledCache = { at: Date.now(), on: !!on };
+}
+const OFF_MSG = 'هذه الطريقة غير مفعّلة حالياً — استخدم اسم المستخدم وكلمة المرور.';
+
+/** GET /api/auth/quick/enabled  (عام) — هل يظهر الزر في شاشة الدخول */
+export async function quickEnabled(_req, res) {
+  try { res.json({ success: true, enabled: await isQuickLoginEnabled() }); }
+  catch { res.json({ success: true, enabled: false }); }
+}
+
+/** GET|PUT /api/sa/users/quick-login-setting  { enabled }  (سوبر أدمن) */
+export async function saQuickLoginSetting(req, res) {
+  try {
+    if (req.method === 'PUT') await setQuickLoginEnabled(!!req.body?.enabled);
+    res.json({ success: true, enabled: await isQuickLoginEnabled() });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+}
+
 const norm = (s) => String(s || '')
   .replace(/[ً-ٰٟـ]/g, '')   // تشكيل + تطويل
   .replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي')
@@ -32,6 +65,8 @@ async function loadReps() {
       linkedRep: { select: { name: true, repKind: true } },
       office: { select: { name: true } },
       provinceAssignments: { select: { province: { select: { name: true } } } },
+      // مندوب بغداد مثلاً تُعيَّن له مناطق لا محافظة — نشتقّ المحافظة من مناطقه
+      areaAssignments: { select: { area: { select: { province: { select: { name: true } } } } } },
       companyAssignments: { select: { isPrimary: true, company: { select: { name: true } } } },
     },
   });
@@ -43,8 +78,16 @@ async function loadReps() {
       key: norm(`${name} ${u.linkedRep?.name || ''}`),
       kind: u.linkedRep?.repKind === 'pharmacy' ? 'مسوّق' : (u.role === 'commercial_rep' ? 'مندوب تجاري' : 'مندوب علمي'),
       office: u.office?.name || null,
-      provinces: u.provinceAssignments.map(p => p.province.name),
-      companies: [...u.companyAssignments].sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary)).map(c => c.company.name),
+      provinces: [...new Set([
+        ...u.provinceAssignments.map(p => p.province.name),
+        ...u.areaAssignments.map(a => a.area.province?.name).filter(Boolean),
+      ])],
+      // الشركة الرئيسية فقط؛ إن لم تُعلَّم رئيسية وله شركة واحدة فهي هي
+      companies: (() => {
+        const prim = u.companyAssignments.find(c => c.isPrimary);
+        if (prim) return [prim.company.name];
+        return u.companyAssignments.length === 1 ? [u.companyAssignments[0].company.name] : [];
+      })(),
       deviceId: u.quickLoginDeviceId,
       lockedUntil: u.quickLoginLockedUntil,
       hasPin: !!u.quickLoginPinHash,
@@ -63,6 +106,7 @@ export async function quickSearch(req, res) {
   try {
     const q = norm(req.query.q);
     const deviceId = String(req.get('x-device-id') || '');
+    if (!(await isQuickLoginEnabled())) return res.status(403).json({ error: OFF_MSG, data: [] });
     if (q.length < 2) return res.json({ success: true, data: [] });
     const words = q.split(' ');
     const rows = (await loadReps())
@@ -91,6 +135,7 @@ export async function quickLogin(req, res) {
     const userId = parseInt(req.body?.userId);
     const deviceId = String(req.body?.deviceId || '').slice(0, 80);
     const pin = req.body?.pin != null ? String(req.body.pin) : '';
+    if (!(await isQuickLoginEnabled())) return res.status(403).json({ error: OFF_MSG });
     if (!userId || deviceId.length < 8) return res.status(400).json({ error: 'طلب غير صالح.' });
 
     const user = await prisma.user.findUnique({

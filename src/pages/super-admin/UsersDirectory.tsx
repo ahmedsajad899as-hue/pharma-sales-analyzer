@@ -269,6 +269,37 @@ interface Props {
   onReloadUsers: () => void;
 }
 
+/** المفتاح العام لـ«دخول المندوب باختيار اسمه» في شاشة الدخول (server/modules/auth/quickLogin.js) — مطفأ افتراضياً. */
+function QuickLoginSwitch({ token }: { token: string | null }) {
+  const [on, setOn] = useState<boolean | null>(null);
+  const [busy, setBusy] = useState(false);
+  const hdr = { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' };
+  useEffect(() => {
+    fetch('/api/sa/users/quick-login-setting', { headers: hdr }).then(r => r.json()).then(d => setOn(!!d.enabled)).catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
+  const flip = async () => {
+    const next = !on;
+    if (!confirm(next ? 'تفعيل دخول المندوبين باختيار أسمائهم من شاشة الدخول (بدون كلمة مرور)؟' : 'إيقاف الدخول باختيار الاسم؟ (من دخل سابقاً يبقى داخلاً)')) return;
+    setBusy(true);
+    try {
+      const r = await fetch('/api/sa/users/quick-login-setting', { method: 'PUT', headers: hdr, body: JSON.stringify({ enabled: next }) });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error);
+      setOn(!!d.enabled);
+    } catch { alert('تعذّر الحفظ'); }
+    finally { setBusy(false); }
+  };
+  if (on === null) return null;
+  return (
+    <button type="button" className="ud-btn" disabled={busy} onClick={flip}
+      title="زر «أنا مندوب — الدخول باختيار اسمي» في شاشة الدخول"
+      style={on ? { background: '#dcfce7', borderColor: '#86efac', color: '#166534' } : undefined}>
+      {on ? '🟢 الدخول باختيار الاسم: مفعّل' : '⚪ الدخول باختيار الاسم: مطفأ'}
+    </button>
+  );
+}
+
 export default function UsersDirectory(props: Props) {
   const { users, offices, loading, search, setSearch, provTeams, provList, provSeats, provMarketers, provMarketerManagers, provSaving, token, modalOpen } = props;
 
@@ -978,6 +1009,7 @@ export default function UsersDirectory(props: Props) {
             { label: 'تفعيل جماعي للميزات', onClick: props.onBulkFeature },
             { label: 'استيراد من إكسل', onClick: props.onBulkImport },
           ] })}>إجراءات جماعية <IconDown /></button>
+          <QuickLoginSwitch token={token} />
           <button type="button" className="ud-btn is-primary" onClick={props.onAdd}>+ إضافة مستخدم</button>
         </div>
 
