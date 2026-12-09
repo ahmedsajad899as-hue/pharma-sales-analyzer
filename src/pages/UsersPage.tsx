@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, lazy, Suspense } from 'react';
+import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import { useBackHandler } from '../hooks/useBackHandler';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -304,6 +304,7 @@ export default function UsersPage() {
   const [provinceAreaIds, setProvinceAreaIds]     = useState<Set<number>>(new Set());
   const [scopeIsEmpty, setScopeIsEmpty]           = useState(false);
   const [areaSearch, setAreaSearch]               = useState('');
+  const areaSearchRef = useRef<HTMLInputElement>(null);
   const [openProvinces, setOpenProvinces]         = useState<Set<string>>(new Set());
   const [expandedMembers, setExpandedMembers]     = useState<Set<number>>(new Set());
   const [memberSearch, setMemberSearch]           = useState('');
@@ -913,6 +914,7 @@ export default function UsersPage() {
                 )}
                 {!areasLoading && allAreas.length > 8 && (
                   <input
+                    ref={areaSearchRef}
                     value={areaSearch}
                     onChange={e => setAreaSearch(e.target.value)}
                     placeholder="🔍 بحث عن منطقة..."
@@ -972,11 +974,16 @@ export default function UsersPage() {
                                       <input
                                         type="checkbox"
                                         checked={on}
-                                        onChange={e => setSelectedAreaIds(prev => {
-                                          const next = new Set(prev);
-                                          if (e.target.checked) next.add(area.id); else next.delete(area.id);
-                                          return next;
-                                        })}
+                                        onChange={e => {
+                                          const checked = e.target.checked;
+                                          setSelectedAreaIds(prev => {
+                                            const next = new Set(prev);
+                                            if (checked) next.add(area.id); else next.delete(area.id);
+                                            return next;
+                                          });
+                                          // اختيار نتيجة بحث: تُمسح خانة البحث وتُركَّز للبحث عن المنطقة التالية.
+                                          if (checked && areaSearch.trim()) { setAreaSearch(''); areaSearchRef.current?.focus(); }
+                                        }}
                                         style={{ width: 14, height: 14, accentColor: '#6366f1' }}
                                       />
                                       {provinceAreaIds.has(area.id) && <span title="عبر تعيين محافظة" style={{ fontSize: 11 }}>🗺️</span>}

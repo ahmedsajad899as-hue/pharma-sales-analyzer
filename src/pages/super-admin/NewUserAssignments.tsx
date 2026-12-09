@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type CSSProperties, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { TabPill, Note, PickerBar, GroupCard, ChipGrid, Chip, Empty, setMany, iconBtn, ACCENT } from './AssignUI';
 
 // تعيين المستخدم الجديد: تبويبات (الشركات، الايتمات، المناطق، المدراء، التابعون) بنفس
@@ -17,6 +17,8 @@ interface UserLite {
 interface AreaGroup { key: string; title: string; sub: SubRow | null; province: Named | null; areas: AreaRow[] }
 type Load = 'loading' | 'ok' | 'error';
 type Key = 'companies' | 'items' | 'areas' | 'managers' | 'subs';
+/** شركات وايتمات مدير شركة — تُنسخ للمستخدم الجديد عند اختياره من شريط «الشركات الرئيسية». */
+export interface ManagerTemplate { companyIds: number[]; itemIds: number[]; primaryCompanyId: number | null }
 
 const MANAGER_ROLES = new Set(['company_manager', 'team_leader', 'supervisor', 'product_manager', 'office_manager', 'commercial_supervisor', 'commercial_team_leader']);
 const userName = (u: UserLite) => u.displayName || u.username;
@@ -93,7 +95,7 @@ function UserGroups({ list, selected, onChange, forceOpen, roles, emptyText, bul
   );
 }
 
-export default function NewUserAssignments({ form, setForm, role, companies, offices, users, roles, token, isOfficeRole, isMarketer, geo, companyItemsUrl, hideSubs }: {
+export default function NewUserAssignments({ form, setForm, role, companies, offices, users, roles, token, isOfficeRole, isMarketer, geo, companyItemsUrl, hideSubs, loadManagerTemplate }: {
   form: any; setForm: any;
   role: string;            // الدور الفعلي (بعد تحويل خيارات الفارمسي)
   companies: (Named & { officeId: number })[];
@@ -109,6 +111,8 @@ export default function NewUserAssignments({ form, setForm, role, companies, off
   companyItemsUrl?: (companyIds: number[]) => string;
   /** إخفاء تبويب «التابعون» (نموذج إدارة المكتب ينشئ مندوبين فقط) */
   hideSubs?: boolean;
+  /** يُحمّل شركات وايتمات مدير الشركة؛ وجوده يُظهر شريط «الشركات الرئيسية» أعلى الشركات */
+  loadManagerTemplate?: (managerId: number) => Promise<ManagerTemplate | null>;
 }) {
   const [tab, setTab] = useState<Key>('companies');
   const [q, setQ] = useState<Record<Key, string>>({ companies: '', items: '', areas: '', managers: '', subs: '' });
@@ -118,6 +122,10 @@ export default function NewUserAssignments({ form, setForm, role, companies, off
   const [areasLoad, setAreasLoad] = useState<Load>('loading');
   const [items, setItems] = useState<ItemRow[]>([]);
   const [itemsLoad, setItemsLoad] = useState<Load>('ok');
+  const [pickedTpl, setPickedTpl] = useState<number | null>(null);
+  const [tplBusy, setTplBusy] = useState<number | null>(null);
+  const [tplErr, setTplErr] = useState('');
+  const areaSearchRef = useRef<HTMLInputElement>(null);
   const H = { Authorization: `Bearer ${token}` };
 
   const companyIds: number[] = form.companyIds ?? [];
@@ -277,6 +285,35 @@ export default function NewUserAssignments({ form, setForm, role, companies, off
   const hint = (children: ReactNode) => <div style={{ fontSize: 12, color: '#64748b', marginBottom: 8, lineHeight: 1.6 }}>{children}</div>;
   const noMatch = <Empty>لا توجد نتائج مطابقة</Empty>;
 
+  // ── الشركات الرئيسية: مدراء الشركات في المكتب، اختيار أحدهم ينسخ شركاته وايتماته ──
+  const companyManagers = useMemo(() => loadManagerTemplate
+    ? officeUsers.filter(u => u.role === 'company_manager')
+      .map(u => ({ u, company: primaryCompany(u) }))
+      .sort((a, b) => (a.company || '\uffff').localeCompare(b.company || '\uffff', 'ar') || userName(a.u).localeCompare(userName(b.u), 'ar'))
+    : [],
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [users, form.officeId, !!loadManagerTemplate]);
+  const pickTemplate = async (u: UserLite) => {
+    if (!loadManagerTemplate || tplBusy != null) return;
+    setTplBusy(u.id); setTplErr('');
+    try {
+      const t = await loadManagerTemplate(u.id);
+      if (!t) { setTplErr('تعذّر تحميل شركات هذا المدير'); return; }
+      const officeId = form.officeId ? Number(form.officeId) : u.officeId ?? null;
+      const allowed = new Set(companies.filter(c => officeId == null || c.officeId === officeId).map(c => c.id));
+      const ids = t.companyIds.filter(id => allowed.has(id));
+      setForm((f: any) => ({
+        ...f,
+        ...(f.officeId ? {} : { officeId }),
+        companyIds: ids,
+        itemIds: ids.length ? t.itemIds : [],
+        primaryCompanyId: t.primaryCompanyId != null && ids.includes(t.primaryCompanyId) ? t.primaryCompanyId : ids[0] ?? null,
+      }));
+      setPickedTpl(u.id);
+    } catch { setTplErr('تعذّر تحميل شركات هذا المدير'); }
+    finally { setTplBusy(null); }
+  };
+
   const matchCompany = matcher('companies');
   const shownCompanies = officeCompanies.filter(c => matchCompany(c.name));
   const matchItem = matcher('items');
@@ -320,6 +357,31 @@ export default function NewUserAssignments({ form, setForm, role, companies, off
               onAll={() => set({ companyIds: officeCompanies.map(c => c.id), primaryCompanyId: form.primaryCompanyId ?? officeCompanies[0]?.id ?? null })}
               onNone={() => set({ companyIds: [], primaryCompanyId: null, itemIds: [] })}
               {...searchProps('companies', 'بحث عن شركة...')} />
+            {companyManagers.length > 0 && (
+              <div style={{ marginBottom: 10, padding: '8px 10px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10 }}>
+                <div style={{ fontSize: 11.5, fontWeight: 800, color: '#64748b', marginBottom: 6 }}>
+                  الشركات الرئيسية — اختر شركة لنسخ شركات وايتمات مديرها (يمكن التعديل بعدها)
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, maxHeight: 92, overflowY: 'auto' }}>
+                  {companyManagers.map(({ u, company }) => {
+                    const on = pickedTpl === u.id;
+                    return (
+                      <button key={u.id} type="button" disabled={tplBusy != null} onClick={() => pickTemplate(u)}
+                        title={`نسخ شركات وايتمات ${userName(u)}`}
+                        style={{
+                          display: 'inline-flex', alignItems: 'center', gap: 5, padding: '4px 10px', borderRadius: 16, cursor: 'pointer', fontFamily: 'inherit',
+                          border: `1.5px solid ${on ? ACCENT : '#cbd5e1'}`, background: on ? '#eef2ff' : '#fff', color: on ? '#3730a3' : '#334155',
+                          fontSize: 12.5, fontWeight: 700, opacity: tplBusy != null && tplBusy !== u.id ? 0.6 : 1,
+                        }}>
+                        {tplBusy === u.id ? '⏳' : on ? '✓' : '🏭'} {company || userName(u)}
+                        {company && <span style={{ fontWeight: 500, fontSize: 11, color: on ? '#6366f1' : '#94a3b8' }}>· {userName(u)}</span>}
+                      </button>
+                    );
+                  })}
+                </div>
+                {tplErr && <div style={{ fontSize: 11.5, color: '#b91c1c', marginTop: 5 }}>{tplErr}</div>}
+              </div>
+            )}
             {showOfficeName && hint('لم يُختر مكتب، لذلك تظهر شركات كل المكاتب. اختر المكتب لعرض شركاته فقط.')}
             {!isMarketer && companyIds.length > 1 && hint('★ تحدد الشركة الرئيسية للمستخدم.')}
             <div className="m-nu-scroll" style={listStyle}>
@@ -382,6 +444,7 @@ export default function NewUserAssignments({ form, setForm, role, companies, off
         <PickerBar selected={effectiveAreaCount} total={areas.length}
           onAll={() => set({ areaIds: areas.filter(a => !provinceAreaIds.has(a.id) && !subAreaIds.has(a.id)).map(a => a.id) })}
           onNone={() => set({ areaIds: [], subProvinceIds: [] })}
+          inputRef={areaSearchRef}
           {...searchProps('areas', 'بحث عن منطقة...')} />
         {subProvinces.length > 0 && hint('مربع القسم (الكرخ / الرصافة) يعيّن القسم كاملاً، بما يُضاف إليه من مناطق لاحقاً.')}
         <SelectedTray tags={areaTags} />
@@ -403,7 +466,11 @@ export default function NewUserAssignments({ form, setForm, role, companies, off
                     {g.shown.map(a => (
                       <Chip key={a.id} wrap disabled={provinceAreaIds.has(a.id)} label={a.name}
                         checked={areaIds.includes(a.id) || provinceAreaIds.has(a.id) || subAreaIds.has(a.id)}
-                        onChange={on => toggleArea(a, on)} />
+                        onChange={on => {
+                          toggleArea(a, on);
+                          // بعد اختيار نتيجة بحث: تُمسح الخانة ويعود التركيز إليها للبحث عن المنطقة التالية.
+                          if (on && q.areas.trim()) { setQ(p => ({ ...p, areas: '' })); areaSearchRef.current?.focus(); }
+                        }} />
                     ))}
                   </ChipGrid>
                 </GroupCard>

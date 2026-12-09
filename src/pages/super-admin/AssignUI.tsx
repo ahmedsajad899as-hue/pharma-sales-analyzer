@@ -3,7 +3,7 @@
 // بطاقات مجموعات قابلة للطيّ بمربع ثلاثي الحالة + شبكة خانات مدمجة + عدّاد «المحدد».
 // ⚠️ معرَّفة على مستوى الوحدة (لا داخل render الصفحة) كي لا يُعاد تركيبها مع كل
 // ضغطة فيقفز التمرير أو تضيع حالة الطيّ.
-import { useState, type ReactNode, type CSSProperties } from 'react';
+import { useState, type ReactNode, type CSSProperties, type Ref } from 'react';
 
 export const ACCENT = '#4f46e5';
 const ACCENT_SOFT = '#eef2ff';
@@ -64,9 +64,11 @@ export function Note({ tone = 'info', children, style }: { tone?: keyof typeof N
 }
 
 // ── شريط: العدّاد + تحديد/إلغاء الكل + البحث ────────────────────────────────
-export function PickerBar({ selected, total, onAll, onNone, noneLabel = 'إلغاء الكل', search, onSearch, placeholder = 'بحث...', extra }: {
+export function PickerBar({ selected, total, onAll, onNone, noneLabel = 'إلغاء الكل', search, onSearch, placeholder = 'بحث...', extra, inputRef }: {
   selected: number; total: number; onAll?: () => void; onNone?: () => void; noneLabel?: string;
   search?: string; onSearch?: (v: string) => void; placeholder?: string; extra?: ReactNode;
+  /** للتركيز على خانة البحث من الخارج (تُمسح وتُركَّز بعد اختيار نتيجة) */
+  inputRef?: Ref<HTMLInputElement>;
 }) {
   const link: CSSProperties = { background: 'none', border: 'none', cursor: 'pointer', fontSize: 12.5, fontWeight: 700, padding: '2px 4px' };
   return (
@@ -81,6 +83,7 @@ export function PickerBar({ selected, total, onAll, onNone, noneLabel = 'إلغ�
       </div>
       {onSearch && (
         <input
+          ref={inputRef}
           value={search ?? ''}
           onChange={e => onSearch(e.target.value)}
           placeholder={`🔍 ${placeholder}`}

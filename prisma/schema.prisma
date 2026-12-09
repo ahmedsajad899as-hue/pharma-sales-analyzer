@@ -3275,6 +3275,13 @@ model RepFieldSurveyEntry {
   // إنشاء سجل مكرر — أثر مَن زاره فعلاً، لا مالكاً ثانياً للسجل.
   confirmedByIds Int[] @default([])
   confirmedAt DateTime?
+  // سيرفي 15-12: هاتف وصورة واجهة (اختياريان)، وحالة «مغلق/غير موجود» بدل
+  // الحذف — السجل يبقى للأثر والمراجعة، closedReason فارغ = مفتوح.
+  phone        String?
+  photoUrl     String?
+  closedReason String?
+  closedAt     DateTime?
+  closedById   Int?
 
   parent   RepFieldSurveyEntry?  @relation("RepFieldNearby", fields: [parentId], references: [id], onDelete: Cascade)
   children RepFieldSurveyEntry[] @relation("RepFieldNearby")

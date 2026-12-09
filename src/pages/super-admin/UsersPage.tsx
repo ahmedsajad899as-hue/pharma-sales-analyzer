@@ -138,6 +138,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
   // بحث مشترك لتبويبات التعيين (الشركات/اللاينات/المدراء/الموظفون) — يُصفَّر عند تبديل التبويب
   const [assignSearch,       setAssignSearch]       = useState('');
   const [areaSearch,         setAreaSearch]         = useState('');
+  const areaSearchRef = useRef<HTMLInputElement>(null);
   const [mergeSugs,          setMergeSugs]          = useState<{ a: { id: number; name: string; sales: number }; b: { id: number; name: string; sales: number } }[] | null>(null);
   const [mergeBusy,          setMergeBusy]          = useState(false);
   // ── Area CRUD (manual add / rename / delete) ──────────────────────────────
@@ -525,7 +526,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
     if (!form?.username?.trim()) { setError('اسم المستخدم مطلوب'); return; }
     if (!form.id && !form.password?.trim()) { setError('كلمة المرور مطلوبة'); return; }
     // حساب مندوب تغيّر اسمه: نفس المندوب أم مندوب جديد استلم الحساب؟ (_salesFromOrig ≠ null = له سجل مندوب)
-    const newShown = String(form.displayName || form.username || '').replace(/s+/g, ' ').trim();
+    const newShown = String(form.displayName || form.username || '').replace(/\s+/g, ' ').trim();
     if (form.id && !choice && form._salesFromOrig != null && form._origName && newShown !== form._origName) {
       setRenameAsk({ oldName: form._origName, newName: newShown }); return;
     }
@@ -1750,6 +1751,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
                 </div>
               )}
               <input
+                ref={areaSearchRef}
                 type="text"
                 placeholder="🔍 بحث عن منطقة..."
                 value={areaSearch}
@@ -2046,7 +2048,12 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
                                         checked={checked}
                                         disabled={implied}
                                         title={implied ? (autoAllAreas ? 'مشمولة تلقائياً — «كل المناطق والمحافظات» مفعّل' : 'مشمولة تلقائياً عبر تعيين المحافظة') : undefined}
-                                        onChange={e => setDraftAreaIds(e.target.checked ? [...draftAreaIds, a.id] : draftAreaIds.filter(x => x !== a.id))}
+                                        onChange={e => {
+                                          const on = e.target.checked;
+                                          setDraftAreaIds(on ? [...draftAreaIds, a.id] : draftAreaIds.filter(x => x !== a.id));
+                                          // اختيار نتيجة بحث: تُمسح خانة البحث وتُركَّز للبحث عن المنطقة التالية.
+                                          if (on && areaSearch.trim()) { setAreaSearch(''); areaSearchRef.current?.focus(); }
+                                        }}
                                         style={{ width: 15, height: 15, accentColor: implied ? '#16a34a' : ACCENT, flexShrink: 0 }}
                                       />
                                       <span>{a.name}</span>
@@ -2838,7 +2845,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
         onEdit={u => setForm({ ...u, role: formRoleOf(u), password: '', _origName: u.displayName || u.username })}
         onToggle={toggleUser}
         onDelete={delUser}
-        onAdd={() => setForm({ username: '', password: '', displayName: '', role: 'scientific_rep', officeId: '', phone: '' })}
+        onAdd={() => setForm({ username: '', password: DEFAULT_NEW_PASSWORD, displayName: '', role: 'scientific_rep', officeId: '', phone: '' })}
         onBulkFeature={() => setShowBulkFeature(true)}
         onBulkImport={() => setShowBulkImport(true)}
         onSetLeader={setProvinceLeader}
@@ -2867,6 +2874,9 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
     </div>
   );
 }
+
+// كلمة المرور الافتراضية للحساب الجديد (نفس نموذج إدارة المكتب) — قابلة للتغيير.
+const DEFAULT_NEW_PASSWORD = '123456789';
 
 function UserFormFields({ form, setForm, offices, companies, provinces = [], users = [], isEdit, token }: { form: any; setForm: any; offices: Office[]; companies: Company[]; provinces?: { id: number; name: string }[]; users?: UserRow[]; isEdit: boolean; token?: string }) {
   const officeCompanies = form.officeId ? companies.filter(c => c.officeId === Number(form.officeId)) : [];
@@ -2905,6 +2915,29 @@ function UserFormFields({ form, setForm, offices, companies, provinces = [], use
     const grid: React.CSSProperties = { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(125px, 1fr))', gap: 10, marginBottom: 14 };
     const stack: React.CSSProperties = { display: 'grid', gap: 10, marginBottom: 14 };
     const up = (k: string) => (e: any) => setForm((f: any) => ({ ...f, [k]: e.target.value }));
+    // الاسم الظاهر ⇄ اسم المستخدم: ما يُكتب في أحدهما يُنسخ للآخر حتى يُعدَّل الآخر يدوياً.
+    const upName = (k: 'displayName' | 'username') => (e: any) => {
+      const v = e.target.value;
+      setForm((f: any) => {
+        const other = k === 'displayName' ? 'username' : 'displayName';
+        const otherTouched = k === 'displayName' ? f._userTouched : f._nameTouched;
+        return {
+          ...f, [k]: v,
+          ...(k === 'displayName' ? { _nameTouched: true } : { _userTouched: true }),
+          ...(otherTouched ? {} : { [other]: v.replace(/\s+/g, ' ').trimStart() }),
+        };
+      });
+    };
+    const loadManagerTemplate = async (id: number) => {
+      const d = await fetch(`/api/sa/users/${id}`, { headers: { Authorization: `Bearer ${token}` } }).then(r => r.json());
+      if (!d?.success) return null;
+      const u = d.data as UserDetail;
+      return {
+        companyIds: (u.companyAssignments ?? []).map(a => a.companyId),
+        itemIds: (u.itemAssignments ?? []).map(a => a.itemId),
+        primaryCompanyId: (u.companyAssignments ?? []).find(a => a.isPrimary)?.companyId ?? null,
+      };
+    };
     // عمودان: الحساب ثابت، والتعيين يأخذ الباقي ويتمرّر داخل عموده. على الهاتف يتتاليان (m-nu-*).
     return (
       <div className="m-nu-layout" style={{ display: 'grid', gridTemplateColumns: '300px minmax(0, 1fr)', gap: 22, height: 'min(calc(90vh - 150px), 620px)', minHeight: 360 }}>
@@ -2912,13 +2945,13 @@ function UserFormFields({ form, setForm, offices, companies, provinces = [], use
         <div style={sec}>الحساب</div>
         <div style={grid}>
           <div><label style={lbl}>الاسم الظاهر</label>
-            <input style={inp} value={form.displayName || ''} onChange={up('displayName')} autoComplete="off" name="new-display-name" placeholder="اسم الشخص" /></div>
+            <input style={inp} value={form.displayName || ''} onChange={upName('displayName')} autoComplete="off" name="new-display-name" placeholder="اسم الشخص" /></div>
           <div><label style={lbl}>الهاتف</label>
             <input style={inp} value={form.phone || ''} onChange={up('phone')} autoComplete="off" name="new-phone" placeholder="07xxxxxxxxx" /></div>
           <div><label style={lbl}>اسم المستخدم *</label>
-            <input style={inp} value={form.username || ''} onChange={up('username')} autoComplete="off" name="new-username" /></div>
+            <input style={inp} value={form.username || ''} onChange={upName('username')} autoComplete="off" name="new-username" /></div>
           <div><label style={lbl}>كلمة المرور *</label>
-            <input style={inp} type="password" value={form.password || ''} onChange={up('password')} autoComplete="new-password" name="new-password" /></div>
+            <input style={{ ...inp, fontFamily: 'monospace' }} value={form.password || ''} onChange={up('password')} autoComplete="new-password" name="new-password" /></div>
         </div>
 
         <div style={sec}>الدور والمكتب</div>
@@ -2952,7 +2985,8 @@ function UserFormFields({ form, setForm, offices, companies, provinces = [], use
       <div className="m-nu-col" style={{ minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         <div style={sec}>التعيين (اختياري — يمكن إكماله لاحقاً)</div>
         <NewUserAssignments form={form} setForm={setForm} role={realRole} companies={companies} offices={offices} users={users} roles={ROLES} token={token}
-          isOfficeRole={OFFICE_SCOPED_ROLES.has(realRole)} isMarketer={!!PHARMACY_FORM_ROLES[form.role]} />
+          isOfficeRole={OFFICE_SCOPED_ROLES.has(realRole)} isMarketer={!!PHARMACY_FORM_ROLES[form.role]}
+          loadManagerTemplate={loadManagerTemplate} />
       </div>
       </div>
     );

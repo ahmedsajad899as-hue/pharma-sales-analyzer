@@ -32,7 +32,6 @@ interface Created { id: number; username: string; displayName: string; kind: Kin
 
 const DEFAULT_PASSWORD = '123456789';
 const ITEMS_URL = (ids: number[]) => `/api/company-members/new-user/company-items?companyIds=${ids.join(',')}`;
-const managerName = (m: { displayName?: string | null; username: string }) => m.displayName || m.username;
 
 const emptyForm = (officeId: number | null, kind: Kind = 'scientific') => ({
   kind, displayName: '', username: '', password: DEFAULT_PASSWORD, phone: '',
@@ -49,10 +48,10 @@ export default function OfficeNewUserModal({ token, onClose, onCreated }: {
   const [loadErr, setLoadErr] = useState('');
   const [form, setForm] = useState<any>(() => emptyForm(null));
   const [usernameTouched, setUsernameTouched] = useState(false);
+  const [nameTouched, setNameTouched] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [created, setCreated] = useState<Created | null>(null);
-  const [copying, setCopying] = useState(false);
 
   useEffect(() => {
     fetch('/api/company-members/new-user/options', { headers: H })
@@ -91,7 +90,15 @@ export default function OfficeNewUserModal({ token, onClose, onCreated }: {
     // المدراء يختلفون بين الجهتين؛ الشركات والايتمات والمناطق تبقى.
     set({ kind: k, managerIds: [] });
   };
-  const setDisplayName = (v: string) => set(usernameTouched ? { displayName: v } : { displayName: v, username: v.replace(/\s+/g, ' ').trim() });
+  // الاسم ⇄ اسم الدخول: ما يُكتب في أحدهما يُنسخ للآخر حتى يُعدَّل الآخر يدوياً.
+  const setDisplayName = (v: string) => {
+    setNameTouched(true);
+    set(usernameTouched ? { displayName: v } : { displayName: v, username: v.replace(/\s+/g, ' ').trimStart() });
+  };
+  const setUsername = (v: string) => {
+    setUsernameTouched(true);
+    set(nameTouched ? { username: v } : { username: v, displayName: v.replace(/\s+/g, ' ').trimStart() });
+  };
 
   // مسوّق محافظة (خارج بغداد): يتبع مدير مسوقي المحافظات — يُختار تلقائياً إن كان واحداً.
   useEffect(() => {
@@ -100,24 +107,20 @@ export default function OfficeNewUserModal({ token, onClose, onCreated }: {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isMarketer, isProvinceOutsideBaghdad, form.provinceId]);
 
-  const selectedManagers = managers.filter(m => form.managerIds.includes(m.id));
-  const copyFromManager = async (m: Pick<Manager, 'companyIds' | 'itemIds' | 'primaryCompanyId'>) => {
+  // شريط «الشركات الرئيسية» (NewUserAssignments): شركات وايتمات مدير الشركة المختار،
+  // مقصورة على شركات المكتب وايتماتها الموجودة فعلاً في الكتالوج.
+  const loadManagerTemplate = async (managerId: number) => {
+    const m = opts?.managers.find(x => x.id === managerId);
+    if (!m) return null;
     const officeIds = new Set((opts?.companies ?? []).map(c => c.id));
     const companyIds = m.companyIds.filter(id => officeIds.has(id));
     let itemIds = m.itemIds;
-    setCopying(true);
-    try {
-      if (itemIds.length && companyIds.length) {
-        const j = await fetch(ITEMS_URL(companyIds), { headers: H }).then(r => r.json());
-        const valid = new Set<number>((j?.data ?? []).map((i: { id: number }) => i.id));
-        itemIds = itemIds.filter(id => valid.has(id));
-      } else itemIds = [];
-    } catch { itemIds = []; }
-    finally { setCopying(false); }
-    set({
-      companyIds, itemIds,
-      primaryCompanyId: m.primaryCompanyId && companyIds.includes(m.primaryCompanyId) ? m.primaryCompanyId : companyIds[0] ?? null,
-    });
+    if (itemIds.length && companyIds.length) {
+      const j = await fetch(ITEMS_URL(companyIds), { headers: H }).then(r => r.json());
+      const valid = new Set<number>((j?.data ?? []).map((i: { id: number }) => i.id));
+      itemIds = itemIds.filter(id => valid.has(id));
+    } else itemIds = [];
+    return { companyIds, itemIds, primaryCompanyId: m.primaryCompanyId };
   };
 
   const areaChosen = form.provinceId != null || form.subProvinceIds.length > 0 || form.areaIds.length > 0;
@@ -150,7 +153,7 @@ export default function OfficeNewUserModal({ token, onClose, onCreated }: {
   };
 
   const again = () => {
-    setCreated(null); setError(''); setUsernameTouched(false);
+    setCreated(null); setError(''); setUsernameTouched(false); setNameTouched(false);
     setForm(emptyForm(opts?.office?.id ?? null, kind));
   };
 
@@ -232,7 +235,7 @@ export default function OfficeNewUserModal({ token, onClose, onCreated }: {
               <input style={inp} value={form.displayName} onChange={e => setDisplayName(e.target.value)} autoComplete="off" name="nu-display-name" placeholder="اسم المندوب كما يظهر في التقارير" /></div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
               <div><label style={lbl}>اسم الدخول *</label>
-                <input style={inp} value={form.username} onChange={e => { setUsernameTouched(true); set({ username: e.target.value }); }} autoComplete="off" name="nu-username" /></div>
+                <input style={inp} value={form.username} onChange={e => setUsername(e.target.value)} autoComplete="off" name="nu-username" /></div>
               <div><label style={lbl}>كلمة المرور *</label>
                 <input style={{ ...inp, fontFamily: 'monospace' }} value={form.password} onChange={e => set({ password: e.target.value })} autoComplete="new-password" name="nu-password" /></div>
             </div>
@@ -257,20 +260,6 @@ export default function OfficeNewUserModal({ token, onClose, onCreated }: {
             {isProvinceOutsideBaghdad && isMarketer && <>مسوّق محافظة: كل مناطق {province!.name}، ويتبع مدير مسوقي المحافظات{provinceMarketerManagers.length === 1 ? <> (<b>{provinceMarketerManagers[0].name}</b>)</> : ''}. لا يدخل فريق العلميين.</>}
           </div>
 
-          {selectedManagers.length > 0 && (
-            <>
-              <div style={sec}>نسخ من المدير</div>
-              <div style={{ display: 'grid', gap: 6, marginBottom: 12 }}>
-                {selectedManagers.map(m => (
-                  <button key={m.id} type="button" disabled={copying || !m.companyIds.length} onClick={() => copyFromManager(m)}
-                    title="تعبئة الشركات والايتمات بنفس شركات وايتمات هذا المدير (يمكن تعديلها بعدها)"
-                    style={{ ...btnStyle('#4f46e5', true), width: '100%', whiteSpace: 'normal', opacity: m.companyIds.length ? 1 : 0.5 }}>
-                    {copying ? '...' : `📋 شركات وايتمات ${managerName(m)}`}
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
         </form>
 
         <div className="m-nu-col" style={{ minHeight: 0, display: 'flex', flexDirection: 'column' }}>
@@ -280,7 +269,8 @@ export default function OfficeNewUserModal({ token, onClose, onCreated }: {
             companies={opts.companies} offices={opts.office ? [opts.office] : []}
             users={managers} roles={roleLabels} token={token ?? undefined}
             isOfficeRole={false} isMarketer={isMarketer}
-            geo={geo} companyItemsUrl={ITEMS_URL} hideSubs />
+            geo={geo} companyItemsUrl={ITEMS_URL} hideSubs
+            loadManagerTemplate={loadManagerTemplate} />
         </div>
       </div>
     </Modal>
