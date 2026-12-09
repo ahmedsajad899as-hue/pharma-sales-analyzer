@@ -134,6 +134,23 @@ function botDrafts(o: BotOrder): Draft[] {
     if (!groups.has(k)) groups.set(k, []);
     groups.get(k)!.push(r);
   }
+  // [1212] صنف معيَّن لمندوب آخر (النجف 2026-12-09: Tigecycline لسمية في طلبية احمد حسين) = طلبية
+  // مستقلة باسم صاحبه. الصفوف بلا مندوب تبقى مع أكبر مجموعة.
+  for (const [k, rs] of [...groups]) {
+    const byRep = new Map<string, any[]>();
+    for (const r of rs) {
+      const rk = repKey(r.scientificRep || '');
+      if (!byRep.has(rk)) byRep.set(rk, []);
+      byRep.get(rk)!.push(r);
+    }
+    const named = [...byRep].filter(([rk]) => rk);
+    if (named.length < 2) continue;
+    const blank = byRep.get('') || [];
+    const biggest = named.reduce((a, b) => (b[1].length > a[1].length ? b : a));
+    biggest[1].unshift(...blank);
+    groups.delete(k);
+    for (const [rk, list] of named) groups.set(`${k}|${rk}`, list);
+  }
   return [...groups.values()].map((rs, gi) => {
     const first = rs[0] || {};
     const written = [...new Set(rs.map(r => String(r.warehouse ?? '').trim()).filter(Boolean))];

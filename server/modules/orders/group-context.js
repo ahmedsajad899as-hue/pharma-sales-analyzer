@@ -331,9 +331,12 @@ export const repSlotOpen = (r) => !r?.scientificRep || r._repPick === 'leader' |
 
 // [1210] المرسل مندوب على **نفس الشركة أو الصنف** ⇒ هو صاحب الطلبية ولو حسم التخمين مندوباً آخر
 // (الحلة 2026-12-09: أرسلها «زيد رعد» فنُسبت لـ«محمد لؤي» وكلاهما على الشركة والأصناف نفسها).
-const senderCovers = (rep, r) => Boolean(rep && r
-  && ((r._itemId != null && rep.items?.has(r._itemId))
-    || (r._scientificCompanyId != null && rep.companies?.has(r._scientificCompanyId))));
+// [1212] الصنف غير المعيَّن للمرسل يبقى لصاحبه (النجف 2026-12-09: «Tigecycline» لسمية باسم والمرسل
+// «احمد حسين» على نفس الشركة — كانت الشركة وحدها تكفي فأُخذ منها). الشركة تكفي فقط لمندوب
+// بلا ايتمات معيّنة (يرث ايتمات مديره).
+const senderCovers = (rep, r) => Boolean(rep && r && (rep.items?.size
+  ? (r._itemId != null && rep.items.has(r._itemId))
+  : (r._scientificCompanyId != null && rep.companies?.has(r._scientificCompanyId))));
 const repNameKey = (s) => normalizeAreaName(String(s ?? '')).replace(/\s+/g, ' ').trim();
 const senderMayOverride =(r) => r && r._repSource !== 'sender' && r._repPick !== 'memory';
 
@@ -368,7 +371,11 @@ export async function fillRepFromSenderName(rows, { user, senderName, chatTitle 
       }
       // [sender-owner] أصحاب الصنف أولاً (الصف يحملهم في _repCandidates)، ثم مندوبو المكتب.
       const owners = Array.isArray(r._repCandidates) ? r._repCandidates.filter(c => c?.name) : [];
-      const pick = (owners.length > 1 ? pickSenderAmongOwners(senderName, owners) : null) || rep;
+      // [1212] المرسل لا يأخذ صنفاً مربوطاً غير معيَّن له (أصحابه معروفون أو ايتماته تنفيه).
+      const senderBarred = rep && r._itemId != null
+        && ((owners.length > 0 && !owners.some(o => repNameKey(o.name) === repNameKey(rep.name)))
+          || (rep.items?.size > 0 && !rep.items.has(r._itemId)));
+      const pick = (owners.length > 1 ? pickSenderAmongOwners(senderName, owners) : null) || (senderBarred ? null : rep);
       if (!pick) continue;
       r.scientificRep = pick.name; r._repSource = 'sender'; delete r._repPick; delete r._repNote;
       any ??= pick;

@@ -794,5 +794,13 @@ check('منطقة الموديل غير المذكورة في سطر المذخ�
 }
 // [/1211]
 
+// [1212] حالتان من صاحب المشروع 2026-12-09 (الأنبار، النجف).
+{
+  const r = parseOrderText('ص/ نور محمد العكيلي\n\nOsetron\nعدد 50\nبونص. 50 %\n\nتجهز دايركت');
+  check('1212 #1 «بونص. 50 %» بونص الصنف (25) لا صنف جديد', r.itemLines.map(l => parseItemLine(l)), [{ name: 'Osetron', quantity: 50, bonus: 25 }]);
+  check('1212 «بونص - 10»', parseOrderText('ص النور\nPandev 40mg\n20p\nبونص - 10').itemLines.map(l => parseItemLine(l)), [{ name: 'Pandev 40mg', quantity: 20, bonus: 10 }]);
+}
+// [/1212]
+
 console.log(failed ? `\n✗ ${failed} فشل` : '\n✓ كلها ناجحة');
 process.exit(failed ? 1 : 0);
