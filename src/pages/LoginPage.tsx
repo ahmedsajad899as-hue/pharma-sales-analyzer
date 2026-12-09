@@ -2,6 +2,7 @@ import { useState, FormEvent } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import OrdineLogo from '../components/OrdineLogo';
+import QuickRepLogin from '../components/QuickRepLogin';
 
 export default function LoginPage() {
   const { login }        = useAuth();
@@ -11,6 +12,7 @@ export default function LoginPage() {
   const [showPwd,  setShowPwd]  = useState(false);
   const [error, setError]       = useState('');
   const [loading, setLoading]   = useState(false);
+  const [quick, setQuick]       = useState(false);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
@@ -58,6 +60,7 @@ export default function LoginPage() {
           <p className="login-subtitle">{t.login.subtitle}</p>
         </div>
 
+        {quick ? <QuickRepLogin onBack={() => setQuick(false)} /> : (<>
         <form onSubmit={handleSubmit} className="login-form">
           {error && (
             <div className="alert alert--error" onClick={() => setError('')}>
@@ -106,6 +109,15 @@ export default function LoginPage() {
             {loading ? t.login.loading : t.login.submit}
           </button>
         </form>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '16px 0 10px', color: '#94a3b8', fontSize: 12 }}>
+          <div style={{ flex: 1, height: 1, background: '#e2e8f0' }} />أو<div style={{ flex: 1, height: 1, background: '#e2e8f0' }} />
+        </div>
+        <button type="button" onClick={() => setQuick(true)}
+          style={{ width: '100%', padding: '11px 14px', borderRadius: 10, border: '1.5px solid #1a56db', background: 'rgba(26,86,219,0.06)', color: '#1a56db', fontWeight: 800, fontSize: 14, cursor: 'pointer' }}>
+          👤 أنا مندوب — الدخول باختيار اسمي
+        </button>
+        </>)}
       </div>
     </div>
   );

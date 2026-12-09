@@ -196,9 +196,12 @@ export async function getUser(req, res) {
   // صفوف UserAreaAssignment المحفوظة (التي لا تُقرأ أصلاً وقت تفعيل الراية).
   const autoAllAreas = readAutoAllAreas(user.permissions);
   const totalAreaCount = await prisma.area.count();
+  // حالة الدخول السريع (راجع auth/quickLogin.js) — لا يُرسَل هاش الرمز ولا معرّف الجهاز
+  const ql = await prisma.user.findUnique({ where: { id }, select: { quickLoginLockedUntil: true, quickLoginDisabled: true, quickLoginDeviceId: true, quickLoginPinHash: true } });
+  const quickLogin = ql ? { lockedUntil: ql.quickLoginLockedUntil, disabled: ql.quickLoginDisabled, hasDevice: !!ql.quickLoginDeviceId, hasPin: !!ql.quickLoginPinHash } : null;
   res.json({
     success: true,
-    data: { ...user, autoAllAreas, autoAllAreasEligible: isAllAreasRole(user.role), totalAreaCount },
+    data: { ...user, autoAllAreas, autoAllAreasEligible: isAllAreasRole(user.role), totalAreaCount, quickLogin },
   });
 }
 

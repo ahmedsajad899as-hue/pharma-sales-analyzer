@@ -49,6 +49,8 @@ interface AuthContextType {
   user: AuthUser | null;
   token: string | null;
   login: (username: string, password: string) => Promise<void>;
+  /** يبدأ جلسة من توكن جاهز (الدخول السريع للمندوب — LoginPage/QuickRepLogin) */
+  startSession: (token: string, user: AuthUser) => void;
   logout: () => void;
   isAdmin: boolean;
   isManager: boolean;
@@ -158,6 +160,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
+  const startSession = (tok: string, u: AuthUser) => {
+    setActiveSession(tok, JSON.stringify(u));
+    setToken(tok);
+    setUser(u);
+    setVerifiedUserId(u.id);
+    setSavedAccounts(mutateSavedAccounts(list =>
+      [{ token: tok, user: u }, ...list.filter(a => a.user.id !== u.id)]));
+  };
+
   const login = async (username: string, password: string) => {
     const res  = await fetch('/api/auth/login', {
       method:  'POST',
@@ -248,7 +259,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, token, login, logout, isAdmin, isManager, isManagerOrAdmin, hasFeature, userVerified, requiresGps, getDoctorFilterPlanMode, getDefaultReportView, savedAccounts, switchAccount, removeSavedAccount }}>
+    <AuthContext.Provider value={{ user, token, login, startSession, logout, isAdmin, isManager, isManagerOrAdmin, hasFeature, userVerified, requiresGps, getDoctorFilterPlanMode, getDefaultReportView, savedAccounts, switchAccount, removeSavedAccount }}>
       {children}
     </AuthContext.Provider>
   );

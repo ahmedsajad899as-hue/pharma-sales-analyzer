@@ -1196,6 +1196,9 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
                 <div key={k}><div style={{ fontSize: 11, color: '#94a3b8', textTransform: 'uppercase', marginBottom: 3 }}>{k}</div><div style={{ fontWeight: 600 }}>{v}</div></div>
               ))}
               <ListNoteField key={detail.id} userId={detail.id} initial={(detail as any).listNote ?? ''} headers={H} onSaved={() => loadDetail(detail.id)} />
+              {(detail as any).quickLogin && ['scientific_rep', 'commercial_rep'].includes(detail.role) && (
+                <QuickLoginField userId={detail.id} ql={(detail as any).quickLogin} headers={H} onSaved={() => loadDetail(detail.id)} />
+              )}
               {/* Linked Rep row */}
               <div style={{ gridColumn: '1 / -1' }}>
                 <div style={{ fontSize: 11, color: '#94a3b8', textTransform: 'uppercase', marginBottom: 6 }}>المندوب المرتبط (linkedRepId)</div>
@@ -3086,6 +3089,36 @@ function ConflictBox({ existing, onGo }: { existing: any; onGo: () => void }) {
       <button onClick={onGo} style={{ marginTop: 8, background: '#b45309', color: '#fff', border: 'none', borderRadius: 6, padding: '5px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
         🔎 اعرضه في القائمة
       </button>
+    </div>
+  );
+}
+
+/** الدخول السريع باختيار الاسم (auth/quickLogin.js): حالة الحجز + فك القفل / مسح الرمز / تعطيل. */
+function QuickLoginField({ userId, ql, headers, onSaved }: { userId: number; ql: { lockedUntil: string | null; disabled: boolean; hasDevice: boolean; hasPin: boolean }; headers: () => Record<string, string>; onSaved: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const act = async (body: Record<string, unknown>) => {
+    setBusy(true);
+    try {
+      const r = await fetch(`/api/sa/users/${userId}/quick-login`, { method: 'PUT', headers: headers(), body: JSON.stringify(body) });
+      if (!r.ok) throw new Error();
+      onSaved();
+    } catch { alert('تعذّر الحفظ'); }
+    finally { setBusy(false); }
+  };
+  const locked = !!ql.lockedUntil && new Date(ql.lockedUntil).getTime() > Date.now();
+  const small = { ...btnStyle('#475569', true), fontSize: 12, padding: '4px 10px' };
+  return (
+    <div style={{ gridColumn: '1 / -1' }}>
+      <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>الدخول السريع باختيار الاسم</div>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
+        <span style={{ fontWeight: 700 }}>
+          {ql.disabled ? '⛔ معطّل لهذا الحساب' : locked ? `🔒 محجوز لجهاز حتى ${new Date(ql.lockedUntil!).toLocaleString('ar-IQ')}` : ql.hasDevice ? '🔓 الحجز منتهٍ' : '— لم يُستخدم بعد'}
+          {ql.hasPin ? ' · 🔐 له رمز' : ''}
+        </span>
+        {ql.hasDevice && <button type="button" disabled={busy} style={small} onClick={() => act({ unlock: true })}>فك القفل</button>}
+        {ql.hasPin && <button type="button" disabled={busy} style={small} onClick={() => { if (confirm('مسح رمز المندوب السري؟')) act({ clearPin: true }); }}>مسح الرمز</button>}
+        <button type="button" disabled={busy} style={small} onClick={() => act({ disabled: !ql.disabled })}>{ql.disabled ? 'تفعيل' : 'تعطيل'}</button>
+      </div>
     </div>
   );
 }
