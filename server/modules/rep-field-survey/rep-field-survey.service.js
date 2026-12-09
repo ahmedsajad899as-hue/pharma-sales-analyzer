@@ -139,7 +139,17 @@ function clientTime(value) {
 }
 
 /** بداية اليوم الحالي بتوقيت بغداد (UTC+3، بلا توقيت صيفي). */
-function baghdadDayStart(now = new Date()) {
+/** حملة السيرفي الجارية الآن (السوبر أدمن يحددها) — null إن لم توجد. */
+export async function activeCampaign(now = new Date()) {
+  try {
+    return await prisma.repSurveyCampaign.findFirst({
+      where: { isActive: true, startsAt: { lte: now }, endsAt: { gte: now } },
+      orderBy: { startsAt: 'desc' },
+    });
+  } catch { return null; }
+}
+
+export function baghdadDayStart(now = new Date()) {
   const shifted = new Date(now.getTime() + 3 * 3600 * 1000);
   shifted.setUTCHours(0, 0, 0, 0);
   return new Date(shifted.getTime() - 3 * 3600 * 1000);
@@ -288,7 +298,7 @@ async function viewerOwnerIds(user) {
  * الشركة الرئيسية والمحافظة لكل صاحب سجل — لتقسيم فلتر المندوبين.
  * المحافظة = فريق محافظة نشط هو فيه (أو يقوده)، وإلا «بغداد».
  */
-async function ownerGroups(userIds) {
+export async function ownerGroups(userIds) {
   if (!userIds.length) return new Map();
   const [assignments, provAssign, led, users] = await Promise.all([
     prisma.userCompanyAssignment.findMany({
@@ -339,7 +349,7 @@ async function resolveAreaId(name) {
  * بدل دفعة واحدة كان يعيد تحميل كتالوج المناطق كاملاً مع كل اسم.
  * @returns {Promise<Map<string, number>>} الاسم (مقلَّص الفراغات) → معرّف المنطقة
  */
-async function canonicalAreaIdMap(rawNames) {
+export async function canonicalAreaIdMap(rawNames) {
   const unique = [...new Set(rawNames.map(n => String(n ?? '').trim()).filter(Boolean))];
   if (!unique.length) return new Map();
   const resolved = await Promise.all(unique.map(n => resolveAreaByName(n)));
@@ -349,8 +359,8 @@ async function canonicalAreaIdMap(rawNames) {
 }
 
 /**
- * زملاء المندوب في نفس المكتب + معرّفات مناطقه القانونية (لا أسماؤها الخام).
- * بلا مكتب أو بلا مناطق مُعيَّنة → لا مشاركة (يرى سجلاته وحدها كما كان).
+ * كل أصحاب السجلات الآخرين (من أي مكتب) + معرّفات مناطق المندوب القانونية.
+ * بلا مناطق مُعيَّنة → لا مشاركة (يرى سجلاته وحدها).
  * @returns {Promise<{ peerIds: Set<number>, areaIds: Set<number> }>}
  */
 export async function resolveRepSharedScope(user, { ignoreMode = false } = {}) {
@@ -365,36 +375,24 @@ export async function resolveRepSharedScope(user, { ignoreMode = false } = {}) {
   // المندوب في الوضع المستقل لا يرى زملاءه ولا يُنبَّه بأسمائهم (يسجّل من الصفر)
   if (!ignoreMode && (await surveyModeOf(user)) === 'independent') return empty;
 
-  const [officeIds, areaNames] = await Promise.all([
-    officeIdsOf(user.id),
-    resolveEffectiveAreaNames(user.id),
-  ]);
-  if (!officeIds.length || !areaNames.length) return empty;
+  // 2026-12-09 (سيرفي 15-12): المشاركة لم تعد محصورة بالمكتب — المندوب يرى كل
+  // الأسماء في مناطقه من أي مندوب/تيم ليدر/مكتب (المستخدم: «كل المكاتب متصلة»).
+  // الحدّ الوحيد الباقي هو المنطقة: بلا مناطق مُعيَّنة → سجلاته وحدها.
+  const areaNames = await resolveEffectiveAreaNames(user.id);
+  if (!areaNames.length) return empty;
 
   const nameToId = await canonicalAreaIdMap(areaNames);
   const areaIds = new Set(nameToId.values());
   if (areaIds.size === 0) return { peerIds: new Set(), areaIds };
 
-  const officeCompanies = await prisma.scientificCompany.findMany({
-    where: { officeId: { in: officeIds } },
-    select: { id: true },
+  // كل من له سجلات في السيرفي (نشطاً أو معطَّلاً — المندوب الذي ترك العمل غالباً
+  // هو صاحب سيرفي المنطقة التي ورثها الجديد)
+  const peers = await prisma.repFieldSurveyEntry.findMany({
+    where: { userId: { not: user.id } },
+    distinct: ['userId'],
+    select: { userId: true },
   });
-  const companyIds = officeCompanies.map(c => c.id);
-
-  // المعطَّلون مشمولون عمداً: المندوب الذي ترك العمل غالباً هو صاحب سيرفي المنطقة
-  // التي ورثها الجديد. والتيم ليدر يسجّل بنفسه أيضاً فأسماؤه جزء من سيرفي المنطقة.
-  const peers = await prisma.user.findMany({
-    where: {
-      id: { not: user.id },
-      role: { in: [FIELD_REP_ROLE, TEAM_LEADER_ROLE] },
-      OR: [
-        { officeId: { in: officeIds } },
-        ...(companyIds.length ? [{ companyAssignments: { some: { companyId: { in: companyIds } } } }] : []),
-      ],
-    },
-    select: { id: true },
-  });
-  return { peerIds: new Set(peers.map(p => p.id)), areaIds };
+  return { peerIds: new Set(peers.map(p => p.userId)), areaIds };
 }
 
 /** هل معرّف منطقة معيَّن يقع ضمن نطاق مناطق المندوب؟ */
@@ -918,7 +916,9 @@ export async function listEntries(user, { repUserId = null, kind = null } = {}) 
 
   // «قائمة منطقتي»: ما أنجزه هذا المستخدم اليوم (بتوقيت بغداد) — أكّده، أو علّمه
   // مغلقاً، أو عدّله، أو سجّله بنفسه اليوم.
-  const dayStart = baghdadDayStart();
+  // أثناء حملة السيرفي: «المنجز» من بداية الحملة، وإلا من بداية اليوم
+  const campaign = await activeCampaign();
+  const dayStart = campaign?.startsAt ?? baghdadDayStart();
   const doneToday = new Set((await prisma.repFieldSurveyConfirmation.findMany({
     where: { userId: user.id, createdAt: { gte: dayStart } },
     select: { entryId: true },
@@ -1032,6 +1032,7 @@ export async function listEntries(user, { repUserId = null, kind = null } = {}) 
     reps: repsOut,
     mode,
     specialtyGroups: SPECIALTY_GROUPS,
+    campaign: campaign ? { name: campaign.name, startsAt: campaign.startsAt, endsAt: campaign.endsAt } : null,
   };
 }
 

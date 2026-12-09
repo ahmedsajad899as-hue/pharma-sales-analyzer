@@ -9,6 +9,7 @@ import { UI } from './OfficesPage';
 import { Bar, Stat, statGrid, ghost, solid, inputSm, th, td, TAG, Empty } from './saKit';
 import RepSurveyCompareModal from '../../components/RepSurveyCompareModal';
 import RepSurveyConfirmations from '../../components/RepSurveyConfirmations';
+import RepSurveyCampaignPanel from './RepSurveyCampaignPanel';
 
 interface Entry {
   id: number;
@@ -70,6 +71,7 @@ export default function RepFieldSurveyAdmin({ onBack }: { onBack: () => void }) 
   const [editing, setEditing] = useState<{ id: number; field: Field; value: string } | null>(null);
   const [saving, setSaving] = useState<number | null>(null);
   const [flash, setFlash] = useState<string | null>(null);
+  const [view, setView] = useState<'grid' | 'campaign'>('grid');
   // مقارنة سيرفي مندوب (عادةً في الوضع المستقل) بالسيرفي السابق لمناطقه
   const [compareOpen, setCompareOpen] = useState(false);
   const [confOpen, setConfOpen] = useState(false);
@@ -239,10 +241,13 @@ export default function RepFieldSurveyAdmin({ onBack }: { onBack: () => void }) 
 
   const visible = filtered.slice(0, limit);
 
+  if (view === 'campaign') return <RepSurveyCampaignPanel onBack={() => { setView('grid'); load(); }} />;
+
   return (
     <div style={{ direction: 'rtl' }}>
       <Bar end={<>
         <button style={ghost()} onClick={load} disabled={loading}>{loading ? '…' : '⟳ تحديث'}</button>
+        <button style={solid('#4f46e5')} onClick={() => setView('campaign')}>📊 يوم السيرفي</button>
         <button style={ghost()} onClick={() => setCompareOpen(true)} disabled={!rows.length}>⚖ مقارنة بالسيرفي السابق</button>
         <button style={ghost()} onClick={() => setConfOpen(true)}>✔ التأكيدات والتعديلات</button>
         <button style={solid('#15803d')} onClick={exportXlsx} disabled={!filtered.length}>⬇ تصدير إكسل ({filtered.length})</button>

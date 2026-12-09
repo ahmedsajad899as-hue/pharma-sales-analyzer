@@ -374,6 +374,8 @@ export default function RepFieldSurveyPage() {
   const [search, setSearch]       = useState('');
   // وضع السيرفي للمندوب (من الخادم): مشترك = يرى الزملاء + اقتراحات، مستقل = من الصفر
   const [mode, setMode]           = useState<'shared' | 'independent'>('shared');
+  // حملة السيرفي الشامل الجارية (يحددها السوبر أدمن) — «المنجز» يُحسب من بدايتها
+  const [campaign, setCampaign]   = useState<{ name: string; startsAt: string; endsAt: string } | null>(null);
   const [specialtyGroups, setSpecialtyGroups] = useState<SpecialtyGroup[]>([]);
   const [compareOpen, setCompareOpen] = useState(false);
   // «السيرفي» أو «التأكيدات» (كل من أكّد اسماً موجوداً + مراجعة التعديلات)
@@ -391,6 +393,7 @@ export default function RepFieldSurveyPage() {
       setReps(j.data.reps);
       setMode(j.data.mode === 'independent' ? 'independent' : 'shared');
       if (Array.isArray(j.data.specialtyGroups)) setSpecialtyGroups(j.data.specialtyGroups);
+      setCampaign(j.data.campaign ?? null);
     } catch (e: any) {
       setLoadError(e.message);
     } finally {
@@ -1242,6 +1245,13 @@ export default function RepFieldSurveyPage() {
 
       {loadError && <div className="alert alert--error">{loadError}</div>}
 
+      {campaign && canRecord && (
+        <div className="alert rfs-campaign">
+          <strong>📣 {campaign.name} جارٍ الآن</strong> — حتى {new Date(campaign.endsAt).toLocaleTimeString('ar-IQ', { timeZone: 'Asia/Baghdad', hour: '2-digit', minute: '2-digit' })}.
+          {' '}افتح «📋 قائمة منطقتي» ومُرّ على كل اسم (✅ موجود أو ❌ مغلق)، وما لا تجده في القائمة سجّله من «➕ إدخال جديد».
+        </div>
+      )}
+
       <div className="tabs rfs-page-tabs">
         <button className={`tab ${pageTab === 'survey' ? 'tab--active' : ''}`} onClick={() => setPageTab('survey')}>📋 السيرفي</button>
         <button className={`tab ${pageTab === 'confirmations' ? 'tab--active' : ''}`} onClick={() => setPageTab('confirmations')}>✔ التأكيدات</button>
@@ -1339,7 +1349,7 @@ export default function RepFieldSurveyPage() {
               {listArea && checklist.length > 0 && (
                 <div className="rfs-checklist-progress">
                   <div className="rfs-checklist-bar"><span style={{ width: `${Math.round(100 * checklistDone / checklist.length)}%` }} /></div>
-                  <strong>أنجزت اليوم {checklistDone} من {checklist.length}</strong>
+                  <strong>{campaign ? 'أنجزت في السيرفي' : 'أنجزت اليوم'} {checklistDone} من {checklist.length}</strong>
                 </div>
               )}
               {!listArea ? (

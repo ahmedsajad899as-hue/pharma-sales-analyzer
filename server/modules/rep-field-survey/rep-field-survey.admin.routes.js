@@ -2,6 +2,7 @@
 import { Router } from 'express';
 import { requireMasterAdmin } from '../../middleware/superAdminMiddleware.js';
 import * as svc from './rep-field-survey.service.js';
+import * as camp from './rep-field-survey.campaign.js';
 
 const router = Router();
 router.use(requireMasterAdmin);
@@ -58,6 +59,26 @@ router.post('/confirmations/:id/review', async (req, res, next) => {
   try {
     const id = idOf(req, res); if (id == null) return;
     res.json({ success: true, data: await svc.reviewConfirmation(SA_VIEWER, id, req.body ?? {}) });
+  } catch (err) { next(err); }
+});
+
+// ── حملة السيرفي الشامل: الفترة + لوحة المتابعة ──
+router.get('/campaigns', async (req, res, next) => {
+  try { res.json({ success: true, data: await camp.listCampaigns() }); } catch (err) { next(err); }
+});
+router.post('/campaigns', async (req, res, next) => {
+  try { res.json({ success: true, data: await camp.saveCampaign(req.body ?? {}) }); } catch (err) { next(err); }
+});
+router.delete('/campaigns/:id', async (req, res, next) => {
+  try {
+    const id = idOf(req, res); if (id == null) return;
+    res.json({ success: true, data: await camp.deleteCampaign(id) });
+  } catch (err) { next(err); }
+});
+router.get('/campaigns/:id/dashboard', async (req, res, next) => {
+  try {
+    const id = idOf(req, res); if (id == null) return;
+    res.json({ success: true, data: await camp.campaignDashboard(id) });
   } catch (err) { next(err); }
 });
 

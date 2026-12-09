@@ -4104,3 +4104,20 @@ model OfficeStockLine {
   @@index([snapshotId])
   @@map("office_stock_lines")
 }
+
+// ════════════════════════════════════════════════════════════════════════════
+// حملة سيرفي (مثل سيرفي 15-12 الشامل) — فترة زمنية يحددها السوبر أدمن. لا تمس
+// السجلات نفسها: «المنجز» ولوحة المتابعة تُحسب من التأكيدات/الإنشاء داخل الفترة.
+// ════════════════════════════════════════════════════════════════════════════
+model RepSurveyCampaign {
+  id        Int      @id @default(autoincrement())
+  name      String
+  startsAt  DateTime
+  endsAt    DateTime
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([isActive, startsAt])
+  @@map("rep_survey_campaigns")
+}
