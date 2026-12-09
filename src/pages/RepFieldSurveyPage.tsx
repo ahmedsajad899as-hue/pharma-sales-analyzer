@@ -350,7 +350,9 @@ function describeSave(kind: Kind, data: any): string[] {
 }
 
 export default function RepFieldSurveyPage() {
-  const { user, token } = useAuth();
+  const { user, token, hasFeature } = useAuth();
+  // «قائمة منطقتي» مخفية حتى يفعّلها السوبر أدمن (المميزات ← سيرفي المندوب)
+  const checklistOn = hasFeature('rep_field_survey_checklist');
   const isRep = user?.role === 'scientific_rep';
   // المسوّق: سيرفي الصيدليات فقط — سجلات الأطباء لا تصل للشاشة أصلاً (تصفية عند التحميل)
   const isMarketer = isMarketerUser(user);
@@ -1248,7 +1250,9 @@ export default function RepFieldSurveyPage() {
       {campaign && canRecord && (
         <div className="alert rfs-campaign">
           <strong>📣 {campaign.name} جارٍ الآن</strong> — حتى {new Date(campaign.endsAt).toLocaleTimeString('ar-IQ', { timeZone: 'Asia/Baghdad', hour: '2-digit', minute: '2-digit' })}.
-          {' '}افتح «📋 قائمة منطقتي» ومُرّ على كل اسم (✅ موجود أو ❌ مغلق)، وما لا تجده في القائمة سجّله من «➕ إدخال جديد».
+          {checklistOn
+            ? <>{' '}افتح «📋 قائمة منطقتي» ومُرّ على كل اسم (✅ موجود أو ❌ مغلق)، وما لا تجده في القائمة سجّله من «➕ إدخال جديد».</>
+            : <>{' '}سجّل كل طبيب وصيدلية في منطقتك — إن ظهر الاسم مسجَّلاً سابقاً فأكّده بدل إدخاله من جديد.</>}
         </div>
       )}
 
@@ -1275,11 +1279,13 @@ export default function RepFieldSurveyPage() {
       {/* ── نموذج التسجيل ── */}
       {canRecord && (
         <section className="card rfs-card">
-          <div className="tabs rfs-form-tabs">
-            <button className={`tab ${formTab === 'new' ? 'tab--active' : ''}`} onClick={() => setFormTab('new')}>➕ إدخال جديد</button>
-            <button className={`tab ${formTab === 'list' ? 'tab--active' : ''}`} onClick={() => { setFormTab('list'); if (!listArea && form.areaName) setListArea(form.areaName); }}>📋 قائمة منطقتي</button>
-          </div>
-          {formTab === 'new' && <>
+          {checklistOn && (
+            <div className="tabs rfs-form-tabs">
+              <button className={`tab ${formTab === 'new' ? 'tab--active' : ''}`} onClick={() => setFormTab('new')}>➕ إدخال جديد</button>
+              <button className={`tab ${formTab === 'list' ? 'tab--active' : ''}`} onClick={() => { setFormTab('list'); if (!listArea && form.areaName) setListArea(form.areaName); }}>📋 قائمة منطقتي</button>
+            </div>
+          )}
+          {(formTab === 'new' || !checklistOn) && <>
           <div className="rfs-card-head">
             <div className="section-title">تسجيل جديد</div>
             {!isMarketer && (
@@ -1325,7 +1331,7 @@ export default function RepFieldSurveyPage() {
             </div>
           )}
 
-          {formTab === 'list' && (
+          {formTab === 'list' && checklistOn && (
             <div className="rfs-checklist">
               <div className="rfs-checklist-controls">
                 <select className="form-input" value={listArea} onChange={e => { setListArea(e.target.value); if (e.target.value) rememberArea(e.target.value); }}>
@@ -1388,7 +1394,7 @@ export default function RepFieldSurveyPage() {
             </div>
           )}
 
-          {formTab === 'new' && <>
+          {(formTab === 'new' || !checklistOn) && <>
           <div className="rfs-form-grid">
             <div className="form-group">
               <label className="form-label">{nameLabel} *</label>

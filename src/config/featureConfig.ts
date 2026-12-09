@@ -170,6 +170,8 @@ export const PAGE_CHILDREN: Record<string, FeatureNode[]> = {
   'rep-field-survey': [
     { key: 'rep_field_survey_shared', label: 'إظهار سيرفي الزملاء واقتراح الأسماء', icon: '🤝', onlyRoles: ['scientific_rep'],
       desc: 'مفعّل (الافتراضي): يرى المندوب أسماء زملاء مكتبه في مناطقه، وعند كتابة اسم يُقترح عليه الطبيب/الصيدلية الموجودة فيؤكّدها ويصحّح موقعها بدل إدخالها مكررة. مطفأ: سيرفي مستقل — لا يرى إلا ما يسجّله هو، ثم يُقارَن بالسيرفي السابق لمناطقه من زر «مقارنة بالسيرفي السابق»' },
+    { key: 'rep_field_survey_checklist', label: 'قائمة منطقتي', icon: '📋',
+      desc: 'تبويب «قائمة منطقتي»: أسماء المنطقة المعروفة يمرّ عليها المندوب واحداً واحداً (✅ موجود / ❌ مغلق) مع عدّاد الإنجاز — ليوم السيرفي الشامل. مخفي افتراضياً حتى يفعّله السوبر أدمن' },
   ],
   'dashboard': [
     { key: 'call_log',   label: 'سجل إضافة الزيارات',    icon: '📝', desc: 'نموذج تسجيل الزيارة اليومية وإدخال البيانات' },
@@ -333,6 +335,7 @@ function collectKeys(nodes: FeatureNode[], out: Set<string>) {
 // مفعّلة إلا إن وُجدت في permissions.enabledFeatures — كي لا تظهر صفحة جديدة لكل
 // المستخدمين لحظة نشرها. كل صفحة جديدة تُضاف هنا.
 export const OPT_IN_FEATURES: ReadonlySet<string> = new Set([
+  'rep_field_survey_checklist',
   'showcase_3d',
   'rep_orders',
   'rep_sales',
