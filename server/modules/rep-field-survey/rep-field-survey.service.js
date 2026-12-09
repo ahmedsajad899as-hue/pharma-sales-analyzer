@@ -105,6 +105,33 @@ async function surveyAreaName(value) {
   return (await areaRenameMap()).get(s) ?? s;
 }
 
+// ─── سيرفي 15-12: هاتف، صورة، وحالة الإغلاق ─────────────────────────────────
+export const CLOSE_REASONS = ['مغلق', 'غير موجود', 'انتقل لمكان آخر', 'أخرى'];
+export const PHOTO_URL_RE = /^\/uploads\/rep-survey\/[a-f0-9]{32}\.jpg$/;
+
+/** رقم هاتف عراقي أو أي رقم: تُحفظ الأرقام و + فقط، فارغ = null. */
+function optionalPhone(value) {
+  const s = String(value ?? '').replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/[^\d+]/g, '');
+  if (!s) return null;
+  if (s.replace(/\D/g, '').length < 7) throw new AppError('رقم الهاتف غير صحيح', 400, 'VALIDATION_ERROR');
+  return s.slice(0, 20);
+}
+
+/** رابط صورة رُفعت عبر /photo فقط — لا روابط خارجية. */
+function optionalPhoto(value) {
+  const s = String(value ?? '').trim();
+  if (!s) return null;
+  if (!PHOTO_URL_RE.test(s)) throw new AppError('رابط الصورة غير صالح', 400, 'VALIDATION_ERROR');
+  return s;
+}
+
+function optionalCloseReason(value) {
+  const s = String(value ?? '').trim();
+  if (!s) return null;
+  if (!CLOSE_REASONS.includes(s)) throw new AppError('سبب الإغلاق غير معروف', 400, 'VALIDATION_ERROR');
+  return s;
+}
+
 function optionalText(value, max = 200) {
   const s = String(value ?? '').trim();
   return s ? s.slice(0, max) : null;
@@ -531,6 +558,8 @@ export async function createDoctorEntry(user, body) {
       className: optionalText(body?.className, 100),
       areaName,
       notes: optionalText(body?.notes, 1000),
+      phone: optionalPhone(body?.phone),
+      photoUrl: optionalPhoto(body?.photoUrl),
       nearPharmacies,
       ...coords,
     },
@@ -558,7 +587,10 @@ export async function createPharmacyEntry(user, body) {
   }
 
   const pharmacy = await prisma.repFieldSurveyEntry.create({
-    data: { userId: user.id, kind: 'pharmacy', name, areaName, notes, ...coords },
+    data: {
+      userId: user.id, kind: 'pharmacy', name, areaName, notes,
+      phone: optionalPhone(body?.phone), photoUrl: optionalPhoto(body?.photoUrl), ...coords,
+    },
   });
   const { nearbyCount, counts } = await attachNearbyDoctors(user.id, name, areaName, coords, body?.doctors);
   return { entry: pharmacy, nearbyCount, nearby: counts };
@@ -621,7 +653,7 @@ async function attachNearbyDoctors(ownerId, pharmacyName, areaName, coords, doct
 
 // ─── سجل التأكيدات والتعديلات (RepFieldSurveyConfirmation) ───────────────────
 const OWN_EDIT_GRACE_MS = 24 * 60 * 60 * 1000;
-const TRACKED_FIELDS = ['name', 'areaName', 'notes', 'specialty', 'className', 'nearPharmacies'];
+const TRACKED_FIELDS = ['name', 'areaName', 'notes', 'specialty', 'className', 'nearPharmacies', 'phone', 'photoUrl', 'closedReason'];
 const sameVal = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
 /** الفرق بين السجل الحالي والقيم الجديدة: { field: { from, to } } — الموقع كحقل واحد. */
@@ -713,6 +745,13 @@ export async function updateEntry(user, entryId, body, { skipLog = false } = {})
   }
   if (body?.areaName !== undefined) data.areaName = await surveyAreaName(body.areaName);
   if (body?.notes !== undefined) data.notes = optionalText(body.notes, 1000);
+  if (body?.phone !== undefined) data.phone = optionalPhone(body.phone);
+  if (body?.photoUrl !== undefined) data.photoUrl = optionalPhoto(body.photoUrl);
+  if (body?.closedReason !== undefined) {
+    data.closedReason = optionalCloseReason(body.closedReason);
+    data.closedAt = data.closedReason ? new Date() : null;
+    data.closedById = data.closedReason ? user.id : null;
+  }
   if (current.kind === 'doctor') {
     if (body?.specialty !== undefined) data.specialty = await surveySpecialty(body.specialty, current.specialty);
     if (body?.className !== undefined) data.className = optionalText(body.className, 100);
@@ -938,6 +977,10 @@ export async function listEntries(user, { repUserId = null, kind = null } = {}) 
         className:    r.className,
         areaName:     r.areaName,
         notes:        r.notes,
+        phone:        r.phone,
+        photoUrl:     r.photoUrl,
+        closedReason: r.closedReason,
+        closedAt:     r.closedAt,
         latitude:     r.latitude,
         longitude:    r.longitude,
         accuracy:     r.accuracy,
@@ -1158,6 +1201,10 @@ export async function adminListEntries() {
       className: r.className,
       areaName: r.areaName,
       notes: r.notes,
+      phone: r.phone,
+      photoUrl: r.photoUrl,
+      closedReason: r.closedReason,
+      closedAt: r.closedAt,
       nearPharmacies: r.kind === 'doctor' ? dedupeNames([...r.nearPharmacies, r.parent?.name]) : [],
       linkedDoctors: r.kind === 'pharmacy' ? (doctorsPerPharmacy.get(`${r.userId}|${plainKey(r.name)}`) ?? 0) : 0,
       latitude: r.latitude,
@@ -1242,12 +1289,15 @@ export async function confirmEntry(user, entryId, body) {
   // القيمة (لا يُكمِّل)، والصيدليات القائمة كاملةً بعد التعديل.
   const edits = body?.edits && typeof body.edits === 'object' ? body.edits : null;
   if (edits) {
-    for (const k of ['name', 'areaName', 'notes']) if (edits[k] !== undefined) patch[k] = edits[k];
+    for (const k of ['name', 'areaName', 'notes', 'phone', 'photoUrl']) if (edits[k] !== undefined) patch[k] = edits[k];
     if (current.kind === 'doctor') {
       for (const k of ['specialty', 'className']) if (edits[k] !== undefined) patch[k] = edits[k];
       if (Array.isArray(edits.nearPharmacies)) patch.nearPharmacies = cleanNearPharmacies(edits.nearPharmacies);
     }
   }
+
+  // التأكيد يعني أنه موجود فعلاً — سجل كان معلَّماً «مغلق» يُعاد فتحه
+  if (current.closedReason) patch.closedReason = null;
 
   let result = { entry: current, pharmaciesCreated: 0, nearby: null, changes: {} };
   if (Object.keys(patch).length) result = await updateEntry(user, entryId, patch, { skipLog: true });
@@ -1262,6 +1312,25 @@ export async function confirmEntry(user, entryId, body) {
     },
   });
   return { ...result, entry, locationUpdated: patch.latitude !== undefined, flagged: Object.keys(result.changes ?? {}).length > 0 };
+}
+
+// ─── «مغلق / غير موجود» — بدل الحذف: يبقى السجل، ويُسجَّل للمراجعة ─────────────
+// نفس صلاحية التعديل (updateEntry يتحقق من النطاق). موقع المُغلِق اختياري
+// (قد يكون أمام باب مغلق بلا GPS دقيق) لكنه يُحفظ إن أُرسل. reason فارغ = إعادة فتح.
+export async function closeEntry(user, entryId, body) {
+  const reason = optionalCloseReason(body?.reason);
+  const current = await prisma.repFieldSurveyEntry.findUnique({ where: { id: entryId } });
+  if (!current) throw new AppError('السجل غير موجود', 404, 'NOT_FOUND');
+  let coords = null;
+  if (body?.confirmer) { try { coords = requireCoords(body.confirmer); } catch { coords = null; } }
+  const patch = { closedReason: reason };
+  const note = optionalText(body?.note, 500);
+  if (note) patch.notes = current.notes ? `${current.notes}\n${note}`.slice(0, 1000) : note;
+  const result = await updateEntry(user, entryId, patch, { skipLog: true });
+  if (Object.keys(result.changes ?? {}).length) {
+    await logConfirmation({ entry: current, userId: user.id ?? 0, source: 'close', changes: result.changes, coords });
+  }
+  return result;
 }
 
 // ════════════════════════════════════════════════════════════════════════════

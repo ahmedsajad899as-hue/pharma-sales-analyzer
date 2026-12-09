@@ -121,3 +121,18 @@ export async function autoMergeSpecialties(req, res, next) {
     res.json({ success: true, data });
   } catch (err) { next(err); }
 }
+
+// POST /api/rep-field-survey/entries/:id/close — «مغلق/غير موجود» (reason فارغ = إعادة فتح)
+export async function closeEntry(req, res, next) {
+  try {
+    const id = Number(req.params.id);
+    if (!Number.isInteger(id) || id <= 0) return res.status(400).json({ success: false, code: 'VALIDATION_ERROR', message: 'معرّف غير صالح' });
+    res.json({ success: true, data: await svc.closeEntry(req.user, id, req.body ?? {}) });
+  } catch (err) { next(err); }
+}
+
+// POST /api/rep-field-survey/photo — صورة الواجهة (مضغوطة في المتصفح) → رابطها
+export async function uploadPhoto(req, res) {
+  if (!req.file) return res.status(400).json({ success: false, code: 'VALIDATION_ERROR', message: 'لم تصل صورة' });
+  res.status(201).json({ success: true, data: { url: `/uploads/rep-survey/${req.file.filename}` } });
+}

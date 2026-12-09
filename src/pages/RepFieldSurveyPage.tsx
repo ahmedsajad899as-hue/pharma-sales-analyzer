@@ -5,6 +5,10 @@ import RepFieldSurveyMap from '../components/RepFieldSurveyMap';
 import RepSurveyCompareModal from '../components/RepSurveyCompareModal';
 import RepSurveyConfirmations from '../components/RepSurveyConfirmations';
 import SurveyLocationPreview from '../components/SurveyLocationPreview';
+import {
+  sendOrQueue, outboxList, outboxFlush, outboxRemove, outboxRetry, compressPhoto, uploadPhoto,
+  type OutboxItem,
+} from '../lib/surveyOutbox';
 
 // ════════════════════════════════════════════════════════════════════════════
 // سيرفي المندوب العلمي الميداني
@@ -26,6 +30,11 @@ export interface Entry {
   className: string | null;
   areaName: string;
   notes: string | null;
+  phone?: string | null;
+  photoUrl?: string | null;
+  // «مغلق / غير موجود / انتقل…» — يبقى السجل ولا يُحذف
+  closedReason?: string | null;
+  closedAt?: string | null;
   latitude: number;
   longitude: number;
   accuracy: number | null;
@@ -62,7 +71,9 @@ const fmtDateTime = (iso: string) =>
 const mapsUrl = (lat: number, lng: number) => `https://www.google.com/maps?q=${lat},${lng}`;
 const normArea = (s: string) => s.trim().replace(/\s+/g, ' ');
 
-const EMPTY_FORM = { name: '', specialty: '', className: '', areaName: '', notes: '' };
+const EMPTY_FORM = { name: '', specialty: '', className: '', areaName: '', notes: '', phone: '' };
+const CLOSE_REASONS = ['مغلق', 'غير موجود', 'انتقل لمكان آخر', 'أخرى'];
+const QUEUED_LINE = '📴 لا يوجد إنترنت الآن — حُفظ على هاتفك وسيُرسل تلقائياً عند رجوع الإنترنت. لا تحذف بيانات المتصفح.';
 
 // ── اقتراح الأسماء الموجودة أثناء الكتابة (الوضع المشترك) ─────────────────
 // تطبيع عربي بسيط: بلا «د./دكتور/صيدلية»، توحيد الألف والتاء المربوطة والياء،
@@ -626,6 +637,47 @@ export default function RepFieldSurveyPage() {
   const [formError, setFormError] = useState('');
   const [notice, setNotice]       = useState<Notice | null>(null);
   const [dup, setDup]             = useState<DupState | null>(null);
+  // صورة الواجهة (اختيارية) — مضغوطة على الهاتف قبل الرفع
+  const [photo, setPhoto]         = useState<Blob | null>(null);
+  const [photoPreview, setPhotoPreview] = useState<string | null>(null);
+  const [photoBusy, setPhotoBusy] = useState(false);
+  const pickPhoto = async (file: File | undefined, apply: (b: Blob | null, url: string | null) => void) => {
+    if (!file) return;
+    setPhotoBusy(true);
+    try {
+      const blob = await compressPhoto(file);
+      apply(blob, URL.createObjectURL(blob));
+    } catch (e: any) {
+      setFormError(e.message || 'تعذّر قراءة الصورة');
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+  const clearPhoto = () => { if (photoPreview) URL.revokeObjectURL(photoPreview); setPhoto(null); setPhotoPreview(null); };
+
+  // ── صندوق الإرسال المؤجَّل (بدون إنترنت) ──────────────────────────────
+  const [outbox, setOutbox] = useState<OutboxItem[]>([]);
+  const [online, setOnline] = useState(() => navigator.onLine);
+  const refreshOutbox = useCallback(async () => {
+    if (user?.id) setOutbox(await outboxList(user.id));
+  }, [user?.id]);
+  const flushNow = useCallback(async () => {
+    if (!user?.id) return;
+    const sent = await outboxFlush(user.id, H);
+    await refreshOutbox();
+    if (sent > 0) load();
+  }, [user?.id, H, refreshOutbox]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    refreshOutbox().then(flushNow);
+    const up = () => { setOnline(true); flushNow(); };
+    const down = () => setOnline(false);
+    window.addEventListener('online', up);
+    window.addEventListener('offline', down);
+    const t = window.setInterval(flushNow, 30000);
+    return () => { window.removeEventListener('online', up); window.removeEventListener('offline', down); window.clearInterval(t); };
+  }, [refreshOutbox, flushNow]);
+  const pendingCount = outbox.filter(i => i.status === 'pending').length;
+  const outboxLabel = (k: Kind, name: string, area: string) => `${k === 'doctor' ? 'طبيب' : 'صيدلية'}: ${name}${area ? ` — ${area}` : ''}`;
 
   const setField = (k: keyof typeof EMPTY_FORM, v: string) => setForm(f => ({ ...f, [k]: v }));
 
@@ -676,6 +728,7 @@ export default function RepFieldSurveyPage() {
       className: e.className ?? '',
       areaName: e.areaName,
       notes: e.notes ?? '',
+      phone: e.phone ?? '',
     });
     if (e.kind === 'doctor') setDoctorNear(e.nearPharmacies.length ? [...e.nearPharmacies] : []);
     setConfirmMapOpen(false);
@@ -703,6 +756,7 @@ export default function RepFieldSurveyPage() {
     if (t(form.name) && t(form.name) !== confirming.name) ed.name = t(form.name);
     if (t(form.areaName) && t(form.areaName) !== confirming.areaName) ed.areaName = t(form.areaName);
     if (t(form.notes) !== (confirming.notes ?? '')) ed.notes = t(form.notes) || null;
+    if (t(form.phone) !== (confirming.phone ?? '')) ed.phone = t(form.phone) || null;
     if (confirming.kind === 'doctor') {
       if (t(form.specialty) !== (confirming.specialty ?? '')) ed.specialty = t(form.specialty) || null;
       if (t(form.className) !== (confirming.className ?? '')) ed.className = t(form.className) || null;
@@ -711,7 +765,7 @@ export default function RepFieldSurveyPage() {
     }
     return ed;
   }, [confirming, form, doctorNear]);
-  const EDIT_LABELS: Record<string, string> = { name: 'الاسم', areaName: 'المنطقة', notes: 'الملاحظات', specialty: 'الاختصاص', className: 'الكلاس', nearPharmacies: 'الصيدليات' };
+  const EDIT_LABELS: Record<string, string> = { name: 'الاسم', areaName: 'المنطقة', notes: 'الملاحظات', specialty: 'الاختصاص', className: 'الكلاس', nearPharmacies: 'الصيدليات', phone: 'الهاتف', photoUrl: 'الصورة' };
 
   const sendConfirm = async () => {
     if (!confirming) return;
@@ -724,10 +778,21 @@ export default function RepFieldSurveyPage() {
     setSaving(true);
     setFormError('');
     try {
-      const r = await fetch(`/api/rep-field-survey/entries/${confirming.id}/confirm`, { method: 'POST', headers: H(), body: JSON.stringify(body) });
-      const j = await r.json();
-      if (!r.ok || !j.success) throw new Error(j.message || 'تعذّر التأكيد.');
+      const res = await sendOrQueue({
+        userId: user!.id, kind: 'confirm', label: `تأكيد ${outboxLabel(confirming.kind, confirming.name, confirming.areaName)}`,
+        endpoint: `/api/rep-field-survey/entries/${confirming.id}/confirm`, body, photo, photoTarget: 'edits',
+      }, H);
+      if (res.queued) {
+        rememberArea(form.areaName);
+        setNotice({ kind: confirming.kind, name: confirming.name, lines: [QUEUED_LINE], confirmed: true });
+        resetAfterSave();
+        refreshOutbox();
+        return;
+      }
+      const j = res.json;
+      if (res.status >= 400 || !j?.success) throw new Error(j?.message || 'تعذّر التأكيد.');
       const lines = ['لم يُنشأ سجل جديد — أُضيف تأكيدك إلى السجل الموجود.'];
+      if (photo) lines.push('أُضيفت الصورة.');
       if (j.data?.locationUpdated) lines.push('تم تصحيح الموقع إلى موقعك الحالي.');
       const changed = Object.keys(confirmEdits).map(k => EDIT_LABELS[k] ?? k);
       if (changed.length) lines.push(`تم تحديث: ${changed.join('، ')} — يظهر التعديل في «التأكيدات» لمراجعته من المكتب.`);
@@ -756,6 +821,7 @@ export default function RepFieldSurveyPage() {
     setLocState('idle');
     setLocError('');
     setLiveAcc(null);
+    clearPhoto();
   };
 
   const switchKind = (k: Kind) => {
@@ -774,6 +840,7 @@ export default function RepFieldSurveyPage() {
     setPreConfirm(null);
     setConfirmMapOpen(false);
     setDismissedQ('');
+    clearPhoto();
   };
 
   const captureLocation = async () => {
@@ -794,13 +861,24 @@ export default function RepFieldSurveyPage() {
   const send = async (k: Kind, endpoint: string, body: Record<string, unknown>, name: string) => {
     setSaving(true);
     try {
-      const r = await fetch(endpoint, { method: 'POST', headers: H(), body: JSON.stringify(body) });
-      const j = await r.json();
-      if (r.status === 409 && j.code === 'DUPLICATE_NAME') {
+      const res = await sendOrQueue({
+        userId: user!.id, kind: 'create', label: outboxLabel(k, name, String(body.areaName ?? '')),
+        endpoint, body, photo, photoTarget: 'body',
+      }, H);
+      if (res.queued) {
+        rememberArea(String(body.areaName ?? ''));
+        setNotice({ kind: k, name, lines: [QUEUED_LINE] });
+        resetAfterSave();
+        setDup(null);
+        refreshOutbox();
+        return;
+      }
+      const j = res.json;
+      if (res.status === 409 && j?.code === 'DUPLICATE_NAME') {
         setDup({ kind: k, endpoint, body, matches: j.matches ?? [] });
         return;
       }
-      if (!r.ok || !j.success) throw new Error(j.message || 'تعذّر الحفظ.');
+      if (res.status >= 400 || !j?.success) throw new Error(j?.message || 'تعذّر الحفظ.');
       rememberArea(String(body.areaName ?? ''));
       setNotice({ kind: k, name, lines: isMarketer ? [] : describeSave(k, j.data) });
       resetAfterSave();
@@ -825,6 +903,7 @@ export default function RepFieldSurveyPage() {
       name: form.name.trim(),
       areaName: form.areaName.trim(),
       notes: form.notes.trim() || null,
+      phone: form.phone.trim() || null,
       latitude: coords.latitude,
       longitude: coords.longitude,
       accuracy: coords.accuracy,
@@ -858,6 +937,27 @@ export default function RepFieldSurveyPage() {
   // ── تفاصيل سجل (للجميع، للقراءة) ──────────────────────────────────────
   const [viewing, setViewing] = useState<Entry | null>(null);
 
+  // «مغلق / غير موجود» بدل الحذف — يُحفظ مع موقعي إن كان محدداً، ويعمل بدون إنترنت
+  const [closing, setClosing] = useState(false);
+  const markClosed = async (e: Entry, reason: string | null) => {
+    if (reason && !confirm(`تعليم «${e.name}» كـ«${reason}»؟ يبقى السجل ويظهر للمكتب للمراجعة.`)) return;
+    setClosing(true);
+    try {
+      const res = await sendOrQueue({
+        userId: user!.id, kind: 'close', label: `${reason ?? 'إعادة فتح'}: ${outboxLabel(e.kind, e.name, e.areaName)}`,
+        endpoint: `/api/rep-field-survey/entries/${e.id}/close`, body: { reason, confirmer: coords ?? undefined },
+      }, H);
+      if (res.queued) { refreshOutbox(); alert(QUEUED_LINE); setViewing(null); return; }
+      if (res.status >= 400 || !res.json?.success) throw new Error(res.json?.message || 'تعذّر الحفظ.');
+      setViewing(null);
+      load();
+    } catch (er: any) {
+      alert(er.message);
+    } finally {
+      setClosing(false);
+    }
+  };
+
   // ── تعديل سجل (المندوب على سجلاته فقط) ──────────────────────────────────
   const [editing, setEditing]       = useState<Entry | null>(null);
   const [editForm, setEditForm]     = useState(EMPTY_FORM);
@@ -871,6 +971,7 @@ export default function RepFieldSurveyPage() {
   const [editLiveAcc, setEditLiveAcc]   = useState<number | null>(null);
   const [editSaving, setEditSaving] = useState(false);
   const [editError, setEditError]   = useState('');
+  const [editPhoto, setEditPhoto]   = useState<{ blob: Blob; url: string } | null>(null);
 
   const openEdit = (e: Entry) => {
     setEditing(e);
@@ -880,7 +981,9 @@ export default function RepFieldSurveyPage() {
       className: e.className ?? '',
       areaName: e.areaName,
       notes: e.notes ?? '',
+      phone: e.phone ?? '',
     });
+    setEditPhoto(null);
     setEditNear(e.nearPharmacies);
     setEditAddDoctors([]);
     setEditDoctorNames({});
@@ -915,6 +1018,7 @@ export default function RepFieldSurveyPage() {
       name: editForm.name.trim(),
       areaName: editForm.areaName.trim(),
       notes: editForm.notes.trim() || null,
+      phone: editForm.phone.trim() || null,
     };
     if (editing.kind === 'doctor') {
       body.specialty = editForm.specialty.trim() || null;
@@ -932,6 +1036,7 @@ export default function RepFieldSurveyPage() {
 
     setEditSaving(true);
     try {
+      if (editPhoto) body.photoUrl = await uploadPhoto(editPhoto.blob, H);
       const r = await fetch(`/api/rep-field-survey/entries/${editing.id}`, {
         method: 'PATCH', headers: H(), body: JSON.stringify(body),
       });
@@ -994,6 +1099,9 @@ export default function RepFieldSurveyPage() {
       'رابط الخريطة': mapsUrl(e.latitude, e.longitude),
       'تاريخ ووقت التسجيل': fmtDateTime(e.createdAt),
       'آخر تعديل': e.editedAt ? fmtDateTime(e.editedAt) : '',
+      'الهاتف': e.phone ?? '',
+      'الحالة': e.closedReason ?? 'موجود',
+      'الصورة': e.photoUrl ? `${window.location.origin}${e.photoUrl}` : '',
       'ملاحظات': e.notes ?? '',
     }));
     const summary = areaSummary.map(a => ({
@@ -1117,6 +1225,32 @@ export default function RepFieldSurveyPage() {
             )}
           </div>
 
+          {(!online || outbox.length > 0) && (
+            <div className={`rfs-outbox ${online ? '' : 'rfs-outbox--off'}`}>
+              <div className="rfs-outbox-head">
+                <strong>{online ? '📤' : '📴 بدون إنترنت —'} {pendingCount > 0 ? `${pendingCount} بانتظار الإرسال` : online ? 'لا شيء بانتظار الإرسال' : 'ما تحفظه يبقى على هاتفك ويُرسل لاحقاً'}</strong>
+                {pendingCount > 0 && online && <button className="btn btn--secondary btn--sm" onClick={flushNow}>إرسال الآن</button>}
+              </div>
+              {outbox.filter(i => i.status !== 'pending').map(i => (
+                <div key={i.id} className="rfs-outbox-item">
+                  <div>
+                    <strong>{i.label}</strong>
+                    <div className="rfs-muted">{i.status === 'dup' ? 'الاسم موجود مسبقاً — هل هو اسم مختلف؟' : `لم يُقبل: ${i.error ?? ''}`}</div>
+                  </div>
+                  <div className="rfs-outbox-actions">
+                    {i.status === 'dup' && (
+                      <button className="btn btn--primary btn--sm" onClick={async () => { await outboxRetry(i, { allowDuplicate: true }); await refreshOutbox(); flushNow(); }}>احفظه كجديد</button>
+                    )}
+                    {i.status === 'failed' && (
+                      <button className="btn btn--secondary btn--sm" onClick={async () => { await outboxRetry(i); await refreshOutbox(); flushNow(); }}>إعادة المحاولة</button>
+                    )}
+                    <button className="btn btn--secondary btn--sm" onClick={async () => { if (confirm(`حذف «${i.label}» نهائياً؟`)) { await outboxRemove(i.id); refreshOutbox(); } }}>حذف</button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+
           {notice && (
             <div className="alert rfs-notice">
               <strong>{notice.confirmed ? 'تم تأكيد' : 'تم حفظ'} {notice.kind === 'doctor' ? 'الطبيب' : 'الصيدلية'} «{notice.name}»</strong>
@@ -1180,6 +1314,25 @@ export default function RepFieldSurveyPage() {
                 </div>
               </>
             )}
+            <div className="form-group">
+              <label className="form-label">الهاتف <span className="rfs-muted">(اختياري)</span></label>
+              <input className="form-input" type="tel" inputMode="tel" dir="ltr" value={form.phone} onChange={e => setField('phone', e.target.value)} placeholder="07xx xxx xxxx" />
+            </div>
+            <div className="form-group">
+              <label className="form-label">صورة الواجهة <span className="rfs-muted">(اختياري)</span></label>
+              {photoPreview ? (
+                <div className="rfs-photo-row">
+                  <img src={photoPreview} alt="" className="rfs-photo-thumb" />
+                  <button type="button" className="btn btn--secondary btn--sm" onClick={clearPhoto}>إزالة</button>
+                </div>
+              ) : (
+                <label className="btn btn--secondary btn--sm rfs-photo-btn">
+                  {photoBusy ? 'جارٍ التجهيز…' : '📷 التقاط صورة'}
+                  <input type="file" accept="image/*" capture="environment" hidden disabled={photoBusy}
+                    onChange={e => { pickPhoto(e.target.files?.[0], (b, u) => { setPhoto(b); setPhotoPreview(u); }); e.target.value = ''; }} />
+                </label>
+              )}
+            </div>
             <div className="form-group rfs-span-full">
               <label className="form-label">ملاحظات</label>
               <input className="form-input" value={form.notes} onChange={e => setField('notes', e.target.value)} />
@@ -1570,7 +1723,11 @@ export default function RepFieldSurveyPage() {
                         </span>
                       </td>
                     )}
-                    <td>{e.name}</td>
+                    <td>
+                      {e.name}
+                      {e.closedReason && <span className="badge badge--red" style={{ marginInlineStart: 6 }}>{e.closedReason}</span>}
+                      {(e.phone || e.photoUrl) && <span className="rfs-muted" style={{ marginInlineStart: 6 }}>{e.phone ? '📞' : ''}{e.photoUrl ? '📷' : ''}</span>}
+                    </td>
                     <td>{e.areaName}</td>
                     <td className="rfs-muted">{detailText(e)}</td>
                     <td>
@@ -1626,6 +1783,9 @@ export default function RepFieldSurveyPage() {
                   <dd>{viewing.nearPharmacies.length ? viewing.nearPharmacies.join('، ') : '—'}</dd>
                 </>}
                 <dt>الملاحظات</dt><dd>{viewing.notes || '—'}</dd>
+                <dt>الهاتف</dt><dd>{viewing.phone ? <a href={`tel:${viewing.phone}`} dir="ltr">{viewing.phone}</a> : '—'}</dd>
+                <dt>الحالة</dt><dd>{viewing.closedReason ? <span className="badge badge--red">{viewing.closedReason}{viewing.closedAt ? ` · ${fmtDateTime(viewing.closedAt)}` : ''}</span> : 'موجود'}</dd>
+                {viewing.photoUrl && <><dt>الصورة</dt><dd><a href={viewing.photoUrl} target="_blank" rel="noreferrer"><img src={viewing.photoUrl} alt="" className="rfs-photo-view" /></a></dd></>}
                 <dt>الموقع</dt>
                 <dd>
                   {viewing.latitude.toFixed(6)}, {viewing.longitude.toFixed(6)}
@@ -1663,6 +1823,12 @@ export default function RepFieldSurveyPage() {
               {viewing.canEdit && (
                 <button className="btn btn--secondary" onClick={() => { const e = viewing; setViewing(null); openEdit(e); }}>تعديل</button>
               )}
+              {viewing.canEdit && (viewing.closedReason
+                ? <button className="btn btn--secondary" disabled={closing} onClick={() => markClosed(viewing, null)}>إعادة فتح (موجود)</button>
+                : <select className="form-input rfs-close-select" value="" disabled={closing} onChange={e => e.target.value && markClosed(viewing, e.target.value)}>
+                    <option value="">❌ مغلق / غير موجود…</option>
+                    {CLOSE_REASONS.map(r => <option key={r} value={r}>{r}</option>)}
+                  </select>)}
               <button className="btn btn--primary" onClick={() => setViewing(null)}>إغلاق</button>
             </div>
           </div>
@@ -1735,6 +1901,21 @@ export default function RepFieldSurveyPage() {
                     </div>
                   </>
                 )}
+                <div className="form-group">
+                  <label className="form-label">الهاتف</label>
+                  <input className="form-input" type="tel" inputMode="tel" dir="ltr" value={editForm.phone} onChange={e => setEditForm({ ...editForm, phone: e.target.value })} />
+                </div>
+                <div className="form-group">
+                  <label className="form-label">صورة الواجهة</label>
+                  <div className="rfs-photo-row">
+                    {(editPhoto?.url || editing.photoUrl) && <img src={editPhoto?.url || editing.photoUrl!} alt="" className="rfs-photo-thumb" />}
+                    <label className="btn btn--secondary btn--sm rfs-photo-btn">
+                      {photoBusy ? 'جارٍ التجهيز…' : (editPhoto || editing.photoUrl) ? '📷 تغيير الصورة' : '📷 التقاط صورة'}
+                      <input type="file" accept="image/*" capture="environment" hidden disabled={photoBusy}
+                        onChange={e => { pickPhoto(e.target.files?.[0], (b, u) => setEditPhoto(b && u ? { blob: b, url: u } : null)); e.target.value = ''; }} />
+                    </label>
+                  </div>
+                </div>
                 <div className="form-group rfs-span-full">
                   <label className="form-label">ملاحظات</label>
                   <input className="form-input" value={editForm.notes} onChange={e => setEditForm({ ...editForm, notes: e.target.value })} />

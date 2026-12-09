@@ -17,7 +17,7 @@ interface Item {
   entryLatitude: number | null; entryLongitude: number | null;
   userId: number; userName: string; ownerId: number; ownerName: string;
   latitude: number | null; longitude: number | null; accuracy: number | null; distanceM: number | null;
-  source: 'confirm' | 'edit';
+  source: 'confirm' | 'edit' | 'close';
   changes: Record<string, Change> | null;
   reviewStatus: Status; reviewedByName: string | null; reviewedAt: string | null; reviewNote: string | null;
   createdAt: string; confirmersCount: number; canReview: boolean;
@@ -28,6 +28,7 @@ type Filter = 'all' | 'confirm' | 'pending' | 'changes' | 'approved' | 'reverted
 const FIELD_LABELS: Record<string, string> = {
   name: 'الاسم', areaName: 'المنطقة', notes: 'الملاحظات', specialty: 'الاختصاص', className: 'الكلاس',
   nearPharmacies: 'الصيدليات القريبة', location: 'الموقع', addedDoctors: 'أطباء أُضيفوا',
+  phone: 'الهاتف', photoUrl: 'الصورة', closedReason: 'الحالة',
 };
 const mapsUrl = (lat: number, lng: number) => `https://www.google.com/maps?q=${lat},${lng}`;
 const fmtDateTime = (iso: string) => new Date(iso).toLocaleString('ar-IQ', {
@@ -39,6 +40,8 @@ function showVal(k: string, v: unknown) {
     const p = v as { latitude: number; longitude: number };
     return <a href={mapsUrl(p.latitude, p.longitude)} target="_blank" rel="noreferrer">على الخريطة</a>;
   }
+  if (k === 'photoUrl' && typeof v === 'string' && v) return <a href={v} target="_blank" rel="noreferrer">صورة</a>;
+  if (k === 'closedReason' && !v) return 'موجود';
   if (Array.isArray(v)) return v.length ? v.join('، ') : '—';
   return v == null || v === '' ? '—' : String(v);
 }
@@ -206,7 +209,7 @@ export default function RepSurveyConfirmations({ apiBase, headers, onChanged }: 
                     </td>
                     <td>
                       <strong>{it.userName}</strong>
-                      <div className="rfs-muted">{it.source === 'confirm' ? 'تأكيد' : 'تعديل من نافذة التعديل'} · {fmtDateTime(it.createdAt)}</div>
+                      <div className="rfs-muted">{it.source === 'confirm' ? 'تأكيد' : it.source === 'close' ? 'تغيير الحالة (مغلق/غير موجود)' : 'تعديل من نافذة التعديل'} · {fmtDateTime(it.createdAt)}</div>
                     </td>
                     <td>
                       {it.latitude != null && it.longitude != null ? (

@@ -4110,3 +4110,15 @@ body.rfs-map-fullscreen-lock { overflow: hidden; }
 /* زر «تحديث التطبيق» — دوران خفيف حتى يُعاد التحميل */
 @keyframes app-refresh-spin { to { transform: rotate(360deg); } }
 .app-refresh-spin { animation: app-refresh-spin .7s linear infinite; }
+
+/* سيرفي المندوب — صورة الواجهة + صندوق الإرسال بدون إنترنت + الإغلاق */
+.rfs-photo-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.rfs-photo-thumb { width: 64px; height: 64px; object-fit: cover; border-radius: 8px; border: 1px solid var(--c-border); }
+.rfs-photo-view { max-width: 100%; max-height: 240px; border-radius: 8px; border: 1px solid var(--c-border); }
+.rfs-photo-btn { cursor: pointer; display: inline-flex; align-items: center; }
+.rfs-outbox { border: 1px solid #bfdbfe; background: #eff6ff; color: #1e3a8a; border-radius: 10px; padding: 10px 12px; margin-bottom: 12px; display: flex; flex-direction: column; gap: 8px; }
+.rfs-outbox--off { border-color: #fcd34d; background: #fffbeb; color: #78350f; }
+.rfs-outbox-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.rfs-outbox-item { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; padding-top: 8px; border-top: 1px dashed currentColor; }
+.rfs-outbox-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.rfs-close-select { width: auto; min-width: 180px; }

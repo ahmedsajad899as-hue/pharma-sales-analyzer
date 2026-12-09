@@ -1,5 +1,22 @@
 import { Router } from 'express';
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
+import { fileURLToPath } from 'url';
+import multer from 'multer';
 import * as ctrl from './rep-field-survey.controller.js';
+
+// صور الواجهة: تُضغط في المتصفح (~150KB)، والحدّ هنا حارس فقط — القرص ضيّق.
+// الاسم عشوائي لأن /uploads يُخدم بلا مصادقة.
+export const PHOTO_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..', 'uploads', 'rep-survey');
+const photoUpload = multer({
+  storage: multer.diskStorage({
+    destination: (_req, _file, cb) => { fs.mkdirSync(PHOTO_DIR, { recursive: true }); cb(null, PHOTO_DIR); },
+    filename: (_req, _file, cb) => cb(null, `${crypto.randomBytes(16).toString('hex')}.jpg`),
+  }),
+  limits: { fileSize: 3 * 1024 * 1024 },
+  fileFilter: (_req, file, cb) => cb(null, /^image\//.test(file.mimetype)),
+});
 
 const router = Router();
 
@@ -9,6 +26,8 @@ router.post('/pharmacies', ctrl.createPharmacy);
 router.patch('/entries/:id', ctrl.updateEntry);
 router.delete('/entries/:id', ctrl.deleteEntry);
 router.post('/entries/:id/confirm', ctrl.confirmEntry);
+router.post('/entries/:id/close', ctrl.closeEntry);
+router.post('/photo', photoUpload.single('photo'), ctrl.uploadPhoto);
 router.get('/confirmations',  ctrl.listConfirmations);
 router.post('/confirmations/:id/review', ctrl.reviewConfirmation);
 router.post('/areas/rename', ctrl.renameArea);
