@@ -1182,8 +1182,13 @@ export default function RepFieldSurveyPage() {
 
   // ── عرض ────────────────────────────────────────────────────────────────
   const nameLabel = kind === 'doctor' ? 'اسم الطبيب' : 'اسم الصيدلية';
+  // الاختصاص / الكلاس / الصيدلية — فاصلة «/» حمراء بين الأجزاء
+  const doctorParts = (e: Entry) => [e.specialty, e.className, e.nearPharmacies.length ? `صيدلية: ${e.nearPharmacies.join('، ')}` : ''].filter(Boolean) as string[];
+  const withSlashes = (parts: string[]) => parts.length
+    ? parts.map((p, i) => <span key={i}>{i > 0 && <span className="rfs-sep"> / </span>}{p}</span>)
+    : '—';
   const detailText = (e: Entry) => isMarketer ? (e.notes || '—') : e.kind === 'doctor'
-    ? [e.specialty, e.className, e.nearPharmacies.length ? `قرب: ${e.nearPharmacies.join('، ')}` : ''].filter(Boolean).join(' · ') || '—'
+    ? withSlashes(doctorParts(e))
     : `${nearbyOf(e.id).length} طبيب قريب${e.notes ? ` · ${e.notes}` : ''}`;
 
   const statsGrid = (
@@ -1373,7 +1378,7 @@ export default function RepFieldSurveyPage() {
                         {e.closedReason && <span className="badge badge--red" style={{ marginInlineStart: 6 }}>{e.closedReason}</span>}
                         <div className="rfs-muted">
                           {e.kind === 'doctor'
-                            ? [e.specialty, e.className, e.nearPharmacies.length ? `قرب: ${e.nearPharmacies.join('، ')}` : ''].filter(Boolean).join(' · ') || '—'
+                            ? withSlashes(doctorParts(e))
                             : `${nearbyOf(e.id).length} طبيب قريب`}
                           {dist != null && <> · <span className={dist > 300 ? 'rfs-compare-far' : ''}>{dist < 1000 ? `${dist} م` : `${(dist / 1000).toFixed(1)} كم`}</span></>}
                           {' · '}<a href={mapsUrl(e.latitude, e.longitude)} target="_blank" rel="noreferrer">الخريطة</a>
@@ -1540,7 +1545,7 @@ export default function RepFieldSurveyPage() {
                   <li key={m.id}>
                     {m.name} · {m.areaName}
                     {m.repName && <span className="rfs-muted"> · مسجَّل لدى {m.repName}</span>}
-                    {m.nearPharmacies.length > 0 && <span className="rfs-muted"> · قرب: {m.nearPharmacies.join('، ')}</span>}
+                    {m.nearPharmacies.length > 0 && <span className="rfs-muted"> · صيدلية: {m.nearPharmacies.join('، ')}</span>}
                   </li>
                 ))}
               </ul>
@@ -1844,9 +1849,10 @@ export default function RepFieldSurveyPage() {
                 <div className="rfs-muted rfs-card-item-detail">{detailText(e)}</div>
                 <div className="rfs-card-item-foot">
                   <span className="rfs-muted">
-                    {e.userId === user?.id ? 'أنا' : (e.repName ?? '—')}
-                    {(e.confirmedByNames?.length ?? 0) > 0 && <> · ✔ {e.confirmedByNames!.length}</>}
-                    {' · '}{fmtDateTime(e.createdAt)}
+                    {/* اسم المندوب كاتب السجل لا يظهر هنا لحساب المندوب — موجود في «تفاصيل» */}
+                    {!isRep && <>{e.userId === user?.id ? 'أنا' : (e.repName ?? '—')} · </>}
+                    {(e.confirmedByNames?.length ?? 0) > 0 && <>✔ {e.confirmedByNames!.length} · </>}
+                    {fmtDateTime(e.createdAt)}
                   </span>
                   <span className="rfs-card-item-actions">
                     <a href={mapsUrl(e.latitude, e.longitude)} target="_blank" rel="noreferrer">🗺</a>
@@ -1870,7 +1876,7 @@ export default function RepFieldSurveyPage() {
                   <th>الاسم</th>
                   <th>المنطقة</th>
                   <th>التفاصيل</th>
-                  <th>المندوب</th>
+                  {!isRep && <th>المندوب</th>}
                   <th>الموقع</th>
                   <th>تاريخ ووقت التسجيل</th>
                   <th></th>
@@ -1893,12 +1899,14 @@ export default function RepFieldSurveyPage() {
                     </td>
                     <td>{e.areaName}</td>
                     <td className="rfs-muted">{detailText(e)}</td>
-                    <td>
-                      {e.userId === user?.id ? 'أنا' : (e.repName ?? '—')}
-                      {(e.confirmedByNames?.length ?? 0) > 0 && (
-                        <div className="rfs-muted" title={`أكّده: ${e.confirmedByNames!.join('، ')}`}>✔ أكّده {e.confirmedByNames!.length}</div>
-                      )}
-                    </td>
+                    {!isRep && (
+                      <td>
+                        {e.userId === user?.id ? 'أنا' : (e.repName ?? '—')}
+                        {(e.confirmedByNames?.length ?? 0) > 0 && (
+                          <div className="rfs-muted" title={`أكّده: ${e.confirmedByNames!.join('، ')}`}>✔ أكّده {e.confirmedByNames!.length}</div>
+                        )}
+                      </td>
+                    )}
                     <td>
                       <a href={mapsUrl(e.latitude, e.longitude)} target="_blank" rel="noreferrer">عرض</a>
                     </td>
