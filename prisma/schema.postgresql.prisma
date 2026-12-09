@@ -44,6 +44,7 @@ model User {
   quickLoginDeviceId    String?
   quickLoginLockedUntil DateTime?
   quickLoginPinHash     String?
+  quickLoginPinEncrypted String? // نسخة قابلة للفك يراها السوبر أدمن فقط (passwordCrypto.js)
   quickLoginDisabled    Boolean   @default(false)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt

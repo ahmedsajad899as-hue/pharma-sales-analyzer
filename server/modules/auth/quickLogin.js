@@ -8,6 +8,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import prisma from '../../lib/prisma.js';
 import { logActivity } from '../../lib/activityLogger.js';
+import { encryptPassword, decryptPassword } from '../../lib/passwordCrypto.js';
 
 const JWT_SECRET  = process.env.JWT_SECRET  || 'pharma-sales-secret-key-2026';
 const JWT_EXPIRES = process.env.JWT_EXPIRES || '365d';
@@ -195,7 +196,7 @@ export async function setQuickPin(req, res) {
     if (pin && !/^\d{4,6}$/.test(pin)) return res.status(400).json({ error: 'الرمز 4 إلى 6 أرقام.' });
     await prisma.user.update({
       where: { id: req.user.id },
-      data: { quickLoginPinHash: pin ? await bcrypt.hash(pin, 10) : null },
+      data: { quickLoginPinHash: pin ? await bcrypt.hash(pin, 10) : null, quickLoginPinEncrypted: pin ? encryptPassword(pin) : null },
     });
     invalidateQuickLoginCache();
     res.json({ success: true });
@@ -210,11 +211,32 @@ export async function saQuickLogin(req, res) {
     const id = parseInt(req.params.id);
     const data = {};
     if (req.body?.unlock) { data.quickLoginDeviceId = null; data.quickLoginLockedUntil = null; }
-    if (req.body?.clearPin) data.quickLoginPinHash = null;
+    if (req.body?.clearPin) { data.quickLoginPinHash = null; data.quickLoginPinEncrypted = null; }
+    if (req.body?.setPin != null) {
+      const pin = String(req.body.setPin).trim();
+      if (!/^\d{4,6}$/.test(pin)) return res.status(400).json({ error: 'الرمز 4 إلى 6 أرقام.' });
+      data.quickLoginPinHash = await bcrypt.hash(pin, 10);
+      data.quickLoginPinEncrypted = encryptPassword(pin);
+      pinFails.delete(id);
+    }
     if (typeof req.body?.disabled === 'boolean') data.quickLoginDisabled = req.body.disabled;
     await prisma.user.update({ where: { id }, data });
     invalidateQuickLoginCache();
     res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+}
+
+/** GET /api/sa/users/:id/quick-pin  (سوبر أدمن) — يعرض رمز المندوب السري */
+export async function saGetQuickPin(req, res) {
+  try {
+    const u = await prisma.user.findUnique({ where: { id: parseInt(req.params.id) }, select: { quickLoginPinHash: true, quickLoginPinEncrypted: true } });
+    if (!u?.quickLoginPinHash) return res.status(404).json({ error: 'لا يوجد رمز لهذا المندوب.' });
+    const pin = decryptPassword(u.quickLoginPinEncrypted);
+    // رمز وُضع قبل حفظ النسخة المقروءة — لا يمكن عرضه، يُعاد تعيينه فقط
+    if (pin === null) return res.status(404).json({ error: 'هذا الرمز وُضع قبل تفعيل العرض — عيّن له رمزاً جديداً لتتمكن من رؤيته.' });
+    res.json({ success: true, pin });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }

@@ -3096,14 +3096,30 @@ function ConflictBox({ existing, onGo }: { existing: any; onGo: () => void }) {
 /** الدخول السريع باختيار الاسم (auth/quickLogin.js): حالة الحجز + فك القفل / مسح الرمز / تعطيل. */
 function QuickLoginField({ userId, ql, headers, onSaved }: { userId: number; ql: { lockedUntil: string | null; disabled: boolean; hasDevice: boolean; hasPin: boolean }; headers: () => Record<string, string>; onSaved: () => void }) {
   const [busy, setBusy] = useState(false);
+  const [shownPin, setShownPin] = useState<string | null>(null);
   const act = async (body: Record<string, unknown>) => {
     setBusy(true);
     try {
       const r = await fetch(`/api/sa/users/${userId}/quick-login`, { method: 'PUT', headers: headers(), body: JSON.stringify(body) });
-      if (!r.ok) throw new Error();
+      if (!r.ok) { alert((await r.json().catch(() => ({}))).error || 'تعذّر الحفظ'); return; }
+      setShownPin(typeof body.setPin === 'string' ? body.setPin : null);
       onSaved();
     } catch { alert('تعذّر الحفظ'); }
     finally { setBusy(false); }
+  };
+  const showPin = async () => {
+    try {
+      const r = await fetch(`/api/sa/users/${userId}/quick-pin`, { headers: headers() });
+      const d = await r.json();
+      if (!r.ok) throw new Error(d.error);
+      setShownPin(d.pin);
+    } catch (e: any) { alert(e.message || 'تعذّر عرض الرمز'); }
+  };
+  const setPin = () => {
+    const p = prompt('الرمز الجديد للمندوب (4 إلى 6 أرقام):', '');
+    if (p == null) return;
+    if (!/^d{4,6}$/.test(p.trim())) { alert('الرمز 4 إلى 6 أرقام.'); return; }
+    act({ setPin: p.trim() });
   };
   const locked = !!ql.lockedUntil && new Date(ql.lockedUntil).getTime() > Date.now();
   const small = { ...btnStyle('#475569', true), fontSize: 12, padding: '4px 10px' };
@@ -3116,7 +3132,10 @@ function QuickLoginField({ userId, ql, headers, onSaved }: { userId: number; ql:
           {ql.hasPin ? ' · 🔐 له رمز' : ''}
         </span>
         {ql.hasDevice && <button type="button" disabled={busy} style={small} onClick={() => act({ unlock: true })}>فك القفل</button>}
+        {ql.hasPin && <button type="button" disabled={busy} style={small} onClick={showPin}>👁 عرض الرمز</button>}
+        <button type="button" disabled={busy} style={small} onClick={setPin}>{ql.hasPin ? 'تغيير الرمز' : 'تعيين رمز'}</button>
         {ql.hasPin && <button type="button" disabled={busy} style={small} onClick={() => { if (confirm('مسح رمز المندوب السري؟')) act({ clearPin: true }); }}>مسح الرمز</button>}
+        {shownPin && <span style={{ fontFamily: 'monospace', fontSize: 16, fontWeight: 800, letterSpacing: 4, background: '#fef9c3', border: '1px solid #fde047', borderRadius: 6, padding: '2px 10px' }}>{shownPin}</span>}
         <button type="button" disabled={busy} style={small} onClick={() => act({ disabled: !ql.disabled })}>{ql.disabled ? 'تفعيل' : 'تعطيل'}</button>
       </div>
     </div>

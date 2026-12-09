@@ -11,7 +11,7 @@ import {
 } from './admin-users.controller.js';
 import { previewUsersImport, commitUsersImport } from './admin-users-import.js';
 import { createProvinceSeats, createProvinceMarketers, saveProvinceRepSeats, saveProvinceSeatSplit, provinceSeatOptions } from './province-seats.js';
-import { saQuickLogin, saQuickLoginSetting } from '../auth/quickLogin.js';
+import { saQuickLogin, saQuickLoginSetting, saGetQuickPin } from '../auth/quickLogin.js';
 import { requireSuperAdmin } from '../../middleware/superAdminMiddleware.js';
 import { userSalesStart } from '../../lib/repPeriods.js';
 
@@ -42,6 +42,7 @@ router.put('/marketers/office-source', setMarketersOfficeSource); // «مبيع 
 router.get('/:id/sales-start', async (req, res, next) => {
   try { res.json({ success: true, data: await userSalesStart(Number(req.params.id)) }); } catch (err) { next(err); }
 }); // بداية احتساب المبيعات — lib/repPeriods.js
+router.get('/:id/quick-pin',   saGetQuickPin); // عرض رمز الدخول السريع
 router.put('/:id/quick-login', saQuickLogin); // فك حجز الدخول السريع / مسح الرمز / تعطيله
 router.get('/:id',         getUser);
 router.post('/',           createUser);
