@@ -1828,7 +1828,41 @@ export default function RepFieldSurveyPage() {
         ) : viewMode === 'map' ? (
           <RepFieldSurveyMap entries={visible} onEdit={openEdit} pharmacyOnly={isMarketer} />
         ) : (
-          <div className="table-wrapper">
+          <>
+          {/* الهاتف: بطاقة مضغوطة لكل اسم بدل جدول عريض يحتاج تمرير يمين/يسار */}
+          <div className="rfs-cards">
+            {visible.map(e => (
+              <div key={e.id} className={`rfs-card-item ${e.closedReason ? 'rfs-card-item--closed' : ''}`}>
+                <div className="rfs-card-item-top">
+                  {!isMarketer && (
+                    <span className={`badge ${e.kind === 'doctor' ? 'badge--blue' : 'badge--gray'}`}>{e.kind === 'doctor' ? 'طبيب' : 'صيدلية'}</span>
+                  )}
+                  <strong className="rfs-card-item-name">{e.name}</strong>
+                  {e.closedReason && <span className="badge badge--red">{e.closedReason}</span>}
+                  <span className="rfs-card-item-area">{e.areaName}</span>
+                </div>
+                <div className="rfs-muted rfs-card-item-detail">{detailText(e)}</div>
+                <div className="rfs-card-item-foot">
+                  <span className="rfs-muted">
+                    {e.userId === user?.id ? 'أنا' : (e.repName ?? '—')}
+                    {(e.confirmedByNames?.length ?? 0) > 0 && <> · ✔ {e.confirmedByNames!.length}</>}
+                    {' · '}{fmtDateTime(e.createdAt)}
+                  </span>
+                  <span className="rfs-card-item-actions">
+                    <a href={mapsUrl(e.latitude, e.longitude)} target="_blank" rel="noreferrer">🗺</a>
+                    <button className="btn btn--secondary btn--sm" onClick={() => setViewing(e)}>تفاصيل</button>
+                    {e.canEdit && <button className="btn btn--secondary btn--sm" onClick={() => openEdit(e)}>تعديل</button>}
+                    {canDelete && (
+                      <button className="btn btn--danger btn--sm" disabled={deletingId === e.id} onClick={() => deleteEntry(e)}>
+                        {deletingId === e.id ? '…' : 'حذف'}
+                      </button>
+                    )}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+          <div className="table-wrapper rfs-table-desktop">
             <table>
               <thead>
                 <tr>
@@ -1888,6 +1922,7 @@ export default function RepFieldSurveyPage() {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </section>
 
