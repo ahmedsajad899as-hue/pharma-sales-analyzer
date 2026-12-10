@@ -177,7 +177,7 @@ function scoreWarehouseCandidates(name, pool) {
  *
  * @returns {{status:'linked'|'exact'|'high'|'ask'|'new', key:string, warehouseId?:number|null, candidates?:Array}}
  */
-function matchWarehouse(name, region, { linkByKey, existing }) {
+export function matchWarehouse(name, region, { linkByKey, existing }) {
   const nk = whKey(name);
   const key = warehouseLinkKey(name, region);
   if (!nk) return { status: 'new', key };
@@ -353,7 +353,7 @@ export function makeWarehouseResolver(existing, userId, links = []) {
 
 /** سياق مطابقة الايتمات لمستخدم — كتالوج الشركة/الشركات + aliases (ItemMergeRule)،
  *  محمَّل مرة واحدة ومُعاد استعماله لكل صفوف الملف. مشترك بين ingestRows وclassifyItemNames. */
-async function loadItemCtx(userId) {
+export async function loadItemCtx(userId) {
   try {
     const assigns = await prisma.userCompanyAssignment.findMany({ where: { userId }, select: { companyId: true } });
     return await loadResolutionContext({ scientificCompanyIds: assigns.map(a => a.companyId), userId });
@@ -456,8 +456,8 @@ export async function saveStockCompanyNameLinks(userId, links) {
 // ملف ميركاتو (طلبيات مذاخر عامة) يحمل حالة الطلبية وحالة كل مادة فيها، ويُعاد
 // رفعه بمرور الوقت مع تحدّث الحالات. سطر (طلبية+صيدلية+مادة) يُحتسب مبيعاً مرة
 // واحدة فقط، نهائياً — راجع StockOrderLine (وجود السطر = احتُسب سلفاً).
-const MERCATO_SALE_STATUSES = new Set(['جاهزة للتسليم', 'تم التوصيل']);
-const MERCATO_EXCLUDED_ITEM_STATUSES = new Set(['نعتذر عن التجهيز', 'المادة غير متوفرة']);
+export const MERCATO_SALE_STATUSES = new Set(['جاهزة للتسليم', 'تم التوصيل']);
+export const MERCATO_EXCLUDED_ITEM_STATUSES = new Set(['نعتذر عن التجهيز', 'المادة غير متوفرة']);
 // «تغيرت الكمية» ليست هنا عمداً — تُحتسب مبيعاً بالكمية كما وردت (قرار المستخدم).
 
 /**

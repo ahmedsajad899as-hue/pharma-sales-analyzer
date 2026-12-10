@@ -60,6 +60,8 @@ interface Unmatched {
   fuzzyLinked: { raw: string; matchedTo: string }[];
   itemsWithoutBaseline: { itemName: string; warehouse: string; region: string; qty: number }[];
   healed?: { name: string; region: string }[];
+  /** دفعات «تلقائي»: مذاخر وردت في ملفات المبيعات ولم تُطابَق مع مذاخر الستوك */
+  unmatchedWarehouses?: { name: string; region: string | null; qty: number; kind: 'in' | 'out' }[];
 }
 interface Batch {
   id: number; kind: 'baseline' | 'in' | 'out'; name: string;
@@ -67,6 +69,8 @@ interface Batch {
   unmatched: Unmatched | null;
   /** own=false → دفعة رفعها موظف مكتب يقرأ المدير دفتره (ownerName اسمه) */
   own: boolean; ownerName: string | null;
+  /** دفعة مسحوبة تلقائياً من ملفات المبيعات المرفوعة — تُعاد بناؤها ذاتياً، لا تُحذف يدوياً */
+  auto?: boolean;
 }
 interface StockFile { id: number; name: string; uploadedAt: string }
 /** شريحة «الشركة الرئيسية» = تيم مكتب (حساب مدير شركة) معروض باسم شركته الرئيسية */
@@ -90,6 +94,23 @@ type PendingReview =
 interface Movement {
   id: number; qty: number; direction: 'baseline' | 'in' | 'out'; movementDate: string;
   itemName: string; batch: { id: number; name: string; kind: string };
+  rawRow?: string | null;
+}
+/** وصف مصدر حركة تلقائية: الصيدلية/رقم الطلبية/الملف */
+function movementSource(m: Movement): string {
+  if (!m.rawRow) return m.batch?.name ?? '';
+  try {
+    const r = JSON.parse(m.rawRow);
+    if (!r?.auto) return m.batch?.name ?? '';
+    const parts = [
+      r.ret ? 'إرجاع' : '',
+      r.pharmacy ? `ص. ${r.pharmacy}` : '',
+      r.area ? r.area : '',
+      r.orderNo ? `طلبية ${r.orderNo}` : '',
+      `ملف: ${r.file}`,
+    ].filter(Boolean);
+    return parts.join(' · ');
+  } catch { return m.batch?.name ?? ''; }
 }
 
 /** صف مجرَّد تُطبَّق عليه لوحة التصفية — رصيد أو بند تنبيه (مع مذخره) */
@@ -173,6 +194,7 @@ export default function StockLedgerPage() {
   const userId = user?.id ?? 0;
 
   const [tab, setTab] = useState<'balances' | 'alerts' | 'batches'>('balances');
+  const [showHelp, setShowHelp] = useState(false);
   const [balances, setBalances] = useState<Balance[]>([]);
   const [balMeta, setBalMeta] = useState<BalancesMeta | null>(null);
   const [alerts, setAlerts] = useState<AlertsData | null>(null);
@@ -242,7 +264,8 @@ export default function StockLedgerPage() {
 
   const reloadAll = useCallback(async () => {
     setLoading(true); setErr('');
-    try { await Promise.all([loadBalances(), loadAlerts(), loadBatches()]); }
+    // الأرصدة/التنبيهات تُزامن أولاً مع ملفات المبيعات، ثم تُقرأ الدفعات (لتظهر التلقائية محدّثة)
+    try { await Promise.all([loadBalances(), loadAlerts()]); await loadBatches(); }
     catch (e: any) { setErr(e.message || 'تعذّر تحميل البيانات'); }
     finally { setLoading(false); }
   }, [loadBalances, loadAlerts, loadBatches]);
@@ -420,6 +443,19 @@ export default function StockLedgerPage() {
     else commitBaselineFromStock(review.salesDataFileId, review.movementDate, choices);
   };
 
+  // إعادة سحب التعزيز والمبيع من ملفات المبيعات بالقوة (عادةً يتم تلقائياً عند فتح الصفحة)
+  const resyncSales = async () => {
+    setBusy('resync'); setErr('');
+    try {
+      const r = await fetch(`${API}/api/stock-ledger/recompute`, { method: 'POST', headers: authHeaders() });
+      const j = await r.json();
+      if (!j.success) throw new Error(j.error || 'فشل السحب');
+      flash('سُحب التعزيز والمبيع من ملفات المبيعات وأُعيد حساب الأرصدة');
+      await reloadAll();
+    } catch (e: any) { setErr(e.message); }
+    finally { setBusy(null); }
+  };
+
   const deleteBatch = async (b: Batch) => {
     if (!confirm(`حذف «${b.name}» (${fmtNum(b.rowCount)} سطر)؟ ستُعاد حسبة الأرصدة المتأثرة.`)) return;
     setBusy(`del-${b.id}`); setErr('');
@@ -455,8 +491,10 @@ export default function StockLedgerPage() {
             ? <span title="مدير المكتب / HR / مدير الشركة يقرؤون دفتر موظف المكتب مباشرةً — نفس الأرقام في كل الحسابات، وأي رفع من هنا يُكتب في الدفتر نفسه">دفتر المكتب (رفع: {balMeta.ledgerOwners.join('، ')}) · </span>
             : null}
           المتبقي = الافتتاحي + التعزيز − المبيع
+          <button className="sl-link-btn" onClick={() => setShowHelp(h => !h)}>{showHelp ? 'إخفاء الشرح ▲' : 'من أين تأتي الأرقام؟ ▼'}</button>
         </div>
       </div>
+      {showHelp && <SourcesHelp />}
 
       {/* ── التبويبات + التحديث ── */}
       <div className="sl-bar">
@@ -470,9 +508,15 @@ export default function StockLedgerPage() {
             )
           ))}
         </div>
-        <button className="btn btn--secondary btn--sm" onClick={reloadAll} disabled={loading} title="إعادة تحميل الأرصدة والتنبيهات">
-          <Icon name="refresh" size={13} className={loading ? 'sl-spin' : undefined} /> تحديث
-        </button>
+        <div style={{ display: 'flex', gap: 6 }}>
+          <button className="btn btn--secondary btn--sm" onClick={resyncSales} disabled={loading || busy === 'resync'}
+            title="يعيد سحب التعزيز (مبيعات المكتب للمذاخر) والمبيع (طلبيات ميركاتو) من ملفات المبيعات المرفوعة — يتم تلقائياً عند فتح الصفحة">
+            <Icon name="uploadSales" size={13} className={busy === 'resync' ? 'sl-spin' : undefined} /> سحب من ملفات المبيعات
+          </button>
+          <button className="btn btn--secondary btn--sm" onClick={reloadAll} disabled={loading} title="إعادة تحميل الأرصدة والتنبيهات">
+            <Icon name="refresh" size={13} className={loading ? 'sl-spin' : undefined} /> تحديث
+          </button>
+        </div>
       </div>
 
       {/* ── لوحة التصفية: الشركة الرئيسية ← المحافظة ← المذخر ← الشركة ← الايتم ── */}
@@ -903,6 +947,30 @@ function BalancesTab(p: {
   );
 }
 
+/** شرح مصدر كل خانة في الصفحة */
+function SourcesHelp() {
+  const rows: [string, string][] = [
+    ['الافتتاحي', 'آخر «ستوك افتتاحي» مستورد لهذا المذخر والايتم (تبويب الدفعات ← من ملف Stock بصفحة «ستوك المذاخر» أو ملف Excel). تاريخه هو نقطة البداية: أي تعزيز أو مبيع قبله لا يُحتسب.'],
+    ['تعزيزات ↑', 'تُسحب تلقائياً من ملفات المكتب المرفوعة في «رفع المبيعات»: كل سطر زبونه مذخر (عمود التصنيف = «مذخر») يعني أن الشركة باعت للمذخر، فتدخل الكمية (+ البونص) إلى رصيده. إرجاع المذخر للمكتب يُطرح. يُضاف لها أي تعزيز رُفع يدوياً من تبويب الدفعات.'],
+    ['مبيع ↓', 'يُسحب تلقائياً من ملفات ميركاتو المرفوعة (طلبيات تجهّزها المذاخر للصيدليات): المذخر = «اسم المذخر»، الكمية = الكمية + كمية البونص. تُحتسب الطلبية فقط حين تكون «جاهزة للتسليم» أو «تم التوصيل»، والمادة ليست «نعتذر عن التجهيز / غير متوفرة». يشمل مبيعات المذاخر المضافة يدوياً أو بصور الفواتير داخل ملف ميركاتو. إرجاع الصيدلية يُطرح. ملف اللكوديشن لا يدخل (تكرار لميركاتو).'],
+    ['المتبقي', 'الافتتاحي + التعزيزات − المبيع. هذا ما يُفترض أنه باقٍ فعلاً في المذخر.'],
+    ['المتبقي %', 'المتبقي ÷ الافتتاحي. أحمر = قارب النفاد ← تحتاج طلبية (تبويب التنبيهات).'],
+    ['آخر حركة', 'تاريخ آخر تعزيز أو مبيع لهذا الزوج.'],
+  ];
+  return (
+    <div className="sl-review" style={{ marginBottom: 12 }}>
+      <div className="sl-review-body">
+        {rows.map(([k, v]) => (
+          <div key={k} className="sl-review-line"><b>{k}:</b> <span className="sl-dim">{v}</span></div>
+        ))}
+        <div className="sl-review-line sl-dim">
+          المطابقة: اسم المذخر في ملف المبيعات يُطابَق مع مذاخر الستوك (تطابق تام أو تشابه وحيد أو ربط محفوظ) — لا يُنشأ مذخر جديد من ملفات المبيعات، وغير المطابَق يظهر في «مراجعة غير المطابق» بتبويب الدفعات. السحب يتحدّث وحده عند رفع أو حذف أي ملف؛ زر «سحب من ملفات المبيعات» يفرضه يدوياً. اضغط اسم أي ايتم لترى كل حركة مع الصيدلية ورقم الطلبية والملف.
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function HistoryModal({ data, onClose }: { data: { row: Balance; movements: Movement[] }; onClose: () => void }) {
   const { row, movements } = data;
   return (
@@ -924,14 +992,14 @@ function HistoryModal({ data, onClose }: { data: { row: Balance; movements: Move
           </div>
           <div className="table-wrapper sl-table-wrap sl-table-wrap--scroll">
             <table className="data-table sl-table">
-              <thead><tr><th>التاريخ</th><th>النوع</th><th>الكمية</th><th>الدفعة</th></tr></thead>
+              <thead><tr><th>التاريخ</th><th>النوع</th><th>الكمية</th><th>المصدر</th></tr></thead>
               <tbody>
                 {movements.map(m => (
                   <tr key={m.id}>
                     <td className="sl-dim">{fmtDate(m.movementDate)}</td>
                     <td><span className={`badge ${KIND_META[m.direction].badge}`}>{KIND_META[m.direction].label}</span></td>
                     <td className="sl-strong">{fmtNum(m.qty)}</td>
-                    <td className="sl-dim">{m.batch?.name}</td>
+                    <td className="sl-dim">{movementSource(m)}</td>
                   </tr>
                 ))}
                 {!movements.length && <tr><td colSpan={4} className="empty-row">لا حركات</td></tr>}
@@ -1182,13 +1250,13 @@ function BatchesTab(p: {
               {p.batches.map(b => (
                 <tr key={b.id}>
                   <td><span className={`badge ${KIND_META[b.kind].badge}`}>{KIND_META[b.kind].label}</span></td>
-                  <td className="sl-strong">{b.name}</td>
+                  <td className="sl-strong">{b.name}{b.auto && <span className="badge badge--gray" style={{ marginInlineStart: 6 }} title="مسحوبة تلقائياً من ملفات المبيعات — تتحدّث وحدها عند رفع/حذف ملف">تلقائي</span>}</td>
                   {showOwner && <td className={b.own ? 'sl-strong' : 'sl-dim'}>{b.own ? 'أنا' : (b.ownerName ?? '—')}</td>}
                   <td>{fmtDate(b.movementDate)}</td>
                   <td>{fmtNum(b.rowCount)}</td>
                   <td className="sl-dim">{fmtDate(b.uploadedAt)}</td>
                   <td>
-                    {p.canDelete && (
+                    {p.canDelete && !b.auto && (
                       <button className="btn-icon btn-icon--red" title="حذف الدفعة وإعادة الحساب"
                         disabled={p.busy === `del-${b.id}`} onClick={() => p.onDelete(b)}>
                         <Icon name="delete" size={14} />
@@ -1220,17 +1288,29 @@ function ReviewPanel({ batches }: { batches: Batch[] }) {
   const fuzzy = batches.flatMap(b => b.unmatched?.fuzzyLinked ?? []);
   const orphans = batches.flatMap(b => b.unmatched?.itemsWithoutBaseline ?? []);
   const healed = batches.flatMap(b => b.unmatched?.healed ?? []);
+  const unmatchedWh = batches.flatMap(b => b.unmatched?.unmatchedWarehouses ?? []);
 
   return (
     <div className="sl-review">
       <div className="sl-review-head" onClick={() => setOpen(o => !o)}>
         <div className="sl-review-title">
-          <Icon name="warning" size={14} /> مراجعة غير المطابق — {created.length} مذخر جديد · {fuzzy.length} رُبط بالتشابه · {orphans.length} ايتم بلا افتتاحي{healed.length ? ` · ${healed.length} صُححت منطقته` : ''}
+          <Icon name="warning" size={14} /> مراجعة غير المطابق — {created.length} مذخر جديد · {fuzzy.length} رُبط بالتشابه · {orphans.length} ايتم بلا افتتاحي{healed.length ? ` · ${healed.length} صُححت منطقته` : ''}{unmatchedWh.length ? ` · ${unmatchedWh.length} مذخر من ملفات المبيعات لم يُطابَق` : ''}
         </div>
         <span className="sl-hint">{open ? 'إخفاء ▲' : 'عرض ▼'}</span>
       </div>
       {open && (
         <div className="sl-review-body">
+          {unmatchedWh.length > 0 && (
+            <div>
+              <div className="sl-review-sub">مذاخر وردت في ملفات المبيعات ولا يوجد لها ستوك افتتاحي بنفس الاسم — كمياتها لم تُحتسب. ارفع ستوكها، أو اربط اسمها بمذخر موجود عند الاستيراد القادم:</div>
+              {unmatchedWh.slice(0, 60).map((u, i) => (
+                <div key={i} className="sl-review-line sl-dim">
+                  <b>{u.name}</b>{u.region ? ` — ${u.region}` : ''} · {u.kind === 'in' ? 'تعزيز' : 'مبيع'} {fmtNum(u.qty)}
+                </div>
+              ))}
+              {unmatchedWh.length > 60 && <div className="sl-review-line sl-dim">… و{unmatchedWh.length - 60} غيرها</div>}
+            </div>
+          )}
           {healed.length > 0 && (
             <div>
               <div className="sl-review-sub">مذاخر كانت منطقتها فاسدة (من استيراد قديم معطوب) وصُححت تلقائياً الآن:</div>

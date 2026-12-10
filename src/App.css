@@ -4194,3 +4194,9 @@ body.rfs-map-fullscreen-lock { overflow: hidden; }
 }
 .rfs-sep { color: #dc2626; font-weight: 700; }
 .rfs-time { opacity: .65; font-size: .92em; margin-inline-start: 4px; }
+
+/* رصيد المذاخر — زر «من أين تأتي الأرقام؟» */
+.sl-link-btn {
+  background: none; border: none; padding: 0 0 0 0; margin-inline-start: 10px;
+  color: var(--c-primary, #2563eb); cursor: pointer; font: inherit; text-decoration: underline;
+}

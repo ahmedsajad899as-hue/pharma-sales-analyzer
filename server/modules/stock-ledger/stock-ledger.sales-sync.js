@@ -1,0 +1,275 @@
+/**
+ * رصيد المذاخر ← ملفات المبيعات المرفوعة في التطبيق (تلقائياً، بلا رفع ملف حركات).
+ *
+ *   مبيع ↓ (out)   = صفوف ملفات ميركاتو (طلبيات تجهّزها المذاخر للصيدليات):
+ *                    المذخر = «اسم المذخر»، الكمية = الكمية + كمية البونص.
+ *                    تُحتسب الطلبية فقط حين حالتها «جاهزة للتسليم» أو «تم التوصيل»
+ *                    والمادة ليست «نعتذر عن التجهيز / غير متوفرة» (نفس قاعدة الرفع اليدوي).
+ *                    يشمل ذلك مبيعات المذاخر المُدخلة يدوياً/بصور الفواتير داخل ملف ميركاتو.
+ *   تعزيز ↑ (in)   = صفوف ملفات المكتب التي زبونها مذخر (عمود التصنيف = «مذخر»):
+ *                    الشركة باعت للمذخر ⟵ دخلت كمية إلى رصيده. المذخر = اسم الزبون.
+ *   الإرجاع        = يُطرح من نفس الجهة (إرجاع مذخر للمكتب ينقص التعزيز، إرجاع صيدلية
+ *                    للمذخر ينقص المبيع).
+ *
+ * التنفيذ: دفعات StockMovementBatch عادية يبدأ اسمها بـ AUTO_PREFIX، تُعاد بناؤها
+ * كاملةً كلما تغيّر شيء في الملفات (بصمة: عدد صفوف كل ملف وآخر id) — فحذف ملف أو
+ * إخفاء صفوفه أو رفع ملف جديد ينعكس تلقائياً عند فتح الصفحة التالي. لا يُنشأ مذخر
+ * جديد من ملفات المبيعات أبداً: يُطابَق فقط مع مذاخر الستوك الافتتاحي (رابط محفوظ /
+ * تطابق تام / تشابه وحيد)، وغير المطابَق يُعرض في «تحتاج مراجعة».
+ * ملف اللكوديشن مستبعد (مكرِّر لميركاتو). صفوف أقدم من أقدم ستوك افتتاحي لا تُقرأ.
+ */
+
+import prisma from '../../lib/prisma.js';
+import { normalizeItemKey, resolveItemName } from '../../lib/itemResolver.js';
+import { isWarehouseSaleRow, warehouseNameFromRawData, pharmacyNameFromRawData } from '../../lib/orderKey.js';
+import { CONDITION_VARIANT } from '../../lib/saleFingerprint.js';
+import {
+  matchWarehouse, loadItemCtx, recomputeBalances,
+  MERCATO_SALE_STATUSES, MERCATO_EXCLUDED_ITEM_STATUSES,
+} from './stock-ledger.service.js';
+import * as repo from './stock-ledger.repository.js';
+
+export const AUTO_PREFIX = 'تلقائي · ';
+export const isAutoBatchName = (name) => String(name ?? '').startsWith(AUTO_PREFIX);
+
+const norm = (s) => String(s ?? '').trim().toLowerCase()
+  .replace(/[أإآٱ]/g, 'ا').replace(/[ةه]/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ');
+
+/** قيمة أول مفتاح في الصف يحقق الشرط على اسمه المطبَّع */
+function pickBy(raw, test) {
+  for (const k of Object.keys(raw)) {
+    if (!test(norm(k))) continue;
+    const v = raw[k];
+    if (v !== undefined && v !== null && String(v).trim() !== '') return String(v).trim();
+  }
+  return '';
+}
+const num = (v) => { const n = parseFloat(String(v ?? '').replace(/,/g, '')); return Number.isFinite(n) ? n : 0; };
+
+/** كمية البونص من الصف الخام — البونص يخرج من المذخر فعلاً كالكمية المدفوعة */
+function bonusOf(raw) {
+  return Math.max(0, num(pickBy(raw, k =>
+    (k.includes('بونص') || k === 'bonus' || k.includes('مجاني') || k.includes('مجانيه'))
+    && !k.includes('سعر') && !k.includes('قيم') && !k.includes('مبلغ'))));
+}
+const orderNoOf = (raw) => pickBy(raw, k => (k.includes('رقم') && (k.includes('طلبي') || k.includes('فاتور'))) || k === 'invoicenumber');
+const orderStatusOf = (raw) => pickBy(raw, k => k.includes('حاله') && k.includes('طلبي') && !k.includes('ماده'));
+const itemStatusOf = (raw) => pickBy(raw, k => k.includes('حاله') && k.includes('ماده'));
+const regionOf = (raw) => pickBy(raw, k => k === 'المدينه' || k === 'المحافظه' || k === 'province' || k === 'city');
+
+// ─── نطاق الملفات ────────────────────────────────────────────────
+async function scopeFiles(readIds) {
+  const files = await prisma.uploadedFile.findMany({
+    where: { OR: [{ userId: { in: readIds } }, { fileShares: { some: { userId: { in: readIds } } } }] },
+    select: { id: true, originalName: true, sourceSystem: true, mergeGroup: true },
+    orderBy: { id: 'asc' },
+  });
+  return files.filter(f => !String(f.mergeGroup ?? '').endsWith(`|${CONDITION_VARIANT}`));
+}
+
+async function earliestBaseline(writeId) {
+  const b = await prisma.stockMovement.findFirst({
+    where: { userId: writeId, direction: 'baseline' },
+    orderBy: { movementDate: 'asc' }, select: { movementDate: true },
+  });
+  return b?.movementDate ?? null;
+}
+
+/** بصمة رخيصة لحالة المصادر — تتغيّر عند أي رفع/حذف/إخفاء/ربط اسم/ستوك جديد */
+async function signatureOf(writeId, files, since) {
+  if (!files.length || !since) return `none|${since?.toISOString() ?? ''}`;
+  const [groups, links, whs, bases] = await Promise.all([
+    prisma.sale.groupBy({
+      by: ['uploadedFileId'],
+      where: { uploadedFileId: { in: files.map(f => f.id) }, isHidden: false, saleDate: { gte: since } },
+      _count: { _all: true }, _max: { id: true },
+    }),
+    prisma.warehouseNameLink.aggregate({ where: { userId: writeId }, _count: { _all: true }, _max: { id: true } }),
+    prisma.stockWarehouse.aggregate({ where: { userId: writeId }, _count: { _all: true }, _max: { id: true } }),
+    prisma.stockMovementBatch.aggregate({ where: { userId: writeId, kind: 'baseline' }, _count: { _all: true }, _max: { id: true } }),
+  ]);
+  const g = groups.map(x => `${x.uploadedFileId}:${x._count._all}:${x._max.id}`).sort().join(',');
+  return [since.toISOString(), g, links._count._all, links._max.id, whs._count._all, whs._max.id, bases._count._all, bases._max.id].join('|');
+}
+
+const lastSig = new Map();   // writeId → بصمة آخر مزامنة ناجحة
+const inflight = new Map();  // writeId → Promise (منع مزامنتين متوازيتين لنفس الدفتر)
+
+/**
+ * يضمن أن دفعات «تلقائي» في دفتر writeId تعكس ملفات المبيعات الحالية.
+ * رخيص حين لا تغيير (بصمة فقط). force=true يعيد البناء دائماً.
+ */
+export async function ensureSalesFlowsSynced({ readIds, writeId }, { force = false } = {}) {
+  if (inflight.has(writeId)) return inflight.get(writeId);
+  const p = (async () => {
+    const files = await scopeFiles(readIds);
+    const since = await earliestBaseline(writeId);
+    const sig = await signatureOf(writeId, files, since);
+    if (!force && lastSig.get(writeId) === sig) return { changed: false };
+    const t0 = Date.now();
+    const result = await rebuild(writeId, files, since);
+    console.log(`[stock-ledger] sales sync ledger=${writeId} files=${files.length} in=${result.in} out=${result.out} ${Date.now() - t0}ms`);
+    lastSig.set(writeId, sig);
+    return { changed: true, ...result };
+  })().finally(() => inflight.delete(writeId));
+  inflight.set(writeId, p);
+  return p;
+}
+
+async function rebuild(writeId, files, since) {
+  // حذف الدفعات التلقائية السابقة (الحركات تُحذف معها بالـ cascade)
+  const old = await prisma.stockMovementBatch.findMany({
+    where: { userId: writeId, name: { startsWith: AUTO_PREFIX } }, select: { id: true },
+  });
+  if (old.length) await prisma.stockMovementBatch.deleteMany({ where: { id: { in: old.map(b => b.id) } } });
+
+  if (!since || !files.length) {
+    if (old.length) await recomputeBalances(writeId);
+    return { in: 0, out: 0 };
+  }
+
+  const [existing, links, countedLines] = await Promise.all([
+    repo.getWarehouses(writeId),
+    prisma.warehouseNameLink.findMany({ where: { userId: writeId }, select: { fromKey: true, warehouseId: true } }),
+    // طلبيات ميركاتو احتُسبت سلفاً برفع ملف حركات يدوي — لا تُحتسب مرتين
+    prisma.stockOrderLine.findMany({ where: { userId: writeId }, select: { orderNumber: true, pharmacyKey: true, itemKey: true } }),
+  ]);
+  const linkByKey = new Map(links.map(l => [l.fromKey, l]));
+  const manualCounted = new Set(countedLines.map(l => `${l.orderNumber}|${l.pharmacyKey}|${l.itemKey}`));
+  const whCache = new Map();
+  const resolveWh = (name, region) => {
+    const key = `${name}\u0000${region}`;
+    if (whCache.has(key)) return whCache.get(key);
+    const m = matchWarehouse(name, region, { linkByKey, existing });
+    const w = (['linked', 'exact', 'high'].includes(m.status) && m.warehouseId)
+      ? existing.find(x => x.id === m.warehouseId) ?? null : null;
+    whCache.set(key, w);
+    return w;
+  };
+
+  const itemCtx = await loadItemCtx(writeId);
+  const itemCache = new Map();
+  const linkItem = async (name) => {
+    const key = normalizeItemKey(name);
+    if (itemCache.has(key)) return itemCache.get(key);
+    let out = { itemId: null, itemName: String(name).trim(), itemKey: key };
+    try {
+      const r = await resolveItemName(name, itemCtx);
+      if (r?.canonicalItem && ['alias', 'exact', 'high'].includes(r.confidence)) {
+        out = { itemId: r.canonicalItem.id, itemName: r.canonicalItem.name, itemKey: normalizeItemKey(r.canonicalItem.name) };
+      }
+    } catch { /* اختياري */ }
+    itemCache.set(key, out);
+    return out;
+  };
+
+  const seenOrders = new Set();   // منع تكرار نفس سطر الطلبية بين ملفات ميركاتو متداخلة
+  const totals = { in: 0, out: 0 };
+  const touched = new Set();
+
+  for (const f of files) {
+    const isMercato = f.sourceSystem === 'mercato';
+    const movements = { in: [], out: [] };
+    const unmatched = new Map(); // اسم المذخر غير المطابَق → {name, region, qty, kind}
+
+    let cursor = 0;
+    for (;;) {
+      const page = await prisma.sale.findMany({
+        where: {
+          uploadedFileId: f.id, isHidden: false, saleDate: { gte: since },
+          // ملف المكتب: فقط صفوف فيها كلمة «مذخر» (التصنيف) — تصفية في SQL قبل التحميل
+          ...(isMercato ? {} : { rawData: { contains: 'مذخر' } }),
+        },
+        select: {
+          id: true, quantity: true, saleDate: true, recordType: true, rawData: true,
+          item: { select: { name: true } },
+          area: { select: { name: true, province: { select: { name: true } } } },
+        },
+        orderBy: { id: 'asc' }, take: 3000,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
+      });
+      if (!page.length) break;
+      cursor = page[page.length - 1].id;
+
+      for (const s of page) {
+        let raw;
+        try { raw = JSON.parse(s.rawData || '{}'); } catch { continue; }
+        const sign = s.recordType === 'return' ? -1 : 1;
+        let kind, whName;
+        if (isMercato) {
+          whName = warehouseNameFromRawData(s.rawData);
+          if (!whName) continue;
+          const os = orderStatusOf(raw);
+          if (os && !MERCATO_SALE_STATUSES.has(os)) continue;
+          const is = itemStatusOf(raw);
+          if (is && MERCATO_EXCLUDED_ITEM_STATUSES.has(is)) continue;
+          kind = 'out';
+        } else {
+          if (!isWarehouseSaleRow(s.rawData)) continue;
+          whName = pharmacyNameFromRawData(s.rawData);
+          if (!whName) continue;
+          kind = 'in';
+        }
+        const qty = (Math.abs(s.quantity || 0) + bonusOf(raw)) * sign;
+        if (!qty) continue;
+
+        const pharmacy = isMercato ? pharmacyNameFromRawData(s.rawData) : '';
+        const orderNo = orderNoOf(raw);
+        const rawItem = s.item?.name || '';
+        if (isMercato && orderNo) {
+          const k = `${orderNo}|${normalizeItemKey(pharmacy)}|${normalizeItemKey(rawItem)}`;
+          if (manualCounted.has(k)) continue;
+          const dk = `${k}|${sign}|${+s.saleDate}`;
+          if (seenOrders.has(dk)) continue;
+          seenOrders.add(dk);
+        }
+
+        const region = regionOf(raw) || s.area?.province?.name || '';
+        const w = resolveWh(whName, region);
+        if (!w) {
+          const uk = `${whName}|${region}`;
+          const u = unmatched.get(uk) ?? { name: whName, region: region || null, qty: 0, kind };
+          u.qty += qty;
+          unmatched.set(uk, u);
+          continue;
+        }
+        const it = await linkItem(rawItem);
+        if (!it.itemKey) continue;
+        movements[kind].push({
+          userId: writeId, warehouseId: w.id,
+          itemKey: it.itemKey, itemName: it.itemName, companyName: null, itemId: it.itemId,
+          qty, direction: kind, movementDate: s.saleDate,
+          rawRow: JSON.stringify({
+            auto: true, file: f.originalName, saleId: s.id,
+            ...(pharmacy ? { pharmacy } : {}), ...(orderNo ? { orderNo } : {}),
+            ...(s.area?.name ? { area: s.area.name } : {}),
+            ...(sign < 0 ? { ret: true } : {}),
+          }),
+        });
+        touched.add(w.id);
+      }
+      if (page.length < 3000) break;
+    }
+
+    for (const kind of ['in', 'out']) {
+      const list = movements[kind];
+      const miss = [...unmatched.values()].filter(u => u.kind === kind);
+      if (!list.length && !miss.length) continue;
+      const label = kind === 'in' ? 'تعزيز من ملف: ' : 'مبيع من ملف: ';
+      const maxDate = list.reduce((d, m) => (m.movementDate > d ? m.movementDate : d), since);
+      const batch = await repo.createBatch({ userId: writeId, kind, name: AUTO_PREFIX + label + f.originalName, sourceFileId: null, movementDate: maxDate });
+      await repo.bulkInsertMovements(list.map(m => ({ ...m, batchId: batch.id })));
+      await repo.finalizeBatch(batch.id, {
+        rowCount: list.length,
+        unmatched: miss.length ? {
+          created: [], fuzzyLinked: [], itemsWithoutBaseline: [], healed: [],
+          unmatchedWarehouses: miss.sort((a, b) => Math.abs(b.qty) - Math.abs(a.qty)).slice(0, 200),
+        } : null,
+      });
+      totals[kind] += list.length;
+    }
+  }
+
+  await recomputeBalances(writeId);
+  return totals;
+}

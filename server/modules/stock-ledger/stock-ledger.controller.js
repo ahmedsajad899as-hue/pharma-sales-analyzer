@@ -13,6 +13,14 @@ import {
 } from './stock-ledger.repository.js';
 import { resolveStockScope, makeBalanceScopeFilter } from '../../lib/stockScope.js';
 import { resolveLedgerScope } from '../../lib/stockLedgerScope.js';
+import { ensureSalesFlowsSynced, isAutoBatchName } from './stock-ledger.sales-sync.js';
+
+/** التعزيز والمبيع من ملفات المبيعات المرفوعة — مزامنة رخيصة (بصمة) قبل كل قراءة.
+ *  فشلها لا يُسقط الصفحة: تُعرض آخر أرصدة محسوبة. */
+async function syncFromSales(ledger, opts) {
+  try { return await ensureSalesFlowsSynced(ledger, opts); }
+  catch (err) { console.error('[stock-ledger] sales sync failed', err); return { error: err.message }; }
+}
 
 const utf8Name = (file) => Buffer.from(file.originalname, 'latin1').toString('utf8');
 
@@ -55,6 +63,7 @@ export async function listBatches(req, res) {
         ...b,
         unmatched: b.unmatched ? JSON.parse(b.unmatched) : null,
         own: b.userId === req.user.id,
+        auto: isAutoBatchName(b.name),
         // اسم صاحب الدفتر — للناظر على دفتر غيره فقط (موظف المكتب يرى دفعاته هو وحدها)
         ownerName: viewer ? (ownerName.get(b.userId) ?? null) : null,
       })),
@@ -70,6 +79,9 @@ export async function deleteBatchHandler(req, res) {
     const { readIds } = await resolveLedgerScope(req.user);
     const batch = await getBatchById(id, readIds);
     if (!batch) return res.status(404).json({ success: false, error: 'الدفعة غير موجودة' });
+    if (isAutoBatchName(batch.name)) {
+      return res.status(400).json({ success: false, error: 'هذه دفعة تلقائية من ملفات المبيعات — تُحذف بحذف الملف أو إخفاء صفوفه من صفحة رفع المبيعات' });
+    }
     await removeBatch(batch.userId, id);
     res.json({ success: true });
   } catch (err) { fail(res, err, /غير موجودة/.test(err.message) ? 404 : 500); }
@@ -79,6 +91,7 @@ export async function deleteBatchHandler(req, res) {
 export async function listBalances(req, res) {
   try {
     const [scope, ledger] = await Promise.all([resolveStockScope(req.user.id), resolveLedgerScope(req.user)]);
+    await syncFromSales(ledger);
     const all = await getBalances(ledger.readIds);
     const rows = all.filter(makeBalanceScopeFilter(scope));
     // تشخيص الفراغ: الصفحة كانت تقول «لا توجد أرصدة بعد — ابدأ بالاستيراد» في كل
@@ -128,7 +141,9 @@ export async function listAlerts(req, res) {
     const qty = Math.max(0, Number(req.query.qty ?? 10));
     const region = req.query.region || null;
     const warehouseId = req.query.warehouseId ? parseInt(req.query.warehouseId, 10) : null;
-    const { readIds } = await resolveLedgerScope(req.user);
+    const ledger = await resolveLedgerScope(req.user);
+    const { readIds } = ledger;
+    await syncFromSales(ledger);
     const data = await buildAlerts({ userIds: readIds, viewer: req.user }, { pct, qty, region, warehouseId });
     res.json({ success: true, data });
   } catch (err) { fail(res, err); }
@@ -309,7 +324,10 @@ export async function manualMovements(req, res) {
 // ─── إعادة حساب يدوية (زر صيانة) ──────────────────────────────
 export async function recompute(req, res) {
   try {
-    const { readIds } = await resolveLedgerScope(req.user);
+    const ledger = await resolveLedgerScope(req.user);
+    const { readIds } = ledger;
+    const sync = await syncFromSales(ledger, { force: true });
+    if (sync?.error) throw new Error('تعذّرت قراءة ملفات المبيعات: ' + sync.error);
     let count = 0;
     for (const id of readIds) count += await recomputeBalances(id);
     res.json({ success: true, data: { pairs: count } });
