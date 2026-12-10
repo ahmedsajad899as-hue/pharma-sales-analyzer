@@ -16,7 +16,12 @@
  * إخفاء صفوفه أو رفع ملف جديد ينعكس تلقائياً عند فتح الصفحة التالي. لا يُنشأ مذخر
  * جديد من ملفات المبيعات أبداً: يُطابَق فقط مع مذاخر الستوك الافتتاحي (رابط محفوظ /
  * تطابق تام / تشابه وحيد)، وغير المطابَق يُعرض في «تحتاج مراجعة».
- * ملف اللكوديشن مستبعد (مكرِّر لميركاتو). صفوف أقدم من أقدم ستوك افتتاحي لا تُقرأ.
+ *   ملف اللكوديشن  = مبيع حقيقي من المذاخر للصيدليات لم يدخل ميركاتو ⟵ يُحتسب
+ *                    مبيعاً **كاملاً** بلا فلترة حالة ولا إسقاط تكرار مع ميركاتو (قرار
+ *                    المستخدم 2026-12-10): ما يُحفظ فيه يُحتسب حتى يمسحه المدير أو يعدّله.
+ *                    ملفات لكوديشن المكتب كلها (لا ملفات الدفتر وحده). أي حذف/تعديل/إضافة
+ *                    فيه يغيّر البصمة (md5 للصفوف) فيُعاد البناء عند فتح الصفحة التالي.
+ * صفوف أقدم من أقدم ستوك افتتاحي لا تُقرأ.
  */
 
 import prisma from '../../lib/prisma.js';
@@ -58,13 +63,39 @@ const itemStatusOf = (raw) => pickBy(raw, k => k.includes('حاله') && k.inclu
 const regionOf = (raw) => pickBy(raw, k => k === 'المدينه' || k === 'المحافظه' || k === 'province' || k === 'city');
 
 // ─── نطاق الملفات ────────────────────────────────────────────────
-async function scopeFiles(readIds) {
-  const files = await prisma.uploadedFile.findMany({
-    where: { OR: [{ userId: { in: readIds } }, { fileShares: { some: { userId: { in: readIds } } } }] },
-    select: { id: true, originalName: true, sourceSystem: true, mergeGroup: true },
-    orderBy: { id: 'asc' },
-  });
-  return files.filter(f => !String(f.mergeGroup ?? '').endsWith(`|${CONDITION_VARIANT}`));
+const isConditionFile = (f) => String(f.mergeGroup ?? '').endsWith(`|${CONDITION_VARIANT}`);
+
+async function scopeFiles(readIds, writeId) {
+  const sel = { id: true, originalName: true, sourceSystem: true, mergeGroup: true };
+  const me = await prisma.user.findUnique({ where: { id: writeId }, select: { officeId: true } });
+  const [own, conds] = await Promise.all([
+    prisma.uploadedFile.findMany({
+      where: { OR: [{ userId: { in: readIds } }, { fileShares: { some: { userId: { in: readIds } } } }] },
+      select: sel,
+    }),
+    // ملفات اللكوديشن لكل المكتب — قد يملكها حساب آخر غير صاحب الدفتر
+    me?.officeId != null
+      ? prisma.uploadedFile.findMany({
+          where: { mergeGroup: { endsWith: `|${CONDITION_VARIANT}` }, user: { isActive: true, officeId: me.officeId } },
+          select: sel,
+        })
+      : Promise.resolve([]),
+  ]);
+  const byId = new Map([...own, ...conds].map(f => [f.id, { ...f, isCondition: isConditionFile(f) }]));
+  // اللكوديشن أولاً لا يهمّ للحساب (لا إسقاط تكرار بينه وبين ميركاتو) — ترتيب ثابت بالـ id
+  return [...byId.values()].sort((a, b) => a.id - b.id);
+}
+
+/** بصمة محتوى ملفات اللكوديشن — تلتقط تعديل الكمية/الايتم/المذخر لا الحذف والإضافة وحدهما */
+async function conditionHash(fileIds, since) {
+  if (!fileIds.length) return '';
+  const rows = await prisma.$queryRawUnsafe(
+    `SELECT "uploadedFileId" AS f, md5(string_agg(id::text || ':' || quantity::text || ':' || "itemId"::text || ':' || "recordType" || ':' || coalesce("rawData", ''), ',' ORDER BY id)) AS h
+       FROM sales WHERE "uploadedFileId" = ANY($1::int[]) AND "isHidden" = false AND "saleDate" >= $2
+      GROUP BY "uploadedFileId"`,
+    fileIds, since,
+  );
+  return rows.map(r => `${r.f}:${r.h}`).sort().join(',');
 }
 
 async function earliestBaseline(writeId) {
@@ -82,14 +113,15 @@ async function signatureOf(writeId, files, since) {
     prisma.sale.groupBy({
       by: ['uploadedFileId'],
       where: { uploadedFileId: { in: files.map(f => f.id) }, isHidden: false, saleDate: { gte: since } },
-      _count: { _all: true }, _max: { id: true },
+      _count: { _all: true }, _max: { id: true }, _sum: { quantity: true },
     }),
     prisma.warehouseNameLink.aggregate({ where: { userId: writeId }, _count: { _all: true }, _max: { id: true } }),
     prisma.stockWarehouse.aggregate({ where: { userId: writeId }, _count: { _all: true }, _max: { id: true } }),
     prisma.stockMovementBatch.aggregate({ where: { userId: writeId, kind: 'baseline' }, _count: { _all: true }, _max: { id: true } }),
   ]);
-  const g = groups.map(x => `${x.uploadedFileId}:${x._count._all}:${x._max.id}`).sort().join(',');
-  return [since.toISOString(), g, links._count._all, links._max.id, whs._count._all, whs._max.id, bases._count._all, bases._max.id].join('|');
+  const g = groups.map(x => `${x.uploadedFileId}:${x._count._all}:${x._max.id}:${x._sum.quantity}`).sort().join(',');
+  const ch = await conditionHash(files.filter(f => f.isCondition).map(f => f.id), since);
+  return [since.toISOString(), g, ch, links._count._all, links._max.id, whs._count._all, whs._max.id, bases._count._all, bases._max.id].join('|');
 }
 
 const lastSig = new Map();   // writeId → بصمة آخر مزامنة ناجحة
@@ -102,7 +134,7 @@ const inflight = new Map();  // writeId → Promise (منع مزامنتين م�
 export async function ensureSalesFlowsSynced({ readIds, writeId }, { force = false } = {}) {
   if (inflight.has(writeId)) return inflight.get(writeId);
   const p = (async () => {
-    const files = await scopeFiles(readIds);
+    const files = await scopeFiles(readIds, writeId);
     const since = await earliestBaseline(writeId);
     const sig = await signatureOf(writeId, files, since);
     if (!force && lastSig.get(writeId) === sig) return { changed: false };
@@ -168,7 +200,8 @@ async function rebuild(writeId, files, since) {
   const touched = new Set();
 
   for (const f of files) {
-    const isMercato = f.sourceSystem === 'mercato';
+    const isCondition = f.isCondition;
+    const isMercato = isCondition || f.sourceSystem === 'mercato';
     const movements = { in: [], out: [] };
     const unmatched = new Map(); // اسم المذخر غير المطابَق → {name, region, qty, kind}
 
@@ -183,6 +216,7 @@ async function rebuild(writeId, files, since) {
         select: {
           id: true, quantity: true, saleDate: true, recordType: true, rawData: true,
           item: { select: { name: true } },
+          customer: { select: { name: true } },
           area: { select: { name: true, province: { select: { name: true } } } },
         },
         orderBy: { id: 'asc' }, take: 3000,
@@ -198,11 +232,17 @@ async function rebuild(writeId, files, since) {
         let kind, whName;
         if (isMercato) {
           whName = warehouseNameFromRawData(s.rawData);
+          // صف ترانزيت في اللكوديشن: المذخر محفوظ كزبون الصف
+          if (!whName && isCondition) whName = s.customer?.name || '';
           if (!whName) continue;
+        }
+        if (isMercato && !isCondition) {
           const os = orderStatusOf(raw);
           if (os && !MERCATO_SALE_STATUSES.has(os)) continue;
           const is = itemStatusOf(raw);
           if (is && MERCATO_EXCLUDED_ITEM_STATUSES.has(is)) continue;
+        }
+        if (isMercato) {
           kind = 'out';
         } else {
           if (!isWarehouseSaleRow(s.rawData)) continue;
@@ -216,7 +256,8 @@ async function rebuild(writeId, files, since) {
         const pharmacy = isMercato ? pharmacyNameFromRawData(s.rawData) : '';
         const orderNo = orderNoOf(raw);
         const rawItem = s.item?.name || '';
-        if (isMercato && orderNo) {
+        // اللكوديشن يُحتسب كاملاً — لا مقارنة مع ميركاتو ولا مع الرفع اليدوي
+        if (isMercato && !isCondition && orderNo) {
           const k = `${orderNo}|${normalizeItemKey(pharmacy)}|${normalizeItemKey(rawItem)}`;
           if (manualCounted.has(k)) continue;
           const dk = `${k}|${sign}|${+s.saleDate}`;
@@ -255,7 +296,7 @@ async function rebuild(writeId, files, since) {
       const list = movements[kind];
       const miss = [...unmatched.values()].filter(u => u.kind === kind);
       if (!list.length && !miss.length) continue;
-      const label = kind === 'in' ? 'تعزيز من ملف: ' : 'مبيع من ملف: ';
+      const label = kind === 'in' ? 'تعزيز من ملف: ' : (isCondition ? 'مبيع اللكوديشن: ' : 'مبيع من ملف: ');
       const maxDate = list.reduce((d, m) => (m.movementDate > d ? m.movementDate : d), since);
       const batch = await repo.createBatch({ userId: writeId, kind, name: AUTO_PREFIX + label + f.originalName, sourceFileId: null, movementDate: maxDate });
       await repo.bulkInsertMovements(list.map(m => ({ ...m, batchId: batch.id })));
