@@ -38,8 +38,10 @@ interface GapRow {
   rawItem?: string; rawCompany?: string;
   /** السعر والقيمة ملأتهما المطابقة من الكتالوج (لا المستخدم) — تُحدَّث إن تغيّر الايتم أو الكمية. */
   autoPrice?: boolean;
+  /** سحب دوفايد: الطلبية (نفس رقمها) محفوظة سابقاً في ملف اللكوديشن — تُعرض ولا تُحفظ إلا باختيار. */
+  dup?: boolean;
 }
-type TextKey = Exclude<keyof GapRow, 'itemId' | 'rawItem' | 'rawCompany' | 'autoPrice'>;
+type TextKey = Exclude<keyof GapRow, 'itemId' | 'rawItem' | 'rawCompany' | 'autoPrice' | 'dup'>;
 
 type NameCheck = {
   raw: string; status: 'exact' | 'ask' | 'new';
@@ -300,9 +302,10 @@ export default function WarehouseGapImportModal({ token, onClose, onSaved, onPro
         totalValue: r.totalValue != null ? String(num(r.totalValue)) : '',
         warehouse: String(r.warehouse ?? ''), invoiceNumber: String(r.invoiceNumber ?? ''), notes: String(r.notes ?? ''),
         province: String(r.province ?? ''),
+        ...(r.savedBefore ? { dup: true } : {}),
         ...(provinceMode ? { rawItem: String(r.item ?? '').trim(), rawCompany: String(r.company ?? '').trim() } : {}),
       }));
-      setRows(next);
+      setRows(next); setIncludeDup(false);
       setMatch(null); setMatchOpen(false); setRemember([]); setMatchMsg(''); setSavedNote('');
       if (parsed.length === 0) setError('لم يتم العثور على أي صف صالح في الملف.');
       else if (provinceMode) await runMatch(next);
@@ -370,8 +373,14 @@ export default function WarehouseGapImportModal({ token, onClose, onSaved, onPro
     setRows(rs => liveApply(rs, res.items, res.comps));
   }, [match, itemPick, compPick, keepRaw]);
   const removeRow = (i: number) => setRows(rs => rs.filter((_, idx) => idx !== i));
+  // الصفوف المحفوظة سابقاً (سحب دوفايد): خارج الحفظ ما لم يُختر «احفظها رغم ذلك»
+  const [includeDup, setIncludeDup] = useState(false);
+  const dupRows = rows.filter(r => r.dup);
+  const dupOrders = new Set(dupRows.map(r => r.invoiceNumber.trim() || r.pharmacy)).size;
+  const skippedDup = includeDup ? 0 : dupRows.length;
 
   const buildPayload = (rs: GapRow[] = rows, ym: string = undatedMonth) => rs
+    .filter(r => includeDup || !r.dup)
     .filter(r => r.item.trim() && r.repName.trim() && Number(r.quantity) > 0)
     .map(r => ({
       repName: r.repName.trim(),
@@ -418,7 +427,8 @@ export default function WarehouseGapImportModal({ token, onClose, onSaved, onPro
   };
 
   const savedMsg = (r: { added: number; skipped: number }) =>
-    `تمت إضافة ${r.added} عملية بيع إلى ملف اللكوديشن${r.skipped ? ` (أُسقط ${r.skipped} مكرر)` : ''}`;
+    `تمت إضافة ${r.added} عملية بيع إلى ملف اللكوديشن${r.skipped ? ` (أُسقط ${r.skipped} مكرر)` : ''}`
+    + (skippedDup ? ` — ولم تُحفظ ${skippedDup} صف لطلبيات محفوظة سابقاً` : '');
   const saveAndClose = async (payloadRows: any[]) => {
     const r = await doSave(payloadRows);
     if (r) onSaved(savedMsg(r) + '.', r.fileId);
@@ -475,13 +485,18 @@ export default function WarehouseGapImportModal({ token, onClose, onSaved, onPro
     setError('');
     const ym = monthArg ?? undatedMonth;
     let payloadRows = buildPayload(rows, ym);
-    if (payloadRows.length === 0) { setError('لا توجد صفوف صالحة — كل صف يحتاج مندوباً ومادة وكمية أكبر من صفر.'); return; }
+    if (payloadRows.length === 0) {
+      setError(skippedDup && skippedDup === rows.length
+        ? 'كل الصفوف لطلبيات محفوظة سابقاً في اللكوديشن — لا جديد للحفظ (أو اختر «احفظها رغم ذلك»).'
+        : 'لا توجد صفوف صالحة — كل صف يحتاج مندوباً ومادة وكمية أكبر من صفر.');
+      return;
+    }
 
     if (provinceMode) {
       // صف بلا محافظة ولا منطقة لا يُعرف مكانه: يُتجاوز ولا يُحفظ، ويبقى في النافذة
       // لتحديد محافظته والحفظ لاحقاً (أو تنزيله إكسل ورفعه بعد التأكد).
       let placed = rows.filter(isPlaced);
-      const unplaced = rows.filter(r => !isPlaced(r));
+      const unplaced = rows.filter(r => !isPlaced(r) && (includeDup || !r.dup));
       if (buildPayload(placed, ym).length === 0) { setError('لا يوجد صف بمحافظة معروفة — حدّد المحافظة (أو «المحافظة لكل الصفوف») ثم احفظ.'); return; }
       // صف بلا تاريخ لا يظهر في أي شهر من المقارنة: يُسأل المستخدم لأي شهر تُحتسب.
       if (buildPayload(placed, ym).some(r => !r.date)) { setMonthAsk(true); return; }
@@ -751,6 +766,19 @@ export default function WarehouseGapImportModal({ token, onClose, onSaved, onPro
           </div>
         )}
 
+        {dupRows.length > 0 && (
+          <div style={{ ...warnBox, background: '#fef2f2', borderColor: '#fca5a5', color: '#991b1b', display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+            <span style={{ fontWeight: 800 }}>
+              ⚠️ {dupOrders} طلبية مكررة ({dupRows.length} صف) — محفوظة سابقاً في ملف اللكوديشن بنفس رقم الطلبية، معلَّمة بالأحمر في الجدول.
+              {includeDup ? ' ستُحفظ مع الباقي (الصف المطابق حرفياً يُسقطه الملف تلقائياً).' : ' لن تُحفظ.'}
+            </span>
+            <span style={{ marginInlineStart: 'auto', display: 'flex', gap: 6 }}>
+              <button style={bulkBtn} onClick={() => setIncludeDup(v => !v)}>{includeDup ? '↩️ لا تحفظ المكررة' : '💾 احفظها رغم ذلك'}</button>
+              <button style={bulkBtn} onClick={() => setRows(rs => rs.filter(r => !r.dup))}>🗑️ إزالتها من الجدول</button>
+            </span>
+          </div>
+        )}
+
         {provinceMode && savedNote && (
           <div style={{ ...warnBox, background: '#f0fdf4', borderColor: '#86efac', color: '#14532d', fontWeight: 700 }}>{savedNote}</div>
         )}
@@ -881,7 +909,8 @@ export default function WarehouseGapImportModal({ token, onClose, onSaved, onPro
                 </thead>
                 <tbody>
                   {rows.map((r, i) => (
-                    <tr key={i} style={{ borderBottom: '1px solid #f1f5f9' }}>
+                    <tr key={i} style={{ borderBottom: '1px solid #f1f5f9', ...(r.dup ? { background: '#fee2e2', opacity: includeDup ? 1 : 0.75 } : {}) }}
+                      title={r.dup ? 'طلبية محفوظة سابقاً في ملف اللكوديشن (نفس رقم الطلبية)' : undefined}>
                       {cols.map(c => (
                         <td key={c.key} style={td}>
                           {c.key === 'date' ? (
@@ -910,7 +939,8 @@ export default function WarehouseGapImportModal({ token, onClose, onSaved, onPro
                           )}
                         </td>
                       ))}
-                      <td style={{ ...td, textAlign: 'center' }}>
+                      <td style={{ ...td, textAlign: 'center', whiteSpace: 'nowrap' }}>
+                        {r.dup && <span style={{ fontSize: 10.5, fontWeight: 800, color: '#b91c1c', background: '#fff', border: '1px solid #fca5a5', borderRadius: 6, padding: '1px 5px', marginInlineEnd: 4 }}>مكررة</span>}
                         <button onClick={() => removeRow(i)} style={delBtn} title="حذف الصف">×</button>
                       </td>
                     </tr>
@@ -920,7 +950,7 @@ export default function WarehouseGapImportModal({ token, onClose, onSaved, onPro
             </div>
 
             <div style={{ padding: 14, background: '#f8fafc', borderRadius: 12, border: '1px solid #e2e8f0', display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-              <span style={{ fontSize: 12.5, fontWeight: 700, color: '#334155' }}>تُضاف الصفوف إلى «ملف اللكوديشن» (مرتبط بميركاتو، المكرر يُسقَط تلقائياً) — العملة:</span>
+              <span style={{ fontSize: 12.5, fontWeight: 700, color: '#334155' }}>تُضاف الصفوف إلى «ملف اللكوديشن» (مرتبط بميركاتو{skippedDup ? `، بدون ${skippedDup} صف مكرر معلَّم بالأحمر` : '، الصف المطابق حرفياً لمحفوظ يُسقَط تلقائياً'}) — العملة:</span>
               <select value={currency} onChange={e => setCurrency(e.target.value as 'IQD' | 'USD')} style={{ ...cell, background: '#fff', width: 'auto' }}>
                 <option value="IQD">IQD</option>
                 <option value="USD">USD</option>

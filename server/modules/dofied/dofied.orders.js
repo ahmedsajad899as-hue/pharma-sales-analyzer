@@ -9,8 +9,8 @@
 // المرفوع يدوياً (parseWarehouseGapFile) ← تُعرض الصفوف في النافذة نفسها للمطابقة
 // والمراجعة. لا شيء يُحفظ قبل ضغطة «حفظ» من المستخدم.
 //
-// الطلبيات المحفوظة سابقاً في أي ملف لكوديشن (نفس رقم الطلبية) تُسقط قبل العرض، فيصلح
-// السحب المتكرّر لنفس الشهر لجلب الجديد فقط. (الحفظ نفسه يُسقط المكرّر ببصمة الصف أيضاً.)
+// الطلبيات المحفوظة سابقاً في أي ملف لكوديشن (نفس رقم الطلبية) تُعلَّم savedBefore وتُعرض
+// (لا تُسقط بصمت) — النافذة تتركها خارج الحفظ افتراضياً. (الحفظ نفسه يُسقط المكرّر ببصمة الصف أيضاً.)
 // ════════════════════════════════════════════════════════════════════════════
 import prisma from '../../lib/prisma.js';
 import { decryptPassword } from '../../lib/passwordCrypto.js';
@@ -150,18 +150,20 @@ async function runOrdersPull(job, { user, cfg }) {
     }
     const orderIds = new Set(data.rows.map(r => orderKey(r.invoiceNumber)));
     const saved = await savedOrderIds(orderIds, job.from, job.to);
-    const rows = saved.size ? data.rows.filter(r => !saved.has(orderKey(r.invoiceNumber))) : data.rows;
-    const newOrders = new Set(rows.map(r => orderKey(r.invoiceNumber))).size;
+    // المحفوظة سابقاً لا تُحذف بصمت (طلب المستخدم 2026-12-10): تُعلَّم savedBefore وتُعرض
+    // في الجدول بلون مميز، والنافذة تتركها خارج الحفظ ما لم يخترها المستخدم.
+    const rows = saved.size ? data.rows.map(r => (saved.has(orderKey(r.invoiceNumber)) ? { ...r, savedBefore: true } : r)) : data.rows;
+    const newOrders = new Set(rows.filter(r => !r.savedBefore).map(r => orderKey(r.invoiceNumber))).size;
+    const dupRows = rows.filter(r => r.savedBefore).length;
     console.log(`[dofied-orders] user ${user.id} ${job.from}..${job.to}: tasks=${taskRows} rows=${data.rows.length} saved=${saved.size} login=${tLogin - t0}ms export=${tExport - tLogin}ms parse=${Date.now() - tExport}ms`);
     const warnings = [...(data.warnings || [])];
-    if (saved.size) warnings.unshift(`أُسقطت ${saved.size} طلبية محفوظة سابقاً في ملف اللكوديشن.`);
     const fileName = `دوفايد طلبيات ${job.from}${job.from === job.to ? '' : ` إلى ${job.to}`}`;
     Object.assign(job, {
       state: 'done', rows: rows.length, orders: newOrders, already: saved.size, finishedAt: Date.now(),
       result: rows.length ? { rows, warnings, format: 'tasks', fileName } : undefined,
-      message: rows.length
-        ? `${newOrders} طلبية جديدة (${rows.length} صف ايتم) جاهزة للمراجعة${saved.size ? ` — أُسقطت ${saved.size} طلبية محفوظة سابقاً` : ''}`
-        : `لا طلبيات جديدة من ${job.from} إلى ${job.to}${saved.size ? ` — كل الـ${saved.size} طلبية محفوظة سابقاً` : ''}`,
+      message: `${newOrders} طلبية جديدة (${rows.length - dupRows} صف ايتم)`
+        + (saved.size ? ` — و${saved.size} طلبية (${dupRows} صف) محفوظة سابقاً في اللكوديشن، معلَّمة بالأحمر في الجدول` : '')
+        + (newOrders ? ' — جاهزة للمراجعة' : ''),
     });
   });
 }
