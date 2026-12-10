@@ -25,8 +25,46 @@ export async function getTargets(req, res, next) {
       include: { item: { select: { id: true, name: true } } },
       orderBy: { item: { name: 'asc' } },
     });
-    res.json({ success: true, data: await sharedTargetsForViewer(repType, parseInt(repId), targets, req.user?.id) });
+    const own = await sharedTargetsForViewer(repType, parseInt(repId), targets, req.user?.id);
+    // تيم ليدر بلا تارگت معيَّن له ⇒ تارگته = مجموع تارگتات مندوبيه لكل ايتم (طلب 2026-12-10).
+    if (req.query.teamFallback === '1' && repType === 'scientific' && !own.some(t => t.target > 0)) {
+      const team = await teamFallbackTargets(parseInt(repId), parseInt(month), parseInt(year), req.user?.id);
+      if (team) return res.json({ success: true, data: team.targets, teamFallback: { members: team.members } });
+    }
+    res.json({ success: true, data: own });
   } catch (e) { next(e); }
+}
+
+/** مجموع تارگتات مندوبي التيم ليدر (UserManagerAssignment) لكل ايتم — null إن لم يكن تيم ليدر أو لا تارگت لفريقه. */
+async function teamFallbackTargets(leaderRepId, month, year, viewerId) {
+  const leader = await prisma.user.findFirst({ where: { linkedRepId: leaderRepId, role: 'team_leader' }, select: { id: true } });
+  if (!leader) return null;
+  const subs = await prisma.userManagerAssignment.findMany({ where: { managerId: leader.id }, select: { userId: true } });
+  if (!subs.length) return null;
+  const users = await prisma.user.findMany({
+    where: { id: { in: subs.map(s => s.userId) }, isActive: true, role: 'scientific_rep', linkedRepId: { not: null } },
+    select: { linkedRepId: true },
+  });
+  const memberIds = [...new Set(users.map(u => u.linkedRepId))].filter(id => id !== leaderRepId);
+  if (!memberIds.length) return null;
+  const rows = await prisma.repItemTarget.findMany({
+    where: { repType: 'scientific', repId: { in: memberIds }, month, year, target: { gt: 0 } },
+    include: { item: { select: { id: true, name: true } } },
+  });
+  const byItem = new Map();
+  const counted = new Set();
+  for (const id of memberIds) {
+    const mine = await sharedTargetsForViewer('scientific', id, rows.filter(r => r.repId === id), viewerId);
+    if (mine.length) counted.add(id);
+    for (const t of mine) {
+      const cur = byItem.get(t.itemId);
+      if (cur) cur.target += t.target;
+      else byItem.set(t.itemId, { itemId: t.itemId, item: t.item, target: t.target });
+    }
+  }
+  if (!byItem.size) return null;
+  const targets = [...byItem.values()].sort((a, b) => String(a.item?.name ?? '').localeCompare(String(b.item?.name ?? '')));
+  return { targets, members: counted.size };
 }
 
 /** مدير مندوب مشترك يرى تارگت ايتماته هو من تارگتات المندوب. */

@@ -1377,6 +1377,9 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
   const [targetData, setTargetData]             = useState<{ itemId: number; itemName: string; target: number }[]>([]);
   const [targetsLoading, setTargetsLoading]     = useState(false);
   const [hideEmptyTargetRows, setHideEmptyTargetRows] = useState(true);
+  // عدد المندوبين حين يكون التارگت المعروض مجموع فريق التيم ليدر (لا تارگت له)، وإلا null.
+  const [targetTeamMembers, setTargetTeamMembers] = useState<number | null>(null);
+  const [targetExportBusy, setTargetExportBusy] = useState<string | null>(null);
 
   // Currency conversion — loaded from active file settings
   const [fileCurrencyMode, setFileCurrencyMode] = useState<'IQD' | 'USD'>('IQD');
@@ -1753,6 +1756,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
     setReportView(getDefaultReportView());
     setShowTargets(false);
     setTargetData([]);
+    setTargetTeamMembers(null);
   };
 
   const loadCommReport = async (repIdOverride?: string) => {
@@ -2360,23 +2364,134 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
   const fmt = (n: number) => Math.round(n || 0).toLocaleString('ar-IQ-u-nu-latn');
 
   // Load targets for a rep + derive period from fromDate or current month
+  // شهر التارگت = شريحة الشهر المختارة، وإلا بداية الفترة، وإلا الشهر الحالي.
+  const targetPeriod = () => {
+    const m = /^(\d{4})-(\d{2})$/.exec(selMonth || '');
+    if (m) return { year: Number(m[1]), month: Number(m[2]) };
+    const refDate = fromDate ? new Date(fromDate) : new Date();
+    return { year: refDate.getFullYear(), month: refDate.getMonth() + 1 };
+  };
+  // teamFallback: تيم ليدر بلا تارگت ⇒ الخادم يعيد مجموع تارگتات مندوبيه.
+  const fetchCompareTargets = async (repType: 'scientific' | 'commercial', repId: string) => {
+    const { month, year } = targetPeriod();
+    const qs = new URLSearchParams({ repType, repId, month: String(month), year: String(year) });
+    if (repType === 'scientific') qs.set('teamFallback', '1');
+    const res = await fetch(`/api/targets?${qs}`, { headers: authH() });
+    const json = await res.json();
+    const rows: { itemId: number; itemName: string; target: number }[] = (json.data ?? []).map((t: any) => ({
+      itemId: t.itemId,
+      itemName: t.item?.name ?? '—',
+      target: t.target ?? 0,
+    }));
+    return { rows, teamMembers: (json.teamFallback?.members as number | undefined) ?? null, month, year };
+  };
   const loadTargetsForRep = async (repType: 'scientific' | 'commercial', repId: string) => {
-    if (!repId) { setTargetData([]); return; }
+    if (!repId || isGroupId(repId)) { setTargetData([]); setTargetTeamMembers(null); return; }
     setTargetsLoading(true);
     try {
-      const refDate = fromDate ? new Date(fromDate) : new Date();
-      const month = refDate.getMonth() + 1;
-      const year  = refDate.getFullYear();
-      const qs = new URLSearchParams({ repType, repId, month: String(month), year: String(year) });
-      const res = await fetch(`/api/targets?${qs}`, { headers: authH() });
-      const json = await res.json();
-      setTargetData((json.data ?? []).map((t: any) => ({
-        itemId: t.itemId,
-        itemName: t.item?.name ?? '—',
-        target: t.target ?? 0,
-      })));
+      const { rows, teamMembers } = await fetchCompareTargets(repType, repId);
+      setTargetData(rows);
+      setTargetTeamMembers(teamMembers);
     } finally {
       setTargetsLoading(false);
+    }
+  };
+
+  // صفوف جدول المقارنة لمندوب واحد (نفس قواعد الجدول المعروض: «إخفاء الفارغة» + إجمالي الايتمات ذات التارگت فقط).
+  const targetCompareAoa = (rows: { itemId: number; itemName: string; target: number }[], net: Map<number, number>, hideEmpty: boolean) => {
+    const header = ['المادة', 'التارگت', 'صافي الكمية', 'نسبة التحقق'];
+    const body = rows
+      .filter(r => !hideEmpty || r.target > 0 || (net.get(r.itemId) ?? 0) !== 0)
+      .map(r => {
+        const q = net.get(r.itemId) ?? 0;
+        return [r.itemName, r.target, q, r.target > 0 ? Math.round((q / r.target) * 100) / 100 : ''];
+      });
+    const targeted = rows.filter(r => r.target > 0);
+    const tT = targeted.reduce((s, r) => s + r.target, 0);
+    const tN = targeted.reduce((s, r) => s + (net.get(r.itemId) ?? 0), 0);
+    const aoa: any[][] = [header, ...body, ['الإجمالي', tT, tN, tT > 0 ? Math.round((tN / tT) * 100) / 100 : '']];
+    return { aoa, totalTarget: tT, totalNet: tN };
+  };
+  const targetSheet = (aoa: any[][]) => {
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    styleSheet(ws, aoa, [40, 12, 14, 13]);
+    for (let r = 1; r < aoa.length; r++) {
+      applyNumFmt(ws, XLSX.utils.encode_cell({ r, c: 1 }));
+      applyNumFmt(ws, XLSX.utils.encode_cell({ r, c: 2 }));
+      applyNumFmt(ws, XLSX.utils.encode_cell({ r, c: 3 }), '0%');
+    }
+    const last = aoa.length - 1;
+    for (let c = 0; c < 4; c++) {
+      const a = XLSX.utils.encode_cell({ r: last, c });
+      if (ws[a]) ws[a].s = { ...ws[a].s, font: { bold: true, sz: 11, color: { rgb: 'FF065F46' } }, fill: { patternType: 'solid', fgColor: { rgb: 'FFF0FDF4' } } };
+    }
+    ws['!views'] = [{ RTL: true }];
+    return ws;
+  };
+  const targetFileStamp = () => { const { month, year } = targetPeriod(); return `${year}-${String(month).padStart(2, '0')}`; };
+
+  // إكسل المندوب المختار — نفس ما يظهر في الجدول.
+  const exportRepTargetsExcel = (repName: string, net: Map<number, number>) => {
+    const { aoa } = targetCompareAoa(targetData, net, hideEmptyTargetRows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, targetSheet(aoa), sanitizeSheetName(repName || 'المندوب'));
+    XLSX.writeFile(wb, `تارگت-${repName || 'مندوب'}_${targetFileStamp()}.xlsx`.replace(/[\\/:*?"<>|]/g, '-'));
+  };
+
+  // إكسل واحد: شيت ملخص + شيت لكل مندوب في القائمة (نفس تقرير الشاشة لكل مندوب + تارگته).
+  const exportAllRepsTargetsExcel = async () => {
+    if (targetExportBusy) return;
+    const reps = sciRepsOrdered;
+    if (!reps.length) return;
+    setTargetExportBusy(`0/${reps.length}`);
+    try {
+      const results: ({ rep: Rep; rows: { itemId: number; itemName: string; target: number }[]; net: Map<number, number>; teamMembers: number | null } | null)[] = new Array(reps.length).fill(null);
+      let next = 0, done = 0;
+      const worker = async () => {
+        while (next < reps.length) {
+          const i = next++;
+          const rep = reps[i];
+          try {
+            const tg = await fetchCompareTargets('scientific', String(rep.id));
+            if (tg.rows.some(r => r.target > 0)) {
+              const req = sciReportReq(String(rep.id), { list: sciReps });
+              const pair = req ? await fetchReportPair(SCI_REPORT_CACHE, req.key, req.base, authH(), parseSciReport, t.reports.errLoad) : null;
+              const net = buildTargetActuals(tg.rows, pair?.sales?.byItem ?? [], pair?.returns?.byItem ?? []);
+              results[i] = { rep, rows: tg.rows, net, teamMembers: tg.teamMembers };
+            }
+          } catch { /* مندوب فشل جلبه يُتخطّى ولا يُسقط الملف كله */ }
+          setTargetExportBusy(`${++done}/${reps.length}`);
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
+      const ok = results.filter(Boolean) as NonNullable<typeof results[number]>[];
+      if (!ok.length) { setError('لا يوجد تارگت مسجل لأي مندوب في هذا الشهر'); return; }
+      const wb = XLSX.utils.book_new();
+      const summary: any[][] = [['المندوب', 'التارگت', 'صافي الكمية', 'نسبة التحقق', 'ملاحظة']];
+      const sheets: { name: string; ws: XLSX.WorkSheet }[] = [];
+      const used = new Set<string>(['ملخص']);
+      for (const r of ok) {
+        const { aoa, totalTarget, totalNet } = targetCompareAoa(r.rows, r.net, hideEmptyTargetRows);
+        summary.push([r.rep.name, totalTarget, totalNet, totalTarget > 0 ? Math.round((totalNet / totalTarget) * 100) / 100 : '',
+          r.teamMembers ? `تارگت الفريق (${r.teamMembers} مندوب)` : '']);
+        let name = sanitizeSheetName(r.rep.name);
+        for (let k = 2; used.has(name); k++) name = sanitizeSheetName(`${r.rep.name.slice(0, 26)} (${k})`);
+        used.add(name);
+        sheets.push({ name, ws: targetSheet(aoa) });
+      }
+      const sumWs = XLSX.utils.aoa_to_sheet(summary);
+      styleSheet(sumWs, summary, [30, 12, 14, 13, 24]);
+      for (let r = 1; r < summary.length; r++) {
+        applyNumFmt(sumWs, XLSX.utils.encode_cell({ r, c: 1 }));
+        applyNumFmt(sumWs, XLSX.utils.encode_cell({ r, c: 2 }));
+        applyNumFmt(sumWs, XLSX.utils.encode_cell({ r, c: 3 }), '0%');
+      }
+      sumWs['!views'] = [{ RTL: true }];
+      XLSX.utils.book_append_sheet(wb, sumWs, 'ملخص');
+      sheets.forEach(s => XLSX.utils.book_append_sheet(wb, s.ws, s.name));
+      XLSX.writeFile(wb, `تارگت-كل-المندوبين_${targetFileStamp()}.xlsx`);
+    } finally {
+      setTargetExportBusy(null);
     }
   };
   const fmtSigned = (n: number) => (n >= 0 ? '+' : '') + fmt(n);
@@ -6376,9 +6491,26 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
               {showTargets && (
                 targetsLoading ? <div style={{ textAlign: 'center', padding: 20, color: '#6b7280' }}>جاري التحميل...</div> : (
                   <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, overflow: 'hidden', boxShadow: '0 1px 4px rgba(0,0,0,.05)' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderBottom: '1px solid #f1f5f9', background: '#f8fafc' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '10px 14px', borderBottom: '1px solid #f1f5f9', background: '#f8fafc', flexWrap: 'wrap' }}>
                       <span style={{ fontWeight: 700, fontSize: 13, color: '#1e40af', display: 'flex', alignItems: 'center', gap: 5 }}><Icon name="target" size={13} /> مقارنة التارگت بالمبيعات</span>
-                      <button onClick={() => setHideEmptyTargetRows(v => !v)} style={{ marginRight: 'auto', padding: '4px 12px', borderRadius: 20, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 700, background: hideEmptyTargetRows ? '#1a56db' : '#f1f5f9', color: hideEmptyTargetRows ? '#fff' : '#374151', display: 'inline-flex', alignItems: 'center', gap: 4 }} title="إخفاء الايتمات التي ليس لها مبيع ولا تارگت">
+                      {targetTeamMembers != null && (
+                        <span title="لا يوجد تارگت معيَّن لهذا التيم ليدر — التارگت المعروض مجموع تارگتات مندوبيه" style={{ fontSize: 11.5, fontWeight: 700, color: '#92400e', background: '#fef3c7', borderRadius: 20, padding: '3px 10px' }}>
+                          تارگت الفريق — مجموع {targetTeamMembers} مندوب
+                        </span>
+                      )}
+                      {!isGroupId(sciRepId) && targetData.length > 0 && (
+                        <button onClick={() => exportRepTargetsExcel(sciReport?.repName || sciReps.find(r => String(r.id) === sciRepId)?.name || '', targetActualNet)}
+                          title="إكسل للمندوب المختار" style={{ marginRight: 'auto', padding: '4px 12px', borderRadius: 20, border: '1px solid #16a34a', cursor: 'pointer', fontSize: 12, fontWeight: 700, background: '#f0fdf4', color: '#15803d', display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                          <Icon name="excel" size={12} /> Excel المندوب
+                        </button>
+                      )}
+                      {!provReportOpen && (
+                        <button onClick={exportAllRepsTargetsExcel} disabled={!!targetExportBusy}
+                          title="ملف إكسل واحد: شيت ملخص + شيت لكل مندوب له تارگت بهذا الشهر" style={{ marginRight: isGroupId(sciRepId) || targetData.length === 0 ? 'auto' : undefined, padding: '4px 12px', borderRadius: 20, border: '1px solid #16a34a', cursor: targetExportBusy ? 'wait' : 'pointer', fontSize: 12, fontWeight: 700, background: '#16a34a', color: '#fff', display: 'inline-flex', alignItems: 'center', gap: 4, opacity: targetExportBusy ? 0.7 : 1 }}>
+                          <Icon name="excel" size={12} /> {targetExportBusy ? `جاري التجهيز ${targetExportBusy}` : 'Excel كل المندوبين (شيت لكل مندوب)'}
+                        </button>
+                      )}
+                      <button onClick={() => setHideEmptyTargetRows(v => !v)} style={{ padding: '4px 12px', borderRadius: 20, border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 700, background: hideEmptyTargetRows ? '#1a56db' : '#f1f5f9', color: hideEmptyTargetRows ? '#fff' : '#374151', display: 'inline-flex', alignItems: 'center', gap: 4 }} title="إخفاء الايتمات التي ليس لها مبيع ولا تارگت">
                         {hideEmptyTargetRows ? <><Icon name="view" size={12} /> إظهار كل الايتمات</> : <><Icon name="blocked" size={12} /> إخفاء الفارغة</>}
                       </button>
                     </div>
