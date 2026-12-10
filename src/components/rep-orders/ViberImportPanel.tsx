@@ -53,6 +53,8 @@ interface Draft {
   date?: string; invoiceNumber?: string;
   // تكرار مع ملف اللكوديشن/ميركاتو (فُحص عند ظهور البطاقة): مستواه ووصف المحفوظ سابقاً
   dupChecked?: boolean; liqDup?: { level: string; text: string; match?: DupMatch } | null;
+  // بصمة الأسطر وقت آخر فحص — تغيّرها (حذف الصنف المكرر/تعديل كمية) يعيد الفحص فيزول التنبيه إن لم يبقَ تكرار
+  dupSig?: string; dupAutoOff?: boolean;
   key: string; source: string; sourceText: string; sender: string | null; mentions: string[]; readBy: string;
   pharmacyName: string; areaName: string; warehouseId: number | null; warehouseName: string; backupWarehouseIds: number[];
   mentionedWarehouses: MentionedWh[];
@@ -830,22 +832,44 @@ export default function ViberImportPanel({ api, token, warehouses, reps, canSend
   };
 
   // فحص التكرار فور ظهور البطاقات في وضع اللكوديشن (لا عند الحفظ فقط) — المكررة بثقة تُلغى من التحديد
+  const linesSig = (d: Draft) => d.lines.filter(l => l.itemName.trim() && l.quantity > 0)
+    .map(l => `${l.itemId ?? l.itemName.trim()}:${l.quantity}:${l.bonusQty || 0}`).sort().join('|');
   useEffect(() => {
     if (mode !== 'liq') return;
+    // بطاقة فُحصت ثم تغيّرت أسطرها (حُذف الصنف المكرر مثلاً) ← يُمسح التنبيه ويُعاد الفحص
+    const stale = drafts.filter(d => !d.manual && d.dupChecked && d.dupSig != null && d.dupSig !== linesSig(d)
+      && (!d.state || (d.state === 'error' && d.liqDup)));
+    if (stale.length) {
+      const sk = new Set(stale.map(d => d.key));
+      setDrafts(ds => ds.map(d => {
+        if (!sk.has(d.key)) return d;
+        const back = d.dupAutoOff && !d.include; // أُلغي تحديدها بسبب التكرار فقط ← يعود التحديد
+        return { ...d, dupChecked: false, liqDup: null, dupAutoOff: false, include: back ? true : d.include,
+          ...(d.state === 'error' ? { state: undefined, result: undefined } : {}) };
+      }));
+      return;
+    }
     // اليدوية تُفحص عند الحفظ فقط — أثناء الكتابة بياناتها ناقصة
     const todo = drafts.filter(d => !d.manual && !d.dupChecked && !d.state && d.lines.some(l => l.itemName.trim() && l.quantity > 0));
     if (!todo.length) return;
-    const keys = new Set(todo.map(d => d.key));
-    setDrafts(ds => ds.map(d => (keys.has(d.key) ? { ...d, dupChecked: true } : d)));
-    salesPost<{ groups: DupGroup[] }>('check-duplicates', dupBody(todo)).then(r => {
-      const hits = (r?.groups ?? []).filter(g => !g.match?.inBatch);
-      if (!hits.length) return;
-      setDrafts(ds => ds.map(d => {
-        const g = hits.find(h => h.group === d.key);
-        if (!g) return d;
-        return { ...d, liqDup: { level: g.level, text: dupText(g), match: g.match }, include: g.level !== 'possible' ? false : d.include };
-      }));
-    }).catch(() => { /* الفحص تنبيه فقط */ });
+    // مهلة قصيرة: لا فحص مع كل حرف أثناء تعديل اسم صنف
+    const t = setTimeout(() => {
+      const keys = new Set(todo.map(d => d.key));
+      const sigs = new Map(todo.map(d => [d.key, linesSig(d)]));
+      setDrafts(ds => ds.map(d => (keys.has(d.key) ? { ...d, dupChecked: true, dupSig: sigs.get(d.key) } : d)));
+      salesPost<{ groups: DupGroup[] }>('check-duplicates', dupBody(todo)).then(r => {
+        const hits = (r?.groups ?? []).filter(g => !g.match?.inBatch);
+        if (!hits.length) return;
+        setDrafts(ds => ds.map(d => {
+          const g = hits.find(h => h.group === d.key);
+          // تغيّرت الأسطر أثناء الفحص ← نتيجته قديمة
+          if (!g || d.dupSig !== linesSig(d)) return d;
+          const off = g.level !== 'possible' && d.include;
+          return { ...d, liqDup: { level: g.level, text: dupText(g), match: g.match }, include: off ? false : d.include, dupAutoOff: off || d.dupAutoOff };
+        }));
+      }).catch(() => { /* الفحص تنبيه فقط */ });
+    }, 500);
+    return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drafts, mode]);
 
