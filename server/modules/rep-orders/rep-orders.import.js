@@ -84,6 +84,13 @@ const looseArea = (s) => normalizeAreaName(latinDigits(s))
   .replace(/(^|\s)(?:شارع|حي|منطقه|منطقة|محله|محلة|قرب|مقابل)(?=\s)/g, ' ')
   .replace(/(^|\s)ال/g, '$1')
   .replace(/\s+/g, '');
+/**
+ * مفتاح اسم محافظة: بلا «محافظة» وبلا الألقاب — «النجف الاشرف» = «محافظة النجف» = «نجف»،
+ * «كربلاء المقدسة» = «كربلاء» (2026-12-10: اللقب أسقط مطابقة المحافظة فلم يُقترح مندوبها).
+ */
+const provinceKey = (s) => looseArea(String(s ?? '')
+  .replace(/(^|\s)محافظ[ةه](?=\s|$)/g, ' ')
+  .replace(/(^|\s)(?:ال)?(?:اشرف|أشرف|مقدس[ةه])(?=\s|$)/g, ' '));
 const areaMatches = (repKeys, orderKey) => {
   if (!orderKey) return false;
   if (repKeys.has(orderKey)) return true;
@@ -150,18 +157,27 @@ async function loadRepScope(team, graph) {
   ])]));
   // محافظات المندوب: المعيّنة له مباشرة + محافظات مناطقه. مندوب المحافظات (محافظة واحدة
   // غير بغداد) تُكتب محافظته في خانة المنطقة حين لا تذكر الطلبية منطقة («سمية» ← النجف).
-  const [provinces, directProv, areaProv] = await Promise.all([
+  const [provinces, upa, areaProv, teamProv, leadProv] = await Promise.all([
     prisma.province.findMany({ select: { id: true, name: true, aliases: true } }),
     prisma.userProvinceAssignment.findMany({ where: { userId: { in: ids } }, select: { userId: true, provinceId: true } }),
     allIds.length ? prisma.area.findMany({ where: { id: { in: allIds }, provinceId: { not: null } }, select: { id: true, provinceId: true } }) : [],
+    // فريق المحافظة (ProvinceRepAssignment) والتيم ليدر صاحبها = محافظته أيضاً (2026-12-10:
+    // «النجف الاشرف» لم تقترح أحمد حسين — عضو فريق النجف بلا UserProvinceAssignment ولا مناطق)
+    prisma.provinceRepAssignment.findMany({ where: { repUserId: { in: ids }, isActive: true, team: { isActive: true } }, select: { repUserId: true, team: { select: { provinceId: true } } } }),
+    prisma.provinceTeam.findMany({ where: { leaderUserId: { in: ids }, isActive: true }, select: { leaderUserId: true, provinceId: true } }),
   ]);
+  const directProv = [
+    ...upa,
+    ...teamProv.map(x => ({ userId: x.repUserId, provinceId: x.team.provinceId })),
+    ...leadProv.map(x => ({ userId: x.leaderUserId, provinceId: x.provinceId })),
+  ];
   const provById = new Map(provinces.map(p => [p.id, p]));
   const provOfArea = new Map(areaProv.map(a => [a.id, a.provinceId]));
   const isBaghdad = (p) => /بغداد/.test(p?.name ?? '');
   const provKeys = (p) => {
     let al = [];
     try { al = JSON.parse(p.aliases || '[]'); } catch { al = []; }
-    return [p.name, ...al].map(looseArea).filter(Boolean);
+    return [p.name, ...al].map(provinceKey).filter(Boolean);
   };
   return new Map(perRep.map(r => {
     const direct = directProv.filter(x => x.userId === r.id).map(x => x.provinceId);
@@ -314,10 +330,11 @@ export function chooseRep({ team, areaGraph, repScope }, { viewerId, area, itemI
   // والشبكة تُستعمل فقط إن لم يغطِّها أحد مباشرة.
   //   1 اسم مطابق · 2 احتواء («شارع فلسطين» ⊃ «فلسطين») · 3 الشبكة مطابقة · 4 الشبكة احتواء
   // منطقة الطلبية قد تكون اسم محافظة («النجف») ⇒ أصحابها مندوبو تلك المحافظة (مستوى 1)
+  const provKey = provinceKey(area || '');
   const level = (u) => {
     const sc = repScope.get(u.id);
     if (!sc || !areaKey) return 0;
-    if (sc.direct.has(areaKey) || sc.provinceKeys.has(areaKey)) return 1;
+    if (sc.direct.has(areaKey) || sc.provinceKeys.has(areaKey) || (provKey && sc.provinceKeys.has(provKey))) return 1;
     if (areaMatches(sc.direct, areaKey)) return 2;
     if (orderKeys.some(k => sc.areas.has(k) || sc.provinceKeys.has(k))) return 3;
     if (orderKeys.some(k => areaMatches(sc.areas, k))) return 4;
