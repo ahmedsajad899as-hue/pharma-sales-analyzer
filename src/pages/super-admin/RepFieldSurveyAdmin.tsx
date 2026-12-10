@@ -93,6 +93,24 @@ export default function RepFieldSurveyAdmin({ onBack }: { onBack: () => void }) 
     finally { setLoading(false); }
   }, [H]);
   useEffect(() => { load(); }, [load]);
+
+  // إعداد عام: إخفاء أسماء المندوبين السابقين من سجلات المندوب (تبقى اقتراحات عند الكتابة)
+  const [hidePeers, setHidePeers] = useState<boolean | null>(null);
+  useEffect(() => {
+    fetch('/api/super-admin/rep-field-survey/settings', { headers: H })
+      .then(r => r.json()).then(j => { if (j.success) setHidePeers(!!j.data.hidePeerNames); }).catch(() => {});
+  }, [H]);
+  const toggleHidePeers = async () => {
+    if (hidePeers == null) return;
+    const next = !hidePeers;
+    setHidePeers(next);
+    try {
+      const r = await fetch('/api/super-admin/rep-field-survey/settings', { method: 'PUT', headers: H, body: JSON.stringify({ hidePeerNames: next }) });
+      const j = await r.json();
+      if (!r.ok || !j.success) throw new Error(j.message || `HTTP ${r.status}`);
+      setHidePeers(!!j.data.hidePeerNames);
+    } catch (e) { setHidePeers(!next); alert((e as Error).message); }
+  };
   useEffect(() => { setLimit(PAGE); }, [q, kind, office, rep, area, sort]);
 
   const offices = useMemo(() => [...new Set(rows.map(r => r.office).filter(Boolean) as string[])].sort((a, b) => a.localeCompare(b, 'ar')), [rows]);
@@ -250,6 +268,11 @@ export default function RepFieldSurveyAdmin({ onBack }: { onBack: () => void }) 
         <button style={solid('#4f46e5')} onClick={() => setView('campaign')}>📊 يوم السيرفي</button>
         <button style={ghost()} onClick={() => setCompareOpen(true)} disabled={!rows.length}>⚖ مقارنة بالسيرفي السابق</button>
         <button style={ghost()} onClick={() => setConfOpen(true)}>✔ التأكيدات والتعديلات</button>
+        <label title="مفعّل: المندوب لا يرى في سجلاته وخريطته أسماء المندوبين السابقين بمناطقه حتى يؤكّدها — تبقى تُقترح عليه أثناء كتابة الاسم. يسري على كل المندوبين."
+          style={{ ...ghost(hidePeers ? '#15803d' : UI.muted), display: 'inline-flex', alignItems: 'center', gap: 6, cursor: hidePeers == null ? 'default' : 'pointer' }}>
+          <input type="checkbox" checked={!!hidePeers} disabled={hidePeers == null} onChange={toggleHidePeers} />
+          إخفاء الأسماء السابقة عن المندوبين
+        </label>
         <button style={solid('#15803d')} onClick={exportXlsx} disabled={!filtered.length}>⬇ تصدير إكسل ({filtered.length})</button>
       </>}>
         <button style={ghost()} onClick={onBack}>→ السيرفيات</button>

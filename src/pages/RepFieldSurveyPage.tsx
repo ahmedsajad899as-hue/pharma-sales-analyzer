@@ -50,6 +50,9 @@ export interface Entry {
   doneToday?: boolean;
   // المالك، أو زميل مكتب يشاركه نفس المنطقة، أو مدير فريقه — الخادم هو من يقرّر
   canEdit: boolean;
+  // سجل مندوب سابق/زميل لم يؤكّده هذا المندوب بعد — لا يظهر في القائمة/الخريطة
+  // والإحصاء، ويبقى للاقتراحات أثناء كتابة الاسم فقط
+  hidden?: boolean;
 }
 
 interface RepOption { userId: number; name: string; company: string | null; province?: string | null; role?: string | null }
@@ -376,6 +379,8 @@ export default function RepFieldSurveyPage() {
 
   // ── بيانات ─────────────────────────────────────────────────────────────
   const [entries, setEntries]     = useState<Entry[]>([]);
+  // ما يُعرض فعلاً (القائمة/الخريطة/الإحصاء) — entries الكاملة تبقى للاقتراحات
+  const shown = useMemo(() => entries.filter(e => !e.hidden), [entries]);
   const [reps, setReps]           = useState<RepOption[]>([]);
   const [loading, setLoading]     = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -470,14 +475,14 @@ export default function RepFieldSurveyPage() {
   const [areaSummaryOpen, setAreaSummaryOpen] = useState(false);
   const areaSummary = useMemo(() => {
     const map = new Map<string, { area: string; doctors: number; pharmacies: number }>();
-    for (const e of entries) {
+    for (const e of shown) {
       const key = normArea(e.areaName);
       const row = map.get(key) ?? { area: key, doctors: 0, pharmacies: 0 };
       if (e.kind === 'doctor') row.doctors++; else row.pharmacies++;
       map.set(key, row);
     }
     return [...map.values()].sort((a, b) => (b.doctors + b.pharmacies) - (a.doctors + a.pharmacies));
-  }, [entries]);
+  }, [shown]);
 
   // ── تصحيح اسم منطقة / اختصاص طبيب (موظف المكتب والمدراء): يُعمَّم على كل
   // السجلات بالاسم القديم عند الكل، ويُعتمد لما يُكتب لاحقاً — الخادم يتحقق.
@@ -489,13 +494,13 @@ export default function RepFieldSurveyPage() {
   const NO_SPECIALTY = 'بدون اختصاص';
   const specialtySummary = useMemo(() => {
     const map = new Map<string, number>();
-    for (const e of entries) {
+    for (const e of shown) {
       if (e.kind !== 'doctor') continue;
       const key = e.specialty ? normArea(e.specialty) : NO_SPECIALTY;
       map.set(key, (map.get(key) ?? 0) + 1);
     }
     return [...map.entries()].map(([name, doctors]) => ({ name, doctors })).sort((a, b) => b.doctors - a.doctors);
-  }, [entries]);
+  }, [shown]);
   const knownAreas = useMemo(() => areaSummary.map(a => a.area), [areaSummary]);
   const specialtySet = useMemo(() => new Set(specialtyGroups.flatMap(g => g.items)), [specialtyGroups]);
   // حقل الاختصاص: قائمة منسدلة فقط. قيمة قديمة خارج القائمة تبقى ظاهرة «(قديم)»
@@ -603,11 +608,11 @@ export default function RepFieldSurveyPage() {
   );
 
   const totals = useMemo(() => ({
-    all:        entries.length,
-    doctors:    entries.filter(e => e.kind === 'doctor').length,
-    pharmacies: entries.filter(e => e.kind === 'pharmacy').length,
+    all:        shown.length,
+    doctors:    shown.filter(e => e.kind === 'doctor').length,
+    pharmacies: shown.filter(e => e.kind === 'pharmacy').length,
     areas:      areaSummary.length,
-  }), [entries, areaSummary]);
+  }), [shown, areaSummary]);
 
   // START rep-groups
   const NO_COMPANY = 'بدون شركة';
@@ -636,14 +641,14 @@ export default function RepFieldSurveyPage() {
 
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return entries.filter(e => {
+    return shown.filter(e => {
       if (kindFilter !== 'all' && e.kind !== kindFilter) return false;
       if (groupUserIds && !groupUserIds.has(e.userId)) return false;
       if (!q) return true;
       return [e.name, e.areaName, e.specialty, e.repName, ...e.nearPharmacies]
         .some(v => (v ?? '').toLowerCase().includes(q));
     });
-  }, [entries, kindFilter, search, groupUserIds]);
+  }, [shown, kindFilter, search, groupUserIds]);
 
   // ── نموذج التسجيل (للمندوب فقط) ────────────────────────────────────────
   const [kind, setKind]           = useState<Kind>(isMarketer ? 'pharmacy' : 'doctor');
@@ -846,7 +851,7 @@ export default function RepFieldSurveyPage() {
       }, H);
       if (res.queued) {
         rememberArea(form.areaName);
-        markLocal(confirming.id, { doneToday: true, closedReason: null });
+        markLocal(confirming.id, { doneToday: true, closedReason: null, hidden: false });
         setNotice({ kind: confirming.kind, name: confirming.name, lines: [QUEUED_LINE], confirmed: true });
         resetAfterSave();
         refreshOutbox();
@@ -864,7 +869,7 @@ export default function RepFieldSurveyPage() {
       if (j.data?.nearby?.created) lines.push(`أُضيف ${j.data.nearby.created} طبيب قريب.`);
       rememberArea(form.areaName);
       setNotice({ kind: confirming.kind, name: String(confirmEdits.name ?? confirming.name), lines, confirmed: true });
-      markLocal(confirming.id, { doneToday: true, closedReason: null });
+      markLocal(confirming.id, { doneToday: true, closedReason: null, hidden: false });
       resetAfterSave();
       load();
       if (returnToList) { setFormTab('list'); setReturnToList(false); }
@@ -1016,9 +1021,9 @@ export default function RepFieldSurveyPage() {
         userId: user!.id, kind: 'close', label: `${reason ?? 'إعادة فتح'}: ${outboxLabel(e.kind, e.name, e.areaName)}`,
         endpoint: `/api/rep-field-survey/entries/${e.id}/close`, body: { reason, confirmer: coords ?? undefined, capturedAt: new Date().toISOString() },
       }, H);
-      if (res.queued) { markLocal(e.id, { doneToday: true, closedReason: reason }); refreshOutbox(); alert(QUEUED_LINE); setViewing(null); return; }
+      if (res.queued) { markLocal(e.id, { doneToday: true, closedReason: reason, hidden: false }); refreshOutbox(); alert(QUEUED_LINE); setViewing(null); return; }
       if (res.status >= 400 || !res.json?.success) throw new Error(res.json?.message || 'تعذّر الحفظ.');
-      markLocal(e.id, { doneToday: true, closedReason: reason });
+      markLocal(e.id, { doneToday: true, closedReason: reason, hidden: false });
       setViewing(null);
       load();
     } catch (er: any) {
@@ -1841,7 +1846,7 @@ export default function RepFieldSurveyPage() {
         {loading ? (
           <div className="empty-row">جارٍ التحميل…</div>
         ) : visible.length === 0 ? (
-          <div className="empty-row">{entries.length ? 'لا توجد نتائج مطابقة.' : 'لم يتم تسجيل أي اسم بعد.'}</div>
+          <div className="empty-row">{shown.length ? 'لا توجد نتائج مطابقة.' : 'لم يتم تسجيل أي اسم بعد.'}</div>
         ) : viewMode === 'map' ? (
           <RepFieldSurveyMap entries={visible} onEdit={openEdit} pharmacyOnly={isMarketer} />
         ) : (

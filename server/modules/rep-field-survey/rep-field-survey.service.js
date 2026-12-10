@@ -40,6 +40,26 @@ export async function surveyModeOf(user) {
   return userFeatureOn(row, SHARED_FEATURE) ? 'shared' : 'independent';
 }
 
+// ─── إخفاء أسماء المندوبين السابقين من سجلات المندوب (إعداد عام للسوبر أدمن) ───
+// مفعّل افتراضياً لكل المندوبين: سجلات الزملاء/السابقين في مناطقه لا تظهر في
+// قائمته وخريطته وإحصائياته — لكنها تبقى تُقترح عليه أثناء كتابة الاسم («هل
+// تقصد؟») ليؤكّدها. ما أكّده أو عدّله أو أنجزه أو سجّله بنفسه يظهر طبيعياً.
+// وجود صف المفتاح في migration_flags = الميزة مطفأة للكل.
+const HIDE_PEERS_OFF_KEY = 'setting:rep_survey_hide_peer_names_off';
+let hidePeersCache = { at: 0, on: true };
+export async function isHidePeerNamesOn() {
+  if (Date.now() - hidePeersCache.at < 30_000) return hidePeersCache.on;
+  const row = await prisma.migrationFlag.findUnique({ where: { key: HIDE_PEERS_OFF_KEY } });
+  hidePeersCache = { at: Date.now(), on: !row };
+  return hidePeersCache.on;
+}
+export async function setHidePeerNames(on) {
+  if (on) await prisma.migrationFlag.deleteMany({ where: { key: HIDE_PEERS_OFF_KEY } });
+  else await prisma.migrationFlag.upsert({ where: { key: HIDE_PEERS_OFF_KEY }, update: {}, create: { key: HIDE_PEERS_OFF_KEY } });
+  hidePeersCache = { at: Date.now(), on: !!on };
+  return hidePeersCache.on;
+}
+
 // أقصى خطأ مقبول في دقة الموقع (متر). أي قراءة أسوأ تُرفض ولا تُحفظ.
 export const MAX_ACCURACY_M = 50;
 const MAX_NEAR_PHARMACIES = 20;
@@ -924,6 +944,14 @@ export async function listEntries(user, { repUserId = null, kind = null } = {}) 
     select: { entryId: true },
   })).map(c => c.entryId));
 
+  // المندوب: سجلات الزملاء/السابقين تُعلَّم hidden (تُرسَل للاقتراحات فقط) حتى
+  // يؤكّدها أو يعدّلها أو ينجزها — راجع isHidePeerNamesOn
+  const hidePeers = !!scope && user.role === FIELD_REP_ROLE && mode === 'shared' && await isHidePeerNamesOn();
+  const isHidden = r => hidePeers && r.userId !== user.id
+    && !(r.confirmedByIds ?? []).includes(user.id)
+    && r.editedById !== user.id
+    && !doneToday.has(r.id);
+
   // صيدليات كل مندوب بمفتاح الاسم — لربط الطبيب بالصيدليات المسجَّلة فعلاً
   const pharmaIdsByKey = new Map();
   for (const r of rows) {
@@ -976,7 +1004,7 @@ export async function listEntries(user, { repUserId = null, kind = null } = {}) 
       });
   }
   if (scope) {
-    const visibleOwnerIds = [...new Set(rows.map(r => r.userId))];
+    const visibleOwnerIds = [...new Set(rows.filter(r => !isHidden(r)).map(r => r.userId))];
     const companyRows = visibleOwnerIds.length
       ? await prisma.userCompanyAssignment.findMany({
         where: { userId: { in: visibleOwnerIds }, isPrimary: true },
@@ -1027,10 +1055,12 @@ export async function listEntries(user, { repUserId = null, kind = null } = {}) 
         // سجلات فريقه. rows أصلاً مُصفّاة لهذا النطاق (المندوب: الفلتر أعلاه،
         // المدير: getManagerRoster) فكل صفّ هنا قابل للتعديل.
         canEdit:      true,
+        hidden:       isHidden(r),
       };
     }),
     reps: repsOut,
     mode,
+    hidePeerNames: hidePeers,
     specialtyGroups: SPECIALTY_GROUPS,
     campaign: campaign ? { name: campaign.name, startsAt: campaign.startsAt, endsAt: campaign.endsAt } : null,
   };

@@ -17,6 +17,19 @@ router.get('/stats', async (req, res, next) => {
   try { res.json({ success: true, data: await svc.adminStats() }); } catch (err) { next(err); }
 });
 
+// إعداد عام: إخفاء أسماء المندوبين السابقين من سجلات المندوب (مفعّل افتراضياً)
+router.get('/settings', async (req, res, next) => {
+  try { res.json({ success: true, data: { hidePeerNames: await svc.isHidePeerNamesOn() } }); } catch (err) { next(err); }
+});
+router.put('/settings', async (req, res, next) => {
+  try {
+    const data = {};
+    if (typeof req.body?.hidePeerNames === 'boolean') data.hidePeerNames = await svc.setHidePeerNames(req.body.hidePeerNames);
+    else data.hidePeerNames = await svc.isHidePeerNamesOn();
+    res.json({ success: true, data });
+  } catch (err) { next(err); }
+});
+
 router.get('/entries', async (req, res, next) => {
   try { res.json({ success: true, data: await svc.adminListEntries() }); } catch (err) { next(err); }
 });
