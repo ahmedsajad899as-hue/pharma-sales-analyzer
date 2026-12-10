@@ -56,16 +56,60 @@ export async function resolveSalesSourceScope(userId, fileIds) {
   return { where: { uploadedFileId: { in: files.map(f => f.id) } }, files };
 }
 
+// ── مذكّرة نتيجة الإسقاط ─────────────────────────────────────────────────────────
+// استعلام اليزن (regex على rawData كل صفوف ميركاتو) + مطابقة اللكوديشن الضبابية أخذا معاً
+// 2–15 ثانية على الإنتاج لكل حساب للصفحة. النتيجة (أي المعرّفات تُسقط) لا تتغيّر ما دامت
+// صفوف ملفات ميركاتو/اللكوديشن نفسها — فتُذكَّر ببصمة تلك الصفوف (العدد + مجموع/خلط
+// المعرّفات + الكميات والتواريخ)، لا برقم نسخة البيانات الذي يتغيّر كل دقيقة لأسباب لا تخصها.
+const DROP_MEMO_TTL_MS = 60 * 60 * 1000;
+const DROP_MEMO_MAX = 24;
+const dropMemo = new Map(); // key -> { at, promise: Promise<{yazenIds:Set, droppedCondition:Set}> }
+
+function mercatoFingerprint(sales, mercatoSet) {
+  let n = 0, sum = 0, mix = 0;
+  for (const s of sales) {
+    if (!mercatoSet.has(s.uploadedFileId)) continue;
+    n++;
+    const t = s.saleDate ? s.saleDate.getTime() / 86400000 : 0;
+    sum = (sum + s.id) % 4294967296;
+    mix = (Math.imul(mix ^ s.id, 16777619) + Math.imul((s.quantity * 1000) | 0, 31) + (t | 0) + (s.itemId || 0)) >>> 0;
+  }
+  return `${n}:${sum}:${mix}`;
+}
+
 /**
  * يُسقط صفوف اليزن وصفوف اللكوديشن المكررة في ميركاتو. يعمل على صفوف getScopedSales الخام
  * (قبل الحقول المشتقة) ويحتاج خرائط الأسماء التي جلبها.
  *
  * @returns {Promise<{sales: Array, yazenDropped: number, conditionDropped: number}>}
  */
-export async function dropSalesSourceDuplicates(sales, files, { items, customers, areas }) {
-  const fileById = new Map(files.map(f => [f.id, f]));
+export async function dropSalesSourceDuplicates(sales, files, ctx) {
   const mercatoIds = files.filter(f => f.sourceSystem === 'mercato').map(f => f.id);
   if (!mercatoIds.length) return { sales, yazenDropped: 0, conditionDropped: 0 };
+  const mercatoSet = new Set(mercatoIds);
+  const key = `${files.map(f => `${f.id}:${f.sourceSystem}:${f.mergeGroup ?? ''}`).sort().join(',')}|${mercatoFingerprint(sales, mercatoSet)}`;
+  let m = dropMemo.get(key);
+  if (!m || Date.now() - m.at > DROP_MEMO_TTL_MS) {
+    m = { at: Date.now(), promise: computeDropSets(sales, files, ctx, mercatoIds) };
+    dropMemo.set(key, m);
+    while (dropMemo.size > DROP_MEMO_MAX) dropMemo.delete(dropMemo.keys().next().value);
+    const entry = m;
+    m.promise.catch(() => { if (dropMemo.get(key) === entry) dropMemo.delete(key); });
+  } else {
+    console.log(`[pharmacy-net] condition dedup: memo hit`);
+  }
+  const { yazenIds, droppedCondition } = await m.promise;
+
+  let yazenDropped = 0;
+  const kept = sales.filter(s => {
+    if (yazenIds.has(s.id)) { yazenDropped++; return false; }
+    return !droppedCondition.has(s.id);
+  });
+  return { sales: kept, yazenDropped, conditionDropped: droppedCondition.size };
+}
+
+async function computeDropSets(sales, files, { items, customers, areas }, mercatoIds) {
+  const fileById = new Map(files.map(f => [f.id, f]));
 
   const t0 = Date.now();
   const yazenRows = await prisma.$queryRawUnsafe(
@@ -162,12 +206,7 @@ export async function dropSalesSourceDuplicates(sales, files, { items, customers
     console.log(`[pharmacy-net] condition dedup: ${condSales.length} condition vs ${scoped.length - condSales.length} mercato candidates → dropped ${droppedCondition.size} (yazen sql ${tYazen - t0}ms, match ${Date.now() - tYazen}ms)`);
   }
 
-  let yazenDropped = 0;
-  const kept = sales.filter(s => {
-    if (yazenIds.has(s.id)) { yazenDropped++; return false; }
-    return !droppedCondition.has(s.id);
-  });
-  return { sales: kept, yazenDropped, conditionDropped: droppedCondition.size };
+  return { yazenIds, droppedCondition };
 }
 
 /**

@@ -10,6 +10,7 @@ import {
   mergePharmacyAlias, removePharmacyAlias, suggestPharmacyMerges,
 } from '../../lib/pharmacyResolver.js';
 import prisma from '../../lib/prisma.js';
+import { versionMemo } from '../../lib/versionMemo.js';
 import { salesSourceVersion } from './sales-source.js';
 import { PROVINCE_MARKETER_WHERE, PROVINCE_MARKETER_PROVINCES_SELECT, marketerProvinceIdsOf } from '../../lib/provinceScope.js';
 
@@ -90,15 +91,24 @@ export async function getRoster(req, res, next) {
  * @returns {Promise<Array<{term:string, itemIds?: number[]|null, areaIds?: Set<number>}>>}
  *   itemIds غائبة = لم يطابق الحدّ اسم شركة، null = طابق شركة بلا تقييد ايتمات.
  */
+// أقصر حدّ يُطابَق على أسماء الشركات والمندوبين العلميين: حرف أو حرفان («م»، «با») يطابقان
+// أغلب الأسماء فيتحول البحث إلى «كل شيء» ويُحسب نطاق كل شركة وكل مندوب. يبقى البحث بها في
+// اسم الصيدلية/المنطقة/الايتم/المندوب التجاري كما هو.
+const MIN_ROSTER_TERM = 3;
+
 async function resolveTermsList(rawTerms, user) {
   const terms = [...new Set(rawTerms.map(t => norm(t)).filter(Boolean))];
   if (terms.length === 0) return [];
 
-  const { reps, companies } = await getManagerRoster(user);
+  const needRoster = terms.some(t => t.length >= MIN_ROSTER_TERM);
+  const { reps, companies } = needRoster
+    ? await versionMemo(`pn:roster:${user.id}:${user.role}`, () => getManagerRoster(user), 2 * 60 * 1000)
+    : { reps: [], companies: [] };
 
   return Promise.all(terms.map(async term => {
-    const matchedCompanies = companies.filter(c => norm(c.name).includes(term));
-    const matchedReps      = reps.filter(r => r.linkedRepId && norm(r.name).includes(term));
+    const rosterOk = term.length >= MIN_ROSTER_TERM;
+    const matchedCompanies = rosterOk ? companies.filter(c => norm(c.name).includes(term)) : [];
+    const matchedReps      = rosterOk ? reps.filter(r => r.linkedRepId && norm(r.name).includes(term)) : [];
 
     let itemIds; // undefined = لا شركة طابقت؛ null = طابقت شركة بلا تقييد؛ Array = طابقت شركة/أكثر بتقييد
     for (const c of matchedCompanies) {
@@ -109,14 +119,14 @@ async function resolveTermsList(rawTerms, user) {
     }
 
     let areaIds; // undefined = لا مندوب علمي طابق
-    for (const r of matchedReps) {
-      const ids = await resolveRepAreaScopeIds(r.linkedRepId);
-      areaIds = areaIds ? new Set([...areaIds, ...ids]) : ids;
-    }
+    const repAreaSets = await Promise.all(matchedReps.map(r => resolveRepAreaScopeIds(r.linkedRepId)));
+    for (const ids of repAreaSets) areaIds = areaIds ? new Set([...areaIds, ...ids]) : ids;
 
     // مفتاح الصيدلية بلا «ال» وبلا «صيدلية» (pharmacyKey) — «البصمه» يجب أن يجد «بصمه»
     const pharmTerm = pharmacyKey(term) || term;
-    return { term, pharmTerm, itemIds, areaIds };
+    // Set لا Array: كان itemIds.includes يمرّ على مئات الايتمات لكل صف من عشرات الآلاف
+    const itemIdSet = Array.isArray(itemIds) ? new Set(itemIds) : itemIds;
+    return { term, pharmTerm, itemIds: itemIdSet, areaIds };
   }));
 }
 
@@ -163,14 +173,15 @@ async function resolveSearchCandidates(rawSearch, user) {
 /** هل يطابق صف مبيعة واحد أيّاً من حدود البحث (OR بين الحدود، وOR بين حقول كل حدّ)؟ */
 function rowMatchesSearch(s, searchTerms) {
   if (searchTerms.length === 0) return true;
-  const normArea = norm(s._areaName);
+  // _normArea/_normPharmaName محسوبة مسبقاً في getScopedSales — كان norm() يُستدعى هنا
+  // مرتين لكل صف ولكل حدّ (عشرات آلاف الاستبدالات لكل حرف يكتبه المستخدم).
   return searchTerms.some(({ term, pharmTerm, itemIds, areaIds }) => {
     if (s._normPharma.includes(term) || (pharmTerm && s._normPharma.includes(pharmTerm))) return true;
-    if (s._pharmaName && norm(s._pharmaName).includes(term)) return true;
-    if (normArea.includes(term)) return true;
+    if (s._normPharmaName && s._normPharmaName.includes(term)) return true;
+    if (s._normArea.includes(term)) return true;
     if (s._normItem.includes(term)) return true;
     if (s._normRep.includes(term)) return true;
-    if (itemIds !== undefined && (itemIds === null || itemIds.includes(s.itemId))) return true;
+    if (itemIds !== undefined && (itemIds === null || itemIds.has(s.itemId))) return true;
     if (areaIds && areaIds.has(s.areaId)) return true;
     return false;
   });
@@ -185,6 +196,30 @@ function findMatchingPharmaNames(deduped, searchTerms) {
   return names;
 }
 
+// ── ذاكرة لكل نطاق محمَّل: الصفوف بعد فلتر الشركة/المندوب/المصدر وطيّ التكرار ──
+// مربوطة بمصفوفة getScopedSales نفسها (WeakMap): تتجدد تلقائياً حين تتجدد الصفوف،
+// فكل حرف في البحث لا يعيد الفلترة وطيّ التكرار على عشرات آلاف الصفوف — فقط المطابقة والتجميع.
+const viewMemo = new WeakMap(); // sales0 -> Map(filterKey -> Promise<deduped>)
+const payloadMemo = new WeakMap(); // sales0 -> Map(filterKey|search -> json)
+function dedupedForList(sales0, opts) {
+  const fk = `${opts.companyId ?? ''}|${opts.repId ?? ''}|${opts.repUserId ?? ''}|${opts.src ?? ''}`;
+  let m = viewMemo.get(sales0);
+  if (!m) { m = new Map(); viewMemo.set(sales0, m); }
+  let p = m.get(fk);
+  if (!p) {
+    p = applyRosterFilters(sales0, opts).then(sales => dedupCrossFile(
+      sales.filter(s => s._pharmaName),
+      s => [s._normPharma, s._normItem, s._day, s.quantity, s._valKey ?? s.totalValue, s.recordType || 'sale'].join('|'),
+    ));
+    m.set(fk, p);
+    p.catch(() => m.delete(fk));
+  }
+  return { fk, promise: p };
+}
+
+/** زر «تحديث» في الصفحة يرسل fresh=1: يُرمى مخبأ هذا الحساب فيُحسب من الملفات الآن. */
+const takeFresh = (req) => { if (req.query.fresh === '1') clearSalesCache(req.user.id); };
+
 // ── GET /api/pharmacy-analysis/pharmacies ─────────────────────
 export async function listPharmacies(req, res, next) {
   try {
@@ -194,6 +229,7 @@ export async function listPharmacies(req, res, next) {
     const repId     = req.query.repId ? Number(req.query.repId) : null;
     const repUserId = req.query.repUserId ? Number(req.query.repUserId) : null;
 
+    takeFresh(req);
     const tStart = Date.now();
     const [sales0, searchCandidates] = await Promise.all([
       getScopedSales(userId, fileIds, scopeOpts(req)),
@@ -201,18 +237,22 @@ export async function listPharmacies(req, res, next) {
     ]);
     const tLoad = Date.now();
 
-    const sales = await applyRosterFilters(sales0, { companyId, repId, repUserId, user: req.user, src: req.query.src });
+    // التكرار يُطوى عبر الملفات المتداخلة فقط — قبل البحث، ليبقى القرار عالمياً
+    // لا محصوراً بنتيجة البحث الحالية. (مُذكَّر لكل نطاق+فلتر — dedupedForList)
+    const { fk, promise: dedupedP } = dedupedForList(sales0, { companyId, repId, repUserId, user: req.user, src: req.query.src });
+    const searchKey = `${fk}|${String(req.query.search || '').trim()}`;
+    let pm = payloadMemo.get(sales0);
+    if (!pm) { pm = new Map(); payloadMemo.set(sales0, pm); }
+    const cachedPayload = pm.get(searchKey);
+    if (cachedPayload) {
+      console.log(`[pharmacy-net:list] load=${tLoad - tStart}ms memo payload=${Math.round(cachedPayload.length / 1024)}KB`);
+      return res.type('application/json').send(cachedPayload);
+    }
+    const deduped = await dedupedP;
+    const tDedup = Date.now();
 
     // Group by pharmacy name (from customer or rawData)
     const map = new Map(); // pharmacyName → { ... }
-
-    // التكرار يُطوى عبر الملفات المتداخلة فقط — قبل البحث، ليبقى القرار عالمياً
-    // لا محصوراً بنتيجة البحث الحالية.
-    const deduped = dedupCrossFile(
-      sales.filter(s => s._pharmaName),
-      s => [s._normPharma, s._normItem, s._day, s.quantity, s._valKey ?? s.totalValue, s.recordType || 'sale'].join('|'),
-    );
-    const tDedup = Date.now();
 
     // بحث ذكي متعدد الحدود: يحدَّد أولاً أي الصيدليات «تطابق» (عبر أي صف من
     // صفوفها بأي حقل)، ثم يُبنى إجمالي كل صيدلية مطابقة من كل صفوفها كاملة —
@@ -308,6 +348,8 @@ export async function listPharmacies(req, res, next) {
     })).sort((a, b) => b.totalValue - a.totalValue);
 
     const payload = JSON.stringify({ pharmacies: result, total: result.length });
+    pm.set(searchKey, payload);
+    while (pm.size > 40) pm.delete(pm.keys().next().value);
     const tDone = Date.now();
     console.log(`[pharmacy-net:list] load=${tLoad - tStart}ms dedup=${tDedup - tLoad}ms agg=${tAgg - tDedup}ms build+json=${tDone - tAgg}ms payload=${Math.round(payload.length / 1024)}KB pharmacies=${result.length}`);
     res.type('application/json').send(payload);
@@ -463,6 +505,7 @@ export async function listItems(req, res, next) {
     const repId     = req.query.repId ? Number(req.query.repId) : null;
     const repUserId = req.query.repUserId ? Number(req.query.repUserId) : null;
 
+    takeFresh(req);
     const sales0 = await getScopedSales(userId, fileIds, scopeOpts(req));
     const sales  = await applyRosterFilters(sales0, { companyId, repId, repUserId, user: req.user, src: req.query.src });
 
@@ -584,6 +627,7 @@ export async function getAlerts(req, res, next) {
   try {
     // الحساب في pharmacy-alerts.service.js — مشترك مع المُجدوِل الذي يرسل
     // الإشعارات التلقائية، فلا يختلف ما يُعرض عمّا يُرسَل.
+    takeFresh(req);
     const thresholdDays = parseInt(req.query.days || '30');
     const alerts = await computePharmacyAlerts(req.user.id, {
       fileIds: req.query.fileIds || null,
@@ -618,7 +662,7 @@ export async function getSourcesVersion(req, res, next) {
     if (req.query.withSales !== '1') return res.json({ version: null });
     const version = await salesSourceVersion(req.user.id, req.query.fileIds || null);
     const key = `${req.user.id}|${req.query.fileIds || ''}`;
-    if (lastVersion.has(key) && lastVersion.get(key) !== version) clearSalesCache();
+    if (lastVersion.has(key) && lastVersion.get(key) !== version) clearSalesCache(req.user.id);
     lastVersion.set(key, version);
     if (lastVersion.size > 200) lastVersion.delete(lastVersion.keys().next().value);
     res.json({ version });

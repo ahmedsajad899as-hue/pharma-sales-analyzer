@@ -1,4 +1,4 @@
-﻿import { useState, useEffect, useCallback, useRef } from 'react';
+﻿import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { usePharmacyNetFiles } from '../hooks/usePharmacyNetFiles';
 import * as XLSX from 'xlsx';
@@ -97,6 +97,17 @@ type Tab = typeof TABS[number]['id'];
 type GroupBy = 'none' | 'area' | 'rep' | 'item' | 'date';
 
 // ── Main Page ─────────────────────────────────────────────────
+/** تطبيع عربي للبحث المحلي الفوري — نفس norm() في الخادم (scoped-sales.js). */
+function normAr(x: string): string {
+  return String(x || '').trim()
+    .replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ـ/g, '')
+    .replace(/[\u064B-\u065F]/g, '').replace(/\s+/g, ' ').toLowerCase();
+}
+/** نص مطبَّع واحد لكل صيدلية (اسم + منطقة + مندوب + أعلى ايتماتها) يُبنى مرة عند التحميل. */
+function pharmaIndexText(p: PharmacySummary): string {
+  return normAr([p.name, p.areaName || '', p.repName || '', ...(p.topItems || []).map(i => i.name)].join(' | '));
+}
+
 export default function PharmacyAnalysisPage() {
   const { token, user } = useAuth();
   const headers = { Authorization: `Bearer ${token}` };
@@ -178,6 +189,15 @@ export default function PharmacyAnalysisPage() {
   const [pharmaLoading, setPharmaLoading]   = useState(false);
   const [pharmaSearch, setPharmaSearch]     = useState('');
   const [groupBy, setGroupBy]               = useState<GroupBy>('none');
+  // البحث الذي تخص نتيجةُ الخادم الحالية (pharmacies) — حين يختلف عمّا في الخانة، تُعرض
+  // فوراً فلترة محلية من القائمة الكاملة إلى أن يصل رد الخادم (فلا انتظار مع كل حرف).
+  const [pharmaResultSearch, setPharmaResultSearch] = useState('');
+  const pharmaBaseRef = useRef<{ key: string; rows: PharmacySummary[]; idx: string[] } | null>(null);
+  const pharmaReqSeq = useRef(0);
+  // الجدول يرسم أول PHARMA_PAGE صفاً فقط (آلاف الصفوف × 11 خلية كانت تجمّد الصفحة مع كل
+  // حرف في البحث). الترتيب والتصدير والإجماليات تبقى على القائمة كاملة.
+  const PHARMA_PAGE = 200;
+  const [pharmaShown, setPharmaShown] = useState(PHARMA_PAGE);
 
   // فلترة «الشركة الرئيسية» ثم «المندوب» — نفس فريق المدير المعروض في تحليل
   // الكولات (endpoint واحد مشترك)، لا كل شركة/مندوب ظهر عرَضاً في الملفات.
@@ -307,13 +327,26 @@ export default function PharmacyAnalysisPage() {
     (selectedRepId     != null ? `&repId=${selectedRepId}`         : '') +
     (selectedRepUserId != null ? `&repUserId=${selectedRepUserId}` : '');
 
-  const loadPharmacies = useCallback((search = pharmaSearch) => {
-    if (noSource) { setPharmacies([]); setPharmaLoading(false); return; }
-    sendEngagementPing(search ? 'search' : 'calculate', 'pharmacy-analysis');
+  // fresh: زر «تحديث» — الخادم يرمي مخبأه لهذا الحساب ويقرأ الملفات من جديد.
+  const loadPharmacies = useCallback((search = pharmaSearch, fresh = false) => {
+    const seq = ++pharmaReqSeq.current;
+    if (noSource) { setPharmacies([]); setPharmaResultSearch(''); setPharmaLoading(false); return; }
+    const term = (search || '').trim();
+    sendEngagementPing(term ? 'search' : 'calculate', 'pharmacy-analysis');
     setPharmaLoading(true);
-    const q = fileQuery + (search ? `&search=${encodeURIComponent(search)}` : '') + rosterFilterQuery;
+    const baseKey = fileIdsParam + rosterFilterQuery;
+    const q = fileQuery + (term ? `&search=${encodeURIComponent(term)}` : '') + rosterFilterQuery + (fresh ? '&fresh=1' : '');
     fetch(`${API}/api/pharmacy-analysis/pharmacies${q}`, { headers })
-      .then(r => r.json()).then(d => setPharmacies(d.pharmacies || [])).catch(() => {}).finally(() => setPharmaLoading(false));
+      .then(r => r.json())
+      .then(d => {
+        if (seq !== pharmaReqSeq.current) return; // رد قديم وصل بعد طلب أحدث — يُهمل
+        const rows: PharmacySummary[] = d.pharmacies || [];
+        setPharmacies(rows);
+        setPharmaResultSearch(term);
+        if (!term) pharmaBaseRef.current = { key: baseKey, rows, idx: rows.map(pharmaIndexText) };
+      })
+      .catch(() => {})
+      .finally(() => { if (seq === pharmaReqSeq.current) setPharmaLoading(false); });
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fileIdsParam, pharmaSearch, token, rosterFilterQuery]);
 
@@ -567,7 +600,25 @@ export default function PharmacyAnalysisPage() {
     });
   };
 
-  const sortedPharmacies: PharmacySummary[] = sortPharmacyRows(pharmacies);
+  // ما يُعرض: نتيجة الخادم، أو — ما دام بحث جديد في الطريق — فلترة فورية للقائمة الكاملة
+  // المحمّلة (اسم/منطقة/مندوب/أعلى الايتمات). رد الخادم يكمّلها (شركة، مندوب علمي، كل الايتمات).
+  const pharmaSearchNow = pharmaSearch.trim();
+  const pharmaView: PharmacySummary[] = useMemo(() => {
+    const base = pharmaBaseRef.current;
+    if (pharmaSearchNow === pharmaResultSearch || !base || base.key !== fileIdsParam + rosterFilterQuery) return pharmacies;
+    if (!pharmaSearchNow) return base.rows;
+    const pick = (terms: string[]) => base.rows.filter((_, i) => terms.some(t => base.idx[i].includes(t)));
+    if (/[,،]/.test(pharmaSearchNow)) return pick(pharmaSearchNow.split(/[,،]+/).map(normAr).filter(Boolean));
+    const whole = pick([normAr(pharmaSearchNow)]);
+    return whole.length || !/\s/.test(pharmaSearchNow) ? whole : pick(pharmaSearchNow.split(/\s+/).map(normAr).filter(Boolean));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pharmacies, pharmaSearchNow, pharmaResultSearch, fileIdsParam, rosterFilterQuery]);
+
+  const sortedPharmacies: PharmacySummary[] = useMemo(() => sortPharmacyRows(pharmaView),
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  [pharmaView, pharmaSortCol, pharmaSortDir]);
+
+  useEffect(() => { setPharmaShown(PHARMA_PAGE); }, [pharmaSearchNow, pharmaSortCol, pharmaSortDir, groupBy, pharmacies, rosterFilterQuery]);
 
   const sortedItems: ItemSummary[] = (() => {
     if (!itemSortCol) return items;
@@ -613,6 +664,14 @@ export default function PharmacyAnalysisPage() {
       return alertSortDir === 'asc' ? av - bv : bv - av;
     });
   })();
+
+  // ميزانية الصفوف المرسومة عبر كل المجموعات (تُصفَّر في بداية tbody)
+  const rowBudget = useRef(0);
+  const takeRows = (rows: PharmacySummary[]) => {
+    const n = Math.max(0, Math.min(rows.length, rowBudget.current));
+    rowBudget.current -= n;
+    return n === rows.length ? rows : rows.slice(0, n);
+  };
 
   // ── Group pharmacies ─────────────────────────────────────────
   type Group = { key: string; label: string; rows: PharmacySummary[]; count: number; lazy?: boolean };
@@ -1105,12 +1164,15 @@ export default function PharmacyAnalysisPage() {
               title="تصدير الصيدليات المعروضة (بعد البحث والترتيب) إلى إكسل"
               style={{ padding: '7px 14px', border: '1px solid var(--c-success)', borderRadius: 6, background: sortedPharmacies.length === 0 ? 'var(--c-bg)' : 'var(--c-success)', color: sortedPharmacies.length === 0 ? 'var(--c-text-muted)' : '#fff', cursor: sortedPharmacies.length === 0 ? 'not-allowed' : 'pointer', fontSize: 12, fontWeight: 600 }}
             ><Icon name="export" size={13} /> تصدير إكسل</button>
-            <button onClick={() => loadPharmacies()} style={{ padding: '7px 14px', border: '1px solid var(--c-border)', borderRadius: 6, background: '#fff', cursor: 'pointer', fontSize: 12, color: 'var(--c-text-primary)', display: 'inline-flex', alignItems: 'center', gap: 4 }}><Icon name="refresh" size={13} /> تحديث</button>
-            <span style={{ fontSize: 12, color: 'var(--c-text-secondary)' }}>{pharmacies.length} صيدلية</span>
+            <button onClick={() => loadPharmacies(pharmaSearch, true)} title="إعادة قراءة الملفات الآن (تجاوز الذاكرة المؤقتة)" style={{ padding: '7px 14px', border: '1px solid var(--c-border)', borderRadius: 6, background: '#fff', cursor: 'pointer', fontSize: 12, color: 'var(--c-text-primary)', display: 'inline-flex', alignItems: 'center', gap: 4 }}><Icon name="refresh" size={13} /> تحديث</button>
+            <span style={{ fontSize: 12, color: 'var(--c-text-secondary)', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              {pharmaView.length} صيدلية
+              {pharmaLoading && pharmaView.length > 0 && <span style={{ fontSize: 11, color: 'var(--c-text-muted)' }}>{pharmaSearchNow !== pharmaResultSearch ? '… جارٍ البحث الكامل' : '… جارٍ التحديث'}</span>}
+            </span>
           </div>
 
-          {pharmaLoading ? <Loader /> : (
-            <div className="m-xscroll" style={{ background: '#fff', border: '1px solid var(--c-border)', borderRadius: 8, overflow: 'hidden' }}>
+          {pharmaLoading && pharmaView.length === 0 ? <Loader /> : (
+            <div className="m-xscroll" style={{ background: '#fff', border: '1px solid var(--c-border)', borderRadius: 8, overflow: 'hidden', opacity: pharmaLoading && pharmaSearchNow === pharmaResultSearch ? 0.55 : 1, transition: 'opacity .15s' }}>
               {/* Table header */}
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                 <thead>
@@ -1129,6 +1191,7 @@ export default function PharmacyAnalysisPage() {
                   </tr>
                 </thead>
                 <tbody>
+                  {(() => { rowBudget.current = pharmaShown; return null; })()}
                   {grouped.map(g => (
                     <>
                       {/* Group header */}
@@ -1143,7 +1206,7 @@ export default function PharmacyAnalysisPage() {
                         </tr>
                       )}
                       {/* Rows */}
-                      {!collapsedGroups.has(g.key) && g.rows.map((p, i) => {
+                      {!collapsedGroups.has(g.key) && takeRows(g.rows).map((p, i) => {
                         const dc = dayColor(p.daysSinceLast);
                         // الصيدلية نفسها تتكرر عبر مجموعات ايتمات مختلفة — فمفتاح
                         // الصف (والتوسيع) يجب أن يشمل المجموعة، وإلا انفتحت نسخها كلها معاً.
@@ -1218,10 +1281,21 @@ export default function PharmacyAnalysisPage() {
                       })()}
                     </>
                   ))}
-                  {pharmacies.length === 0 && (
+                  {(() => {
+                    const total = grouped.reduce((n, g) => n + (collapsedGroups.has(g.key) ? 0 : g.rows.length), 0);
+                    if (total <= pharmaShown) return null;
+                    return (
+                      <tr><td colSpan={11} style={{ textAlign: 'center', padding: 12, background: 'var(--c-bg)' }}>
+                        <span style={{ fontSize: 12, color: 'var(--c-text-secondary)', marginLeft: 10 }}>يُعرض {fmt(pharmaShown)} من {fmt(total)} صيدلية</span>
+                        <button onClick={() => setPharmaShown(n => n + 500)} style={{ padding: '5px 14px', border: '1px solid var(--c-accent)', borderRadius: 6, background: '#fff', color: 'var(--c-accent)', cursor: 'pointer', fontSize: 12, fontWeight: 600, marginLeft: 6 }}>عرض {fmt(Math.min(500, total - pharmaShown))} أخرى</button>
+                        <button onClick={() => setPharmaShown(total)} style={{ padding: '5px 14px', border: '1px solid var(--c-border)', borderRadius: 6, background: '#fff', color: 'var(--c-text-primary)', cursor: 'pointer', fontSize: 12 }}>عرض الكل</button>
+                      </td></tr>
+                    );
+                  })()}
+                  {pharmaView.length === 0 && !pharmaLoading && (
                     <tr><td colSpan={11} style={{ textAlign: 'center', padding: 40, color: 'var(--c-text-muted)', fontSize: 13 }}>{pharmaSearch.trim() ? 'لا توجد صيدلية تطابق البحث.' : 'لا توجد بيانات. ارفع ملفات مبيعات أولاً.'}</td></tr>
                   )}
-                  {pharmacies.length > 0 && groupBy === 'item' && grouped.length === 0 && (
+                  {pharmaView.length > 0 && groupBy === 'item' && grouped.length === 0 && (
                     <tr><td colSpan={11} style={{ textAlign: 'center', padding: 30, color: 'var(--c-text-muted)', fontSize: 13 }}>
                       {itemsLoading ? 'جارٍ تحميل الايتمات…' : 'لا توجد ايتمات لعرضها'}
                     </td></tr>

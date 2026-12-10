@@ -13,6 +13,8 @@ import { resolveFileScope } from '../../lib/fileScope.js';
 import { pharmacyKey } from '../../lib/pharmacyKey.js';
 import { loadPharmacyAliasMap } from '../../lib/pharmacyResolver.js';
 import { isUndatedDate } from '../../lib/salesMonths.js';
+import { getDataVersion } from '../../lib/dataVersion.js';
+import { versionMemo } from '../../lib/versionMemo.js';
 import { loadWarehouseKeys, makeWarehouseMatcher } from './warehouse-names.js';
 import { resolveSalesSourceScope, dropSalesSourceDuplicates, fileKind } from './sales-source.js';
 
@@ -62,169 +64,217 @@ const nameMap = async (model, ids) => {
   return new Map(rows.map(r => [r.id, r.name]));
 };
 
-const SALES_CACHE_TTL_MS = 15000;
-const salesCache = new Map(); // `${userId}|${fileIds}` -> { expiresAt, promise }
+// ── مخبأ الصفوف: يُخدَم فوراً ويُحدَّث في الخلفية ─────────────────────────────
+// كان عمره 15 ثانية فقط، وحساب النطاق مع «ملفات تحليل المبيعات» يأخذ 3–16 ثانية على
+// الإنتاج (أغلبها مطابقة اللكوديشن مع ميركاتو) — فكل فتح للصفحة وكل بحث بعد ربع دقيقة
+// كان يعيد الحساب كله والمستخدم ينتظر. الآن:
+//   • النتيجة تبقى حتى SALES_MAX_AGE_MS، وتُخدَم فوراً.
+//   • تغيّرت البيانات (lib/dataVersion.js) ⇒ تُخدَم القديمة فوراً ويُعاد الحساب في
+//     الخلفية مرة واحدة (لا أكثر من مرة كل REFRESH_MIN_GAP_MS)، والطلب التالي يأخذ الجديدة.
+//   • رفعة/تفعيل ملف لهذا الحساب (sources-version) أو دمج صيدلية أو زر «تحديث» ⇒
+//     clearSalesCache فيُحسب من جديد وينتظره الطلب.
+//   • الذاكرة: أقصى SALES_MAX_ENTRIES نطاقات، وما لم يُطلب منذ SALES_IDLE_MS يُرمى.
+const SALES_MAX_AGE_MS   = 30 * 60 * 1000;
+const SALES_IDLE_MS      = 15 * 60 * 1000;
+const SALES_MAX_ENTRIES  = 6;
+const REFRESH_MIN_GAP_MS = 45 * 1000;
+const salesCache = new Map(); // key -> { promise, value, ver, at, lastUsed, refreshing }
 
-/** يُفرَّغ بعد أي دمج/فك دمج كي لا تُقرأ هويات قديمة من الذاكرة المؤقتة. */
-export function clearSalesCache() { salesCache.clear(); }
+setInterval(() => {
+  const now = Date.now();
+  for (const [k, e] of salesCache) if (e.value && now - e.lastUsed > SALES_IDLE_MS && !e.refreshing) salesCache.delete(k);
+}, 60 * 1000).unref();
+
+/**
+ * يُفرَّغ بعد أي دمج/فك دمج كي لا تُقرأ هويات قديمة من الذاكرة المؤقتة.
+ * userId: يُفرَّغ مخبأ ذلك الحساب وحده (رفعته الجديدة لا تخص غيره).
+ */
+export function clearSalesCache(userId = null) {
+  if (userId == null) { salesCache.clear(); return; }
+  for (const k of [...salesCache.keys()]) if (k.startsWith(`${userId}|`)) salesCache.delete(k);
+}
 
 /**
  * صفوف المبيعات ضمن نطاق (مستخدم × ملفات) مع كل الحقول المشتقّة محسوبة مسبقاً.
  *
- * كل تبويب وكل فتح تفصيل كان يعيد الاستعلام والمعالجة من الصفر، لذا تُخزَّن
- * النتيجة لمدة قصيرة لكل نطاق. والحقول المشتقّة (`_`) تُحسب هنا مرة واحدة بدل
- * إعادة حسابها لكل صف في كل مسار استهلاك: التطبيع (norm) ست استبدالات regex،
- * ومفتاح اليوم إنشاء Date + تنسيق ISO — أي مئات الآلاف من العمليات لكل طلب.
+ * والحقول المشتقّة (`_`) تُحسب هنا مرة واحدة بدل إعادة حسابها لكل صف في كل مسار
+ * استهلاك: التطبيع (norm) ست استبدالات regex، ومفتاح اليوم إنشاء Date + تنسيق ISO.
+ * القيمة مشتركة بين الطلبات: لا تُعدَّل (filter/map فقط).
  */
-export async function getScopedSales(userId, fileIds, { withSales = false } = {}) {
+export function getScopedSales(userId, fileIds, { withSales = false } = {}) {
   const key = `${userId}|${fileIds || ''}|${withSales ? 'S' : ''}`;
+  const now = Date.now();
+  const ver = getDataVersion();
   const hit = salesCache.get(key);
-  if (hit && hit.expiresAt > Date.now()) return hit.promise;
-
-  const promise = (async () => {
-    const t0 = Date.now();
-    const [itemScope, fileScope, source] = await Promise.all([
-      buildItemScopeFilter(userId),
-      withSales ? null : resolveFileScope(userId, fileIds),
-      withSales ? resolveSalesSourceScope(userId, fileIds) : null,
-    ]);
-    const tScope = Date.now();
-
-    const where = { isHidden: false, ...(source ? source.where : fileScope), ...itemScope };
-    let sales = await prisma.sale.findMany({
-      where,
-      select: SALE_SCALAR_SELECT,
-      orderBy: { saleDate: 'desc' },
-    });
-    // صف بلا تاريخ في الإكسل يُخزَّن في الملفات التراكمية بعلامة 1970-01-01 (UNDATED_SENTINEL).
-    // هذه الصفحة كلها «متى آخر طلبية»، فكان يظهر في التنبيهات «20787 يوم» — يُستبعد ويُعدّ.
-    const datedCount = sales.length;
-    sales = sales.filter(s => !isUndatedDate(s.saleDate));
-    const undatedDropped = datedCount - sales.length;
-    const tFetch = Date.now();
-
-    const ids = (pick) => [...new Set(sales.map(pick).filter(v => v != null))];
-    const [customers, items, areas, reps, files, aliasMap] = await Promise.all([
-      nameMap(prisma.customer, ids(s => s.customerId)),
-      nameMap(prisma.item, ids(s => s.itemId)),
-      nameMap(prisma.area, ids(s => s.areaId)),
-      nameMap(prisma.medicalRepresentative, ids(s => s.representativeId)),
-      prisma.uploadedFile.findMany({
-        where:  { id: { in: ids(s => s.uploadedFileId) } },
-        select: { id: true, currencyMode: true, exchangeRate: true, detectedCurrency: true, sourceSystem: true, mergeGroup: true, fileType: true },
-      }),
-      loadPharmacyAliasMap(userId),
-    ]);
-    const fileById = new Map(files.map(f => [f.id, f]));
-
-    // ملفات تحليل المبيعات: بلا صفوف اليزن، وبلا لكوديشن مكرر في ميركاتو (sales-source.js)
-    let sourceStats = null;
-    if (source) {
-      const before = sales.length;
-      const r = await dropSalesSourceDuplicates(sales, source.files, { items, customers, areas });
-      sales = r.sales;
-      const rowsByFile = new Map();
-      for (const s of sales) rowsByFile.set(s.uploadedFileId, (rowsByFile.get(s.uploadedFileId) || 0) + 1);
-      sourceStats = {
-        files: source.files.map(f => ({ id: f.id, name: f.originalName, kind: fileKind(f), rows: rowsByFile.get(f.id) || 0 })),
-        yazenDropped: r.yazenDropped, conditionDropped: r.conditionDropped, undatedDropped, rowsBefore: before, rows: sales.length,
-      };
-    }
-    const tLookup = Date.now();
-
-    // rawData = صف الإكسل الأصلي كاملاً كـJSON لكل صف. على ملف بـ48 ألف صف هو
-    // أضخم ما يُنقل من قاعدة البيانات، ولا يُستعمل إلا كخطة بديلة لاسم الصيدلية
-    // حين لا يكون للصف عميل مرتبط. فيُجلب لتلك الصفوف وحدها — وفي ملف يُقرأ فيه
-    // عمود العميل صحيحاً لا يُجلب إطلاقاً.
-    let rawById = null;
-    if (sales.some(s => s.customerId == null)) {
-      const rawRows = await prisma.sale.findMany({
-        where:  { ...where, customerId: null },
-        select: { id: true, rawData: true },
-      });
-      rawById = new Map(rawRows.map(r => [r.id, r.rawData]));
-    }
-
-    for (const s of sales) {
-      let pharmaName = (s.customerId != null ? customers.get(s.customerId) : null) || null;
-      const rawJson = pharmaName ? null : rawById?.get(s.id);
-      if (rawJson) {
-        try {
-          const raw = JSON.parse(rawJson);
-          pharmaName = raw.pharmacyName || raw.pharmacy || raw.customer || raw.Customer || raw['اسم الصيدلية'] || raw['الصيدلية'] || raw['العميل'] || null;
-        } catch { /* صف بلا rawData صالح */ }
+  if (hit) {
+    hit.lastUsed = now;
+    salesCache.delete(key); salesCache.set(key, hit); // LRU
+    if (!hit.value) return hit.promise;                // الحساب الأول ما زال جارياً
+    if (now - hit.at < SALES_MAX_AGE_MS) {
+      if (hit.ver !== ver && !hit.refreshing && now - hit.at >= REFRESH_MIN_GAP_MS) {
+        const startVer = ver, startAt = now;
+        hit.refreshing = computeScopedSales(userId, fileIds, withSales)
+          .then(v => { hit.value = v; hit.promise = Promise.resolve(v); hit.ver = startVer; hit.at = startAt; })
+          .catch(e => console.error('[pharmacy-net] background refresh:', e?.message))
+          .finally(() => { hit.refreshing = null; });
       }
-      const itemName = items.get(s.itemId) || '';
-      const repName  = reps.get(s.representativeId) || '';
+      return hit.promise;
+    }
+    if (hit.refreshing) return hit.refreshing.then(() => hit.promise);
+  }
 
-      s._rawPharma  = pharmaName;
-      s._itemName   = itemName;
-      s._areaName   = areas.get(s.areaId) || '';
-      s._repName    = repName;
-      s._normItem   = norm(itemName);
-      s._normRep    = repName ? norm(repName) : '';
-      s._day        = dayKey(s.saleDate);
-      s._iqd        = toIQD(s.totalValue, fileById.get(s.uploadedFileId));
-      // مصدر الطلبية: ملف ميركاتو/المذخر أو ملف مبيعات المكتب (علامة على الملف كله)
-      s._source     = fileById.get(s.uploadedFileId)?.sourceSystem === 'mercato' ? 'mercato' : 'office';
-      s._isReturn   = s.recordType === 'return';
-      // للعرض لكل طلبية: مكتب / ميركاتو / لكوديشن (ملف الفارمسي نت = تصدير المكتب)
-      { const f = fileById.get(s.uploadedFileId); const k = f ? fileKind(f) : 'office'; s._kind = k === 'pharmacyNet' ? 'office' : k; }
-      // مفتاح القيمة في dedupCrossFile: مع ملفات تحليل المبيعات قد يكون ملف الفارمسي نت
-      // وملف المكتب التصدير نفسه بعملتين (USD/IQD) فلا تتطابق القيمة — فيُطابَق بالمصدر
-      // بدلها، كي لا يُطوى مكتب على ميركاتو. null = المفتاح القديم بالقيمة.
-      s._valKey     = withSales ? s._source : null;
-      // مقارنات التواريخ في حلقات التجميع كانت تُنشئ كائنَي Date لكل صف
-      // (‏new Date(a) > new Date(b)‎) — أي عشرات آلاف الكائنات لكل طلب.
-      s._ts         = s.saleDate ? s.saleDate.getTime() : 0;
-    }
-    // ── هوية الصيدلية: المفتاح الموحّد + الدمج اليدوي (PharmacyAlias) ─────────
-    // كل اسم خام يُختزل إلى pharmacyKey، ثم يُتبع الدمج إلى الهدف النهائي. الاسم
-    // المعروض لكل هدف = أكثر الأسماء ورودًا بين أسمائه الأصلية (أو اسم الهدف
-    // المحفوظ). وإن اختزل الاسم إلى مفتاح فارغ (كلمات عامة فقط) نعود لتطبيعه الأصلي.
-    const keyMemo = new Map();
-    const keyOf = (raw) => {
-      let k = keyMemo.get(raw);
-      if (k === undefined) { k = pharmacyKey(raw) || norm(raw); keyMemo.set(raw, k); }
-      return k;
-    };
-    const ownNames = new Map(); // هدف → Map(اسم خام → عدد) للأسماء التي مفتاحها هو الهدف نفسه
-    for (const s of sales) {
-      if (!s._rawPharma) continue;
-      const own = keyOf(s._rawPharma);
-      const canon = aliasMap.get(own)?.toKey ?? own;
-      s._pharmKey = canon;
-      if (own === canon) {
-        if (!ownNames.has(canon)) ownNames.set(canon, new Map());
-        const c = ownNames.get(canon);
-        c.set(s._rawPharma, (c.get(s._rawPharma) || 0) + 1);
-      }
-    }
-    const displayOf = new Map();
-    for (const [canon, names] of ownNames) {
-      displayOf.set(canon, [...names].sort((a, b) => b[1] - a[1])[0][0]);
-    }
-    for (const a of aliasMap.values()) if (!displayOf.has(a.toKey)) displayOf.set(a.toKey, a.toName);
-    // زبون مذخر لا صيدلية (warehouse-names.js) — للوسم في البحث ولاستبعاده عن المندوب العلمي
-    const isWarehouse = makeWarehouseMatcher(await loadWarehouseKeys().catch(() => new Set()));
-    for (const s of sales) {
-      if (!s._rawPharma) { s._pharmaName = null; s._normPharma = ''; s._isWarehouse = false; continue; }
-      s._pharmaName = displayOf.get(s._pharmKey) ?? s._rawPharma;
-      s._normPharma = s._pharmKey;
-      s._isWarehouse = isWarehouse(s._pharmaName) || isWarehouse(s._rawPharma);
-    }
-    const tDerive = Date.now();
-
-    console.log(`[pharmacy-net] scope=${tScope - t0}ms fetch=${tFetch - tScope}ms lookups=${tLookup - tFetch}ms derive=${tDerive - tLookup}ms rows=${sales.length}${sourceStats ? ` withSales yazen-=${sourceStats.yazenDropped} cond-=${sourceStats.conditionDropped}` : ''}`);
-    sales.sourceStats = sourceStats; // للشريط في الواجهة (GET /sources)؛ الفلاتر تُنشئ مصفوفات جديدة بدونه
-    return sales;
-  })();
-
-  const entry = { expiresAt: Date.now() + SALES_CACHE_TTL_MS, promise };
+  const entry = { promise: null, value: null, ver, at: now, lastUsed: now, refreshing: null };
+  entry.promise = computeScopedSales(userId, fileIds, withSales);
+  entry.promise.then(v => { entry.value = v; }, () => { if (salesCache.get(key) === entry) salesCache.delete(key); }); // لا تُخزَّن نتيجة فاشلة
   salesCache.set(key, entry);
-  promise.catch(() => salesCache.delete(key)); // لا تُخزَّن نتيجة فاشلة
-  setTimeout(() => { if (salesCache.get(key) === entry) salesCache.delete(key); }, SALES_CACHE_TTL_MS + 2000);
-  return promise;
+  while (salesCache.size > SALES_MAX_ENTRIES) salesCache.delete(salesCache.keys().next().value);
+  return entry.promise;
+}
+
+async function computeScopedSales(userId, fileIds, withSales) {
+  const t0 = Date.now();
+  const [itemScope, fileScope, source] = await Promise.all([
+    buildItemScopeFilter(userId),
+    withSales ? null : resolveFileScope(userId, fileIds),
+    withSales ? resolveSalesSourceScope(userId, fileIds) : null,
+  ]);
+  const tScope = Date.now();
+
+  const where = { isHidden: false, ...(source ? source.where : fileScope), ...itemScope };
+  let sales = await prisma.sale.findMany({
+    where,
+    select: SALE_SCALAR_SELECT,
+    orderBy: { saleDate: 'desc' },
+  });
+  // صف بلا تاريخ في الإكسل يُخزَّن في الملفات التراكمية بعلامة 1970-01-01 (UNDATED_SENTINEL).
+  // هذه الصفحة كلها «متى آخر طلبية»، فكان يظهر في التنبيهات «20787 يوم» — يُستبعد ويُعدّ.
+  const datedCount = sales.length;
+  sales = sales.filter(s => !isUndatedDate(s.saleDate));
+  const undatedDropped = datedCount - sales.length;
+  const tFetch = Date.now();
+
+  const ids = (pick) => [...new Set(sales.map(pick).filter(v => v != null))];
+  const [customers, items, areas, reps, files, aliasMap] = await Promise.all([
+    nameMap(prisma.customer, ids(s => s.customerId)),
+    nameMap(prisma.item, ids(s => s.itemId)),
+    nameMap(prisma.area, ids(s => s.areaId)),
+    nameMap(prisma.medicalRepresentative, ids(s => s.representativeId)),
+    prisma.uploadedFile.findMany({
+      where:  { id: { in: ids(s => s.uploadedFileId) } },
+      select: { id: true, currencyMode: true, exchangeRate: true, detectedCurrency: true, sourceSystem: true, mergeGroup: true, fileType: true },
+    }),
+    loadPharmacyAliasMap(userId),
+  ]);
+  const fileById = new Map(files.map(f => [f.id, f]));
+
+  // ملفات تحليل المبيعات: بلا صفوف اليزن، وبلا لكوديشن مكرر في ميركاتو (sales-source.js)
+  let sourceStats = null;
+  if (source) {
+    const before = sales.length;
+    const r = await dropSalesSourceDuplicates(sales, source.files, { items, customers, areas });
+    sales = r.sales;
+    const rowsByFile = new Map();
+    for (const s of sales) rowsByFile.set(s.uploadedFileId, (rowsByFile.get(s.uploadedFileId) || 0) + 1);
+    sourceStats = {
+      files: source.files.map(f => ({ id: f.id, name: f.originalName, kind: fileKind(f), rows: rowsByFile.get(f.id) || 0 })),
+      yazenDropped: r.yazenDropped, conditionDropped: r.conditionDropped, undatedDropped, rowsBefore: before, rows: sales.length,
+    };
+  }
+  const tLookup = Date.now();
+
+  // rawData = صف الإكسل الأصلي كاملاً كـJSON لكل صف. على ملف بـ48 ألف صف هو
+  // أضخم ما يُنقل من قاعدة البيانات، ولا يُستعمل إلا كخطة بديلة لاسم الصيدلية
+  // حين لا يكون للصف عميل مرتبط. فيُجلب لتلك الصفوف وحدها — وفي ملف يُقرأ فيه
+  // عمود العميل صحيحاً لا يُجلب إطلاقاً.
+  let rawById = null;
+  if (sales.some(s => s.customerId == null)) {
+    const rawRows = await prisma.sale.findMany({
+      where:  { ...where, customerId: null },
+      select: { id: true, rawData: true },
+    });
+    rawById = new Map(rawRows.map(r => [r.id, r.rawData]));
+  }
+
+  const areaNormById = new Map(); // للبحث: تطبيع اسم المنطقة مرة لكل منطقة لا لكل صف
+  for (const s of sales) {
+    let pharmaName = (s.customerId != null ? customers.get(s.customerId) : null) || null;
+    const rawJson = pharmaName ? null : rawById?.get(s.id);
+    if (rawJson) {
+      try {
+        const raw = JSON.parse(rawJson);
+        pharmaName = raw.pharmacyName || raw.pharmacy || raw.customer || raw.Customer || raw['اسم الصيدلية'] || raw['الصيدلية'] || raw['العميل'] || null;
+      } catch { /* صف بلا rawData صالح */ }
+    }
+    const itemName = items.get(s.itemId) || '';
+    const repName  = reps.get(s.representativeId) || '';
+
+    s._rawPharma  = pharmaName;
+    s._itemName   = itemName;
+    s._areaName   = areas.get(s.areaId) || '';
+    let na = areaNormById.get(s.areaId);
+    if (na === undefined) { na = norm(s._areaName); areaNormById.set(s.areaId, na); }
+    s._normArea   = na;
+    s._repName    = repName;
+    s._normItem   = norm(itemName);
+    s._normRep    = repName ? norm(repName) : '';
+    s._day        = dayKey(s.saleDate);
+    s._iqd        = toIQD(s.totalValue, fileById.get(s.uploadedFileId));
+    // مصدر الطلبية: ملف ميركاتو/المذخر أو ملف مبيعات المكتب (علامة على الملف كله)
+    s._source     = fileById.get(s.uploadedFileId)?.sourceSystem === 'mercato' ? 'mercato' : 'office';
+    s._isReturn   = s.recordType === 'return';
+    // للعرض لكل طلبية: مكتب / ميركاتو / لكوديشن (ملف الفارمسي نت = تصدير المكتب)
+    { const f = fileById.get(s.uploadedFileId); const k = f ? fileKind(f) : 'office'; s._kind = k === 'pharmacyNet' ? 'office' : k; }
+    // مفتاح القيمة في dedupCrossFile: مع ملفات تحليل المبيعات قد يكون ملف الفارمسي نت
+    // وملف المكتب التصدير نفسه بعملتين (USD/IQD) فلا تتطابق القيمة — فيُطابَق بالمصدر
+    // بدلها، كي لا يُطوى مكتب على ميركاتو. null = المفتاح القديم بالقيمة.
+    s._valKey     = withSales ? s._source : null;
+    // مقارنات التواريخ في حلقات التجميع كانت تُنشئ كائنَي Date لكل صف
+    // (‏new Date(a) > new Date(b)‎) — أي عشرات آلاف الكائنات لكل طلب.
+    s._ts         = s.saleDate ? s.saleDate.getTime() : 0;
+  }
+  // ── هوية الصيدلية: المفتاح الموحّد + الدمج اليدوي (PharmacyAlias) ─────────
+  // كل اسم خام يُختزل إلى pharmacyKey، ثم يُتبع الدمج إلى الهدف النهائي. الاسم
+  // المعروض لكل هدف = أكثر الأسماء ورودًا بين أسمائه الأصلية (أو اسم الهدف
+  // المحفوظ). وإن اختزل الاسم إلى مفتاح فارغ (كلمات عامة فقط) نعود لتطبيعه الأصلي.
+  const keyMemo = new Map();
+  const keyOf = (raw) => {
+    let k = keyMemo.get(raw);
+    if (k === undefined) { k = pharmacyKey(raw) || norm(raw); keyMemo.set(raw, k); }
+    return k;
+  };
+  const ownNames = new Map(); // هدف → Map(اسم خام → عدد) للأسماء التي مفتاحها هو الهدف نفسه
+  for (const s of sales) {
+    if (!s._rawPharma) continue;
+    const own = keyOf(s._rawPharma);
+    const canon = aliasMap.get(own)?.toKey ?? own;
+    s._pharmKey = canon;
+    if (own === canon) {
+      if (!ownNames.has(canon)) ownNames.set(canon, new Map());
+      const c = ownNames.get(canon);
+      c.set(s._rawPharma, (c.get(s._rawPharma) || 0) + 1);
+    }
+  }
+  const displayOf = new Map();
+  for (const [canon, names] of ownNames) {
+    displayOf.set(canon, [...names].sort((a, b) => b[1] - a[1])[0][0]);
+  }
+  for (const a of aliasMap.values()) if (!displayOf.has(a.toKey)) displayOf.set(a.toKey, a.toName);
+  // زبون مذخر لا صيدلية (warehouse-names.js) — للوسم في البحث ولاستبعاده عن المندوب العلمي
+  const nameNormMemo = new Map();
+  const nameNorm = (n) => { let v = nameNormMemo.get(n); if (v === undefined) { v = norm(n); nameNormMemo.set(n, v); } return v; };
+  const isWarehouse = makeWarehouseMatcher(await loadWarehouseKeys().catch(() => new Set()));
+  for (const s of sales) {
+    if (!s._rawPharma) { s._pharmaName = null; s._normPharma = ''; s._normPharmaName = ''; s._isWarehouse = false; continue; }
+    s._pharmaName = displayOf.get(s._pharmKey) ?? s._rawPharma;
+    s._normPharmaName = nameNorm(s._pharmaName);
+    s._normPharma = s._pharmKey;
+    s._isWarehouse = isWarehouse(s._pharmaName) || isWarehouse(s._rawPharma);
+  }
+  const tDerive = Date.now();
+
+  console.log(`[pharmacy-net] scope=${tScope - t0}ms fetch=${tFetch - tScope}ms lookups=${tLookup - tFetch}ms derive=${tDerive - tLookup}ms rows=${sales.length}${sourceStats ? ` withSales yazen-=${sourceStats.yazenDropped} cond-=${sourceStats.conditionDropped}` : ''}`);
+  sales.sourceStats = sourceStats; // للشريط في الواجهة (GET /sources)؛ الفلاتر تُنشئ مصفوفات جديدة بدونه
+  return sales;
 }
 
 /**
@@ -237,7 +287,11 @@ export async function getScopedSales(userId, fileIds, { withSales = false } = {}
  * @returns {Promise<{valid: boolean, itemIds: number[]|null}>} valid=false يعني
  *   شركة بلا مدير قابل للتحديد؛ itemIds=null (مع valid=true) يعني بلا تقييد.
  */
-export async function resolveCompanyItemScope(companyId) {
+export function resolveCompanyItemScope(companyId) {
+  // مُذكَّرة: البحث يستدعيها لكل شركة يطابق اسمها ما يُكتب، مع كل حرف.
+  return versionMemo(`pn:companyScope:${companyId}`, () => loadCompanyItemScope(companyId), 5 * 60 * 1000);
+}
+async function loadCompanyItemScope(companyId) {
   const mgrAssignment = await prisma.userCompanyAssignment.findFirst({
     where: { companyId, isPrimary: true, user: { role: 'company_manager', isActive: true } },
     select: { userId: true },
@@ -253,15 +307,25 @@ export async function resolveCompanyItemScope(companyId) {
  * الحسابات/الملفات (راجع مذكرة duplicate-area-bug). مُستخرَجة لنفس سبب
  * resolveCompanyItemScope أعلاه.
  */
-export async function resolveRepAreaScopeIds(repId) {
+export function resolveRepAreaScopeIds(repId) {
+  // مُذكَّرة لكل مندوب، والقيمة مشتركة: Set للقراءة فقط (has) — لا تُعدَّل.
+  // كان البحث بحرف واحد («م») يطابق عشرات المندوبين، فيقرأ لكل واحد جدول المناطق
+  // كله ويطبّعه — 25 إلى 129 ثانية لطلب بحث واحد على الإنتاج.
+  return versionMemo(`pn:repAreas:${repId}`, () => loadRepAreaScopeIds(repId), 5 * 60 * 1000);
+}
+const normalizedAreas = () => versionMemo('pn:allAreasNorm', async () => {
+  const all = await prisma.area.findMany({ select: { id: true, name: true } });
+  return all.map(a => ({ id: a.id, n: norm(a.name) }));
+}, 5 * 60 * 1000);
+async function loadRepAreaScopeIds(repId) {
   const areaLinks = await prisma.scientificRepArea.findMany({ where: { scientificRepId: repId }, select: { areaId: true } });
   const directIds = areaLinks.map(a => a.areaId);
   const areaIdSet = new Set(directIds);
   if (directIds.length > 0) {
-    const allAreas = await prisma.area.findMany({ select: { id: true, name: true } });
+    const allAreas = await normalizedAreas();
     const directSet = new Set(directIds);
-    const assignedNorms = new Set(allAreas.filter(a => directSet.has(a.id)).map(a => norm(a.name)));
-    for (const a of allAreas) if (assignedNorms.has(norm(a.name))) areaIdSet.add(a.id);
+    const assignedNorms = new Set(allAreas.filter(a => directSet.has(a.id)).map(a => a.n));
+    for (const a of allAreas) if (assignedNorms.has(a.n)) areaIdSet.add(a.id);
   }
   return areaIdSet;
 }
