@@ -127,6 +127,7 @@ export default function SalesDataPage() {
 
   const [selectedItems, setSelectedItems] = useState<string[]>([]);
   const [itemQuery, setItemQuery]         = useState('');
+  const [suggestOpen, setSuggestOpen]     = useState(false);
   // normColHeader (not just toLowerCase) so Arabic spelling variants (ة/ه، ى/ي،
   // تشكيل، أ/إ/آ) don't silently break matching against region/warehouse names —
   // those come raw from Excel header cells and are far more likely to carry such
@@ -730,6 +731,21 @@ table{border-collapse:collapse;width:100%}
   // كان هنا نسخة ثانية من المنطق تختلف قليلاً عن التي يستعملها الدمج والخادم).
   const priceCol = useMemo(() => activeFile ? detectPriceCol(activeFile) : '', [activeFile]);
   const itemNameCol = useMemo(() => activeFile ? detectItemNameCol(activeFile) : '', [activeFile]);
+  // اقتراحات البحث: أسماء ايتمات تبدأ بما كُتب أولاً، ثم التي تحتويه
+  const itemSuggestions = useMemo(() => {
+    const q = normColHeader(itemQuery).trim();
+    if (!activeFile || !itemNameCol || q.length < 2) return [] as string[];
+    const names = [...new Set(activeFile.rows.map(r => String(r[itemNameCol] ?? '').trim()).filter(Boolean))];
+    const starts: string[] = [], has: string[] = [];
+    for (const n of names) {
+      const k = normColHeader(n);
+      if (k === q) continue;
+      if (k.startsWith(q) || k.split(/\s+/).some(w => w.startsWith(q))) starts.push(n);
+      else if (k.includes(q)) has.push(n);
+    }
+    starts.sort((a, b) => a.localeCompare(b)); has.sort((a, b) => a.localeCompare(b));
+    return [...starts, ...has].slice(0, 8);
+  }, [activeFile, itemNameCol, itemQuery]);
 
 
   // Returns display value: if showValue is on, multiply qty by price.
@@ -1401,14 +1417,26 @@ table{border-collapse:collapse;width:100%}
 
             {/* Item search — always at top */}
             <div style={{ marginBottom: 14, display: 'flex', alignItems: 'center', gap: 8 }}>
-              <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 6, background: 'var(--c-bg)', border: `1.5px solid ${itemQuery || selectedItems.length > 0 ? 'var(--c-accent)' : 'var(--c-border)'}`, borderRadius: 10, padding: '7px 12px', boxShadow: itemQuery || selectedItems.length > 0 ? '0 0 0 3px rgba(99,102,241,0.08)' : 'none' }}>
+              <div style={{ flex: 1, position: 'relative', display: 'flex', alignItems: 'center', gap: 6, background: 'var(--c-bg)', border: `1.5px solid ${itemQuery || selectedItems.length > 0 ? 'var(--c-accent)' : 'var(--c-border)'}`, borderRadius: 10, padding: '7px 12px', boxShadow: itemQuery || selectedItems.length > 0 ? '0 0 0 3px rgba(99,102,241,0.08)' : 'none' }}>
                 <Icon name="search" size={15} />
                 <input
                   value={itemQuery}
-                  onChange={e => { setItemQuery(e.target.value); setSelectedItems([]); setPage(1); }}
+                  onChange={e => { setItemQuery(e.target.value); setSelectedItems([]); setSuggestOpen(true); setPage(1); }}
+                  onFocus={() => setSuggestOpen(true)}
+                  onBlur={() => setTimeout(() => setSuggestOpen(false), 150)}
                   placeholder="ابحث عن ايتم أو شركة أو منطقة أو مخزن… (اكتب أكثر من كلمة مفصولة بمسافة)"
                   style={{ flex: 1, fontSize: 13, border: 'none', outline: 'none', background: 'transparent', direction: 'rtl', color: 'var(--c-text-primary)' }}
                 />
+                {suggestOpen && itemSuggestions.length > 0 && (
+                  <div className="sd-sugg" style={{ position: 'absolute', top: 'calc(100% + 4px)', right: 0, left: 0, zIndex: 40, background: '#fff', border: '1.5px solid var(--c-border)', borderRadius: 10, boxShadow: '0 8px 24px rgba(15,23,42,0.14)', maxHeight: 260, overflowY: 'auto' }}>
+                    {itemSuggestions.map(name => (
+                      <button key={name}
+                        onMouseDown={e => { e.preventDefault(); setItemQuery(name); setSelectedItems([name]); setSuggestOpen(false); setPage(1); }}
+                        style={{ display: 'block', width: '100%', textAlign: 'left', direction: 'ltr', padding: '8px 12px', background: '#fff', border: 'none', borderBottom: '1px solid var(--c-border-light)', cursor: 'pointer', fontSize: 12.5, fontWeight: 600, color: 'var(--c-text-primary)' }}
+                      >{name}</button>
+                    ))}
+                  </div>
+                )}
                 {(itemQuery || selectedItems.length > 0) && (
                   <button onMouseDown={e => { e.preventDefault(); setItemQuery(''); setSelectedItems([]); setShortageOnlyMode(false); setPage(1); }} style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--c-text-muted)', fontSize: 16, padding: 0, lineHeight: 1 }}>×</button>
                 )}
@@ -1699,7 +1727,7 @@ table{border-collapse:collapse;width:100%}
                   </span>
                 )}
               </div>
-              {showRemaining && (
+              {showRemaining && (remErr || remLoading || !remActive || !remData?.hasLedger) && (
                 <div style={{ marginBottom: 10, padding: '8px 12px', borderRadius: 10, fontSize: 12, fontWeight: 600,
                   background: remErr ? 'var(--c-danger-bg)' : 'var(--c-accent-light)', color: remErr ? 'var(--c-danger)' : 'var(--c-accent)',
                   border: `1px solid ${remErr ? 'var(--c-danger)' : 'var(--c-accent)'}`, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
