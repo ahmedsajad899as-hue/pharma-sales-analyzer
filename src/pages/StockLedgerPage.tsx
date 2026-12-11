@@ -21,6 +21,7 @@ import type { IconName } from '../config/icons';
 import StockMovementImportModal, { isPendingEmpty } from '../components/StockMovementImportModal';
 import type { PendingMatches, StockNameChoices } from '../components/StockMovementImportModal';
 import { getAuthToken } from '../lib/authStorage';
+import { movementSourceShort, movementQtyLabel } from '../components/StockRemainingModal';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -96,23 +97,6 @@ interface Movement {
   itemName: string; batch: { id: number; name: string; kind: string };
   rawRow?: string | null;
 }
-/** وصف مصدر حركة تلقائية: الصيدلية/رقم الطلبية/الملف */
-function movementSource(m: Movement): string {
-  if (!m.rawRow) return m.batch?.name ?? '';
-  try {
-    const r = JSON.parse(m.rawRow);
-    if (!r?.auto) return m.batch?.name ?? '';
-    const parts = [
-      r.ret ? 'إرجاع' : '',
-      r.pharmacy ? `ص. ${r.pharmacy}` : '',
-      r.area ? r.area : '',
-      r.orderNo ? `طلبية ${r.orderNo}` : '',
-      `ملف: ${r.file}`,
-    ].filter(Boolean);
-    return parts.join(' · ');
-  } catch { return m.batch?.name ?? ''; }
-}
-
 /** صف مجرَّد تُطبَّق عليه لوحة التصفية — رصيد أو بند تنبيه (مع مذخره) */
 interface FilterRow {
   warehouseId: number; region: string; itemKey: string; itemName: string;
@@ -1025,8 +1009,8 @@ function HistoryModal({ data, onClose }: { data: { row: Balance; movements: Move
                   <tr key={m.id}>
                     <td className="sl-dim">{fmtDate(m.movementDate)}</td>
                     <td><span className={`badge ${KIND_META[m.direction].badge}`}>{KIND_META[m.direction].label}</span></td>
-                    <td className="sl-strong">{fmtNum(m.qty)}</td>
-                    <td className="sl-dim">{movementSource(m)}</td>
+                    <td className="sl-strong">{movementQtyLabel(m)}</td>
+                    <td className="sl-dim">{movementSourceShort(m)}</td>
                   </tr>
                 ))}
                 {!movements.length && <tr><td colSpan={4} className="empty-row">لا حركات</td></tr>}

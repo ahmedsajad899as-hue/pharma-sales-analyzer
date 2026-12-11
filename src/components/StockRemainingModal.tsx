@@ -29,14 +29,24 @@ const KIND: Record<Movement['direction'], { label: string; badge: string }> = {
 const fmt = (n: number) => Number(n).toLocaleString('en');
 const fmtDate = (v: string) => { const d = new Date(v); return isNaN(+d) ? '—' : `${d.getDate()}/${d.getMonth() + 1}/${d.getFullYear()}`; };
 
-function sourceOf(m: Movement): string {
-  if (!m.rawRow) return m.batch?.name ?? '';
-  try {
-    const r = JSON.parse(m.rawRow);
-    if (!r?.auto) return m.batch?.name ?? '';
-    return [r.ret ? 'إرجاع' : '', r.pharmacy ? `ص. ${r.pharmacy}` : '', r.area || '', r.orderNo ? `طلبية ${r.orderNo}` : '', r.file ? `ملف: ${r.file}` : '']
-      .filter(Boolean).join(' · ');
-  } catch { return m.batch?.name ?? ''; }
+const parseRaw = (m: { rawRow?: string | null }) => { try { return m.rawRow ? JSON.parse(m.rawRow) : null; } catch { return null; } };
+
+/** مصدر حركة مختصر: الصيدلية · المنطقة · ميركاتو/لكوديشن/المكتب — بلا رقم فاتورة ولا اسم ملف */
+export function movementSourceShort(m: { rawRow?: string | null; batch?: { name: string } | null }): string {
+  const r = parseRaw(m);
+  if (!r?.auto) return m.batch?.name ?? '';
+  const file = String(r.file ?? '');
+  const src = r.src === 'condition' || /لكوديشن|كوديشن/.test(file) ? 'لكوديشن'
+    : r.src === 'office' ? 'المكتب'
+    : 'ميركاتو';
+  return [r.ret ? 'إرجاع' : '', r.pharmacy || '', r.area || '', src].filter(Boolean).join(' · ');
+}
+
+/** الكمية «10+1» حين يوجد بونص */
+export function movementQtyLabel(m: { qty: number; rawRow?: string | null }): string {
+  const r = parseRaw(m);
+  if (r?.auto && typeof r.q === 'number' && r.b > 0) return `${fmt(r.q)}+${fmt(r.b)}`;
+  return fmt(m.qty);
 }
 
 export default function StockRemainingModal({ itemName, title, cells, onClose }: {
@@ -124,8 +134,8 @@ export default function StockRemainingModal({ itemName, title, cells, onClose }:
                           <tr key={m.id}>
                             <td style={{ ...td, color: 'var(--c-text-muted)' }}>{fmtDate(m.movementDate)}</td>
                             <td style={td}><span className={`badge ${KIND[m.direction]?.badge ?? ''}`}>{KIND[m.direction]?.label ?? m.direction}</span></td>
-                            <td style={{ ...td, fontWeight: 700 }}>{fmt(m.qty)}</td>
-                            <td style={{ ...td, textAlign: 'right', whiteSpace: 'normal', color: 'var(--c-text-secondary)' }}>{sourceOf(m)}</td>
+                            <td style={{ ...td, fontWeight: 700 }}>{movementQtyLabel(m)}</td>
+                            <td style={{ ...td, textAlign: 'right', whiteSpace: 'normal', color: 'var(--c-text-secondary)' }}>{movementSourceShort(m)}</td>
                           </tr>
                         ))}
                   </tbody>

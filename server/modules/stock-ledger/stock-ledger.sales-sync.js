@@ -285,7 +285,9 @@ async function rebuild(writeId, files, since) {
           if (!whName) continue;
           kind = 'in';
         }
-        const qty = (Math.abs(s.quantity || 0) + bonusOf(raw)) * sign;
+        const baseQty = Math.abs(s.quantity || 0);
+        const bonus = bonusOf(raw);
+        const qty = (baseQty + bonus) * sign;
         if (!qty) continue;
 
         const pharmacy = isMercato ? pharmacyNameFromRawData(s.rawData) : '';
@@ -319,6 +321,8 @@ async function rebuild(writeId, files, since) {
           qty, direction: kind, movementDate: s.saleDate,
           rawRow: JSON.stringify({
             auto: true, file: f.originalName, saleId: s.id,
+            src: isCondition ? 'condition' : (isMercato ? 'mercato' : 'office'),
+            q: baseQty, b: bonus,
             ...(pharmacy ? { pharmacy } : {}), ...(orderNo ? { orderNo } : {}),
             ...(s.area?.name ? { area: s.area.name } : {}),
             ...(sign < 0 ? { ret: true } : {}),
