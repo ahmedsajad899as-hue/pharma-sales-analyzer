@@ -51,6 +51,7 @@ export default function WarehouseRegistryView({ base, headers, query = '' }: Pro
   const [prov, setProv] = useState('');
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState({ name: '', province: '', aliases: '' });
+  const [importing, setImporting] = useState(false);
   const [ai, setAi] = useState<Map<string, AiProposal> | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
 
@@ -184,12 +185,14 @@ export default function WarehouseRegistryView({ base, headers, query = '' }: Pro
         </button>
         <div style={{ flex: 1 }} />
         {msg && <span style={{ color: 'var(--c-success, #059669)', fontSize: 12, fontWeight: 700 }}>✓ {msg}</span>}
+        {tab === 'list' && <button style={btn} onClick={() => setImporting(v => !v)}>📥 الأساس من ملف ستوك</button>}
         {tab === 'list' && <button style={btnPrimary} onClick={() => setAdding(a => !a)}>+ مذخر جديد</button>}
       </div>
       {err && <div style={{ ...card, background: '#fef2f2', color: '#b91c1c', fontSize: 13 }}>{err}</div>}
 
       {tab === 'list' && (
         <>
+          {importing && <StockImport call={call} onDone={async (m) => { flash(m); setImporting(false); await Promise.all([load(), loadUnknown()]); }} onError={setErr} />}
           {adding && (
             <div style={{ ...card, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               <input style={{ ...input, flex: '1 1 160px' }} placeholder="اسم المذخر" value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} />
@@ -361,5 +364,85 @@ function UnknownRow({ u, rows, ai, onLink, onCreate }: {
         </div>
       </td>
     </tr>
+  );
+}
+
+interface PlanRow {
+  action: 'same' | 'rename' | 'province' | 'create'; name: string; zone: string | null; province: string | null;
+  existingName?: string; existingProvince?: string | null; ambiguous?: string[] | null;
+}
+const ACTION_LABEL: Record<PlanRow['action'], { t: string; c: string }> = {
+  same:     { t: 'موجود كما هو', c: 'var(--c-text-muted, #64748b)' },
+  rename:   { t: 'يُوحَّد الاسم', c: '#b45309' },
+  province: { t: 'تُصحَّح المحافظة', c: '#2563eb' },
+  create:   { t: 'مذخر جديد', c: 'var(--c-success, #059669)' },
+};
+
+/** «الأساس من ملف ستوك»: أسماء أعمدة ملف الستوك = الأسماء الأساسية لكل محافظة */
+function StockImport({ call, onDone, onError }: {
+  call: (path: string, method?: string, body?: unknown) => Promise<any>;
+  onDone: (msg: string) => void; onError: (m: string) => void;
+}) {
+  const [files, setFiles] = useState<{ id: number; name: string; uploadedAt: string; owner: string }[] | null>(null);
+  const [fileId, setFileId] = useState<number | ''>('');
+  const [plan, setPlan] = useState<PlanRow[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => { call('/stock-files').then(j => setFiles(j.files)).catch(e => { onError(e.message); setFiles([]); }); }, [call]);
+  const preview = async () => {
+    if (fileId === '') return;
+    setBusy(true); setPlan(null);
+    try { setPlan((await call(`/stock-files/${fileId}/preview`)).plan); } catch (e: any) { onError(e.message); }
+    finally { setBusy(false); }
+  };
+  const apply = async () => {
+    setBusy(true);
+    try {
+      const j = await call(`/stock-files/${fileId}/apply`, 'POST', {});
+      if (j.errors?.length) onError(`لم يُطبَّق ${j.errors.length}: ${j.errors.slice(0, 6).join(' · ')}`);
+      onDone(`أُضيف ${j.created} · وُحّد ${j.renamed} · صُحّحت محافظة ${j.province} · موجود ${j.same}`);
+    } catch (e: any) { onError(e.message); }
+    finally { setBusy(false); }
+  };
+  const counts = (plan ?? []).reduce((m, p) => ({ ...m, [p.action]: (m[p.action] ?? 0) + 1 }), {} as Record<string, number>);
+  const byProv = new Map<string, PlanRow[]>();
+  for (const p of plan ?? []) { const k = p.province ?? p.zone ?? '—'; if (!byProv.has(k)) byProv.set(k, []); byProv.get(k)!.push(p); }
+  return (
+    <div style={{ ...card, display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div style={{ fontSize: 12, color: 'var(--c-text-muted)' }}>
+        أسماء أعمدة ملف الستوك تصير الأسماء الأساسية لمذاخر كل محافظة (مناطق بغداد: الرصافة والحارثية = بغداد).
+        المذخر الموجود بنفس المحافظة يأخذ اسم الملف ويبقى اسمه القديم اسماً بديلاً؛ غير الموجود يُضاف.
+        نفس الاسم في محافظتين = مذخران منفصلان.
+      </div>
+      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <select style={{ ...input, minWidth: 260 }} value={fileId} onChange={e => { setFileId(e.target.value ? Number(e.target.value) : ''); setPlan(null); }}>
+          <option value="">{files === null ? 'جاري التحميل…' : 'اختر ملف الستوك…'}</option>
+          {(files ?? []).map(f => <option key={f.id} value={f.id}>{f.name} — {new Date(f.uploadedAt).toLocaleDateString('en-GB')}{f.owner ? ` · ${f.owner}` : ''}</option>)}
+        </select>
+        <button style={btn} disabled={fileId === '' || busy} onClick={preview}>{busy && !plan ? 'جاري…' : 'معاينة'}</button>
+        {plan && (
+          <button style={btnPrimary} disabled={busy} onClick={apply}>
+            {busy ? 'جاري التطبيق…' : `تطبيق (${(counts.create ?? 0)} جديد · ${(counts.rename ?? 0)} توحيد · ${(counts.province ?? 0)} محافظة)`}
+          </button>
+        )}
+      </div>
+      {plan && (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 420, overflowY: 'auto' }}>
+          {[...byProv.entries()].map(([p, list]) => (
+            <div key={p}>
+              <div style={{ fontWeight: 800, fontSize: 12, marginBottom: 4 }}>{p} <span style={{ color: 'var(--c-text-muted)', fontWeight: 500 }}>· {list.length}</span></div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {list.map((r, i) => (
+                  <span key={i} title={r.existingName ? `حالياً: ${r.existingName}${r.existingProvince ? ` (${r.existingProvince})` : ''}` : (r.ambiguous ? `تطابق أكثر من مذخر: ${r.ambiguous.join('، ')}` : '')}
+                    style={{ ...chip, background: '#fff', color: ACTION_LABEL[r.action].c, borderColor: 'currentColor' }}>
+                    {r.name}{r.zone && r.zone !== p ? <span style={{ opacity: 0.6 }}>· {r.zone}</span> : null}
+                    <span style={{ fontSize: 10, opacity: 0.8 }}>— {ACTION_LABEL[r.action].t}{r.action === 'rename' && r.existingName ? ` (كان: ${r.existingName})` : ''}</span>
+                  </span>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }

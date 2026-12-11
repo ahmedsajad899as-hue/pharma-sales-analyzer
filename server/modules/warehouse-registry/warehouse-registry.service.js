@@ -306,3 +306,79 @@ export async function applyBulk(officeId, userId, { links = [], creates = [] } =
   }
   return done;
 }
+
+// ─── الأساس من ملف ستوك ───────────────────────────────────────
+// ملف الستوك (مصفوفة: صف المناطق ثم صف المذاخر) هو مرجع أسماء المذاخر لكل محافظة
+// (قرار 2026-12-12): اسم العمود = الاسم الأساس، والمنطقة تحدد المحافظة (زونات بغداد
+// «الرصافة/الحارثية م/الحارثية ح» = بغداد). نفس الاسم في محافظتين = مذخران.
+
+export async function stockFiles(officeId) {
+  const files = await prisma.salesDataFile.findMany({
+    where: { user: { officeId } },
+    select: { id: true, name: true, uploadedAt: true, user: { select: { displayName: true, username: true } } },
+    orderBy: { uploadedAt: 'desc' }, take: 60,
+  });
+  return files.map(f => ({ id: f.id, name: f.name, uploadedAt: f.uploadedAt, owner: f.user?.displayName?.trim() || f.user?.username || '' }));
+}
+
+async function planFromStockFile(officeId, fileId) {
+  const { asArray } = await import('../../lib/stockMatrix.js');
+  const file = await prisma.salesDataFile.findFirst({ where: { id: Number(fileId) || 0, user: { officeId } } });
+  if (!file) throw new RegistryError('ملف الستوك غير موجود', 404);
+  const cols = asArray(file.areaCols)
+    .map(c => ({ name: clean(c?.label), zone: clean(c?.region, 60) }))
+    .filter(c => c.name);
+  if (!cols.length) throw new RegistryError('لا أعمدة مذاخر في هذا الملف');
+
+  const reg = await loadRegistry(officeId);
+  const taken = new Set(); // مذاخر القاعدة التي طوبقت (لا تُطابَق مرتين)
+  const seen = new Set();  // اسم|محافظة مكرر داخل الملف
+  const plan = [];
+  for (const c of cols) {
+    const province = provinceOfRegion(c.zone);
+    const key = warehouseNameKey(c.name);
+    const dupKey = `${key}|${province ?? c.zone ?? ''}`;
+    if (seen.has(dupKey)) continue;
+    seen.add(dupKey);
+    // مذخر القاعدة بنفس المحافظة ونفس الاسم (أو اسمه الأساس قبل «/»)؛ وإلا بلا محافظة
+    const cands = (reg.byKey.get(key) ?? []).filter(e => !taken.has(e.id));
+    const same = cands.filter(e => province && e.province === province);
+    const noProv = cands.filter(e => !e.province);
+    const hit = same.length === 1 ? same[0] : (!same.length && noProv.length === 1 ? noProv[0] : null);
+    if (hit) {
+      taken.add(hit.id);
+      const rename = warehouseNameKey(hit.name) !== key || hit.name.trim() !== c.name;
+      plan.push({ action: rename ? 'rename' : (hit.province === province ? 'same' : 'province'), name: c.name, zone: c.zone, province, existingId: hit.id, existingName: hit.name, existingProvince: hit.province });
+    } else {
+      plan.push({ action: 'create', name: c.name, zone: c.zone, province, ambiguous: same.length > 1 ? same.map(e => e.name) : null });
+    }
+  }
+  return { file: { id: file.id, name: file.name }, plan };
+}
+
+export async function stockFilePreview(officeId, fileId) {
+  return planFromStockFile(officeId, fileId);
+}
+
+/** تطبيق: الاسم الأساس من الملف، الاسم القديم يُحفظ اسماً بديلاً، والمحافظة صريحة */
+export async function stockFileApply(officeId, userId, fileId) {
+  const { plan } = await planFromStockFile(officeId, fileId);
+  const done = { renamed: 0, created: 0, province: 0, same: 0, errors: [] };
+  for (const p of plan) {
+    try {
+      if (p.action === 'create') {
+        await create(officeId, userId, { name: p.name, province: p.province });
+        done.created++;
+      } else if (p.action === 'rename') {
+        const w = await getEntry(officeId, p.existingId);
+        const aliases = [...(w.aliases ?? []), w.name].filter(a => warehouseNameKey(a) !== warehouseNameKey(p.name));
+        await update(officeId, w.id, { name: p.name, province: p.province, aliases });
+        done.renamed++;
+      } else if (p.action === 'province') {
+        await update(officeId, p.existingId, { province: p.province });
+        done.province++;
+      } else done.same++;
+    } catch (e) { done.errors.push(`${p.name} (${p.province ?? p.zone}): ${e.message}`); }
+  }
+  return done;
+}

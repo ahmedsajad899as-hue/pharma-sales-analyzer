@@ -23,6 +23,9 @@ const wrap = (fn) => async (req, res) => {
 function mount(router, ctxOf) {
   router.get('/', wrap(async (req, res) => { const c = await ctxOf(req); res.json({ success: true, ...(await svc.list(c.officeId)) }); }));
   router.get('/suggestions', wrap(async (req, res) => { const c = await ctxOf(req); res.json({ success: true, ...(await svc.suggestions(c.officeId)) }); }));
+  router.get('/stock-files', wrap(async (req, res) => { const c = await ctxOf(req); res.json({ success: true, files: await svc.stockFiles(c.officeId) }); }));
+  router.get('/stock-files/:fileId/preview', wrap(async (req, res) => { const c = await ctxOf(req); res.json({ success: true, ...(await svc.stockFilePreview(c.officeId, req.params.fileId)) }); }));
+  router.post('/stock-files/:fileId/apply', wrap(async (req, res) => { const c = await ctxOf(req); res.json({ success: true, ...(await svc.stockFileApply(c.officeId, c.userId, req.params.fileId)) }); }));
   router.post('/suggestions/ai', wrap(async (req, res) => { const c = await ctxOf(req); res.json({ success: true, ...(await svc.aiSuggestions(c.officeId)) }); }));
   router.post('/bulk', wrap(async (req, res) => { const c = await ctxOf(req); res.json({ success: true, ...(await svc.applyBulk(c.officeId, c.userId, req.body)) }); }));
   router.post('/', wrap(async (req, res) => { const c = await ctxOf(req); res.json({ success: true, data: await svc.create(c.officeId, c.userId, req.body) }); }));
