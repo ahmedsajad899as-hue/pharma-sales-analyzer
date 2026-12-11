@@ -5562,6 +5562,39 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                   {/* بلا قيد ارتفاع ولا تمرير داخلي بطلب صريح: عدد المحافظات ثابت
                       وقليل (≤19)، فالجدول كاملاً + سطر الإجمالي يظهران دفعة واحدة
                       بلا حاجة للنزول. overflowX وحده يبقى للشاشات الضيقة. */}
+                  {/* الهاتف: بطاقة لكل محافظة (الاسم + الإجمالي، وتحتها الشركات بعمودين) بدل جدول
+                      أعمدته الشركات — كل شيء بعرض الشاشة بلا تمرير جانبي. الكمبيوتر: الجدول كما هو. */}
+                  {isMobile ? (() => {
+                    const showCol = (ci: number) => ci !== otherIdx || showOtherItemsCol;
+                    const card = (key: string, title: string, cells: number[], total: number, isTotal = false) => (
+                      <div key={key} style={{ background: isTotal ? '#f1f5f9' : '#fff', border: `1px solid ${isTotal ? '#94a3b8' : '#e2e8f0'}`, borderRadius: 10, padding: '8px 10px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
+                          <span style={{ fontSize: 13.5, fontWeight: 800, color: '#111827' }}>{title}</span>
+                          <span style={{ fontSize: 13.5, fontWeight: 900, color: total < 0 ? '#b91c1c' : '#111827', whiteSpace: 'nowrap' }}>{fmtValSigned(total)}</span>
+                        </div>
+                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '3px 12px', marginTop: 6, paddingTop: 6, borderTop: '1px dashed #e2e8f0' }}>
+                          {companies.map((co, ci) => showCol(ci) && cells[ci] !== 0 ? (
+                            <div key={co} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 6, fontSize: 11.5, minWidth: 0 }}>
+                              <span style={{ color: ci === otherIdx ? '#94a3b8' : '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontStyle: ci === otherIdx ? 'italic' : undefined }}>{co}</span>
+                              <span style={{ fontWeight: 700, color: cells[ci] < 0 ? '#b91c1c' : '#1e293b', whiteSpace: 'nowrap' }}>{fmtValSigned(cells[ci])}</span>
+                            </div>
+                          ) : null)}
+                        </div>
+                      </div>
+                    );
+                    return (
+                      <div style={{ display: 'grid', gap: 8 }}>
+                        {otherIdx >= 0 && (
+                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: '#475569', justifySelf: 'start' }}>
+                            <input type="checkbox" checked={showOtherItemsCol} onChange={() => setShowOtherItemsCol(v => !v)} />
+                            إظهار {companies[otherIdx]}
+                          </label>
+                        )}
+                        {rows.map(row => card(row.provinceName, row.provinceName, row.cells, row.rowTotal))}
+                        {card('__total', 'الإجمالي الكلي', companyTotals, grandTotal, true)}
+                      </div>
+                    );
+                  })() : (
                   <div style={{ overflowX: 'auto', border: '1px solid #94a3b8' }}>
                     <table style={{ borderCollapse: 'collapse', width: '100%' }}>
                       <thead>
@@ -5606,6 +5639,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                       </tfoot>
                     </table>
                   </div>
+                  )}
                   {Math.abs(coverageGap) > 1 && (
                     <div style={{ marginTop: 8, padding: '8px 12px', border: '1px solid #94a3b8', background: '#f8fafc', fontSize: 12, color: '#111827' }}>
                       تنبيه: مجموع أعمدة الشركات ({fmtValSigned(assignedTotal)}) يقلّ عن صافي كل المحافظات ({fmtValSigned(provinceNetTotal)}) بمقدار {fmtValSigned(coverageGap)} — مبيع لم يُنسَب لأي شركة.
@@ -5806,7 +5840,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                         <tr>
                           <th style={{ ...pivotTh, width: M ? 16 : 28 }}></th>
                           {M
-                            ? <th style={{ ...pivotTh, textAlign: 'right' }}>المندوب / المذخر</th>
+                            ? <th style={{ ...pivotTh, textAlign: 'right' }}>المذخر / المندوب</th>
                             : <><th style={{ ...pivotTh, textAlign: 'right' }}>المندوب التجاري</th>
                                 <th style={{ ...pivotTh, textAlign: 'right' }}>المذخر</th></>}
                           <th style={pivotTh}>{qtyLabel}</th>
@@ -5822,8 +5856,8 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                                 <td style={{ ...pivotTd, color: '#64748b' }}>{expanded ? '▾' : '◂'}</td>
                                 {M
                                   ? <td style={{ ...pivotTd, textAlign: 'right' }}>
-                                      <div style={{ fontWeight: 700 }}>{row.repName}</div>
-                                      <div style={{ fontSize: 10.5, color: '#64748b', marginTop: 1 }}>🏬 {row.warehouseName}</div>
+                                      <div style={{ fontWeight: 700 }}>🏬 {row.warehouseName}</div>
+                                      <div style={{ fontSize: 10.5, color: '#64748b', marginTop: 1 }}>{row.repName}</div>
                                     </td>
                                   : <><td style={{ ...pivotTd, textAlign: 'right', fontWeight: 700 }}>{row.repName}</td>
                                       <td style={{ ...pivotTd, textAlign: 'right' }}>{row.warehouseName}</td></>}
