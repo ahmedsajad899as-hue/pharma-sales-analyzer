@@ -3627,6 +3627,9 @@ model OrderWarehouse {
   notes       String?
   province    String? // محافظة المذخر — تجميع الدليل (فارغ = تُستنتج من الاسم بعد «/»)
   handle      String? // معرّف الحساب (@يوزر أو رابط) حين لا يتوفر رقم
+  // ── قاعدة أسماء المذاخر (صفحة «قاعدة المذاخر») ──
+  aliases         String[] @default([]) // أسماء بديلة: «العناية» = «العناية الطبية» = «العناية المتميزة» — مطابقة كل الملفات
+  commercialRepId Int? // المندوب التجاري الخاص بالمذخر (User.id، بلا FK — راجع MANUAL_REFS)
   // ── الإرسال الآلي عبر البوت (warehouse-dispatch) ──
   channel            String    @default("cloud") // cloud = رقم البوت الرسمي | group = كروب عبر رقم الكروبات | manual = لا إرسال آلي
   waId               String? // phone مطبَّعاً (9647…) — مطابقة ردود المذخر الواردة

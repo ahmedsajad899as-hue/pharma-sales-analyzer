@@ -30,12 +30,20 @@ export async function loadKnownWarehouseKeys() {
   if (warehouseCache && Date.now() - warehouseCache.at < WAREHOUSE_CACHE_MS) return warehouseCache.keys;
   const keys = new Set();
   try {
-    const [whs, links] = await Promise.all([
+    const [whs, links, registry] = await Promise.all([
       prisma.stockWarehouse.findMany({ select: { name: true } }),
       prisma.warehouseNameLink.findMany({ select: { fromName: true } }),
+      // قاعدة المذاخر: اسم المذخر وأسماؤه البديلة (بلا لاحقة «/ المحافظة»)
+      prisma.orderWarehouse.findMany({ select: { name: true, aliases: true } }),
     ]);
     for (const w of whs) keys.add(normKey(w.name));
     for (const l of links) keys.add(normKey(l.fromName));
+    for (const w of registry) {
+      for (const n of [w.name, ...(w.aliases ?? [])]) {
+        keys.add(normKey(n));
+        keys.add(normKey(String(n).split(/[-–—/\\|]/)[0]));
+      }
+    }
     keys.delete('');
   } catch (e) {
     console.error('[orders] تعذّر تحميل أسماء المذاخر:', e?.message);

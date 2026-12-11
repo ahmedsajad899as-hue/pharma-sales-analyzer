@@ -33,6 +33,7 @@ import {
   MERCATO_SALE_STATUSES, MERCATO_EXCLUDED_ITEM_STATUSES,
 } from './stock-ledger.service.js';
 import * as repo from './stock-ledger.repository.js';
+import { loadRegistryForUser } from '../../lib/warehouseRegistry.js';
 
 export const AUTO_PREFIX = 'تلقائي · ';
 export const isAutoBatchName = (name) => String(name ?? '').startsWith(AUTO_PREFIX);
@@ -109,7 +110,8 @@ async function earliestBaseline(writeId) {
 /** بصمة رخيصة لحالة المصادر — تتغيّر عند أي رفع/حذف/إخفاء/ربط اسم/ستوك جديد */
 async function signatureOf(writeId, files, since) {
   if (!files.length || !since) return `none|${since?.toISOString() ?? ''}`;
-  const [groups, links, whs, bases] = await Promise.all([
+  const me = await prisma.user.findUnique({ where: { id: writeId }, select: { officeId: true } });
+  const [groups, links, whs, bases, reg] = await Promise.all([
     prisma.sale.groupBy({
       by: ['uploadedFileId'],
       where: { uploadedFileId: { in: files.map(f => f.id) }, isHidden: false, saleDate: { gte: since } },
@@ -118,10 +120,15 @@ async function signatureOf(writeId, files, since) {
     prisma.warehouseNameLink.aggregate({ where: { userId: writeId }, _count: { _all: true }, _max: { id: true } }),
     prisma.stockWarehouse.aggregate({ where: { userId: writeId }, _count: { _all: true }, _max: { id: true } }),
     prisma.stockMovementBatch.aggregate({ where: { userId: writeId, kind: 'baseline' }, _count: { _all: true }, _max: { id: true } }),
+    // قاعدة المذاخر: تعديل اسم بديل/محافظة يعيد المطابقة
+    me?.officeId != null
+      ? prisma.orderWarehouse.aggregate({ where: { officeId: me.officeId }, _count: { _all: true }, _max: { updatedAt: true } })
+      : Promise.resolve(null),
   ]);
   const g = groups.map(x => `${x.uploadedFileId}:${x._count._all}:${x._max.id}:${x._sum.quantity}`).sort().join(',');
   const ch = await conditionHash(files.filter(f => f.isCondition).map(f => f.id), since);
-  return [since.toISOString(), g, ch, links._count._all, links._max.id, whs._count._all, whs._max.id, bases._count._all, bases._max.id].join('|');
+  return [since.toISOString(), g, ch, links._count._all, links._max.id, whs._count._all, whs._max.id, bases._count._all, bases._max.id,
+    reg ? `${reg._count._all}:${reg._max.updatedAt?.toISOString() ?? ''}` : ''].join('|');
 }
 
 const lastSig = new Map();   // writeId → بصمة آخر مزامنة ناجحة
@@ -202,12 +209,13 @@ async function rebuild(writeId, files, since) {
     baseName.set(`${r.warehouseId}|${r.itemKey}`, r.itemName);
   }
   const linkByKey = new Map(links.map(l => [l.fromKey, l]));
+  const registry = await loadRegistryForUser(writeId);
   const manualCounted = new Set(countedLines.map(l => `${l.orderNumber}|${l.pharmacyKey}|${l.itemKey}`));
   const whCache = new Map();
   const resolveWh = (name, region) => {
     const key = `${name}\u0000${region}`;
     if (whCache.has(key)) return whCache.get(key);
-    const m = matchWarehouse(name, region, { linkByKey, existing });
+    const m = matchWarehouse(name, region, { linkByKey, existing, registry });
     const w = (['linked', 'exact', 'high'].includes(m.status) && m.warehouseId)
       ? existing.find(x => x.id === m.warehouseId) ?? null : null;
     whCache.set(key, w);

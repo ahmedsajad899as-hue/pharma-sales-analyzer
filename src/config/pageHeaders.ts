@@ -27,6 +27,7 @@ export const PAGE_HEADERS: Partial<Record<PageId, PageHeader>> = {
   'fms':                { title: 'FMS — عينات شهرية' },
   'sales-data':         { title: 'ستوك المذاخر', subtitle: 'تحليل ملفات Excel مع البحث المتعدد' },
   'stock-ledger':       { title: 'رصيد المذاخر', subtitle: 'المتبقّي فعلاً في كل مذخر ومتى يحتاج طلبية جديدة' },
+  'warehouse-registry': { title: 'قاعدة المذاخر', subtitle: 'اسم المذخر ومحافظته وأسماؤه البديلة ومندوبه التجاري — توحيد الاسم في كل الملفات' },
   'office-stock':       { title: 'ستوك المكتب', subtitle: 'جرد مخزن المكتب − ما خرج في ملفات المبيع (مبيع + بونص + تعويض) + الإرجاع = الرصيد الحالي' },
   'stock-flow':         { title: 'تحريك المذاخر', subtitle: 'الافتتاحي + التعزيز − الثانوي = الكمية المتحركة، موزّعة بين تجاري / علمي / مباشر' },
   'distributor-sales':  { title: 'تحليل مبيعات الموزعين', subtitle: 'رفع وتحليل ملفات Excel بتنسيق امازون / فريق' },

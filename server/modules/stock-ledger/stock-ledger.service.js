@@ -27,44 +27,12 @@ import { getAllCompanies } from '../sales/sales.repository.js';
 import { resolveStockScope, makeBalanceScopeFilter } from '../../lib/stockScope.js';
 import { OFFICE_SCOPED_ROLES } from '../../lib/officeScope.js';
 import * as repo from './stock-ledger.repository.js';
-import { IRAQ_PROVINCES, BAGHDAD_SUBPROVINCES } from '../../lib/provinces.js';
-
-// أسماء المحافظات ومراكزها مطبَّعة — لاحقة «- بغداد» في اسم مذخر ميركاتو
-const PROVINCE_KEYS = new Set(IRAQ_PROVINCES.flatMap(p => [p.name, ...p.aliases]).map(n => normalizeAreaName(n)).filter(Boolean));
-
-// منطقة ← محافظتها: اسم المحافظة/مركزها/قضاء معروف، أو قسم/منطقة من بغداد
-const PROVINCE_BY_KEY = new Map();
-for (const p of IRAQ_PROVINCES) for (const n of [p.name, ...p.aliases]) { const k = normalizeAreaName(n); if (k) PROVINCE_BY_KEY.set(k, p.name); }
-const BAGHDAD_TOKENS = BAGHDAD_SUBPROVINCES.flatMap(sp => [sp.name, ...sp.areas]).map(n => normalizeAreaName(n)).filter(t => t && t.length >= 3);
-const provCache = new Map();
-/** محافظة منطقة نصية، أو null إن لم تُعرف (لا تخمين) */
-export function provinceOfRegion(region) {
-  const k = normalizeAreaName(String(region ?? ''));
-  if (!k) return null;
-  if (provCache.has(k)) return provCache.get(k);
-  let out = PROVINCE_BY_KEY.get(k) ?? null;
-  if (!out) {
-    for (const [pk, name] of PROVINCE_BY_KEY) { if (k.startsWith(pk + ' ') || k.endsWith(' ' + pk)) { out = name; break; } }
-  }
-  if (!out && BAGHDAD_TOKENS.some(t => k.includes(t))) out = 'بغداد';
-  provCache.set(k, out);
-  return out;
-}
-
-/**
- * ميركاتو يكتب المذخر «العناية المتميزة - بغداد» وملف الستوك «العناية المتميزة»
- * (ومنطقته زون مثل «الحارثية ح» لا «بغداد») — فلا تطابق تام ويتعلّق كل شيء
- * بالتشابه، الذي يصير «ask» (فيسقط المبيع بصمت) متى وُجد مرشّحان. تُحذف اللاحقة
- * حين تكون منطقة الصف نفسها أو اسم محافظة/مركزها. يُعيد null إن لا لاحقة.
- */
-export function stripRegionSuffix(name, region) {
-  const m = String(name ?? '').trim().match(/^(.*\S)\s*[-–—]\s*([^-–—]+)$/);
-  if (!m) return null;
-  const tail = normalizeAreaName(m[2].trim());
-  if (!tail) return null;
-  if (tail === regKey(region) || PROVINCE_KEYS.has(tail)) return m[1].trim();
-  return null;
-}
+import {
+  cleanWarehouseName, warehouseNameKey, regionKey as regKey, warehouseLinkKey,
+  provinceOfRegion, stripRegionSuffix,
+} from '../../lib/warehouseNames.js';
+export { cleanWarehouseName, warehouseLinkKey, provinceOfRegion, stripRegionSuffix };
+import { loadRegistryForUser, resolveInRegistry, nameKeys } from '../../lib/warehouseRegistry.js';
 
 // COLUMN_ALIASES.customer يضع «صيدلية/زبون» قبل «مذخر»، وresolveColumns يأخذ أول
 // تطابق — فملف فيه العمودان معاً يُرجِع الصيدلية. لذلك للمذخر قائمة خاصة تُفحص أولاً.
@@ -159,22 +127,9 @@ export function parseMovementFile(buffer, defaultDate) {
 //  2. مطابقة المذاخر
 // ═══════════════════════════════════════════════════════════════
 
-// بادئات كلمة «مذخر» العامة الشائعة في عمود اسم المذخر نفسه (لا في ترويسة
-// العمود — تلك WAREHOUSE_ALIASES أعلاه). بدونها "مذخر اوزون" لا يُطابق "اوزون"
-// إطلاقاً رغم أنهما نفس المذخر بالضبط — لا في المطابقة التامة ولا الضبابية
-// (كلمة كاملة إضافية تُنقص نسبة تداخل الكلمات دون العتبة). على غرار
-// DOCTOR_PREFIX_RE في doctor-visits-import.js.
-const WAREHOUSE_PREFIX_RE = /^(مذخر|مخزن|مستودع|مجهز)\s+/;
-export function cleanWarehouseName(name) {
-  let s = normalizeArabic(String(name ?? ''));
-  for (let i = 0; i < 2 && WAREHOUSE_PREFIX_RE.test(s); i++) s = s.replace(WAREHOUSE_PREFIX_RE, '').trim();
-  return s;
-}
-const whKey = (s) => cleanWarehouseName(s).toLowerCase();
-const regKey = (s) => normalizeAreaName(String(s ?? '')) || '';
-/** مفتاح تصنيف/حفظ موحّد لاسم مذخر — نفس القيمة تُستعمل في WarehouseNameLink.fromKey.
- *  مُصدَّر أيضاً لسكربت scripts/stock-ledger-name-cleanup.mjs. */
-export const warehouseLinkKey = (name, region) => whKey(name) + '|' + regKey(region);
+// أدوات أسماء المذاخر (تنظيف/مفاتيح/محافظة المنطقة/لاحقة «- بغداد») — lib/warehouseNames.js،
+// مشتركة مع قاعدة المذاخر (lib/warehouseRegistry.js) ومحلل الطلبيات.
+const whKey = (s) => warehouseNameKey(s);
 
 /**
  * منطقة «فاسدة»: بقايا خلل تحليل قديم انجمدت في StockWarehouse.region ولا تُصحَّح
@@ -215,7 +170,7 @@ function scoreWarehouseCandidates(name, pool) {
  *
  * @returns {{status:'linked'|'exact'|'high'|'ask'|'new', key:string, warehouseId?:number|null, candidates?:Array}}
  */
-export function matchWarehouse(name, region, { linkByKey, existing }) {
+export function matchWarehouse(name, region, { linkByKey, existing, registry = null }) {
   const nk = whKey(name);
   const key = warehouseLinkKey(name, region);
   if (!nk) return { status: 'new', key };
@@ -232,6 +187,19 @@ export function matchWarehouse(name, region, { linkByKey, existing }) {
   const rk = regKey(region);
   const exact = existing.find(w => whKey(w.name) === nk && regKey(w.region) === rk);
   if (exact) return { status: 'exact', key, warehouseId: exact.id };
+
+  // قاعدة المذاخر: «العناية الطبية» اسم بديل لـ«العناية» ⟵ مذاخر الستوك التي يطابق
+  // اسمها المذخر أو أحد أسمائه البديلة (نفس المنطقة أولاً)
+  const reg = registry ? resolveInRegistry(registry, name, region) : null;
+  if (reg) {
+    const hits = existing.filter(w => [...nameKeys(w.name, w.region)].some(k => reg.keys.has(k)));
+    const sameReg = hits.filter(w => regKey(w.region) === rk);
+    const pick = sameReg.length === 1 ? sameReg[0] : hits.length === 1 ? hits[0] : null;
+    if (pick) return { status: 'exact', key, warehouseId: pick.id, registryId: reg.id };
+    if (hits.length > 1) {
+      return { status: 'ask', key, candidates: hits.map(w => ({ id: w.id, name: w.name, region: w.region, score: 1 })) };
+    }
+  }
 
   const sameName = existing.filter(w => whKey(w.name) === nk);
   if (sameName.length === 1) return { status: 'exact', key, warehouseId: sameName[0].id };
@@ -268,9 +236,10 @@ export async function classifyWarehouseRows(rows, userId) {
   const rowsWithName = (rows || []).filter(r => String(r?.warehouse ?? '').trim());
   if (!rowsWithName.length) return { pending: [] };
 
-  const [links, existing] = await Promise.all([
+  const [links, existing, registry] = await Promise.all([
     prisma.warehouseNameLink.findMany({ where: { userId }, select: { fromKey: true, warehouseId: true } }),
     repo.getWarehouses(userId),
+    loadRegistryForUser(userId),
   ]);
   const linkByKey = new Map(links.map(l => [l.fromKey, l]));
 
@@ -282,7 +251,7 @@ export async function classifyWarehouseRows(rows, userId) {
 
   const pending = [];
   for (const g of groups.values()) {
-    const m = matchWarehouse(g.raw, g.region, { linkByKey, existing });
+    const m = matchWarehouse(g.raw, g.region, { linkByKey, existing, registry });
     if (m.status === 'ask') {
       pending.push({
         key: g.key, raw: g.raw, region: g.region,
@@ -324,7 +293,7 @@ export async function saveWarehouseNameLinks(userId, links) {
  * (classifyWarehouseRows + saveWarehouseNameLinks) أولاً؛ أي رابط يُحفظ هناك
  * يُحمَّل هنا تلقائياً (linkByKey) في الاستيعاب التالي فلا يتكرّر السؤال.
  */
-export function makeWarehouseResolver(existing, userId, links = []) {
+export function makeWarehouseResolver(existing, userId, links = [], registry = null) {
   const linkByKey = new Map((links || []).map(l => [l.fromKey, l]));
   const idIndex = new Map(existing.map(w => [w.id, w]));
   const pool = [...existing]; // يكبر مع كل مذخر جديد يُنشأ ضمن نفس الاستيعاب
@@ -354,7 +323,7 @@ export function makeWarehouseResolver(existing, userId, links = []) {
     const key = warehouseLinkKey(name, region);
     if (cache.has(key)) return cache.get(key);
 
-    const m = matchWarehouse(name, region, { linkByKey, existing: pool });
+    const m = matchWarehouse(name, region, { linkByKey, existing: pool, registry });
 
     if (m.status !== 'ask' && m.status !== 'new' && m.warehouseId) {
       const w = idIndex.get(m.warehouseId);
@@ -612,7 +581,7 @@ export async function ingestRows({ userId, kind, name, movementDate, sourceFileI
     repo.getWarehouses(userId),
     prisma.warehouseNameLink.findMany({ where: { userId }, select: { fromKey: true, warehouseId: true } }),
   ]);
-  const wh = makeWarehouseResolver(existing, userId, warehouseLinks);
+  const wh = makeWarehouseResolver(existing, userId, warehouseLinks, await loadRegistryForUser(userId));
 
   // ربط الايتمات بكتالوج الشركة — نفس محرّك ملفات المبيعات، فتلتقي أسماء الستوك
   // وأسماء المبيعات على نفس Item.id.
@@ -1123,12 +1092,13 @@ export async function remainingForStockFile({ fileOwnerId, ledger, balances, sal
   ]);
   const linkByKey = new Map(links.map(l => [l.fromKey, l]));
   const byId = new Map(existing.map(w => [w.id, w]));
+  const registry = await loadRegistryForUser(ledger.writeId ?? fileOwnerId);
 
   // عمود ← مفتاح المذخر (اسم|منطقة)
   const colWh = new Map();
   for (const col of areaCols) {
     if (!col?.key) continue;
-    const m = matchWarehouse(String(col.label ?? ''), String(col.region ?? ''), { linkByKey, existing });
+    const m = matchWarehouse(String(col.label ?? ''), String(col.region ?? ''), { linkByKey, existing, registry });
     const w = m.warehouseId ? byId.get(m.warehouseId) : null;
     if (w && m.status !== 'ask' && m.status !== 'new') colWh.set(col.key, whKey(w.name) + '|' + regKey(w.region));
   }

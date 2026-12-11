@@ -1,0 +1,299 @@
+/**
+ * قاعدة المذاخر — عرض مشترك بين صفحة موظف المكتب ولوحة السوبر أدمن.
+ * كل مذخر: الاسم + المحافظة + الأسماء البديلة + المندوب التجاري.
+ * تبويب «أسماء غير معروفة»: أسماء وردت في ملفات المكتب ولا تعرفها القاعدة — تُربط
+ * بمذخر موجود (تصير اسماً بديلاً له) أو تُضاف مذخراً جديداً.
+ */
+import { useCallback, useEffect, useMemo, useState } from 'react';
+
+interface Wh {
+  id: number; name: string; province: string | null; provinceResolved: string | null;
+  aliases: string[]; commercialRepId: number | null; phone: string; groupLink: string | null;
+}
+interface Unknown {
+  name: string; region: string | null; province: string | null; count: number; sources: string[];
+  suggest: { id: number; name: string; province: string | null; score: number } | null;
+}
+interface Props {
+  /** مثل `${API}/api/warehouse-registry` */
+  base: string;
+  headers: () => Record<string, string>;
+  /** ?officeId= للسوبر أدمن */
+  query?: string;
+}
+
+const card: React.CSSProperties = { background: '#fff', border: '1px solid var(--c-border, #e5e7eb)', borderRadius: 12, padding: 14 };
+const chip: React.CSSProperties = { display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 10px', borderRadius: 14, fontSize: 12, fontWeight: 600, background: 'var(--c-accent-light, #eef2ff)', color: 'var(--c-accent, #4f46e5)', border: '1px solid #c7d2fe' };
+const btn: React.CSSProperties = { padding: '5px 12px', borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: 'pointer', border: '1px solid var(--c-border, #d1d5db)', background: '#fff' };
+const btnPrimary: React.CSSProperties = { ...btn, background: 'var(--c-accent, #4f46e5)', color: '#fff', border: 'none' };
+const input: React.CSSProperties = { padding: '5px 9px', borderRadius: 8, border: '1px solid var(--c-border, #d1d5db)', fontSize: 12, minWidth: 0 };
+
+export default function WarehouseRegistryView({ base, headers, query = '' }: Props) {
+  const [tab, setTab] = useState<'list' | 'unknown'>('list');
+  const [rows, setRows] = useState<Wh[]>([]);
+  const [provinces, setProvinces] = useState<string[]>([]);
+  const [reps, setReps] = useState<{ id: number; name: string }[]>([]);
+  const [unknown, setUnknown] = useState<Unknown[] | null>(null);
+  const [totalUnknown, setTotalUnknown] = useState(0);
+  const [seenAs, setSeenAs] = useState<Record<string, string[]>>({});
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState('');
+  const [msg, setMsg] = useState('');
+  const [search, setSearch] = useState('');
+  const [prov, setProv] = useState('');
+  const [adding, setAdding] = useState(false);
+  const [draft, setDraft] = useState({ name: '', province: '', aliases: '' });
+
+  const q = (path = '') => `${base}${path}${query ? (path.includes('?') ? '&' : '?') + query : ''}`;
+  const call = useCallback(async (path: string, method = 'GET', body?: unknown) => {
+    const r = await fetch(q(path), {
+      method, headers: { ...headers(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || j.success === false) throw new Error(j.error || 'تعذّر الحفظ');
+    return j;
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [base, query]);
+
+  const load = useCallback(async () => {
+    setLoading(true); setErr('');
+    try {
+      const j = await call('');
+      setRows(j.warehouses); setProvinces(j.provinces); setReps(j.commercialReps);
+    } catch (e: any) { setErr(e.message); }
+    finally { setLoading(false); }
+  }, [call]);
+  const loadUnknown = useCallback(async () => {
+    try {
+      const j = await call('/suggestions');
+      setUnknown(j.unknown); setTotalUnknown(j.totalUnknown); setSeenAs(j.seenAs ?? {});
+    } catch (e: any) { setErr(e.message); setUnknown([]); }
+  }, [call]);
+  useEffect(() => { load(); loadUnknown(); }, [load, loadUnknown]);
+
+  const flash = (m: string) => { setMsg(m); setTimeout(() => setMsg(''), 2500); };
+  const save = async (id: number, patch: Partial<Wh>) => {
+    setErr('');
+    try {
+      const j = await call(`/${id}`, 'PUT', patch);
+      setRows(rs => rs.map(r => r.id === id ? { ...r, ...j.data } : r));
+      flash('حُفظ');
+      return true;
+    } catch (e: any) { setErr(e.message); return false; }
+  };
+  const linkAlias = async (u: Unknown, id: number) => {
+    setErr('');
+    try {
+      const j = await call(`/${id}/alias`, 'POST', { alias: u.name });
+      setRows(rs => rs.map(r => r.id === id ? { ...r, ...j.data } : r));
+      setUnknown(list => (list ?? []).filter(x => x !== u));
+      setTotalUnknown(n => n - 1);
+      flash(`«${u.name}» صار اسماً بديلاً لـ${j.data.name}`);
+    } catch (e: any) { setErr(e.message); }
+  };
+  const createFrom = async (name: string, province: string, aliases: string[] = [], u?: Unknown) => {
+    setErr('');
+    try {
+      const j = await call('', 'POST', { name, province: province || null, aliases });
+      setRows(rs => [...rs, { ...j.data, provinceResolved: province || null }].sort((a, b) => a.name.localeCompare(b.name, 'ar')));
+      if (u) { setUnknown(list => (list ?? []).filter(x => x !== u)); setTotalUnknown(n => n - 1); }
+      flash(`أُضيف ${name}`);
+      return true;
+    } catch (e: any) { setErr(e.message); return false; }
+  };
+
+  const filtered = useMemo(() => {
+    const s = search.trim().toLowerCase();
+    return rows.filter(r => (!prov || (r.provinceResolved ?? r.province ?? '') === prov)
+      && (!s || [r.name, ...r.aliases].some(n => n.toLowerCase().includes(s))));
+  }, [rows, search, prov]);
+  const grouped = useMemo(() => {
+    const m = new Map<string, Wh[]>();
+    for (const r of filtered) {
+      const k = r.provinceResolved ?? r.province ?? 'بلا محافظة';
+      if (!m.has(k)) m.set(k, []);
+      m.get(k)!.push(r);
+    }
+    const order = (p: string) => { const i = provinces.indexOf(p); return i < 0 ? 999 : i; };
+    return [...m.entries()].sort((a, b) => order(a[0]) - order(b[0]));
+  }, [filtered, provinces]);
+  const provCounts = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const r of rows) { const k = r.provinceResolved ?? r.province ?? ''; if (k) m.set(k, (m.get(k) ?? 0) + 1); }
+    return m;
+  }, [rows]);
+
+  if (loading) return <div style={{ padding: 40, textAlign: 'center', color: 'var(--c-text-muted)' }}>جاري التحميل…</div>;
+
+  return (
+    <div style={{ direction: 'rtl', display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+        <button style={tab === 'list' ? btnPrimary : btn} onClick={() => setTab('list')}>المذاخر ({rows.length})</button>
+        <button style={tab === 'unknown' ? btnPrimary : btn} onClick={() => setTab('unknown')}>
+          أسماء غير معروفة {unknown === null ? '…' : `(${totalUnknown})`}
+        </button>
+        <div style={{ flex: 1 }} />
+        {msg && <span style={{ color: 'var(--c-success, #059669)', fontSize: 12, fontWeight: 700 }}>✓ {msg}</span>}
+        {tab === 'list' && <button style={btnPrimary} onClick={() => setAdding(a => !a)}>+ مذخر جديد</button>}
+      </div>
+      {err && <div style={{ ...card, background: '#fef2f2', color: '#b91c1c', fontSize: 13 }}>{err}</div>}
+
+      {tab === 'list' && (
+        <>
+          {adding && (
+            <div style={{ ...card, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
+              <input style={{ ...input, flex: '1 1 160px' }} placeholder="اسم المذخر" value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} />
+              <select style={input} value={draft.province} onChange={e => setDraft({ ...draft, province: e.target.value })}>
+                <option value="">المحافظة</option>
+                {provinces.map(p => <option key={p} value={p}>{p}</option>)}
+              </select>
+              <input style={{ ...input, flex: '2 1 220px' }} placeholder="أسماء بديلة مفصولة بفاصلة (اختياري)" value={draft.aliases} onChange={e => setDraft({ ...draft, aliases: e.target.value })} />
+              <button style={btnPrimary} disabled={!draft.name.trim()} onClick={async () => {
+                if (await createFrom(draft.name.trim(), draft.province, draft.aliases.split(/[،,]/).map(s => s.trim()).filter(Boolean))) {
+                  setDraft({ name: '', province: '', aliases: '' }); setAdding(false);
+                }
+              }}>حفظ</button>
+            </div>
+          )}
+          <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
+            <input style={{ ...input, width: 220 }} placeholder="بحث بالاسم أو الاسم البديل…" value={search} onChange={e => setSearch(e.target.value)} />
+            <button style={!prov ? btnPrimary : btn} onClick={() => setProv('')}>الكل</button>
+            {provinces.filter(p => provCounts.has(p)).map(p => (
+              <button key={p} style={prov === p ? btnPrimary : btn} onClick={() => setProv(p)}>{p} <span style={{ opacity: 0.6 }}>{provCounts.get(p)}</span></button>
+            ))}
+          </div>
+          {grouped.map(([p, list]) => (
+            <div key={p} style={card}>
+              <div style={{ fontWeight: 800, marginBottom: 8 }}>{p} <span style={{ color: 'var(--c-text-muted)', fontWeight: 500, fontSize: 12 }}>· {list.length} مذخر</span></div>
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                  <thead>
+                    <tr style={{ background: 'var(--c-bg, #f8fafc)' }}>
+                      {['المذخر', 'المحافظة', 'الأسماء البديلة', 'المندوب التجاري'].map(h => (
+                        <th key={h} style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap' }}>{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {list.map(r => <Row key={r.id} r={r} provinces={provinces} reps={reps} seen={seenAs[r.id] ?? []} onSave={save} />)}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          ))}
+          {!grouped.length && <div style={{ ...card, textAlign: 'center', color: 'var(--c-text-muted)' }}>لا مذاخر — أضف أول مذخر أو اربط الأسماء من تبويب «أسماء غير معروفة».</div>}
+        </>
+      )}
+
+      {tab === 'unknown' && (
+        <div style={card}>
+          <div style={{ fontSize: 12, color: 'var(--c-text-muted)', marginBottom: 10 }}>
+            أسماء مذاخر وردت في ملفات المكتب (ميركاتو، اللكوديشن، مبيع المكتب، الستوك) ولا تعرفها القاعدة.
+            اربطها بمذخر موجود فتصير اسماً بديلاً له، أو أضفها مذخراً جديداً. المطابقة تراعي المحافظة: نفس الاسم في محافظتين = مذخران.
+          </div>
+          {unknown === null ? <div style={{ color: 'var(--c-text-muted)' }}>جاري جمع الأسماء من الملفات…</div>
+            : !unknown.length ? <div style={{ color: 'var(--c-success, #059669)', fontWeight: 700 }}>✓ كل أسماء المذاخر في الملفات معروفة</div>
+            : (
+              <div style={{ overflowX: 'auto' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
+                  <thead>
+                    <tr style={{ background: 'var(--c-bg, #f8fafc)' }}>
+                      {['الاسم في الملفات', 'المحافظة', 'المصدر', 'صفوف', 'ربط'].map(h => (
+                        <th key={h} style={{ padding: '8px 10px', textAlign: 'right', fontWeight: 700, whiteSpace: 'nowrap' }}>{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {unknown.map((u, i) => <UnknownRow key={`${u.name}|${u.region}|${i}`} u={u} rows={rows} onLink={linkAlias} onCreate={(name, p) => createFrom(name, p, [], u)} />)}
+                  </tbody>
+                </table>
+              </div>
+            )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function Row({ r, provinces, reps, seen, onSave }: {
+  r: Wh; provinces: string[]; reps: { id: number; name: string }[]; seen: string[];
+  onSave: (id: number, patch: Partial<Wh>) => Promise<boolean>;
+}) {
+  const [name, setName] = useState(r.name);
+  const [alias, setAlias] = useState('');
+  useEffect(() => setName(r.name), [r.name]);
+  const td: React.CSSProperties = { padding: '8px 10px', borderTop: '1px solid var(--c-border-light, #f1f5f9)', verticalAlign: 'top' };
+  const provValue = r.province ?? '';
+  return (
+    <tr>
+      <td style={{ ...td, minWidth: 170 }}>
+        <input style={{ ...input, width: '100%', fontWeight: 700 }} value={name} onChange={e => setName(e.target.value)}
+          onBlur={() => { if (name.trim() && name.trim() !== r.name) onSave(r.id, { name: name.trim() }); else setName(r.name); }} />
+        {!r.phone && !r.groupLink && <div style={{ fontSize: 10, color: 'var(--c-text-muted)', marginTop: 3 }}>بلا رقم/كروب — للمطابقة فقط</div>}
+      </td>
+      <td style={td}>
+        <select style={input} value={provValue} onChange={e => onSave(r.id, { province: e.target.value || null })}>
+          <option value="">{r.provinceResolved ? `${r.provinceResolved} (من الاسم)` : '—'}</option>
+          {provinces.map(p => <option key={p} value={p}>{p}</option>)}
+        </select>
+      </td>
+      <td style={{ ...td, minWidth: 260 }}>
+        <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', alignItems: 'center' }}>
+          {r.aliases.map(a => (
+            <span key={a} style={chip}>
+              {a}
+              <button title="حذف" onClick={() => onSave(r.id, { aliases: r.aliases.filter(x => x !== a) })}
+                style={{ border: 'none', background: 'none', cursor: 'pointer', color: '#dc2626', fontWeight: 800, padding: 0 }}>×</button>
+            </span>
+          ))}
+          <input style={{ ...input, width: 130 }} placeholder="+ اسم بديل" value={alias} onChange={e => setAlias(e.target.value)}
+            onKeyDown={async e => {
+              if (e.key === 'Enter' && alias.trim()) { if (await onSave(r.id, { aliases: [...r.aliases, alias.trim()] })) setAlias(''); }
+            }} />
+        </div>
+        {seen.length > 0 && (
+          <div style={{ fontSize: 10, color: 'var(--c-text-muted)', marginTop: 4 }}>يرد في الملفات أيضاً: {seen.join('، ')}</div>
+        )}
+      </td>
+      <td style={td}>
+        <select style={input} value={r.commercialRepId ?? ''} onChange={e => onSave(r.id, { commercialRepId: e.target.value ? Number(e.target.value) : null })}>
+          <option value="">—</option>
+          {reps.map(u => <option key={u.id} value={u.id}>{u.name}</option>)}
+        </select>
+      </td>
+    </tr>
+  );
+}
+
+function UnknownRow({ u, rows, onLink, onCreate }: {
+  u: Unknown; rows: Wh[];
+  onLink: (u: Unknown, id: number) => void;
+  onCreate: (name: string, province: string) => void;
+}) {
+  const [pick, setPick] = useState<number | ''>(u.suggest?.id ?? '');
+  const options = useMemo(() => {
+    const same = rows.filter(r => !u.province || !(r.provinceResolved ?? r.province) || (r.provinceResolved ?? r.province) === u.province);
+    return same.sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  }, [rows, u.province]);
+  const td: React.CSSProperties = { padding: '7px 10px', borderTop: '1px solid var(--c-border-light, #f1f5f9)', whiteSpace: 'nowrap' };
+  return (
+    <tr>
+      <td style={{ ...td, fontWeight: 700 }}>{u.name}</td>
+      <td style={{ ...td, color: 'var(--c-text-secondary)' }}>{u.province ?? u.region ?? '—'}</td>
+      <td style={{ ...td, color: 'var(--c-text-secondary)' }}>{u.sources.join('، ')}</td>
+      <td style={td}>{u.count ? u.count.toLocaleString('en') : '—'}</td>
+      <td style={td}>
+        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+          <select style={{ ...input, maxWidth: 200 }} value={pick} onChange={e => setPick(e.target.value ? Number(e.target.value) : '')}>
+            <option value="">اختر المذخر…</option>
+            {options.map(r => <option key={r.id} value={r.id}>{r.name}{(r.provinceResolved ?? r.province) ? ` — ${r.provinceResolved ?? r.province}` : ''}</option>)}
+          </select>
+          <button style={btnPrimary} disabled={pick === ''} onClick={() => pick !== '' && onLink(u, pick)}>ربط</button>
+          <button style={btn} onClick={() => onCreate(u.name.replace(/\s*[-–—/\\|]\s*[^-–—/\\|]+$/, '').trim() || u.name, u.province ?? '')}>مذخر جديد</button>
+          {u.suggest && <span style={{ fontSize: 10, color: 'var(--c-text-muted)' }}>مقترح: {u.suggest.name} ({Math.round(u.suggest.score * 100)}%)</span>}
+        </div>
+      </td>
+    </tr>
+  );
+}

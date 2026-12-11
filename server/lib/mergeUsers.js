@@ -19,6 +19,7 @@ import { invalidateExternalNames } from './externalRepNames.js';
 // target: 'user' = users.id ، 'rep' = scientific_representatives.id
 const MANUAL_REFS = [
   ['PharmacyAlias', 'userId', 'user'],
+  ['OrderWarehouse', 'commercialRepId', 'user'],
   ['SciRepNameHistory', 'createdById', 'user'],
   ['VisitImportFile', 'ownerUserId', 'user'],
   ['VisitImportBatch', 'userId', 'user'],

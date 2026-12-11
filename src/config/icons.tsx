@@ -141,6 +141,7 @@ export const NAV_ICON_BY_ID: Record<string, IconName> = {
   'stock-ledger': 'navStockLedger',
   'stock-flow': 'navStockFlow',
   'office-stock': 'navOfficeStock',
+  'warehouse-registry': 'navOfficeStock',
   'distributor-sales': 'navDistributorSales',
   'file-filter': 'navFileFilter',
   'pharmacy-analysis': 'navPharmacyAnalysis',
