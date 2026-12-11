@@ -212,10 +212,11 @@ async function rebuild(writeId, files, since) {
   const registry = await loadRegistryForUser(writeId);
   const manualCounted = new Set(countedLines.map(l => `${l.orderNumber}|${l.pharmacyKey}|${l.itemKey}`));
   const whCache = new Map();
-  const resolveWh = (name, region) => {
-    const key = `${name}\u0000${region}`;
+  // regionIsHint: «المدينة» في ميركاتو/اللكوديشن مدينة الصيدلية لا المذخر — ترجّح ولا تحصر
+  const resolveWh = (name, region, regionIsHint) => {
+    const key = `${name}\u0000${region}\u0000${regionIsHint ? 1 : 0}`;
     if (whCache.has(key)) return whCache.get(key);
-    const m = matchWarehouse(name, region, { linkByKey, existing, registry });
+    const m = matchWarehouse(name, region, { linkByKey, existing, registry, regionIsHint });
     const w = (['linked', 'exact', 'high'].includes(m.status) && m.warehouseId)
       ? existing.find(x => x.id === m.warehouseId) ?? null : null;
     whCache.set(key, w);
@@ -311,7 +312,7 @@ async function rebuild(writeId, files, since) {
         }
 
         const region = regionOf(raw) || s.area?.province?.name || '';
-        const w = resolveWh(whName, region);
+        const w = resolveWh(whName, region, isMercato);
         if (!w) {
           const uk = `${whName}|${region}`;
           const u = unmatched.get(uk) ?? { name: whName, region: region || null, qty: 0, kind };

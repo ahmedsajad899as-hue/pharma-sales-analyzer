@@ -32,7 +32,7 @@ import {
   provinceOfRegion, stripRegionSuffix,
 } from '../../lib/warehouseNames.js';
 export { cleanWarehouseName, warehouseLinkKey, provinceOfRegion, stripRegionSuffix };
-import { loadRegistryForUser, resolveInRegistry, nameKeys } from '../../lib/warehouseRegistry.js';
+import { loadRegistryForUser, resolveInRegistry, nameKeys, rowProvince } from '../../lib/warehouseRegistry.js';
 
 // COLUMN_ALIASES.customer يضع «صيدلية/زبون» قبل «مذخر»، وresolveColumns يأخذ أول
 // تطابق — فملف فيه العمودان معاً يُرجِع الصيدلية. لذلك للمذخر قائمة خاصة تُفحص أولاً.
@@ -170,7 +170,7 @@ function scoreWarehouseCandidates(name, pool) {
  *
  * @returns {{status:'linked'|'exact'|'high'|'ask'|'new', key:string, warehouseId?:number|null, candidates?:Array}}
  */
-export function matchWarehouse(name, region, { linkByKey, existing, registry = null }) {
+export function matchWarehouse(name, region, { linkByKey, existing, registry = null, regionIsHint = false }) {
   const nk = whKey(name);
   const key = warehouseLinkKey(name, region);
   if (!nk) return { status: 'new', key };
@@ -181,8 +181,17 @@ export function matchWarehouse(name, region, { linkByKey, existing, registry = n
   // نفس الاسم في محافظتين (الناقوس بغداد ≠ الناقوس تكريت): صف معروف المحافظة لا
   // يُطابَق إلا مذاخر نفس المحافظة. منطقة مذخر غير معروفة تُعدّ بغداد (ملفات
   // الستوك تكتب محافظات الأطراف صراحةً، وبغداد بزوناتها: «الحارثية ح»…).
-  const rowProv = provinceOfRegion(region);
-  if (rowProv) existing = existing.filter(w => (provinceOfRegion(w.region) ?? 'بغداد') === rowProv);
+  // محافظة الصف = لاحقة اسم المذخر («اسبرين - بغداد») أولاً؛ «المدينة» في ميركاتو
+  // واللكوديشن مدينة الصيدلية (regionIsHint) — ترجّح بين مرشّحين ولا تحصر أبداً:
+  // مذخر بغدادي يبيع لصيدلية في ديالى يبقى يُخصم من مذخر بغداد.
+  const whProv = (w) => provinceOfRegion(w.region) ?? 'بغداد';
+  const { strong: rowProv, hint: hintProv } = rowProvince(name, region, regionIsHint);
+  if (rowProv) existing = existing.filter(w => whProv(w) === rowProv);
+  const byHint = (list) => {
+    if (!hintProv) return null;
+    const h = list.filter(w => whProv(w) === hintProv);
+    return h.length === 1 ? h[0] : null;
+  };
 
   const rk = regKey(region);
   const exact = existing.find(w => whKey(w.name) === nk && regKey(w.region) === rk);
@@ -190,11 +199,14 @@ export function matchWarehouse(name, region, { linkByKey, existing, registry = n
 
   // قاعدة المذاخر: «العناية الطبية» اسم بديل لـ«العناية» ⟵ مذاخر الستوك التي يطابق
   // اسمها المذخر أو أحد أسمائه البديلة (نفس المنطقة أولاً)
-  const reg = registry ? resolveInRegistry(registry, name, region) : null;
+  const reg = registry ? resolveInRegistry(registry, name, region, { regionIsHint }) : null;
   if (reg) {
     const hits = existing.filter(w => [...nameKeys(w.name, w.region)].some(k => reg.keys.has(k)));
     const sameReg = hits.filter(w => regKey(w.region) === rk);
-    const pick = sameReg.length === 1 ? sameReg[0] : hits.length === 1 ? hits[0] : null;
+    // مذخر القاعدة محسوم المحافظة ⟵ مذاخر الستوك في محافظته أولاً
+    const inRegProv = reg.province ? hits.filter(w => whProv(w) === reg.province) : [];
+    const pick = sameReg.length === 1 ? sameReg[0] : hits.length === 1 ? hits[0]
+      : inRegProv.length === 1 ? inRegProv[0] : byHint(hits);
     if (pick) return { status: 'exact', key, warehouseId: pick.id, registryId: reg.id };
     if (hits.length > 1) {
       return { status: 'ask', key, candidates: hits.map(w => ({ id: w.id, name: w.name, region: w.region, score: 1 })) };
@@ -203,6 +215,8 @@ export function matchWarehouse(name, region, { linkByKey, existing, registry = n
 
   const sameName = existing.filter(w => whKey(w.name) === nk);
   if (sameName.length === 1) return { status: 'exact', key, warehouseId: sameName[0].id };
+  const sameNameHint = byHint(sameName);
+  if (sameNameHint) return { status: 'exact', key, warehouseId: sameNameHint.id };
 
   // «اسم - بغداد» ← «اسم»: نفس فحوص التطابق التام على الاسم بلا لاحقة المحافظة
   const stripped = stripRegionSuffix(name, region);
@@ -214,6 +228,8 @@ export function matchWarehouse(name, region, { linkByKey, existing, registry = n
     if (sExact) return { status: 'exact', key, warehouseId: sExact.id };
     const sSame = existing.filter(w => whKey(w.name) === sk);
     if (sSame.length === 1) return { status: 'exact', key, warehouseId: sSame[0].id };
+    const sHint = byHint(sSame);
+    if (sHint) return { status: 'exact', key, warehouseId: sHint.id };
     if (sSame.length > 1) {
       return { status: 'ask', key, candidates: sSame.map(w => ({ id: w.id, name: w.name, region: w.region, score: 1 })) };
     }

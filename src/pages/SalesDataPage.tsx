@@ -1773,7 +1773,7 @@ table{border-collapse:collapse;width:100%}
                                     </th>
                                   );
                                 })}
-                                {!shortageOnlyMode && <th style={{ ...thA, background: 'var(--c-success-bg)', color: 'var(--c-success)', position: 'sticky', left: 0, zIndex: 2, borderRight: '2px solid var(--c-success-border)' }}>المجموع</th>}
+                                {!shortageOnlyMode && <th className="sd-total" style={{ ...thA, background: 'var(--c-success-bg)', color: 'var(--c-success)', position: 'sticky', left: 0, zIndex: 2, borderRight: '2px solid var(--c-success-border)' }}>المجموع</th>}
                               </tr>
                             </thead>
                             <tbody>
@@ -1806,7 +1806,7 @@ table{border-collapse:collapse;width:100%}
                                             </td>
                                           );
                                         })}
-                                        {!shortageOnlyMode && <td style={{ ...tdA, color: rt > 0 ? 'var(--c-success)' : rt < 0 ? 'var(--c-danger)' : 'var(--c-border)', fontWeight: 800, position: 'sticky', left: 0, background: 'var(--c-success-bg)', borderRight: '2px solid var(--c-success-border)', zIndex: 1 }}>{rt !== 0 ? fmtNum(rt) : '—'}</td>}
+                                        {!shortageOnlyMode && <td className="sd-total" style={{ ...tdA, color: rt > 0 ? 'var(--c-success)' : rt < 0 ? 'var(--c-danger)' : 'var(--c-border)', fontWeight: 800, position: 'sticky', left: 0, background: 'var(--c-success-bg)', borderRight: '2px solid var(--c-success-border)', zIndex: 1 }}>{rt !== 0 ? fmtNum(rt) : '—'}</td>}
                                       </tr>
                                     );
                                   })
@@ -1818,7 +1818,7 @@ table{border-collapse:collapse;width:100%}
                                 {visibleCols.map(col => (
                                   <td key={col.key} style={{ ...tdA, color: 'var(--c-text-primary)', fontWeight: 800 }}>{fmtNum(visibleRows.reduce((s, row) => s + toNum(row[col.key] ?? ''), 0))}</td>
                                 ))}
-                                {!shortageOnlyMode && <td style={{ ...tdA, color: 'var(--c-success)', fontWeight: 800, left: 0, background: '#e7fdf0', borderRight: '2px solid var(--c-success-border)' }}>{fmtNum(regionTotal)}</td>}
+                                {!shortageOnlyMode && <td className="sd-total" style={{ ...tdA, color: 'var(--c-success)', fontWeight: 800, left: 0, background: '#e7fdf0', borderRight: '2px solid var(--c-success-border)' }}>{fmtNum(regionTotal)}</td>}
                               </tr>
                             </tfoot>
                           </table>
@@ -1954,7 +1954,7 @@ table{border-collapse:collapse;width:100%}
                         </th>
                         );
                       })}
-                      {!shortageOnlyMode && <th data-export="omit" style={{ ...thA, background: 'var(--c-success-bg)', color: 'var(--c-success)', minWidth: 80, position: 'sticky', left: 0, zIndex: 2, borderRight: '2px solid var(--c-success-border)' }}>المجموع</th>}
+                      {!shortageOnlyMode && <th className="sd-total" data-export="omit" style={{ ...thA, background: 'var(--c-success-bg)', color: 'var(--c-success)', minWidth: 80, position: 'sticky', left: 0, zIndex: 2, borderRight: '2px solid var(--c-success-border)' }}>المجموع</th>}
                     </tr>
                   </thead>
                   <tbody>
@@ -2012,7 +2012,7 @@ table{border-collapse:collapse;width:100%}
                                 </td>
                               );
                             })}
-                            {!shortageOnlyMode && <td data-export="omit" style={{ ...tdA, color: rt > 0 ? 'var(--c-success)' : rt < 0 ? 'var(--c-danger)' : 'var(--c-border)', fontWeight: 800, position: 'sticky', left: 0, background: 'var(--c-success-bg)', borderRight: '2px solid var(--c-success-border)', zIndex: 1 }}>{rt !== 0 ? fmtNum(rt) : '—'}</td>}
+                            {!shortageOnlyMode && <td className="sd-total" data-export="omit" style={{ ...tdA, color: rt > 0 ? 'var(--c-success)' : rt < 0 ? 'var(--c-danger)' : 'var(--c-border)', fontWeight: 800, position: 'sticky', left: 0, background: 'var(--c-success-bg)', borderRight: '2px solid var(--c-success-border)', zIndex: 1 }}>{rt !== 0 ? fmtNum(rt) : '—'}</td>}
                           </tr>
                         );
                       })
@@ -2027,7 +2027,7 @@ table{border-collapse:collapse;width:100%}
                       {displayCols.map(col => (
                         <td key={col.key} style={{ ...tdA, color: 'var(--c-text-primary)', fontWeight: 800, position: 'sticky', bottom: 0, background: 'var(--c-border-light)' }}>{fmtNum(filteredRows.reduce((s, row) => s + cellDisplay(row, col), 0))}</td>
                       ))}
-                      <td style={{ ...tdA, color: 'var(--c-success)', fontWeight: 800, position: 'sticky', bottom: 0, left: 0, background: '#e7fdf0', borderRight: '2px solid var(--c-success-border)' }}>{fmtNum(filteredRows.reduce((s, row) => s + rowDisplay(row, displayCols), 0))}</td>
+                      <td className="sd-total" style={{ ...tdA, color: 'var(--c-success)', fontWeight: 800, position: 'sticky', bottom: 0, left: 0, background: '#e7fdf0', borderRight: '2px solid var(--c-success-border)' }}>{fmtNum(filteredRows.reduce((s, row) => s + rowDisplay(row, displayCols), 0))}</td>
                     </tr>
                   </tfoot>
                   )}

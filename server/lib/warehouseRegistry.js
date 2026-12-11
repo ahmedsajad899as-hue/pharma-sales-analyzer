@@ -9,7 +9,7 @@
  */
 import prisma from './prisma.js';
 import { similarity } from './fuzzyMatch.js';
-import { warehouseNameKey, stripRegionSuffix, provinceOfRegion } from './warehouseNames.js';
+import { warehouseNameKey, stripRegionSuffix, provinceOfRegion, provinceOfWarehouseName } from './warehouseNames.js';
 
 const TTL_MS = 60_000;
 const cache = new Map(); // officeId → { at, promise }
@@ -31,8 +31,28 @@ export function nameKeys(name, region = '') {
 /** محافظة مذخر الدليل: المحفوظة، وإلا من لاحقة اسمه («الاتحاد / الفلوجة») */
 function entryProvince(w) {
   if (w.province) return provinceOfRegion(w.province) ?? w.province;
-  const m = String(w.name ?? '').match(/[-–—/\\|]\s*([^-–—/\\|]+)$/);
-  return m ? provinceOfRegion(m[1]) : null;
+  return provinceOfWarehouseName(w.name);
+}
+
+/**
+ * محافظة يشهد بها اسم المذخر أو أحد أسمائه البديلة («شبر - بغداد») — إن اتفقت كل
+ * اللواحق على محافظة واحدة؛ وإلا null. تكشف مذخراً حُفظ بمحافظة خاطئة.
+ */
+export function suffixProvince(w) {
+  const provs = new Set([w.name, ...(w.aliases ?? [])].map(provinceOfWarehouseName).filter(Boolean));
+  return provs.size === 1 ? [...provs][0] : null;
+}
+
+/**
+ * محافظة الصف: لاحقة اسم المذخر أولاً («اسبرين - بغداد»)، ثم منطقة الصف — إلا إن
+ * كانت المنطقة مجرد قرينة (regionIsHint: مدينة الصيدلية في ميركاتو/اللكوديشن، فمذخر
+ * بغداد يبيع لصيدليات ديالى). يُعيد { strong, hint }: strong تحصر، hint ترجّح فقط.
+ */
+export function rowProvince(rawName, region = '', regionIsHint = false) {
+  const nameProv = provinceOfWarehouseName(rawName);
+  const regProv = provinceOfRegion(region);
+  const strong = nameProv ?? (regionIsHint ? null : regProv);
+  return { strong, hint: strong ? null : regProv };
 }
 
 export function invalidateRegistry(officeId) {
@@ -79,27 +99,30 @@ export async function loadRegistryForUser(userId) {
 /**
  * مذخر القاعدة لاسم خام، أو null. region = منطقة/محافظة الصف (قد تكون فارغة).
  */
-export function resolveInRegistry(reg, rawName, region = '') {
+export function resolveInRegistry(reg, rawName, region = '', { regionIsHint = false } = {}) {
   if (!reg?.entries?.length || !rawName) return null;
   const hits = new Set();
   for (const k of nameKeys(rawName, region)) for (const e of reg.byKey.get(k) ?? []) hits.add(e);
   if (!hits.size) return null;
   let list = [...hits];
-  const rowProv = provinceOfRegion(region)
-    ?? (() => { const m = String(rawName).match(/[-–—/\\|]\s*([^-–—/\\|]+)$/); return m ? provinceOfRegion(m[1]) : null; })();
-  if (rowProv) {
-    const same = list.filter(e => e.province === rowProv);
+  const { strong, hint } = rowProvince(rawName, region, regionIsHint);
+  if (strong) {
+    const same = list.filter(e => e.province === strong);
     list = same.length ? same : list.filter(e => !e.province);
+  } else if (hint && list.length > 1) {
+    // «الصيدلي» في النجف والحلة والعمارة: مدينة الصيدلية ترجّح، لا تحصر
+    const h = list.filter(e => e.province === hint);
+    if (h.length === 1) list = h;
   }
   return list.length === 1 ? list[0] : null;
 }
 
 /** أقرب مذخر في القاعدة لاسم غير معروف — للاقتراح فقط */
-export function suggestFromRegistry(reg, rawName, region = '') {
+export function suggestFromRegistry(reg, rawName, region = '', { regionIsHint = false } = {}) {
   if (!reg?.entries?.length) return null;
   const keys = [...nameKeys(rawName, region)];
   if (!keys.length) return null;
-  const rowProv = provinceOfRegion(region);
+  const rowProv = rowProvince(rawName, region, regionIsHint).strong;
   let best = null;
   for (const e of reg.entries) {
     if (rowProv && e.province && e.province !== rowProv) continue;

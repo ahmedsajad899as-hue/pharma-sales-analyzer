@@ -4283,8 +4283,11 @@ body.rfs-map-fullscreen-lock { overflow: hidden; }
   .sd-toolbar button { padding: 4px 9px !important; font-size: 11px !important; }
   .sd-table th, .sd-table td { padding: 6px 5px !important; font-size: 11px !important; }
   .sd-table th { min-width: 0 !important; }
-  .sd-table .sd-num { display: none; }
+  .sd-table .sd-num { padding: 6px 2px !important; font-size: 9px !important; width: 16px; }
+  .sd-table .sd-total { display: none !important; }
+  .sd-table th:not(.sd-fc) { white-space: normal !important; padding: 5px 2px !important; line-height: 1.2; }
+  .sd-table th:not(.sd-fc) span { font-size: 10px !important; }
+  .sd-table td:not(.sd-fc):not(.sd-num) { padding: 6px 2px !important; }
   .sd-table .sd-fc-0 { font-size: 9.5px !important; white-space: normal !important; max-width: 78px; min-width: 60px !important; word-break: break-word; color: var(--c-text-secondary) !important; line-height: 1.25; }
   .sd-table .sd-fc-1 { white-space: normal !important; min-width: 110px !important; max-width: 140px !important; font-size: 11px !important; line-height: 1.3; word-break: break-word; }
-  .sd-table td:last-child, .sd-table th:last-child { min-width: 54px !important; }
 }
