@@ -115,6 +115,23 @@
       @keyframes spLetter{from{opacity:0;transform:rotateX(-100deg) translateY(18px)}to{opacity:1;transform:none}}
       .sp-sub{margin-top:12px;font-size:13px;color:rgba(255,255,255,.65);letter-spacing:2px;opacity:0;animation:spFade .7s ease 1.35s forwards}
       @keyframes spFade{to{opacity:1}}
+      /* تحية باسم صاحب الحساب — كبسولة زجاجية، والاسم يُكتب من اليمين لليسار */
+      .sp-hello{display:none;align-items:center;gap:10px;margin-top:22px;max-width:86vw;padding:9px 20px 9px 16px;border-radius:99px;
+        background:linear-gradient(135deg,rgba(255,255,255,.16),rgba(255,255,255,.06));border:1px solid rgba(255,255,255,.24);
+        box-shadow:0 8px 28px rgba(0,0,0,.22),inset 0 1px 0 rgba(255,255,255,.25);
+        font-family:'Tajawal',system-ui,sans-serif;opacity:0;transform:translateY(16px) scale(.9);
+        animation:spHello .8s cubic-bezier(.16,1,.3,1) 1.2s forwards}
+      #splash.sp-named .sp-hello{display:flex}
+      @keyframes spHello{to{opacity:1;transform:none}}
+      .sp-wave{font-size:20px;line-height:1;display:inline-block;transform-origin:70% 80%;animation:spWave 1.2s ease-in-out 1.7s 2}
+      @keyframes spWave{0%,100%{transform:rotate(0)}20%,60%{transform:rotate(18deg)}40%,80%{transform:rotate(-10deg)}}
+      .sp-hi{font-size:13px;color:rgba(255,255,255,.75);white-space:nowrap}
+      .sp-name{font-size:17px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+        background:linear-gradient(90deg,#fff 0%,#fff 40%,#ffd0d0 50%,#fff 60%,#fff 100%);background-size:250% 100%;background-position:100% 0;
+        -webkit-background-clip:text;background-clip:text;color:transparent;
+        clip-path:inset(0 0 0 100%);animation:spWrite .9s cubic-bezier(.4,0,.2,1) 1.45s forwards,spGleam 1.4s ease-in-out 2.2s forwards}
+      @keyframes spWrite{to{clip-path:inset(0 0 0 0)}}
+      @keyframes spGleam{to{background-position:0 0}}
       /* شريط تحميل متوهّج */
       .sp-bar{position:absolute;bottom:56px;left:50%;width:130px;height:3px;margin-left:-65px;border-radius:9px;overflow:hidden;
         background:rgba(255,255,255,.14);opacity:0;animation:spFade .5s ease 1s forwards}
@@ -193,6 +210,28 @@
         <span class="sp-l" style="--i:0">O</span><span class="sp-l" style="--i:1">R</span><span class="sp-l" style="--i:2">D</span><span class="sp-l" style="--i:3">I</span><span class="sp-l" style="--i:4">N</span><span class="sp-l" style="--i:5">E</span>
       </div>
       <div class="sp-sub">محلل مبيعات الأدوية</div>
+      <div class="sp-hello"><span class="sp-wave">👋</span><span class="sp-hi"></span><span class="sp-name"></span></div>
+      <script>
+        // اسم صاحب الحساب من الجلسة المحفوظة (لا انتظار للسيرفر). textContent فقط — لا HTML.
+        (function(){
+          try {
+            var sa = location.pathname.indexOf('/super-admin') === 0, raw = null;
+            if (sa) raw = localStorage.getItem('sa_user');
+            else raw = sessionStorage.getItem('auth_user') || localStorage.getItem('auth_user');
+            var u = raw ? JSON.parse(raw) : null;
+            var name = u && String(u.displayName || u.username || '').trim();
+            if (!name) return;
+            name = name.split(/\s+/).slice(0, 2).join(' ');
+            var en = localStorage.getItem('lang') === 'en', h = new Date().getHours();
+            var hi = en ? (h < 12 ? 'Good morning,' : 'Good evening,') : (h < 12 ? 'صباح الخير' : 'مساء الخير');
+            var box = document.querySelector('#splash .sp-hello');
+            box.querySelector('.sp-hi').textContent = hi;
+            box.querySelector('.sp-name').textContent = name;
+            if (en) box.style.direction = 'ltr';
+            document.getElementById('splash').className += ' sp-named';
+          } catch (e) {}
+        })();
+      </script>
 
       <div class="sp-bar"><div></div></div>
     </div>
@@ -207,9 +246,10 @@
       (function(){
         var start = Date.now(), full = true, done = false;
         try { full = !sessionStorage.getItem('sp_seen'); sessionStorage.setItem('sp_seen', '1'); } catch (e) {}
-        var MIN = full ? 1900 : 300;
         var s = document.getElementById('splash');
-        if (!full && s) s.className = 'sp-quick';
+        var named = !!(s && s.className.indexOf('sp-named') >= 0);
+        var MIN = full ? (named ? 2600 : 1900) : 300;
+        if (!full && s) s.className += ' sp-quick';
         function hideSplash() {
           if (done) return; done = true;
           var s = document.getElementById('splash');
