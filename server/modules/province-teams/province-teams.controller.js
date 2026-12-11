@@ -404,7 +404,9 @@ export async function directory(req, res, next) {
         const okItem = (id) => (!allowedSet || allowedSet.has(id)) && (!repSet || repSet.has(id));
         const items = (c?.byItem ?? []).filter(i => okItem(i.itemId));
         // المندوب يُعرض لمدير الشركة فقط إن كان يعمل فعلاً على ايتم من ايتماته (حتى بلا مبيع).
-        if (allowedSet && !a.itemIds.some(id => allowedSet.has(id) && (!repSet || repSet.has(id)))) continue;
+        // نفس شرط /all-lines: يكفي تقاطع ايتمات المدير مع تعيينه في الفريق أو مع قائمة حسابه
+        // (12-11: مهدي فتاح/ديالى كان يسقط من هنا فيفتح اسمه التقرير القديم بدل جدول الايتمات).
+        if (allowedSet && !a.itemIds.some(id => allowedSet.has(id)) && !(repSet && [...repSet].some(id => allowedSet.has(id)))) continue;
         if (!repsMap.has(a.repUserId)) {
           repsMap.set(a.repUserId, { repUserId: a.repUserId, repName: a.repName, repActive: a.repActive, companies: [], net: 0, qty: 0, targetQty: 0, personalQty: 0, personalNet: 0, items: new Map(), a_ids: new Set() });
         }

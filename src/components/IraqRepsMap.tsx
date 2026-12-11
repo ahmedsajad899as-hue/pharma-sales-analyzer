@@ -644,7 +644,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     let dead = false;
     const ac = new AbortController();
     const cacheable = monthKey !== 'custom';
-    const key = `t6|${tok}|${ownTeamId ?? ''}|${fileKey}|${monthKey}`;
+    const key = `t7|${tok}|${ownTeamId ?? ''}|${fileKey}|${monthKey}`;
     const hit = cacheable ? cacheGet(key) : undefined;
     if (hit) { setTeams(hit.v); setLoadingTeams(false); }
     const ticked = teamsTickSeen.current !== repSalesTick;
@@ -791,9 +791,10 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
       if (!marketers && t.leader && !row.leader) row.leader = { id: t.lr, name: t.leader };
       for (const r of t.reps) {
         if (repKind && (r.kind === 'pharmacy') !== marketers) continue;
-        // العلمي يظهر تحت قائد المحافظة فقط إن كان القائد مُعيَّناً مديراً له
-        if (!marketers && r.kind !== 'pharmacy' && !r.ml) continue;
         const cur = row.reps.find(x => (r.id != null && x.id === r.id) || norm(x.name) === norm(r.name));
+        // العلمي يظهر تحت قائد المحافظة فقط إن كان القائد مُعيَّناً مديراً له — لكن إن ظهر سطره
+        // أصلاً (من مبيع المحافظة) فيُربط بحسابه كي يفتح جدول ايتماته كبقية المندوبين (توحيد 12-11).
+        if (!marketers && r.kind !== 'pharmacy' && !r.ml) { if (cur && cur.u == null) cur.u = r.u; continue; }
         // المسوقون: رقماه من province-map (ملف المسوقين + اللكوديشن + ترانزيته) — أرقام الفرق محسوبة
         // بايتمات المكتب فكانت تكتب فوقهما صفراً (12-03: اللكوديشن فارغ رغم الربط).
         if (cur) {
