@@ -27,10 +27,29 @@ import { getAllCompanies } from '../sales/sales.repository.js';
 import { resolveStockScope, makeBalanceScopeFilter } from '../../lib/stockScope.js';
 import { OFFICE_SCOPED_ROLES } from '../../lib/officeScope.js';
 import * as repo from './stock-ledger.repository.js';
-import { IRAQ_PROVINCES } from '../../lib/provinces.js';
+import { IRAQ_PROVINCES, BAGHDAD_SUBPROVINCES } from '../../lib/provinces.js';
 
 // أسماء المحافظات ومراكزها مطبَّعة — لاحقة «- بغداد» في اسم مذخر ميركاتو
 const PROVINCE_KEYS = new Set(IRAQ_PROVINCES.flatMap(p => [p.name, ...p.aliases]).map(n => normalizeAreaName(n)).filter(Boolean));
+
+// منطقة ← محافظتها: اسم المحافظة/مركزها/قضاء معروف، أو قسم/منطقة من بغداد
+const PROVINCE_BY_KEY = new Map();
+for (const p of IRAQ_PROVINCES) for (const n of [p.name, ...p.aliases]) { const k = normalizeAreaName(n); if (k) PROVINCE_BY_KEY.set(k, p.name); }
+const BAGHDAD_TOKENS = BAGHDAD_SUBPROVINCES.flatMap(sp => [sp.name, ...sp.areas]).map(n => normalizeAreaName(n)).filter(t => t && t.length >= 3);
+const provCache = new Map();
+/** محافظة منطقة نصية، أو null إن لم تُعرف (لا تخمين) */
+export function provinceOfRegion(region) {
+  const k = normalizeAreaName(String(region ?? ''));
+  if (!k) return null;
+  if (provCache.has(k)) return provCache.get(k);
+  let out = PROVINCE_BY_KEY.get(k) ?? null;
+  if (!out) {
+    for (const [pk, name] of PROVINCE_BY_KEY) { if (k.startsWith(pk + ' ') || k.endsWith(' ' + pk)) { out = name; break; } }
+  }
+  if (!out && BAGHDAD_TOKENS.some(t => k.includes(t))) out = 'بغداد';
+  provCache.set(k, out);
+  return out;
+}
 
 /**
  * ميركاتو يكتب المذخر «العناية المتميزة - بغداد» وملف الستوك «العناية المتميزة»
@@ -203,6 +222,12 @@ export function matchWarehouse(name, region, { linkByKey, existing }) {
 
   const link = linkByKey.get(key);
   if (link) return { status: 'linked', key, warehouseId: link.warehouseId ?? null };
+
+  // نفس الاسم في محافظتين (الناقوس بغداد ≠ الناقوس تكريت): صف معروف المحافظة لا
+  // يُطابَق إلا مذاخر نفس المحافظة. منطقة مذخر غير معروفة تُعدّ بغداد (ملفات
+  // الستوك تكتب محافظات الأطراف صراحةً، وبغداد بزوناتها: «الحارثية ح»…).
+  const rowProv = provinceOfRegion(region);
+  if (rowProv) existing = existing.filter(w => (provinceOfRegion(w.region) ?? 'بغداد') === rowProv);
 
   const rk = regKey(region);
   const exact = existing.find(w => whKey(w.name) === nk && regKey(w.region) === rk);
@@ -762,11 +787,18 @@ export function computeBalanceRows(userId, baselineRows, flowRows) {
     const newer = !prev
       || m.movementDate > prev.openingAt
       || (+m.movementDate === +prev.openingAt && m.id > prev.sortId);
+    // نفس الدفعة (نفس ملف الستوك) ونفس التاريخ: الايتم ورد بأكثر من سطر يلتقي
+    // على نفس itemKey (صياغتان لنفس المادة) — الكميات تُجمع لا يفوز سطر واحد
+    if (prev && m.batchId != null && m.batchId === prev.batchId && +m.movementDate === +prev.openingAt) {
+      prev.opening += m.qty;
+      if (m.id > prev.sortId) prev.sortId = m.id;
+      continue;
+    }
     if (newer) {
       base.set(k, {
         warehouseId: m.warehouseId, itemKey: m.itemKey, itemName: m.itemName,
         companyName: m.companyName, itemId: m.itemId,
-        opening: m.qty, openingAt: m.movementDate, sortId: m.id,
+        opening: m.qty, openingAt: m.movementDate, sortId: m.id, batchId: m.batchId ?? null,
       });
     }
   }
@@ -822,7 +854,7 @@ export async function recomputeBalances(userId, warehouseIds = null) {
   const CHUNK = 5000;
   const SELECT = {
     id: true, warehouseId: true, itemKey: true, itemName: true,
-    companyName: true, itemId: true, qty: true, movementDate: true, direction: true,
+    companyName: true, itemId: true, qty: true, movementDate: true, direction: true, batchId: true,
   };
 
   const scanAll = async (where) => {
