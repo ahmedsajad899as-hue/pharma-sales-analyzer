@@ -5667,8 +5667,13 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                  تفصيل الايتمات وكمياتها، بنفس تصميم جدول «محافظة × شركة» الرسمي. ── */}
             {overallTab === 'baghdadWarehouse' && (() => {
               const BORDER = '1px solid #cbd5e1';
-              const pivotTh: React.CSSProperties = { padding: '9px 10px', background: '#f1f5f9', color: '#111827', textAlign: 'center', position: 'sticky', top: 0, whiteSpace: 'nowrap', fontSize: 12.5, fontWeight: 700, border: BORDER };
-              const pivotTd: React.CSSProperties = { padding: '7px 10px', textAlign: 'center', whiteSpace: 'nowrap', fontSize: 12.5, color: '#111827', border: BORDER };
+              // الهاتف: الجدول بعرض الشاشة — حشوة أقل، خط أصغر، النصوص الطويلة تلتف لسطر ثانٍ،
+              // والمندوب + المذخر في عمود واحد (المذخر تحت اسم المندوب) بدل التمرير الأفقي.
+              const M = isMobile;
+              const pivotTh: React.CSSProperties = { padding: M ? '7px 4px' : '9px 10px', background: '#f1f5f9', color: '#111827', textAlign: 'center', position: 'sticky', top: 0, whiteSpace: M ? 'normal' : 'nowrap', fontSize: M ? 11.5 : 12.5, fontWeight: 700, border: BORDER };
+              const pivotTd: React.CSSProperties = { padding: M ? '6px 4px' : '7px 10px', textAlign: 'center', whiteSpace: M ? 'normal' : 'nowrap', overflowWrap: 'anywhere', fontSize: M ? 11.5 : 12.5, color: '#111827', border: BORDER };
+              const numTd: React.CSSProperties = M ? { whiteSpace: 'nowrap', width: '1%' } : {};
+              const qtyLabel = M ? 'الكمية' : 'صافي الكمية', valLabel = M ? 'المبيع' : 'صافي المبيع';
               const toggleRow = (key: string) => setExpandedBaghdadWarehouses(prev => {
                 const next = new Set(prev);
                 if (next.has(key)) next.delete(key); else next.add(key);
@@ -5721,8 +5726,8 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                         <thead>
                           <tr>
                             <th style={{ ...pivotTh, textAlign: 'right' }}>الايتم</th>
-                            <th style={pivotTh}>صافي الكمية</th>
-                            <th style={pivotTh}>صافي المبيع</th>
+                            <th style={pivotTh}>{qtyLabel}</th>
+                            <th style={pivotTh}>{valLabel}</th>
                           </tr>
                         </thead>
                         <tbody>
@@ -5750,12 +5755,12 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                                           <span style={{ fontWeight: open ? 700 : 400 }}>{it.itemName}</span>
                                           <span style={{ marginInlineStart: 6, fontSize: 11, color: '#64748b' }}>({it.warehouses.length} مذخر)</span>
                                         </td>
-                                        <td style={pivotTd}>{it.netQty}</td>
-                                        <td style={{ ...pivotTd, fontWeight: 700, background: it.netValue < 0 ? 'rgba(239, 68, 68, 0.12)' : '#f8fafc' }}>{fmtValSigned(it.netValue)}</td>
+                                        <td style={{ ...pivotTd, ...numTd }}>{it.netQty}</td>
+                                        <td style={{ ...pivotTd, ...numTd, fontWeight: 700, background: it.netValue < 0 ? 'rgba(239, 68, 68, 0.12)' : '#f8fafc' }}>{fmtValSigned(it.netValue)}</td>
                                       </tr>
                                       {open && it.warehouses.map((w, wi) => (
                                         <tr key={`w${wi}`} style={{ background: '#fafaff' }}>
-                                          <td style={{ ...pivotTd, textAlign: 'right', paddingInlineStart: 34, color: '#334155' }}>🏬 {w.warehouseName}</td>
+                                          <td style={{ ...pivotTd, textAlign: 'right', paddingInlineStart: M ? 18 : 34, color: '#334155' }}>🏬 {w.warehouseName}</td>
                                           <td style={{ ...pivotTd, color: '#334155' }}>{w.netQty}</td>
                                           <td style={{ ...pivotTd, color: '#334155', background: w.netValue < 0 ? 'rgba(239, 68, 68, 0.12)' : undefined }}>{fmtValSigned(w.netValue)}</td>
                                         </tr>
@@ -5799,11 +5804,13 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                     <table style={{ borderCollapse: 'collapse', width: '100%' }}>
                       <thead>
                         <tr>
-                          <th style={{ ...pivotTh, width: 28 }}></th>
-                          <th style={{ ...pivotTh, textAlign: 'right' }}>المندوب التجاري</th>
-                          <th style={{ ...pivotTh, textAlign: 'right' }}>المذخر</th>
-                          <th style={pivotTh}>صافي الكمية</th>
-                          <th style={pivotTh}>صافي المبيع</th>
+                          <th style={{ ...pivotTh, width: M ? 16 : 28 }}></th>
+                          {M
+                            ? <th style={{ ...pivotTh, textAlign: 'right' }}>المندوب / المذخر</th>
+                            : <><th style={{ ...pivotTh, textAlign: 'right' }}>المندوب التجاري</th>
+                                <th style={{ ...pivotTh, textAlign: 'right' }}>المذخر</th></>}
+                          <th style={pivotTh}>{qtyLabel}</th>
+                          <th style={pivotTh}>{valLabel}</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -5813,10 +5820,15 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                             <Fragment key={row.key}>
                               <tr onClick={() => toggleRow(row.key)} style={{ cursor: 'pointer' }}>
                                 <td style={{ ...pivotTd, color: '#64748b' }}>{expanded ? '▾' : '◂'}</td>
-                                <td style={{ ...pivotTd, textAlign: 'right', fontWeight: 700 }}>{row.repName}</td>
-                                <td style={{ ...pivotTd, textAlign: 'right' }}>{row.warehouseName}</td>
-                                <td style={pivotTd}>{row.netQty}</td>
-                                <td style={{ ...pivotTd, fontWeight: 800, background: row.netValue < 0 ? 'rgba(239, 68, 68, 0.12)' : '#f8fafc' }}>{fmtValSigned(row.netValue)}</td>
+                                {M
+                                  ? <td style={{ ...pivotTd, textAlign: 'right' }}>
+                                      <div style={{ fontWeight: 700 }}>{row.repName}</div>
+                                      <div style={{ fontSize: 10.5, color: '#64748b', marginTop: 1 }}>🏬 {row.warehouseName}</div>
+                                    </td>
+                                  : <><td style={{ ...pivotTd, textAlign: 'right', fontWeight: 700 }}>{row.repName}</td>
+                                      <td style={{ ...pivotTd, textAlign: 'right' }}>{row.warehouseName}</td></>}
+                                <td style={{ ...pivotTd, ...numTd }}>{row.netQty}</td>
+                                <td style={{ ...pivotTd, ...numTd, fontWeight: 800, background: row.netValue < 0 ? 'rgba(239, 68, 68, 0.12)' : '#f8fafc' }}>{fmtValSigned(row.netValue)}</td>
                               </tr>
                               {expanded && (() => {
                                 let companyQty = 0, companyValue = 0;
@@ -5829,19 +5841,19 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                                     <Fragment key={ii}>
                                       {newCompany && (
                                         <tr style={{ background: '#eef2ff' }}>
-                                          <td colSpan={5} style={{ ...pivotTd, textAlign: 'right', fontWeight: 800, fontSize: 13, color: '#3730a3', padding: '6px 10px' }}>{it.companyName}</td>
+                                          <td colSpan={M ? 4 : 5} style={{ ...pivotTd, textAlign: 'right', fontWeight: 800, fontSize: 13, color: '#3730a3', padding: '6px 10px' }}>{it.companyName}</td>
                                         </tr>
                                       )}
                                       <tr style={{ background: '#fafbfc' }}>
                                         <td style={pivotTd}></td>
-                                        <td style={pivotTd} colSpan={2}><span style={{ color: '#6b7280', fontSize: 12 }}>{it.itemName}</span></td>
-                                        <td style={{ ...pivotTd, color: '#6b7280' }}>{it.netQty}</td>
-                                        <td style={{ ...pivotTd, color: '#6b7280' }}>{fmtValSigned(it.netValue)}</td>
+                                        <td style={pivotTd} colSpan={M ? 1 : 2}><span style={{ color: '#6b7280', fontSize: M ? 11 : 12 }}>{it.itemName}</span></td>
+                                        <td style={{ ...pivotTd, ...numTd, color: '#6b7280' }}>{it.netQty}</td>
+                                        <td style={{ ...pivotTd, ...numTd, color: '#6b7280' }}>{fmtValSigned(it.netValue)}</td>
                                       </tr>
                                       {isLastOfCompany && (
                                         <tr style={{ background: '#f1f5f9' }}>
                                           <td style={pivotTd}></td>
-                                          <td style={{ ...pivotTd, fontWeight: 700, color: '#475569' }} colSpan={2}>إجمالي {it.companyName}</td>
+                                          <td style={{ ...pivotTd, fontWeight: 700, color: '#475569' }} colSpan={M ? 1 : 2}>إجمالي {it.companyName}</td>
                                           <td style={{ ...pivotTd, fontWeight: 700, color: '#475569' }}>{companyQty}</td>
                                           <td style={{ ...pivotTd, fontWeight: 800, color: '#334155' }}>{fmtValSigned(companyValue)}</td>
                                         </tr>
@@ -5856,7 +5868,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                       </tbody>
                       <tfoot>
                         <tr>
-                          <td colSpan={3} style={{ ...pivotTd, textAlign: 'right', fontWeight: 800, background: '#f1f5f9' }}>الإجمالي الكلي</td>
+                          <td colSpan={M ? 2 : 3} style={{ ...pivotTd, textAlign: 'right', fontWeight: 800, background: '#f1f5f9' }}>الإجمالي الكلي</td>
                           <td style={{ ...pivotTd, fontWeight: 800, background: '#f1f5f9' }}>{rows.reduce((s, r) => s + r.netQty, 0)}</td>
                           <td style={{ ...pivotTd, fontWeight: 900, background: grandTotal < 0 ? 'rgba(239, 68, 68, 0.2)' : '#e2e8f0' }}>{fmtValSigned(grandTotal)}</td>
                         </tr>
