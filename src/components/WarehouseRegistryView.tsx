@@ -11,7 +11,8 @@ interface Wh {
   aliases: string[]; commercialRepId: number | null; phone: string; groupLink: string | null;
 }
 interface Unknown {
-  name: string; region: string | null; province: string | null; count: number; sources: string[];
+  /** city: مدينة الصيدليات المشترية (ميركاتو/اللكوديشن) — قرينة لا محافظة المذخر */
+  name: string; region: string | null; province: string | null; city?: string | null; count: number; sources: string[];
   suggest: { id: number; name: string; province: string | null; score: number } | null;
 }
 interface AiProposal {
@@ -20,6 +21,10 @@ interface AiProposal {
   confidence: 'high' | 'medium' | 'low'; newName: string | null; sameAs: string[];
 }
 const uKey = (n: { name: string; region: string | null }) => `${n.name}|${n.region ?? ''}`;
+interface ProvinceFixes {
+  moves: { id: number; name: string; from: string | null; to: string }[];
+  merges: { keeperId: number; keeperName: string; province: string; mergeIds: number[]; mergeNames: string[]; kept: string[] }[];
+}
 const CONF_LABEL = { high: 'مؤكد', medium: 'مرجّح', low: 'ضعيف' } as const;
 
 interface Props {
@@ -54,6 +59,8 @@ export default function WarehouseRegistryView({ base, headers, query = '' }: Pro
   const [importing, setImporting] = useState(false);
   const [ai, setAi] = useState<Map<string, AiProposal> | null>(null);
   const [aiBusy, setAiBusy] = useState(false);
+  const [fixes, setFixes] = useState<ProvinceFixes | null>(null);
+  const [fixBusy, setFixBusy] = useState(false);
 
   const q = (path = '') => `${base}${path}${query ? (path.includes('?') ? '&' : '?') + query : ''}`;
   const call = useCallback(async (path: string, method = 'GET', body?: unknown) => {
@@ -81,7 +88,20 @@ export default function WarehouseRegistryView({ base, headers, query = '' }: Pro
       setUnknown(j.unknown); setTotalUnknown(j.totalUnknown); setSeenAs(j.seenAs ?? {});
     } catch (e: any) { setErr(e.message); setUnknown([]); }
   }, [call]);
-  useEffect(() => { load(); loadUnknown(); }, [load, loadUnknown]);
+  const loadFixes = useCallback(async () => {
+    try { setFixes(await call('/province-fixes')); } catch { setFixes(null); }
+  }, [call]);
+  useEffect(() => { load(); loadUnknown(); loadFixes(); }, [load, loadUnknown, loadFixes]);
+  const applyFixes = async () => {
+    setFixBusy(true); setErr('');
+    try {
+      const j = await call('/province-fixes/apply', 'POST', {});
+      flash(`نُقل ${j.moved} مذخر إلى محافظته · دُمج ${j.merged} مكرر`);
+      if (j.errors?.length) setErr(`لم يُصحَّح ${j.errors.length}: ${j.errors.slice(0, 5).join(' · ')}`);
+      await Promise.all([load(), loadUnknown(), loadFixes()]);
+    } catch (e: any) { setErr(e.message); }
+    finally { setFixBusy(false); }
+  };
 
   const flash = (m: string) => { setMsg(m); setTimeout(() => setMsg(''), 2500); };
   const save = async (id: number, patch: Partial<Wh>) => {
@@ -192,7 +212,34 @@ export default function WarehouseRegistryView({ base, headers, query = '' }: Pro
 
       {tab === 'list' && (
         <>
-          {importing && <StockImport call={call} onDone={async (m) => { flash(m); setImporting(false); await Promise.all([load(), loadUnknown()]); }} onError={setErr} />}
+          {fixes && fixes.moves.length > 0 && (
+            <div style={{ ...card, background: '#fffbeb', borderColor: '#fcd34d', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ fontSize: 13, fontWeight: 800, color: '#92400e' }}>
+                ⚠️ {fixes.moves.length} مذخر محفوظ بمحافظة يخالفها اسمه
+              </div>
+              <div style={{ fontSize: 12, color: '#78350f' }}>
+                مثل «شبر - بغداد» محفوظاً في ديالى: الاقتراحات السابقة أخذت عمود «المدينة» في ميركاتو/اللكوديشن — وهو مدينة
+                الصيدلية المشترية لا المذخر. التصحيح ينقل كل مذخر إلى المحافظة المكتوبة في اسمه، ويدمج ما صار مكرراً (أسماؤه تبقى أسماء بديلة).
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {fixes.moves.map(m => (
+                  <span key={m.id} style={{ ...chip, background: '#fff', color: '#92400e', borderColor: '#fcd34d' }}>{m.name}: {m.from ?? '—'} ← {m.to}</span>
+                ))}
+              </div>
+              {fixes.merges.some(g => g.mergeIds.length) && (
+                <div style={{ fontSize: 12, color: '#78350f' }}>
+                  دمج: {fixes.merges.filter(g => g.mergeIds.length).map(g => `${g.mergeNames.join('، ')} ← ${g.keeperName} (${g.province})`).join(' · ')}
+                </div>
+              )}
+              {fixes.merges.some(g => g.kept.length) && (
+                <div style={{ fontSize: 11, color: '#b45309' }}>
+                  مكرر لا يُدمج تلقائياً (له رقم أو طلبيات): {fixes.merges.filter(g => g.kept.length).map(g => `${g.kept.join('، ')} مع ${g.keeperName}`).join(' · ')}
+                </div>
+              )}
+              <div><button style={{ ...btnPrimary, background: '#d97706' }} disabled={fixBusy} onClick={applyFixes}>{fixBusy ? 'جاري التصحيح…' : 'تصحيح الآن'}</button></div>
+            </div>
+          )}
+          {importing && <StockImport call={call} onDone={async (m) => { flash(m); setImporting(false); await Promise.all([load(), loadUnknown(), loadFixes()]); }} onError={setErr} />}
           {adding && (
             <div style={{ ...card, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
               <input style={{ ...input, flex: '1 1 160px' }} placeholder="اسم المذخر" value={draft.name} onChange={e => setDraft({ ...draft, name: e.target.value })} />
@@ -345,7 +392,10 @@ function UnknownRow({ u, rows, ai, onLink, onCreate }: {
   return (
     <tr>
       <td style={{ ...td, fontWeight: 700 }}>{u.name}</td>
-      <td style={{ ...td, color: 'var(--c-text-secondary)' }}>{u.province ?? u.region ?? '—'}</td>
+      <td style={{ ...td, color: 'var(--c-text-secondary)' }}>
+        {u.province ?? '—'}
+        {!u.province && u.city && <div style={{ fontSize: 10, color: 'var(--c-text-muted)' }} title="مدينة الصيدليات التي اشترت منه — ليست بالضرورة محافظة المذخر">صيدليات: {u.city}</div>}
+      </td>
       <td style={{ ...td, color: 'var(--c-text-secondary)' }}>{u.sources.join('، ')}</td>
       <td style={td}>{u.count ? u.count.toLocaleString('en') : '—'}</td>
       <td style={td}>
@@ -370,6 +420,10 @@ function UnknownRow({ u, rows, ai, onLink, onCreate }: {
 interface PlanRow {
   action: 'same' | 'rename' | 'province' | 'create'; name: string; zone: string | null; province: string | null;
   existingName?: string; existingProvince?: string | null; ambiguous?: string[] | null;
+  /** توحيد بالتشابه («سنايا» = «سنايا الدواء») — يُرفض بضغطة */
+  loose?: boolean;
+  merge?: { id: number; name: string; province: string | null }[];
+  kept?: string[];
 }
 const ACTION_LABEL: Record<PlanRow['action'], { t: string; c: string }> = {
   same:     { t: 'موجود كما هو', c: 'var(--c-text-muted, #64748b)' },
@@ -386,20 +440,31 @@ function StockImport({ call, onDone, onError }: {
   const [files, setFiles] = useState<{ id: number; name: string; uploadedAt: string; owner: string }[] | null>(null);
   const [fileId, setFileId] = useState<number | ''>('');
   const [plan, setPlan] = useState<PlanRow[] | null>(null);
+  const [orphans, setOrphans] = useState<{ id: number; name: string; province: string }[]>([]);
+  const [noLoose, setNoLoose] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   useEffect(() => { call('/stock-files').then(j => setFiles(j.files)).catch(e => { onError(e.message); setFiles([]); }); }, [call]);
-  const preview = async () => {
+  const preview = async (skip = noLoose) => {
     if (fileId === '') return;
-    setBusy(true); setPlan(null);
-    try { setPlan((await call(`/stock-files/${fileId}/preview`)).plan); } catch (e: any) { onError(e.message); }
+    setBusy(true);
+    try {
+      const j = await call(`/stock-files/${fileId}/preview`, 'POST', { noLoose: skip });
+      setPlan(j.plan); setOrphans(j.orphans ?? []);
+    } catch (e: any) { onError(e.message); }
     finally { setBusy(false); }
+  };
+  const toggleLoose = (r: PlanRow) => {
+    const k = `${r.name}|${r.province ?? ''}`;
+    const next = noLoose.includes(k) ? noLoose.filter(x => x !== k) : [...noLoose, k];
+    setNoLoose(next);
+    preview(next);
   };
   const apply = async () => {
     setBusy(true);
     try {
-      const j = await call(`/stock-files/${fileId}/apply`, 'POST', {});
+      const j = await call(`/stock-files/${fileId}/apply`, 'POST', { noLoose });
       if (j.errors?.length) onError(`لم يُطبَّق ${j.errors.length}: ${j.errors.slice(0, 6).join(' · ')}`);
-      onDone(`أُضيف ${j.created} · وُحّد ${j.renamed} · صُحّحت محافظة ${j.province} · موجود ${j.same}`);
+      onDone(`أُضيف ${j.created} · وُحّد ${j.renamed} · صُحّحت محافظة ${j.province} · دُمج ${j.merged ?? 0} مكرر · موجود ${j.same}`);
     } catch (e: any) { onError(e.message); }
     finally { setBusy(false); }
   };
@@ -414,11 +479,11 @@ function StockImport({ call, onDone, onError }: {
         نفس الاسم في محافظتين = مذخران منفصلان.
       </div>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-        <select style={{ ...input, minWidth: 260 }} value={fileId} onChange={e => { setFileId(e.target.value ? Number(e.target.value) : ''); setPlan(null); }}>
+        <select style={{ ...input, minWidth: 260 }} value={fileId} onChange={e => { setFileId(e.target.value ? Number(e.target.value) : ''); setPlan(null); setOrphans([]); setNoLoose([]); }}>
           <option value="">{files === null ? 'جاري التحميل…' : 'اختر ملف الستوك…'}</option>
           {(files ?? []).map(f => <option key={f.id} value={f.id}>{f.name} — {new Date(f.uploadedAt).toLocaleDateString('en-GB')}{f.owner ? ` · ${f.owner}` : ''}</option>)}
         </select>
-        <button style={btn} disabled={fileId === '' || busy} onClick={preview}>{busy && !plan ? 'جاري…' : 'معاينة'}</button>
+        <button style={btn} disabled={fileId === '' || busy} onClick={() => preview()}>{busy && !plan ? 'جاري…' : 'معاينة'}</button>
         {plan && (
           <button style={btnPrimary} disabled={busy} onClick={apply}>
             {busy ? 'جاري التطبيق…' : `تطبيق (${(counts.create ?? 0)} جديد · ${(counts.rename ?? 0)} توحيد · ${(counts.province ?? 0)} محافظة)`}
@@ -431,16 +496,42 @@ function StockImport({ call, onDone, onError }: {
             <div key={p}>
               <div style={{ fontWeight: 800, fontSize: 12, marginBottom: 4 }}>{p} <span style={{ color: 'var(--c-text-muted)', fontWeight: 500 }}>· {list.length}</span></div>
               <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                {list.map((r, i) => (
-                  <span key={i} title={r.existingName ? `حالياً: ${r.existingName}${r.existingProvince ? ` (${r.existingProvince})` : ''}` : (r.ambiguous ? `تطابق أكثر من مذخر: ${r.ambiguous.join('، ')}` : '')}
-                    style={{ ...chip, background: '#fff', color: ACTION_LABEL[r.action].c, borderColor: 'currentColor' }}>
-                    {r.name}{r.zone && r.zone !== p ? <span style={{ opacity: 0.6 }}>· {r.zone}</span> : null}
-                    <span style={{ fontSize: 10, opacity: 0.8 }}>— {ACTION_LABEL[r.action].t}{r.action === 'rename' && r.existingName ? ` (كان: ${r.existingName})` : ''}</span>
-                  </span>
-                ))}
+                {list.map((r, i) => {
+                  const rejected = noLoose.includes(`${r.name}|${r.province ?? ''}`);
+                  return (
+                    <span key={i} title={r.existingName ? `حالياً: ${r.existingName}${r.existingProvince ? ` (${r.existingProvince})` : ''}` : (r.ambiguous ? `تطابق أكثر من مذخر: ${r.ambiguous.join('، ')}` : '')}
+                      style={{ ...chip, background: '#fff', color: ACTION_LABEL[r.action].c, borderColor: 'currentColor', borderStyle: r.loose ? 'dashed' : 'solid' }}>
+                      {r.name}{r.zone && r.zone !== p ? <span style={{ opacity: 0.6 }}>· {r.zone}</span> : null}
+                      <span style={{ fontSize: 10, opacity: 0.8 }}>
+                        — {r.loose ? `= ${r.existingName}؟` : ACTION_LABEL[r.action].t}
+                        {!r.loose && r.action === 'rename' && r.existingName ? ` (كان: ${r.existingName})` : ''}
+                        {r.action === 'province' && r.existingProvince ? ` (كان: ${r.existingProvince})` : ''}
+                        {r.merge?.length ? ` + دمج ${r.merge.map(m => `${m.name}${m.province ? ` (${m.province})` : ''}`).join('، ')}` : ''}
+                      </span>
+                      {(r.loose || rejected) && (
+                        <button disabled={busy} onClick={() => toggleLoose(r)} title={r.loose ? 'ليس نفس المذخر — أضفه جديداً' : 'تراجع: وحّده مع المشابه'}
+                          style={{ border: 'none', background: 'none', cursor: 'pointer', color: r.loose ? '#dc2626' : 'var(--c-accent, #4f46e5)', fontWeight: 800, padding: 0, fontSize: 11 }}>
+                          {r.loose ? '✕ ليس نفسه' : '↩ وحّده'}
+                        </button>
+                      )}
+                    </span>
+                  );
+                })}
               </div>
             </div>
           ))}
+          {plan.some(r => r.loose) && (
+            <div style={{ fontSize: 11, color: 'var(--c-text-muted)' }}>
+              الإطار المتقطّع = توحيد بالتشابه (نفس المحافظة، اسم الملف بداية الاسم الآخر). إن لم يكن نفس المذخر اضغط «✕ ليس نفسه».
+            </div>
+          )}
+          {orphans.length > 0 && (
+            <div style={{ fontSize: 12, background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: 10, padding: 10, color: '#78350f' }}>
+              <b>للمراجعة — {orphans.length} مذخر في القاعدة بمحافظات الملف ولا يذكره الملف فيها:</b>{' '}
+              {orphans.map(o => `${o.name} (${o.province})`).join('، ')}
+              <div style={{ fontSize: 11, marginTop: 4 }}>قد تكون محافظته خطأ (من مدينة الصيدلية) — صحّحها من قائمة المذاخر بعد التطبيق، أو اتركه إن كان مذخراً حقيقياً لا تتعامل معه الشركة.</div>
+            </div>
+          )}
         </div>
       )}
     </div>
