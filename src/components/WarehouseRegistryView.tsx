@@ -14,6 +14,14 @@ interface Unknown {
   name: string; region: string | null; province: string | null; count: number; sources: string[];
   suggest: { id: number; name: string; province: string | null; score: number } | null;
 }
+interface AiProposal {
+  name: string; region: string | null; province: string | null;
+  warehouseId: number | null; warehouseName: string | null;
+  confidence: 'high' | 'medium' | 'low'; newName: string | null; sameAs: string[];
+}
+const uKey = (n: { name: string; region: string | null }) => `${n.name}|${n.region ?? ''}`;
+const CONF_LABEL = { high: 'مؤكد', medium: 'مرجّح', low: 'ضعيف' } as const;
+
 interface Props {
   /** مثل `${API}/api/warehouse-registry` */
   base: string;
@@ -43,6 +51,8 @@ export default function WarehouseRegistryView({ base, headers, query = '' }: Pro
   const [prov, setProv] = useState('');
   const [adding, setAdding] = useState(false);
   const [draft, setDraft] = useState({ name: '', province: '', aliases: '' });
+  const [ai, setAi] = useState<Map<string, AiProposal> | null>(null);
+  const [aiBusy, setAiBusy] = useState(false);
 
   const q = (path = '') => `${base}${path}${query ? (path.includes('?') ? '&' : '?') + query : ''}`;
   const call = useCallback(async (path: string, method = 'GET', body?: unknown) => {
@@ -101,6 +111,45 @@ export default function WarehouseRegistryView({ base, headers, query = '' }: Pro
       flash(`أُضيف ${name}`);
       return true;
     } catch (e: any) { setErr(e.message); return false; }
+  };
+
+  const runAi = async () => {
+    setAiBusy(true); setErr('');
+    try {
+      const j = await call('/suggestions/ai', 'POST', {});
+      setAi(new Map((j.proposals as AiProposal[]).map(p => [uKey(p), p])));
+    } catch (e: any) { setErr(e.message); }
+    finally { setAiBusy(false); }
+  };
+  // المؤكَّد: ربط بمذخر موجود، أو مذخر جديد يجمع أسماءه المتطابقة
+  const sureAi = useMemo(() => {
+    if (!ai || !unknown) return { links: [] as { warehouseId: number; alias: string }[], creates: [] as { name: string; province: string | null; aliases: string[] }[], names: new Set<string>() };
+    const links: { warehouseId: number; alias: string }[] = [];
+    const creates = new Map<string, { name: string; province: string | null; aliases: Set<string> }>();
+    const names = new Set<string>();
+    for (const u of unknown) {
+      const p = ai.get(uKey(u));
+      if (!p || p.confidence !== 'high') continue;
+      if (p.warehouseId) { links.push({ warehouseId: p.warehouseId, alias: u.name }); names.add(uKey(u)); continue; }
+      if (!p.newName) continue;
+      const k = `${p.newName}|${u.province ?? ''}`;
+      const c = creates.get(k) ?? { name: p.newName, province: u.province, aliases: new Set<string>() };
+      for (const n of [u.name, ...p.sameAs]) if (n !== p.newName) c.aliases.add(n);
+      creates.set(k, c);
+      names.add(uKey(u));
+    }
+    return { links, creates: [...creates.values()].map(c => ({ ...c, aliases: [...c.aliases] })), names };
+  }, [ai, unknown]);
+  const applySure = async () => {
+    setAiBusy(true); setErr('');
+    try {
+      const j = await call('/bulk', 'POST', { links: sureAi.links, creates: sureAi.creates });
+      flash(`رُبط ${j.linked} اسم وأُضيف ${j.created} مذخر`);
+      if (j.errors?.length) setErr(`لم يُحفظ ${j.errors.length}: ${j.errors.slice(0, 5).join(' · ')}`);
+      setAi(null);
+      await Promise.all([load(), loadUnknown()]);
+    } catch (e: any) { setErr(e.message); }
+    finally { setAiBusy(false); }
   };
 
   const filtered = useMemo(() => {
@@ -188,6 +237,19 @@ export default function WarehouseRegistryView({ base, headers, query = '' }: Pro
 
       {tab === 'unknown' && (
         <div style={card}>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 10 }}>
+            <button style={btnPrimary} disabled={aiBusy || !unknown?.length} onClick={runAi}>
+              {aiBusy && !ai ? 'الذكاء الاصطناعي يحلّل الأسماء…' : '✨ توحيد بالذكاء الاصطناعي'}
+            </button>
+            {ai && (
+              <>
+                <button style={{ ...btnPrimary, background: 'var(--c-success, #059669)' }} disabled={aiBusy || (!sureAi.links.length && !sureAi.creates.length)} onClick={applySure}>
+                  قبول المؤكَّد: ربط {sureAi.links.length} + {sureAi.creates.length} مذخر جديد
+                </button>
+                <span style={{ fontSize: 11, color: 'var(--c-text-muted)' }}>المرجّح والضعيف يبقى لمراجعتك — الاختيار معبّأ مسبقاً في كل سطر</span>
+              </>
+            )}
+          </div>
           <div style={{ fontSize: 12, color: 'var(--c-text-muted)', marginBottom: 10 }}>
             أسماء مذاخر وردت في ملفات المكتب (ميركاتو، اللكوديشن، مبيع المكتب، الستوك) ولا تعرفها القاعدة.
             اربطها بمذخر موجود فتصير اسماً بديلاً له، أو أضفها مذخراً جديداً. المطابقة تراعي المحافظة: نفس الاسم في محافظتين = مذخران.
@@ -205,7 +267,7 @@ export default function WarehouseRegistryView({ base, headers, query = '' }: Pro
                     </tr>
                   </thead>
                   <tbody>
-                    {unknown.map((u, i) => <UnknownRow key={`${u.name}|${u.region}|${i}`} u={u} rows={rows} onLink={linkAlias} onCreate={(name, p) => createFrom(name, p, [], u)} />)}
+                    {unknown.map((u, i) => <UnknownRow key={`${u.name}|${u.region}|${i}|${ai ? 1 : 0}`} u={u} rows={rows} ai={ai?.get(uKey(u)) ?? null} onLink={linkAlias} onCreate={(name, p) => createFrom(name, p, [], u)} />)}
                   </tbody>
                 </table>
               </div>
@@ -266,12 +328,12 @@ function Row({ r, provinces, reps, seen, onSave }: {
   );
 }
 
-function UnknownRow({ u, rows, onLink, onCreate }: {
-  u: Unknown; rows: Wh[];
+function UnknownRow({ u, rows, ai, onLink, onCreate }: {
+  u: Unknown; rows: Wh[]; ai: AiProposal | null;
   onLink: (u: Unknown, id: number) => void;
   onCreate: (name: string, province: string) => void;
 }) {
-  const [pick, setPick] = useState<number | ''>(u.suggest?.id ?? '');
+  const [pick, setPick] = useState<number | ''>(ai ? (ai.warehouseId ?? '') : (u.suggest?.id ?? ''));
   const options = useMemo(() => {
     const same = rows.filter(r => !u.province || !(r.provinceResolved ?? r.province) || (r.provinceResolved ?? r.province) === u.province);
     return same.sort((a, b) => a.name.localeCompare(b.name, 'ar'));
@@ -290,8 +352,12 @@ function UnknownRow({ u, rows, onLink, onCreate }: {
             {options.map(r => <option key={r.id} value={r.id}>{r.name}{(r.provinceResolved ?? r.province) ? ` — ${r.provinceResolved ?? r.province}` : ''}</option>)}
           </select>
           <button style={btnPrimary} disabled={pick === ''} onClick={() => pick !== '' && onLink(u, pick)}>ربط</button>
-          <button style={btn} onClick={() => onCreate(u.name.replace(/\s*[-–—/\\|]\s*[^-–—/\\|]+$/, '').trim() || u.name, u.province ?? '')}>مذخر جديد</button>
-          {u.suggest && <span style={{ fontSize: 10, color: 'var(--c-text-muted)' }}>مقترح: {u.suggest.name} ({Math.round(u.suggest.score * 100)}%)</span>}
+          <button style={btn} onClick={() => onCreate(ai?.newName || u.name.replace(/\s*[-–—/\\|]\s*[^-–—/\\|]+$/, '').trim() || u.name, u.province ?? '')}>مذخر جديد</button>
+          {ai ? (
+            <span style={{ fontSize: 10, fontWeight: 700, color: ai.confidence === 'high' ? 'var(--c-success, #059669)' : ai.confidence === 'medium' ? '#b45309' : 'var(--c-text-muted)' }}>
+              ✨ {ai.warehouseName ? `= ${ai.warehouseName}` : ai.newName ? `جديد: ${ai.newName}` : 'لم يُحسم'} ({CONF_LABEL[ai.confidence]})
+            </span>
+          ) : u.suggest && <span style={{ fontSize: 10, color: 'var(--c-text-muted)' }}>مقترح: {u.suggest.name} ({Math.round(u.suggest.score * 100)}%)</span>}
         </div>
       </td>
     </tr>

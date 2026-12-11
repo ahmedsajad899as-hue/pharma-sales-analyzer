@@ -21,6 +21,10 @@ export function nameKeys(name, region = '') {
   if (k) out.add(k);
   const stripped = stripRegionSuffix(name, region);
   if (stripped) { const s = warehouseNameKey(stripped); if (s) out.add(s); }
+  // الدليل يكتب «طريق السلام / الحارثية / بغداد» والملفات «طريق السلام - بغداد»: الاسم
+  // الأساس قبل أول فاصل. المحافظة تحسم التضارب (resolveInRegistry)
+  const base = String(name ?? '').split(/[-–—/\\|(]/)[0].trim();
+  if (base && base !== String(name).trim()) { const b = warehouseNameKey(base); if (b && b.length >= 3) out.add(b); }
   return out;
 }
 

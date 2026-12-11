@@ -211,3 +211,98 @@ export async function suggestions(officeId) {
     seenAs: Object.fromEntries([...matched].map(([id, set]) => [id, [...set].slice(0, 20)])),
   };
 }
+
+// ─── التوحيد بالذكاء الاصطناعي ────────────────────────────────
+
+const AI_CHUNK = 120;
+
+function buildAiPrompt(entries, names) {
+  const reg = entries.map(e => `${e.id} | ${e.name}${e.province ? ` | ${e.province}` : ''}${e.aliases.length ? ` | يُكتب أيضاً: ${e.aliases.join('، ')}` : ''}`).join('\n');
+  const list = names.map((n, i) => `${i} | ${n.name} | ${n.province ?? n.region ?? '—'} | ${n.sources.join('، ')}`).join('\n');
+  return `أنت خبير بأسماء مذاخر الأدوية في العراق. لديك «قاعدة المذاخر» لمكتب علمي (رقم | الاسم | المحافظة | أسماء بديلة):
+${reg || '(فارغة)'}
+
+وهذه أسماء مذاخر وردت في ملفات المبيعات (ميركاتو، اللكوديشن، مبيع المكتب، الستوك) ولم تُطابَق (رقم | الاسم كما ورد | المحافظة | المصدر):
+${list}
+
+لكل اسم: هل هو نفس مذخر موجود في القاعدة؟ القواعد:
+- نفس المذخر يُكتب بصيغ مختلفة: بادئة «مذخر/شركة/مكتب»، لاحقة المحافظة («- بغداد»، «/ الحلة»)، «ال» التعريف، أخطاء إملائية، اختصار («العناية» = «العناية الطبية»).
+- لا تطابق عبر محافظتين مختلفتين إن كانت محافظة الاسم معروفة: «الناقوس» في تكريت ليس «الناقوس الفضي» في بغداد.
+- اسمان مختلفان فعلاً (كلمة مميّزة مختلفة: «الرواد» ≠ «الرافدين») ليسا نفس المذخر حتى لو تشابها.
+- إن لم تكن متأكداً فأعِد id = null. لا تخمّن.
+- إن لم يكن في القاعدة فاقترح newName: الاسم النظيف للمذخر (بلا «مذخر» وبلا المحافظة)، واذكر sameAs: أرقام الأسماء الأخرى في القائمة التي هي نفس هذا المذخر الجديد.
+
+أعد JSON فقط بلا أي نص آخر، مصفوفة بنفس ترتيب القائمة:
+[{"i":0,"id":12,"confidence":"high"},{"i":1,"id":null,"confidence":"high","newName":"الرواد","sameAs":[5]}]
+confidence: high = متأكد تماماً، medium = مرجّح، low = ضعيف.`;
+}
+
+function parseAiJson(text) {
+  const m = String(text ?? '').match(/\[[\s\S]*\]/);
+  if (!m) return [];
+  try { const a = JSON.parse(m[0]); return Array.isArray(a) ? a : []; } catch { return []; }
+}
+
+/**
+ * اقتراحات الذكاء لكل الأسماء غير المعروفة — لا يُحفظ شيء: المستخدم يراجع ويقبل.
+ * @returns {{ proposals: Array<{name, region, warehouseId:number|null, warehouseName:string|null, confidence:string, newName:string|null, sameAs:string[]}> }}
+ */
+export async function aiSuggestions(officeId) {
+  const { callAI } = await import('../../lib/geminiAi.js');
+  const [reg, sugg] = await Promise.all([loadRegistry(officeId), suggestions(officeId)]);
+  const names = sugg.unknown;
+  if (!names.length) return { proposals: [] };
+  const byId = new Map(reg.entries.map(e => [e.id, e]));
+  const proposals = [];
+  const chunks = [];
+  for (let off = 0; off < names.length; off += AI_CHUNK) chunks.push(names.slice(off, off + AI_CHUNK));
+  // الدفعات بالتوازي — تبقى ضمن مهلة Nginx
+  const texts = await Promise.all(chunks.map(chunk =>
+    callAI([{ text: buildAiPrompt(reg.entries, chunk) }], { feature: 'warehouse-registry', timeoutMs: 150_000 })));
+  for (let ci = 0; ci < chunks.length; ci++) {
+    const chunk = chunks[ci];
+    for (const r of parseAiJson(texts[ci])) {
+      const n = chunk[Number(r?.i)];
+      if (!n) continue;
+      const e = r.id != null ? byId.get(Number(r.id)) : null;
+      // حارس: لا مطابقة عبر محافظتين مهما قال الموديل
+      const okProv = !e || !n.province || !e.province || e.province === n.province;
+      proposals.push({
+        name: n.name, region: n.region, province: n.province,
+        warehouseId: e && okProv ? e.id : null,
+        warehouseName: e && okProv ? e.name : null,
+        confidence: ['high', 'medium', 'low'].includes(r.confidence) ? r.confidence : 'low',
+        newName: !e && r.newName ? clean(r.newName) : null,
+        sameAs: (Array.isArray(r.sameAs) ? r.sameAs : []).map(j => chunk[Number(j)]?.name).filter(Boolean),
+      });
+    }
+  }
+  return { proposals };
+}
+
+/**
+ * قبول اقتراحات دفعة واحدة: links = [{warehouseId, alias}] تُضاف أسماء بديلة؛
+ * creates = [{name, province, aliases}] مذاخر جديدة. يُعيد ما نجح وما فشل.
+ */
+export async function applyBulk(officeId, userId, { links = [], creates = [] } = {}) {
+  const done = { linked: 0, created: 0, errors: [] };
+  const byWh = new Map();
+  for (const l of links) {
+    const id = Number(l?.warehouseId); const a = clean(l?.alias);
+    if (!id || !a) continue;
+    if (!byWh.has(id)) byWh.set(id, []);
+    byWh.get(id).push(a);
+  }
+  for (const [id, aliases] of byWh) {
+    try {
+      const w = await getEntry(officeId, id);
+      await update(officeId, id, { aliases: [...(w.aliases ?? []), ...aliases] });
+      done.linked += aliases.length;
+    } catch (e) { done.errors.push(`${aliases.join('، ')}: ${e.message}`); }
+  }
+  for (const c of creates) {
+    try { await create(officeId, userId, c); done.created++; }
+    catch (e) { done.errors.push(`${c?.name}: ${e.message}`); }
+  }
+  return done;
+}

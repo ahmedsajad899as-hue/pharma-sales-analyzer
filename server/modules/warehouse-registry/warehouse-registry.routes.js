@@ -23,6 +23,8 @@ const wrap = (fn) => async (req, res) => {
 function mount(router, ctxOf) {
   router.get('/', wrap(async (req, res) => { const c = await ctxOf(req); res.json({ success: true, ...(await svc.list(c.officeId)) }); }));
   router.get('/suggestions', wrap(async (req, res) => { const c = await ctxOf(req); res.json({ success: true, ...(await svc.suggestions(c.officeId)) }); }));
+  router.post('/suggestions/ai', wrap(async (req, res) => { const c = await ctxOf(req); res.json({ success: true, ...(await svc.aiSuggestions(c.officeId)) }); }));
+  router.post('/bulk', wrap(async (req, res) => { const c = await ctxOf(req); res.json({ success: true, ...(await svc.applyBulk(c.officeId, c.userId, req.body)) }); }));
   router.post('/', wrap(async (req, res) => { const c = await ctxOf(req); res.json({ success: true, data: await svc.create(c.officeId, c.userId, req.body) }); }));
   router.put('/:id', wrap(async (req, res) => { const c = await ctxOf(req); res.json({ success: true, data: await svc.update(c.officeId, req.params.id, req.body) }); }));
   router.post('/:id/alias', wrap(async (req, res) => { const c = await ctxOf(req); res.json({ success: true, data: await svc.addAlias(c.officeId, req.params.id, req.body?.alias) }); }));
