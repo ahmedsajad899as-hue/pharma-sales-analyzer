@@ -7,6 +7,7 @@ import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef,
 import type { CSSProperties, ReactNode } from 'react';
 import { Spinner } from './OfficesPage';
 import ProvinceSeatsPanel from './ProvinceSeatsPanel';
+import MergeUsersModal from './MergeUsersModal';
 import type { ProvSeat } from './ProvinceSeatsPanel';
 import ProvinceMarketersPanel from './ProvinceMarketersPanel';
 import type { ProvMarketer, ProvMarketerManager } from './ProvinceMarketersPanel';
@@ -157,9 +158,10 @@ function TableHead() {
 }
 
 // ── اللوحة الجانبية: كل تفاصيل الحساب بلا مغادرة القائمة ──────────────────────────
-function UserDrawer({ u, users, onClose, onGoPlace, onOpenProfile, onEdit, onToggle, onDelete }: {
+function UserDrawer({ u, users, onClose, onGoPlace, onOpenProfile, onEdit, onToggle, onDelete, onMerge }: {
   u: UserRow; users: UserRow[]; onClose: () => void; onGoPlace: (p: Place) => void;
   onOpenProfile: (id: number) => void; onEdit: (u: UserRow) => void; onToggle: (u: UserRow) => void; onDelete: (u: UserRow) => void;
+  onMerge: (u: UserRow) => void;
 }) {
   const c = useContext(Ctx)!;
   const ref = useRef<HTMLElement>(null);
@@ -223,6 +225,7 @@ function UserDrawer({ u, users, onClose, onGoPlace, onOpenProfile, onEdit, onTog
         </div>
         <div className="ud-drawer-foot">
           <button type="button" className="ud-btn" onClick={() => onToggle(u)}>{u.isActive ? 'تعطيل الحساب' : 'تفعيل الحساب'}</button>
+          <button type="button" className="ud-btn" onClick={() => onMerge(u)}>دمج مع حساب آخر</button>
           <button type="button" className="ud-btn is-danger" onClick={() => onDelete(u)}>حذف الحساب</button>
         </div>
       </aside>
@@ -307,6 +310,7 @@ export default function UsersDirectory(props: Props) {
   const [officeId, setOfficeIdState] = useState<number | null>(() => Number(localStorage.getItem(OFFICE_KEY)) || null);
   const [drawerId, setDrawerId] = useState<number | null>(null);
   const [menu, setMenu] = useState<{ anchor: HTMLElement; items: MenuItem[] } | null>(null);
+  const [mergeSource, setMergeSource] = useState<UserRow | null>(null);
   const [roleFilter, setRoleFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState<'' | 'active' | 'off'>('');
   const [provFilter, setProvFilter] = useState<'all' | 'vacant' | 'full' | 'none'>('all');
@@ -444,6 +448,7 @@ export default function UsersDirectory(props: Props) {
     ...(extra ?? []),
     'sep',
     { label: u.isActive ? 'تعطيل الحساب' : 'تفعيل الحساب', onClick: () => props.onToggle(u) },
+    { label: 'دمج مع حساب آخر…', onClick: () => setMergeSource(u) },
     { label: 'حذف الحساب', danger: true, onClick: () => props.onDelete(u) },
   ];
 
@@ -1028,7 +1033,11 @@ export default function UsersDirectory(props: Props) {
         {drawerUser && (
           <UserDrawer u={drawerUser} users={users} onClose={() => setDrawerId(null)}
             onGoPlace={p => { setDrawerId(null); go(p.view, p.officeId); }}
-            onOpenProfile={props.onOpenProfile} onEdit={props.onEdit} onToggle={props.onToggle} onDelete={props.onDelete} />
+            onOpenProfile={props.onOpenProfile} onEdit={props.onEdit} onToggle={props.onToggle} onDelete={props.onDelete} onMerge={setMergeSource} />
+        )}
+        {mergeSource && (
+          <MergeUsersModal source={mergeSource} users={users} token={props.token}
+            onClose={() => setMergeSource(null)} onDone={() => props.onReloadUsers()} />
         )}
         {menu && <PopMenu anchor={menu.anchor} items={menu.items} onClose={closeMenu} />}
       </div>

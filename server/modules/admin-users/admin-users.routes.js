@@ -14,6 +14,8 @@ import { createProvinceSeats, createProvinceMarketers, saveProvinceRepSeats, sav
 import { saQuickLogin, saQuickLoginSetting, saGetQuickPin } from '../auth/quickLogin.js';
 import { requireSuperAdmin } from '../../middleware/superAdminMiddleware.js';
 import { userSalesStart } from '../../lib/repPeriods.js';
+import { mergeUsers } from '../../lib/mergeUsers.js';
+import prisma from '../../lib/prisma.js';
 
 const router = express.Router();
 const upload = multer({ dest: 'uploads/' });
@@ -44,6 +46,17 @@ router.get('/:id/sales-start', async (req, res, next) => {
 }); // بداية احتساب المبيعات — lib/repPeriods.js
 router.get('/:id/quick-pin',   saGetQuickPin); // عرض رمز الدخول السريع
 router.put('/:id/quick-login', saQuickLogin); // فك حجز الدخول السريع / مسح الرمز / تعطيله
+// دمج حساب مكرَّر في حساب آخر — { targetId, dryRun } — lib/mergeUsers.js
+router.post('/:id/merge-into', async (req, res) => {
+  try {
+    const data = await mergeUsers(prisma, Number(req.params.id), Number(req.body?.targetId), { dryRun: req.body?.dryRun !== false });
+    if (req.body?.dryRun === false) console.log('[merge-users]', req.params.id, '→', req.body?.targetId, JSON.stringify(data.rows));
+    res.json({ success: true, data });
+  } catch (err) {
+    console.error('[merge-users] failed:', err);
+    res.status(err.status || 500).json({ error: err.status ? err.message : `فشل الدمج — لم يتغيّر شيء (${err.message?.slice(0, 200)})` });
+  }
+});
 router.get('/:id',         getUser);
 router.post('/',           createUser);
 router.put('/:id',         updateUser);
