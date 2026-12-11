@@ -111,6 +111,8 @@ export default function RepAnalysisPage({ activeFileIds, onFileActivated, onNavi
           .ra-subrow.ra-subrow-collapsed { position: absolute; top: 12px; left: 0; z-index: 2; }
           .ra-content-reports > .page { padding-top: 10px; }
         }
+        /* الصفحة تملأ العرض كاملاً (كان حدّها 1100px فيبقى فراغ يسار الشاشة عند غلق القائمة) */
+        .ra-root .page { max-width: none; }
       `}</style>
 
       {/* ── Header ── */}

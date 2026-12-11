@@ -358,7 +358,8 @@ function AppInner() {
     } catch {}
     return 'dashboard';
   });
-  const [sidebarOpen, setSidebarOpen]     = useState(() => window.innerWidth >= 768);
+  // التابلت (<1200px): القائمة تطفو فوق الصفحة، فتبدأ مغلقة حتى لا تغطي المحتوى
+  const [sidebarOpen, setSidebarOpen]     = useState(() => window.innerWidth >= 1200);
   const [showAI, setShowAI]               = useState(() => localStorage.getItem('showAIAssistant') !== 'false');
 
   // إشارة "فتح تطبيق" مرة واحدة لكل يوم لكل مستخدم — راجع src/lib/engagementPing.ts
@@ -654,6 +655,8 @@ function AppInner() {
       sendEngagementPing('page_view', page);
     }
     setActivePage(page);
+    // التابلت: القائمة طافية فوق الصفحة — تُغلق بعد اختيار الصفحة
+    if (window.innerWidth >= 768 && window.innerWidth < 1200) setSidebarOpen(false);
     // Keep-alive with an LRU cap so recently-used pages stay instant to return to
     // while stale ones are freed (see keepMounted / MAX_ALIVE).
     setMountedPages(prev => keepMounted(prev, page));
@@ -779,6 +782,7 @@ function AppInner() {
         showAI={showAI}
         onAIToggle={() => setShowAI(v => { const n = !v; localStorage.setItem('showAIAssistant', String(n)); return n; })}
       />
+      {sidebarOpen && <div className="sidebar-tablet-backdrop" onClick={() => setSidebarOpen(false)} />}
       <main className={`app-main ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}
         style={isImpersonating ? { paddingTop: 40 } : undefined}>
         <div className="app-topbar sidebar--desktop-only">

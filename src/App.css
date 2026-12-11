@@ -1607,10 +1607,15 @@ tr:hover {
 /* =====================================================================
    RESPONSIVE — TABLET (768px – 1023px)
    ===================================================================== */
-@media (max-width: 1023px) {
-  .app-main.sidebar-open   { margin-right: 240px; }
-  .app-main.sidebar-closed { margin-right: 64px; }
+/* التابلت والآيباد (768–1199px): القائمة الجانبية تطفو فوق الصفحة بدل أن تقتطع
+   240px من شاشة صغيرة فتنضغط الصفحات وتتداخل. كان هنا margin-right: 64px للقائمة
+   المغلقة رغم أنها تختفي كلياً — فيبقى شريط فارغ على اليمين. */
+@media (min-width: 768px) and (max-width: 1199px) {
+  .app-main.sidebar-open, .app-main.sidebar-closed { margin-right: 0; }
+  .sidebar { height: 100dvh; }
+  .sidebar-tablet-backdrop { display: block; position: fixed; inset: 0; background: rgba(15,23,42,.35); z-index: 99; }
 }
+.sidebar-tablet-backdrop { display: none; }
 
 /* =====================================================================
    RESPONSIVE — MOBILE (≤ 767px)

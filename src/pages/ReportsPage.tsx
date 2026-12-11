@@ -4857,8 +4857,9 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
           }
           const faint = (on: boolean, leader = false, big = false): React.CSSProperties => ({
             background: 'none', border: 'none', padding: '0 1px', cursor: 'pointer',
-            fontSize: big ? 13 : 12, lineHeight: 1.7, color: on ? '#334155' : '#64748b',
-            opacity: on ? 1 : leader || big ? 0.9 : 0.75, fontWeight: on || leader || big ? 700 : 500,
+            // أكبر وأثخن، بارتفاع سطر أقل فيبقى ارتفاع السطر نفسه (~20px) ولا ينزل شيء تحته
+            fontSize: big ? 14 : 13.5, lineHeight: 1.5, color: on ? '#0f172a' : '#334155',
+            opacity: on ? 1 : leader || big ? 0.95 : 0.9, fontWeight: on || leader || big ? 800 : 700,
             textDecoration: on ? 'underline' : 'none', textUnderlineOffset: 3,
           });
           const pick = (rep: Rep) => { setSciRepId(String(rep.id)); setReportView(getDefaultReportView()); loadSciReport(String(rep.id)); };
