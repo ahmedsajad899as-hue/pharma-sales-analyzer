@@ -9,12 +9,32 @@
 // إعادة التحميل تنتظر لحظة آمنة كي لا تضيع شغلة غير محفوظة:
 //   • الانتقال لصفحة أخرى (reloadIfUpdatePending في navigateTo) — فوراً؛
 //   • خمول IDLE_MS بلا نافذة مفتوحة ولا خانة قيد الكتابة ولا حفظ/رفع جارٍ.
-// وشريط صغير أعلى الشاشة يعرض «تحديث الآن» لمن يريده فوراً.
+// الشريط «تحديث الآن» يظهر لحساب موظف المكتب وليد فقط (showsUpdateBar)؛ الباقون
+// يُحمَّل لهم تلقائياً ومباشرة عند أول لحظة آمنة (silentApply).
 // lastPage محفوظ في localStorage فيعود المستخدم لنفس الصفحة بعد التحميل.
 // ════════════════════════════════════════════════════════════════════════════
 
+import * as authStorage from './authStorage';
+
 const CHECK_EVERY_MS = 90_000;
 const IDLE_MS        = 10 * 60_000;
+// الصامت (كل المستخدمين عدا من يرى الشريط): يُحمَّل فور لحظة آمنة — بعد سكون قصير
+// كي لا تنقطع لمسة/تمرير جارٍ، ويُعاد الفحص كل ثانيتين حتى تأتي تلك اللحظة.
+const QUIET_MS       = 4_000;
+const SILENT_POLL_MS = 2_000;
+
+/**
+ * من يرى شريط «نسخة جديدة — تحديث الآن»: حالياً حساب موظف المكتب «وليد» فقط.
+ * الباقون تُطبَّق عليهم النسخة الجديدة تلقائياً ومباشرة بلا أي إشعار.
+ */
+function showsUpdateBar(): boolean {
+  try {
+    const { getAuthUserRaw } = authStorage;
+    const u = JSON.parse(getAuthUserRaw() || 'null');
+    if (!u || !['office_employee', 'office_hr'].includes(u.role)) return false;
+    return /وليد/.test(`${u.displayName ?? ''} ${u.username ?? ''} ${u.name ?? ''}`);
+  } catch { return false; }
+}
 
 const ENTRY_RE = /<script[^>]*\ssrc="(\/assets\/index-[^"]+\.js)"/;
 // تعديل App.css وحده لا يغيّر حزمة الدخول — ملف التنسيق الرئيسي جزء من البصمة.
@@ -154,6 +174,18 @@ function showToast() {
   document.body.appendChild(bar);
 }
 
+/** تطبيق صامت: يُحمَّل فوراً إن كان التطبيق بالخلفية، وإلا عند أول سكون آمن. */
+let silentTimer: ReturnType<typeof setInterval> | null = null;
+function silentApply() {
+  const tryNow = () => {
+    if (!pending) return;
+    if (writesInFlight > 0) return;
+    if (document.hidden || (Date.now() - lastInput >= QUIET_MS && safeToReload())) reload();
+  };
+  tryNow();
+  if (!silentTimer) silentTimer = setInterval(tryNow, SILENT_POLL_MS);
+}
+
 async function check() {
   if (pending || !navigator.onLine) return;
   lastCheck = Date.now();
@@ -171,7 +203,8 @@ async function check() {
     const head = await fetch(nextEntry, { method: 'HEAD', cache: 'no-store' });
     if (!head.ok || !(head.headers.get('content-type') ?? '').includes('javascript')) return;
     pending = true;
-    showToast();
+    if (showsUpdateBar()) showToast();
+    else silentApply();
   } catch { /* بلا شبكة — الدورة التالية تعيد المحاولة */ }
 }
 
