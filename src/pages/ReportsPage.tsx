@@ -5475,7 +5475,8 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
 
             {/* Sub-tabs: area / item / company */}
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8, marginBottom: 6 }}>
-              <div className="m-scroll-row" style={{ display: 'flex', gap: 2, borderBottom: '2px solid #e2e8f0', alignItems: 'flex-end' }}>
+              {/* على الهاتف: التبويبات الخمسة تتقاسم عرض الشاشة (أيقونة فوق الاسم) بلا تمرير جانبي */}
+              <div className={isMobile ? undefined : 'm-scroll-row'} style={{ display: 'flex', gap: 2, borderBottom: '2px solid #e2e8f0', alignItems: isMobile ? 'stretch' : 'flex-end', ...(isMobile ? { width: '100%' } : {}) }}>
                 {([['area', 'location', t.reports.colArea], ['item', 'drug', t.reports.colItem], ['company', 'navCommercial', 'الشركة'], ['province', 'language', 'المحافظات'], ['baghdadWarehouse', 'navStockLedger', 'مذاخر بغداد']] as [string, import('../config/icons').IconName, string][]).map(([id, icon, label]) => {
                   const active = overallTab === id;
                   // «المحافظات» و«مذاخر بغداد» تبويبان مُميَّزان بطلب صريح: حبّة بتدرّج
@@ -5499,8 +5500,13 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                         : 'none',
                       marginBottom: -2, display: 'flex', alignItems: 'center', gap: 5,
                       transition: 'background .18s ease, box-shadow .18s ease, color .18s ease',
+                      ...(isMobile ? {
+                        flex: '1 1 0', minWidth: 0, flexDirection: 'column' as const, justifyContent: 'center', gap: 3,
+                        padding: '6px 1px 7px', fontSize: 11, lineHeight: 1.2, whiteSpace: 'nowrap' as const, overflow: 'hidden',
+                        borderRadius: featured ? '10px 10px 4px 4px' : '6px 6px 0 0',
+                      } : {}),
                     }}>
-                      <Icon name={icon} size={featured ? 14 : 13} /><span>{label}</span>
+                      <Icon name={icon} size={isMobile ? 15 : (featured ? 14 : 13)} /><span>{label}</span>
                     </button>
                   );
                 })}
