@@ -4556,8 +4556,8 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
           )}
         </div>
       )}
-      {/* Mode toggle */}
-      <div className="m-scroll-row" style={{ display: 'flex', gap: 2, borderBottom: '1px solid #e2e8f0', alignItems: 'flex-end', marginBottom: 0 }}>
+      {/* Mode toggle — على الهاتف تتقاسم التبويبات عرض الشاشة (أيقونة فوق الاسم) بلا تمرير جانبي */}
+      <div className={isMobile ? undefined : 'm-scroll-row'} style={{ display: 'flex', gap: 2, borderBottom: '1px solid #e2e8f0', alignItems: isMobile ? 'stretch' : 'flex-end', marginBottom: 0 }}>
         {([['overall','تحليل شامل','navReports'], ['scientific','مندوبين بغداد','navFms'], ['commercial',t.reports.modeCommercial,'navCommercial'], ['provinces','مندوبين المحافظات','location']] as [string,string,import('../config/icons').IconName][])
           .filter(([id]) => !((id === 'commercial' || id === 'provinces') && user?.role === 'scientific_rep') && (SHOW_COMMERCIAL_MODE || id !== 'commercial')
             && (id !== 'provinces' || provincesTabAllowed) && (id !== 'scientific' || baghdadTabAllowed))
@@ -4584,8 +4584,13 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
             fontWeight: mode === id ? 700 : 400, fontSize: 13,
             borderBottom: mode === id ? '2px solid #111827' : '2px solid transparent',
             marginBottom: -1, display: 'inline-flex', alignItems: 'center', gap: 6,
+            ...(isMobile ? {
+              flex: '1 1 0', minWidth: 0, flexDirection: 'column' as const, justifyContent: 'center',
+              gap: 3, padding: '7px 1px 8px', fontSize: 12, lineHeight: 1.25,
+              whiteSpace: 'normal' as const, textAlign: 'center' as const,
+            } : {}),
           }}>
-            <Icon name={icon} size={14} /> {label}
+            <Icon name={icon} size={isMobile ? 16 : 14} /> {isMobile ? <span>{label}</span> : label}
           </button>
         ))}
       </div>
