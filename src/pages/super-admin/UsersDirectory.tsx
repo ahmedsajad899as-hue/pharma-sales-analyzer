@@ -350,6 +350,15 @@ export default function UsersDirectory(props: Props) {
   const provMarketerIds = useMemo(() => new Set([...provMarketers.map(m => m.userId), ...provMarketerManagers.filter(m => m.handlesProvinces).map(m => m.managerUserId)]), [provMarketers, provMarketerManagers]);
   const provName = useMemo(() => new Map(provList.map(p => [p.id, p.name])), [provList]);
 
+  // [1211] مندوب محافظته في حسابه خارج بغداد لكن بلا مقعد في فريقها (حسين ستار نايف / بابل):
+  // كان يقع تحت شركته مع مندوبي بغداد. يُعرض تحت محافظته «بلا مقعد» حتى يُضاف لمقعده.
+  const unseatedProvinceOf = (u: UserRow): { id: number; name: string } | null => {
+    if (provUserIds.has(u.id) || isAdminUser(u) || isOfficeLevel(u) || isMarketer(u) || provMarketerIds.has(u.id)) return null;
+    const ps = (u.provinceAssignments ?? []).map(x => x.province);
+    if (!ps.length || ps.some(x => x.name === 'بغداد')) return null;
+    return ps[0];
+  };
+
   const placeOf = (u: UserRow): Place => {
     if (isAdminUser(u)) return { label: 'إدارة التطبيق', view: 'admin', more: [] };
     if (isOfficeLevel(u)) return { label: 'إدارة المكتب', view: 'office', officeId: u.officeId, more: [] };
@@ -365,6 +374,8 @@ export default function UsersDirectory(props: Props) {
       const teams = provTeams.filter(t => t.leaderUserId === u.id || t.reps.some(r => r.userId === u.id));
       return { label: teams[0].provinceName, view: `province:${teams[0].provinceId}`, officeId: teams[0].officeId, more: teams.slice(1).map(t => t.provinceName) };
     }
+    const up = unseatedProvinceOf(u);
+    if (up) return { label: `${up.name} · بلا مقعد`, view: `province:${up.id}`, officeId: u.officeId, more: [] };
     const cs = u.companyAssignments ?? [];
     if (!cs.length) return { label: 'بدون شركة', view: 'company:none', officeId: u.officeId, more: [] };
     const primary = cs.find(ca => ca.isPrimary) ?? cs[0];
@@ -389,7 +400,7 @@ export default function UsersDirectory(props: Props) {
   const companyGroups = useMemo(() => {
     const groups = new Map<string, CompanyGroup>();
     for (const u of officeUsers) {
-      if (isOfficeLevel(u) || isMarketer(u) || provUserIds.has(u.id)) continue;
+      if (isOfficeLevel(u) || isMarketer(u) || provUserIds.has(u.id) || unseatedProvinceOf(u)) continue;
       const cs = u.companyAssignments ?? [];
       // المستخدم تحت شركته الرئيسية وحدها؛ الشركات الأخرى تظهر «+N» في عمود الجهة.
       const primary = cs.find(ca => ca.isPrimary) ?? cs[0];
@@ -649,6 +660,18 @@ export default function UsersDirectory(props: Props) {
         onSetLeader={id => props.onSetLeader(activeOfficeId, p.id, id)}
         onCreated={props.onReloadStructure}
         token={token} />
+      {(() => {
+        const unseated = users.filter(x => x.officeId === activeOfficeId && unseatedProvinceOf(x)?.id === p.id);
+        if (!unseated.length) return null;
+        return (
+          <div style={{ marginTop: 14 }}>
+            <div className="ud-section-hint" style={{ color: '#b45309', fontWeight: 700 }}>
+              مندوبون محافظتهم {p.name} في حساباتهم بلا مقعد في الفريق ({unseated.length}) — أضفهم لمقعد شركتهم أعلاه كي تُحسب مبيعاتهم ولكوديشنهم في المحافظة
+            </div>
+            {unseated.map(u => <UserLine key={u.id} u={u} compact opts={{ tag: 'بلا مقعد' }} />)}
+          </div>
+        );
+      })()}
     </>;
   };
 
