@@ -5,7 +5,7 @@
 // ════════════════════════════════════════════════════════════════════════════
 
 import type React from 'react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import FitToWidth from './FitToWidth';
 import { useIsMobile } from '../hooks/useIsMobile';
 
@@ -80,11 +80,82 @@ export default function RepLiquidationLines({ token, fileIds, applyMonth, fmtVal
   const orders = useMemo(() => new Set(shown.map(r => r.invoice || `${r.date}|${r.pharmacy}`)).size, [shown]);
 
   // الهاتف: بلا عمود المحافظة (مكتوبة في العنوان) والبونص حين يخلو — مساحته تذهب لخط أكبر وأثخن
-  const showProv = !isMobile;
+  // «مبيع الشركة» (طلب 12-11): بلا رقم الفاتورة ولا المحافظة، والمذخر يُخفى حين لا يحمل إلا «مذخر»
+  // (المصدر يقولها) — والمساحة المكتسبة لخط أكبر.
+  const showProv = !isMobile && !isCo;
+  const showInvoice = !isCo;
+  const showWh = !isCo || rows.some(r => r.warehouse && r.warehouse !== 'مذخر');
   const showBonus = !isMobile || rows.some(r => r.bonus);
-  const th: React.CSSProperties = { padding: isMobile ? '7px 4px' : '8px 8px', fontSize: isMobile ? 13 : 12, fontWeight: 800, color: '#334155', background: '#f1f5f9', borderBottom: '1px solid #cbd5e1', textAlign: 'right', whiteSpace: isMobile ? 'normal' : 'nowrap', position: 'sticky', top: 0, zIndex: 1 };
+  const big = isMobile && isCo;
+  const tableRef = useRef<HTMLTableElement | null>(null);
+  const [busy, setBusy] = useState('');
+  const fileBase = `${isCo ? `مبيع الشركة في ${province} - ايتمات ${repName}` : `لكوديشن ${repName} - ${province}`}`.replace(/[\\/:*?"<>|]/g, '-');
+
+  const exportExcel = async () => {
+    if (busy || !shown.length) return;
+    setBusy('xlsx');
+    try {
+      const XLSX = await import('xlsx-js-style');
+      const head = ['التاريخ', ...(showInvoice ? ['رقم الفاتورة'] : []), 'الصيدلية', 'المنطقة', ...(isCo ? [] : ['المحافظة']), ...(showWh ? ['المذخر'] : []),
+        'الايتم', 'الشركة', 'الكمية', 'البونص', `السعر (${currencyLabel})`, `القيمة (${currencyLabel})`, 'المصدر'];
+      const num = (v: string) => Number(String(v).replace(/,/g, '')) || 0;
+      const aoa: any[][] = [head, ...shown.map(r => [
+        r.date, ...(showInvoice ? [r.invoice] : []), r.pharmacy, r.area, ...(isCo ? [] : [r.province]), ...(showWh ? [r.warehouse] : []),
+        r.item, r.company, r.quantity, r.bonus || '', r.quantity ? num(fmtVal(r.usd / r.quantity)) : '', num(fmtVal(r.usd)), r.source,
+      ])];
+      const ws = XLSX.utils.aoa_to_sheet(aoa);
+      (ws as any)['!cols'] = head.map(h => ({ wch: ['الصيدلية', 'الايتم'].includes(h) ? 30 : h === 'رقم الفاتورة' ? 20 : 13 }));
+      head.forEach((_, c) => {
+        const ref = XLSX.utils.encode_cell({ r: 0, c });
+        if (ws[ref]) ws[ref].s = { font: { bold: true }, fill: { fgColor: { rgb: 'E2E8F0' } }, alignment: { horizontal: 'center' } };
+      });
+      const wb = XLSX.utils.book_new();
+      (wb as any).Workbook = { Views: [{ RTL: true }] };
+      XLSX.utils.book_append_sheet(wb, ws, isCo ? 'مبيع الشركة' : 'اللكوديشن');
+      XLSX.writeFile(wb, `${fileBase}.xlsx`);
+    } catch (e: any) { alert(e?.message || 'تعذّر تصدير الإكسل'); }
+    finally { setBusy(''); }
+  };
+
+  const exportImage = async () => {
+    const src = tableRef.current;
+    if (busy || !src) return;
+    setBusy('img');
+    const wrap = document.createElement('div');
+    wrap.setAttribute('dir', 'rtl');
+    const w = Math.max(src.scrollWidth, 720);
+    wrap.style.cssText = `position:fixed;top:0;left:-99999px;background:#fff;padding:16px;font-family:inherit;width:${w + 32}px;box-sizing:border-box;`;
+    const t1 = document.createElement('div');
+    t1.style.cssText = 'font-size:20px;font-weight:900;color:#0f172a;';
+    t1.textContent = isCo ? `مبيع الشركة في ${province} — ايتمات ${repName}` : `لكوديشن ${repName} — ${province}`;
+    const t2 = document.createElement('div');
+    t2.style.cssText = 'font-size:13px;color:#475569;margin:2px 0 10px;font-weight:700;';
+    t2.textContent = `${nf(orders)} طلبية · ${nf(shown.length)} سطر · ${fmtVal(total.usd)} ${currencyLabel}`;
+    const clone = src.cloneNode(true) as HTMLElement;
+    clone.style.width = `${w}px`;
+    clone.querySelectorAll('th').forEach(el => { (el as HTMLElement).style.position = 'static'; });
+    wrap.append(t1, t2, clone);
+    document.body.appendChild(wrap);
+    try {
+      const scale = Math.min(2, 30000 / wrap.offsetHeight);
+      if (scale < 0.6) throw new Error('السطور أكثر من أن تُحفظ صورةً واحدة — ابحث لتقليلها أو صدّر إكسل.');
+      const html2canvas = (await import('html2canvas')).default;
+      const canvas = await html2canvas(wrap, { backgroundColor: '#ffffff', scale, useCORS: true, logging: false, width: wrap.offsetWidth, windowWidth: wrap.offsetWidth });
+      const blob: Blob | null = await new Promise(res => canvas.toBlob(b => res(b), 'image/png'));
+      if (!blob) throw new Error('تعذّر إنشاء الصورة');
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${fileBase}.png`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    } catch (e: any) { alert(e?.message || 'تعذّر حفظ الصورة'); }
+    finally { wrap.remove(); setBusy(''); }
+  };
+  const expBtn: React.CSSProperties = { border: '1px solid #cbd5e1', background: '#fff', color: '#0f172a', borderRadius: 999, padding: '6px 12px', fontSize: 12.5, fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap' };
+
+  const th: React.CSSProperties = { padding: isMobile ? '7px 4px' : '8px 8px', fontSize: big ? 14 : isMobile ? 13 : 12, fontWeight: 800, color: '#334155', background: '#f1f5f9', borderBottom: '1px solid #cbd5e1', textAlign: 'right', whiteSpace: isMobile ? 'normal' : 'nowrap', position: 'sticky', top: 0, zIndex: 1 };
   // الهاتف: النص يلتف والحشو أصغر كي يبقى الخط أكبر حين يُصغَّر الجدول ليلائم الشاشة
-  const td: React.CSSProperties = { padding: isMobile ? '6px 3px' : '6px 8px', fontSize: isMobile ? 14.5 : 12.5, color: '#0f172a', borderBottom: '1px solid #eef2f7', whiteSpace: isMobile ? 'normal' : 'nowrap', ...(isMobile ? { fontWeight: 700 } : {}) };
+  const td: React.CSSProperties = { padding: isMobile ? '6px 3px' : '6px 8px', fontSize: big ? 16 : isMobile ? 14.5 : 12.5, color: '#0f172a', borderBottom: '1px solid #eef2f7', whiteSpace: isMobile ? 'normal' : 'nowrap', ...(isMobile ? { fontWeight: 700 } : {}) };
   const num: React.CSSProperties = { ...td, textAlign: 'left', direction: 'ltr', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', ...(isMobile ? { fontWeight: 800 } : {}) };
   const dash = <span style={{ color: '#cbd5e1' }}>—</span>;
 
@@ -102,6 +173,12 @@ export default function RepLiquidationLines({ token, fileIds, applyMonth, fmtVal
               {nf(orders)} طلبية · {nf(shown.length)} سطر · <bdi dir="ltr">{fmtVal(total.usd)} {currencyLabel}</bdi>
             </span>
           )}
+          {!loading && !err && shown.length > 0 && (
+            <>
+              <button type="button" onClick={exportImage} disabled={!!busy} style={expBtn}>{busy === 'img' ? '⏳' : '🖼️'} صورة</button>
+              <button type="button" onClick={exportExcel} disabled={!!busy} style={{ ...expBtn, borderColor: '#86efac', color: '#15803d' }}>{busy === 'xlsx' ? '⏳' : '📊'} إكسل</button>
+            </>
+          )}
           <input value={q} onChange={e => setQ(e.target.value)} placeholder="بحث: صيدلية / ايتم / منطقة / مذخر / فاتورة"
             style={{ minWidth: 220, border: '1px solid #cbd5e1', borderRadius: 999, padding: '7px 14px', fontSize: 13 }} />
           <button type="button" onClick={onClose} style={{ border: 'none', background: '#f1f5f9', borderRadius: 999, width: 32, height: 32, cursor: 'pointer', fontSize: 16 }} aria-label="إغلاق">✕</button>
@@ -115,15 +192,15 @@ export default function RepLiquidationLines({ token, fileIds, applyMonth, fmtVal
           )}
           {!loading && !err && shown.length > 0 && (
             <FitToWidth>
-            <table style={{ borderCollapse: 'collapse', width: '100%' }}>
+            <table ref={tableRef} style={{ borderCollapse: 'collapse', width: '100%' }}>
               <thead>
                 <tr>
                   <th style={th}>التاريخ</th>
-                  <th style={th}>رقم الفاتورة</th>
+                  {showInvoice && <th style={th}>رقم الفاتورة</th>}
                   <th style={th}>الصيدلية</th>
                   <th style={th}>المنطقة</th>
                   {showProv && <th style={th}>المحافظة</th>}
-                  <th style={th}>المذخر</th>
+                  {showWh && <th style={th}>المذخر</th>}
                   <th style={th}>الايتم</th>
                   <th style={th}>الشركة</th>
                   <th style={{ ...th, textAlign: 'left' }}>الكمية</th>
@@ -137,11 +214,11 @@ export default function RepLiquidationLines({ token, fileIds, applyMonth, fmtVal
                 {shown.map((r, i) => (
                   <tr key={i} style={{ background: i % 2 ? '#fbfcfe' : '#fff' }}>
                     <td style={{ ...num, textAlign: 'right' }}>{r.date || dash}</td>
-                    <td style={{ ...td, direction: 'ltr', textAlign: 'right' }}>{r.invoice || dash}</td>
+                    {showInvoice && <td style={{ ...td, direction: 'ltr', textAlign: 'right' }}>{r.invoice || dash}</td>}
                     <td style={{ ...td, whiteSpace: 'normal', minWidth: isMobile ? 80 : 140 }}>{r.pharmacy || dash}</td>
                     <td style={td}>{r.area || dash}</td>
                     {showProv && <td style={td}>{r.province || dash}</td>}
-                    <td style={{ ...td, whiteSpace: 'normal' }}>{r.warehouse || dash}</td>
+                    {showWh && <td style={{ ...td, whiteSpace: 'normal' }}>{r.warehouse || dash}</td>}
                     <td style={{ ...td, direction: 'ltr', textAlign: 'right', fontWeight: 600 }}>{r.item || dash}</td>
                     <td style={{ ...td, color: '#475569' }}>{r.company || dash}</td>
                     <td style={{ ...num, color: r.quantity < 0 ? '#be123c' : undefined }}>{nf(r.quantity)}</td>
@@ -149,14 +226,14 @@ export default function RepLiquidationLines({ token, fileIds, applyMonth, fmtVal
                     <td style={num}>{r.quantity ? fmtVal(r.usd / r.quantity) : dash}</td>
                     <td style={{ ...num, fontWeight: 700, color: r.usd < 0 ? '#be123c' : undefined }}>{fmtVal(r.usd)}</td>
                     <td style={td}>
-                      <span style={{ border: '1px solid', borderRadius: 6, padding: isMobile ? '1px 4px' : '1px 8px', fontSize: isMobile ? 12 : 11.5, fontWeight: 700, whiteSpace: isMobile ? 'normal' : 'nowrap', display: 'inline-block', lineHeight: 1.3, ...(SOURCE_STYLE[r.source] ?? DEFAULT_SOURCE) }}>{r.source}</span>
+                      <span style={{ border: '1px solid', borderRadius: 6, padding: isMobile ? '1px 4px' : '1px 8px', fontSize: big ? 13 : isMobile ? 12 : 11.5, fontWeight: 700, whiteSpace: isMobile ? 'normal' : 'nowrap', display: 'inline-block', lineHeight: 1.3, ...(SOURCE_STYLE[r.source] ?? DEFAULT_SOURCE) }}>{r.source}</span>
                     </td>
                   </tr>
                 ))}
               </tbody>
               <tfoot>
                 <tr style={{ fontWeight: 900 }}>
-                  <td colSpan={showProv ? 8 : 7} style={{ ...td, background: '#f1f5f9', borderTop: '2px solid #cbd5e1', textAlign: 'center' }}>المجموع — {nf(orders)} طلبية</td>
+                  <td colSpan={4 + (showInvoice ? 1 : 0) + (showProv ? 1 : 0) + (showWh ? 1 : 0)} style={{ ...td, background: '#f1f5f9', borderTop: '2px solid #cbd5e1', textAlign: 'center' }}>المجموع — {nf(orders)} طلبية</td>
                   <td style={{ ...num, background: '#f1f5f9', borderTop: '2px solid #cbd5e1' }}>{nf(total.qty)}</td>
                   {showBonus && <td style={{ ...num, background: '#f1f5f9', borderTop: '2px solid #cbd5e1' }}>{total.bonus ? nf(total.bonus) : ''}</td>}
                   <td style={{ ...num, background: '#f1f5f9', borderTop: '2px solid #cbd5e1' }} />
