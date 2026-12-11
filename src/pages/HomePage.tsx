@@ -252,7 +252,7 @@ export default function HomePage({ activeFileIds, onNavigate }: Props) {
               items={searching ? matches : ranked.filter(i => i.m[activeMonth] || i.p?.[prevMonth])}
               month={activeMonth} prevMonth={prevMonth} cut={cut} />
           ) : (
-          <div className="hp-list">
+          <div className="hp-list" style={{ ['--hp-n' as any]: histMonths.length + 1 }}>
             {/* عناوين الأشهر مرة واحدة أعلى القائمة — نفس شبكة الصفوف تحتها */}
             <div className="hp-item-row hp-list-head">
               <span />
@@ -260,7 +260,7 @@ export default function HomePage({ activeFileIds, onNavigate }: Props) {
                 {histMonths.map(ym => <span key={ym} className="hp-mcell">شهر {Number(ym.slice(5))}</span>)}
               </span>
               <span className="hp-mcell is-cur">شهر {Number(activeMonth.slice(5))}</span>
-              <span /><span />
+              <span className="hp-head-delta">التغيّر</span><span />
             </div>
             {[...shown, ...(showRest && !searching ? rest : [])].map((it, i) => {
               const c = it.m[activeMonth];
@@ -2001,11 +2001,25 @@ function HomeStyles() {
 @media (max-width: 600px) {
   .hp-head { flex-wrap: wrap; }
   .hp-search { order: 3; flex-basis: 100%; }
-  .hp-item-row { gap: 6px 10px; padding: 12px 14px; grid-template-columns: 1fr auto 58px 12px; }
-  .hp-list-head { display: none; }
-  .hp-mlbl { display: block; }
-  .hp-item-hist { grid-column: 1 / -1; order: 5; }
-  .hp-mcell { width: auto; flex: 1; }
+  /* الهاتف كالحاسوب: جدول منتظم — رأس أشهر واحد بالأعلى، اسم الايتم سطر كامل،
+     وتحته خانات الأشهر بأعمدة ثابتة متطابقة بين كل الصفوف (--hp-n = عدد الأشهر) */
+  .hp-item-row { gap: 4px 0; padding: 9px 10px; grid-template-columns: repeat(var(--hp-n, 3), minmax(0, 1fr)) 60px; }
+  .hp-item-hist { display: contents; }
+  .hp-item-name { grid-column: 1 / -1; }
+  .hp-chev { display: none; }
+  .hp-mcell { width: auto; padding: 4px 8px; background: var(--c-bg); }
+  .hp-mcell.is-cur { background: var(--c-accent-light); border-inline-end: 1px solid var(--c-border); }
+  .hp-mnow, .hp-mfull { flex-wrap: wrap; gap: 0 4px; }
+  .hp-mnow { font-size: 13.5px; }
+  .hp-mnow small { font-size: 9.5px; }
+  .hp-mcell.is-cur .hp-mnow { font-size: 14.5px; }
+  .hp-mcell.is-cur .hp-mfull { display: none; }
+  .hp-item-delta { text-align: center; padding-inline-start: 4px; }
+  .hp-item-delta .hp-delta { font-size: 11px; padding: 2px 6px; }
+  .hp-list-head { padding-top: 7px; padding-bottom: 7px; font-size: 11.5px; }
+  .hp-list-head > span:first-child, .hp-list-head > span:last-child { display: none; }
+  .hp-list-head .hp-mcell { background: transparent; padding: 0 4px; }
+  .hp-head-delta { text-align: center; }
   /* الهاتف: اسم الايتم كاملاً كالحاسوب (كان يُقصّ بـ«…» من بدايته لأن الاسم إنجليزي داخل صفحة RTL) */
   .hp-item-name { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere;
     unicode-bidi: plaintext; text-align: right; line-height: 1.35; font-size: 14px; }
