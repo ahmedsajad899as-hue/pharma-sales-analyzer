@@ -579,6 +579,8 @@ export async function attachScientificRepGuess(rows, actingUser) {
       if (!areaIdsByProvince.has(pid)) areaIdsByProvince.set(pid, []);
       areaIdsByProvince.get(pid).push(a.id);
     }
+    // [1211b] المناطق المعيَّنة صراحةً قبل توسيعها بالمحافظة — لحسم صاحبَين للصنف (أدناه).
+    for (const c of index) c.ownAreas = new Set(c.areas);
     for (const c of index) {
       for (const pid of c.provinces) for (const id of areaIdsByProvince.get(pid) || []) c.areas.add(id);
     }
@@ -884,6 +886,24 @@ export async function attachScientificRepGuess(rows, actingUser) {
           if (!scopeLeader && ctx.areaIds.size) {
             const tl = unique(tlUsers.filter(u => u.areaAssignments.some(a => ctx.areaIds.has(a.areaId))));
             if (tl) scopeLeader = asCand(tl);
+          }
+          // [1211b] صنف له أكثر من صاحب ولا مرسل يحسمه (بابل 2026-12-11: CT لـ«حسن خالد» و«زيد رعد»
+          // شمال بابل ⇒ طلبيات الحلة كلها للتيم ليدر): من مناطقه المعيَّنة صراحةً تضمّ منطقة الطلبية
+          // أولى، ومن عُيِّنت له مناطق أخرى فقط ليس صاحبها. حسمٌ احتياطي (_repPick='area'): المرسل
+          // يبقى أولى منه (fillRepFromSenderName بعده).
+          if (ctx.candidates.length > 1 && ctx.areaIds.size) {
+            const reps = ctx.candidates.filter(c => !isLeader(c) && c.ownAreas);
+            const hasArea = (c) => [...ctx.areaIds].some(id => c.ownAreas.has(id));
+            const local = reps.filter(c => c.ownAreas.size && hasArea(c));
+            const notElsewhere = reps.filter(c => !c.ownAreas.size || hasArea(c));
+            const one = local.length === 1 ? local[0] : notElsewhere.length === 1 && notElsewhere.length < reps.length ? notElsewhere[0] : null;
+            if (one) {
+              console.log(`[orders] owners→area ${one.name} area="${row.area ?? ''}" item="${row.item ?? ''}" owners=${reps.map(c => `${c.name}(${c.ownAreas.size})`).join('|')}`);
+              ctx.decided = one;
+              ctx.candidates = [one, ...ctx.candidates.filter(c => c !== one)];
+              row._repPick = 'area';
+              continue;
+            }
           }
           const res = pickRepOrLeader(ctx.candidates, isLeader, scopeLeader);
           if (!res) continue;
