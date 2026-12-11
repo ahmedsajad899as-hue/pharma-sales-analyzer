@@ -1456,7 +1456,7 @@ export default function PharmacyAnalysisPage() {
                       <span dir="ltr" style={{ fontWeight: 700, fontSize: isMobile ? 12.5 : 13, color: 'var(--c-text-primary)', textAlign: 'right', alignSelf: isMobile ? 'stretch' : undefined, lineHeight: 1.35 }}>{b.name}</span>
                       <div style={{ display: 'flex', gap: isMobile ? 10 : 16, fontSize: isMobile ? 11 : 12, alignItems: 'center', flexWrap: 'wrap' }}>
                         <span style={{ color: 'var(--c-text-primary)' }}>الكمية: <b>{fmt(b.totalQty)}</b></span>
-                        <span style={{ color: '#047857' }}>القيمة: <b>{fmtV(b.totalValue)}</b></span>
+                        {!isMobile && <span style={{ color: '#047857' }}>القيمة: <b>{fmtV(b.totalValue)}</b></span>}
                         {idc !== null && itemDays !== null && (
                           <span style={{ background: idc.bg, color: idc.color, borderRadius: 5, padding: '2px 9px', fontWeight: 700, fontSize: 11, whiteSpace: 'nowrap' }}>
                             ⏱ {itemDays} يوم
@@ -1482,8 +1482,6 @@ export default function PharmacyAnalysisPage() {
                                 </span>
                                 <span style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
                                   <b style={{ color: ret ? 'var(--c-danger)' : undefined }}>{fmt(o.qty)}</b>
-                                  <span style={{ color: 'var(--c-text-muted)', margin: '0 4px' }}>|</span>
-                                  <span style={{ color: ret ? 'var(--c-danger)' : '#047857', fontWeight: 600 }}>{fmtV(o.value)}</span>
                                 </span>
                               </div>
                               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 3 }}>
