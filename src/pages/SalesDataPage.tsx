@@ -1156,7 +1156,7 @@ table{border-collapse:collapse;width:100%}
   };
 
   return (
-    <div style={{ padding: '16px 14px 80px', maxWidth: 1300, margin: '0 auto', direction: 'rtl' }}>
+    <div className="sd-page" style={{ padding: '16px 14px 80px', maxWidth: 1300, margin: '0 auto', direction: 'rtl' }}>
       {remDetail && <StockRemainingModal {...remDetail} onClose={() => setRemDetail(null)} />}
 
       {/* Header — title moved to the app-level topbar */}
@@ -1397,7 +1397,7 @@ table{border-collapse:collapse;width:100%}
           </div>
 
           {/* Filter Panel */}
-          <div style={{ background: '#fff', border: '1.5px solid var(--c-border)', borderRadius: 14, padding: '14px 16px', marginBottom: 16 }}>
+          <div className="sd-filters" style={{ background: '#fff', border: '1.5px solid var(--c-border)', borderRadius: 14, padding: '14px 16px', marginBottom: 16 }}>
 
             {/* Item search — always at top */}
             <div style={{ marginBottom: 14, display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -1559,7 +1559,7 @@ table{border-collapse:collapse;width:100%}
           {/* Tab switcher + value toggle — wrapped for image export */}
           <div ref={exportViewRef}>
           {/* Tab switcher + value toggle */}
-          <div style={{ display: 'flex', gap: 6, marginBottom: 14, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
+          <div className="sd-toolbar" style={{ display: 'flex', gap: 6, marginBottom: 14, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap' }}>
             <div className="tabs">
               {(['table', 'analysis'] as const).filter(id => id === 'table' || hasFeature('sales_data_analysis')).map(id => (
                 <button key={id} className={`tab${tab === id ? ' tab--active' : ''}`} onClick={() => setTab(id as 'table' | 'analysis')} style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}>
@@ -1750,11 +1750,11 @@ table{border-collapse:collapse;width:100%}
                           </div>
                         </div>
                         <div style={{ overflowX: 'auto', background: '#fff' }}>
-                          <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, direction: 'rtl' }}>
+                          <table className="sd-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, direction: 'rtl' }}>
                             <thead>
                               <tr style={{ background: 'var(--c-bg)', borderBottom: '2px solid var(--c-border)' }}>
                                 <th style={thS}>#</th>
-                                {activeFile.fixedCols.map((c, i) => <th key={i} style={thS}>{c}</th>)}
+                                {activeFile.fixedCols.map((c, i) => <th key={i} className={`sd-fc sd-fc-${i}`} style={thS}>{c}</th>)}
                                 {visibleCols.map(col => {
                                   const cat = getCategory(col.region, col.label);
                                   const dim = focusCategoryA && cat !== 'A';
@@ -1787,7 +1787,7 @@ table{border-collapse:collapse;width:100%}
                                         onMouseLeave={e => (e.currentTarget.style.background = '')}>
                                         <td style={{ ...tdS, color: 'var(--c-text-muted)', fontSize: 11 }}>{idx + 1}</td>
                                         {activeFile.fixedCols.map((c, ci) => (
-                                          <td key={ci} style={{ ...tdS, ...(ci === 1 ? { minWidth: 180, maxWidth: 280, fontWeight: 600 } : {}) }}>
+                                          <td key={ci} className={`sd-fc sd-fc-${ci}`} style={{ ...tdS, ...(ci === 1 ? { minWidth: 180, maxWidth: 280, fontWeight: 600 } : {}) }}>
                                             {row[c] ?? <span style={{ color: 'var(--c-text-muted)' }}>—</span>}
                                           </td>
                                         ))}
@@ -1832,10 +1832,10 @@ table{border-collapse:collapse;width:100%}
               {/* ── NORMAL (single / all) VIEW ── */}
               {!isMultiRegion && (
               <div ref={tableContainerRef} style={{ overflowX: 'auto', borderRadius: 12, border: '1.5px solid var(--c-border)', background: '#fff', marginBottom: 12 }}>
-                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, direction: 'rtl' }}>
+                <table className="sd-table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, direction: 'rtl' }}>
                   <thead>
                     <tr style={{ background: 'var(--c-bg)', borderBottom: '2px solid var(--c-border)' }}>
-                      <th style={thS}>#</th>
+                      <th className="sd-num" style={thS}>#</th>
                       {activeFile.fixedCols.map((c, i) => {
                         if (shortageOnlyMode && c === priceCol) return null;
                         const isFilterable = c !== priceCol;
@@ -1844,7 +1844,7 @@ table{border-collapse:collapse;width:100%}
                         const visibleVals = colUniqueVals.filter(v => !filterSearch || v.toLowerCase().includes(filterSearch.toLowerCase()));
                         const allSelected = activeVals.length === 0;
                         return (
-                          <th key={i} style={{ ...thS, position: 'relative' }} data-col-filter={isFilterable ? c : undefined}>
+                          <th key={i} className={`sd-fc sd-fc-${i}`} style={{ ...thS, position: 'relative' }} data-col-filter={isFilterable ? c : undefined}>
                             <div style={{ display: 'flex', alignItems: 'center', gap: 3, justifyContent: 'center' }}>
                               <span>{c}</span>
                               {isFilterable && (
@@ -1966,14 +1966,14 @@ table{border-collapse:collapse;width:100%}
                           <tr key={idx} style={{ borderBottom: '1px solid var(--c-border-light)' }}
                             onMouseEnter={e => (e.currentTarget.style.background = 'var(--c-bg)')}
                             onMouseLeave={e => (e.currentTarget.style.background = '')}>
-                            <td style={{ ...tdS, color: 'var(--c-text-muted)', fontSize: 11 }}>{idx + 1}</td>
+                            <td className="sd-num" style={{ ...tdS, color: 'var(--c-text-muted)', fontSize: 11 }}>{idx + 1}</td>
                             {activeFile.fixedCols.map((c, ci) => {
                               if (shortageOnlyMode && c === priceCol) return null;
                               const val = row[c] ?? '';
                               const hi = itemSearchTerms.length > 0 && itemSearchTerms.some(t => normColHeader(val).includes(t));
                               const display = c === priceCol ? (toNum(val) > 0 ? fmtNum(toNum(val)) : (val || '—')) : val;
                               return (
-                                <td key={ci} style={{ ...tdS, ...(ci === 1 ? { minWidth: 180, maxWidth: 280, fontWeight: 600 } : {}), ...(ci === 2 ? { color: 'var(--c-text-primary)' } : {}) }}>
+                                <td key={ci} className={`sd-fc sd-fc-${ci}`} style={{ ...tdS, ...(ci === 1 ? { minWidth: 180, maxWidth: 280, fontWeight: 600 } : {}), ...(ci === 2 ? { color: 'var(--c-text-primary)' } : {}) }}>
                                   {hi ? <span style={{ background: '#fef9c3', borderRadius: 3, padding: '1px 4px' }}>{display}</span> : (display || <span style={{ color: 'var(--c-text-muted)' }}>—</span>)}
                                 </td>
                               );

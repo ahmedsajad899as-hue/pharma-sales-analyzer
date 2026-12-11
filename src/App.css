@@ -4269,3 +4269,22 @@ body.rfs-map-fullscreen-lock { overflow: hidden; }
   .sa-m .sa-feat-wrap { flex-direction: column; min-height: 0 !important; }
   .sa-m .sa-feat-wrap > div { width: 100% !important; }
 }
+
+/* ستوك المذاخر — هاتف: فلاتر وجدول مضغوط */
+@media (max-width: 767px) {
+  .sd-page { padding: 8px 6px 80px !important; }
+  .sd-filters { padding: 10px !important; margin-bottom: 10px !important; }
+  .sd-filters > div { margin-bottom: 8px !important; }
+  .sd-filters button { padding: 3px 9px !important; font-size: 10.5px !important; font-weight: 600 !important; border-width: 1px !important; }
+  .sd-filters div[style*="flex-wrap: wrap"] { gap: 4px !important; }
+  .sd-filters input { font-size: 12px !important; }
+  .sd-toolbar { gap: 4px !important; margin-bottom: 8px !important; }
+  .sd-toolbar > div { gap: 4px !important; }
+  .sd-toolbar button { padding: 4px 9px !important; font-size: 11px !important; }
+  .sd-table th, .sd-table td { padding: 6px 5px !important; font-size: 11px !important; }
+  .sd-table th { min-width: 0 !important; }
+  .sd-table .sd-num { display: none; }
+  .sd-table .sd-fc-0 { font-size: 9.5px !important; white-space: normal !important; max-width: 78px; min-width: 60px !important; word-break: break-word; color: var(--c-text-secondary) !important; line-height: 1.25; }
+  .sd-table .sd-fc-1 { white-space: normal !important; min-width: 110px !important; max-width: 140px !important; font-size: 11px !important; line-height: 1.3; word-break: break-word; }
+  .sd-table td:last-child, .sd-table th:last-child { min-width: 54px !important; }
+}
