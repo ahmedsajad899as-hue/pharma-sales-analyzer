@@ -5535,8 +5535,19 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
               // تصميم رسمي صافٍ بطلب المستخدم: أبيض/أسود/رمادي فقط، بلا تدرّجات
               // ألوان ولا شارات ولا انتقالات حركية — حدود رفيعة كاملة كجدول دفتر.
               const BORDER = '1px solid #cbd5e1';
-              const pivotTh: React.CSSProperties = { padding: '9px 10px', background: '#f1f5f9', color: '#111827', textAlign: 'center', position: 'sticky', top: 0, whiteSpace: 'nowrap', fontSize: 12.5, fontWeight: 700, border: BORDER };
-              const pivotTd: React.CSSProperties = { padding: '7px 10px', textAlign: 'center', whiteSpace: 'nowrap', fontSize: 12.5, color: '#111827', border: BORDER };
+              // الهاتف: كل الشركات بعرض الشاشة — حشوة وخط أصغر، العناوين بسطر واحد، والأرقام
+              // مختصرة (M مليون / K ألف) والرقم الكامل في title. عمود «باقي الايتمات» يُخفى ما لم يُفعَّل.
+              const PM = isMobile;
+              const pivotTh: React.CSSProperties = { padding: PM ? '6px 3px' : '9px 10px', background: '#f1f5f9', color: '#111827', textAlign: 'center', position: 'sticky', top: 0, whiteSpace: 'nowrap', fontSize: PM ? 10.5 : 12.5, fontWeight: 700, border: BORDER };
+              const pivotTd: React.CSSProperties = { padding: PM ? '6px 3px' : '7px 10px', textAlign: 'center', whiteSpace: 'nowrap', fontSize: PM ? 11 : 12.5, color: '#111827', border: BORDER };
+              const fmtCell = (v: number) => {
+                if (!PM) return fmtValSigned(v);
+                const a = Math.abs(v), sg = v < 0 ? '-' : '';
+                if (a >= 1e6) return sg + (a / 1e6).toFixed(a >= 1e8 ? 0 : 1) + 'M';
+                if (a >= 1e3) return sg + Math.round(a / 1e3) + 'K';
+                return sg + Math.round(a);
+              };
+              const colShown = (ci: number) => !PM || ci !== otherIdx || showOtherItemsCol;
               // تحقّق ذاتي: مجموع الجدول يجب أن يساوي صافي كل المحافظات كما يحسبه
               // الخادم مستقلاً (byProvince). فرق معتدّ به = مبيع ضاع في الطريق،
               // يُعرض صراحةً بدل أن يظهر الجدول ناقصاً بلا تفسير.
@@ -5562,45 +5573,19 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                   {/* بلا قيد ارتفاع ولا تمرير داخلي بطلب صريح: عدد المحافظات ثابت
                       وقليل (≤19)، فالجدول كاملاً + سطر الإجمالي يظهران دفعة واحدة
                       بلا حاجة للنزول. overflowX وحده يبقى للشاشات الضيقة. */}
-                  {/* الهاتف: بطاقة لكل محافظة (الاسم + الإجمالي، وتحتها الشركات بعمودين) بدل جدول
-                      أعمدته الشركات — كل شيء بعرض الشاشة بلا تمرير جانبي. الكمبيوتر: الجدول كما هو. */}
-                  {isMobile ? (() => {
-                    const showCol = (ci: number) => ci !== otherIdx || showOtherItemsCol;
-                    const card = (key: string, title: string, cells: number[], total: number, isTotal = false) => (
-                      <div key={key} style={{ background: isTotal ? '#f1f5f9' : '#fff', border: `1px solid ${isTotal ? '#94a3b8' : '#e2e8f0'}`, borderRadius: 10, padding: '8px 10px' }}>
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
-                          <span style={{ fontSize: 13.5, fontWeight: 800, color: '#111827' }}>{title}</span>
-                          <span style={{ fontSize: 13.5, fontWeight: 900, color: total < 0 ? '#b91c1c' : '#111827', whiteSpace: 'nowrap' }}>{fmtValSigned(total)}</span>
-                        </div>
-                        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: '3px 12px', marginTop: 6, paddingTop: 6, borderTop: '1px dashed #e2e8f0' }}>
-                          {companies.map((co, ci) => showCol(ci) && cells[ci] !== 0 ? (
-                            <div key={co} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 6, fontSize: 11.5, minWidth: 0 }}>
-                              <span style={{ color: ci === otherIdx ? '#94a3b8' : '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', fontStyle: ci === otherIdx ? 'italic' : undefined }}>{co}</span>
-                              <span style={{ fontWeight: 700, color: cells[ci] < 0 ? '#b91c1c' : '#1e293b', whiteSpace: 'nowrap' }}>{fmtValSigned(cells[ci])}</span>
-                            </div>
-                          ) : null)}
-                        </div>
-                      </div>
-                    );
-                    return (
-                      <div style={{ display: 'grid', gap: 8 }}>
-                        {otherIdx >= 0 && (
-                          <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: '#475569', justifySelf: 'start' }}>
-                            <input type="checkbox" checked={showOtherItemsCol} onChange={() => setShowOtherItemsCol(v => !v)} />
-                            إظهار {companies[otherIdx]}
-                          </label>
-                        )}
-                        {rows.map(row => card(row.provinceName, row.provinceName, row.cells, row.rowTotal))}
-                        {card('__total', 'الإجمالي الكلي', companyTotals, grandTotal, true)}
-                      </div>
-                    );
-                  })() : (
+                  {isMobile && otherIdx >= 0 && (
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: 11.5, color: '#475569', marginBottom: 6 }}>
+                      <input type="checkbox" checked={showOtherItemsCol} onChange={() => setShowOtherItemsCol(v => !v)} />
+                      إظهار {companies[otherIdx]}
+                    </label>
+                  )}
+                  {isMobile && <div style={{ fontSize: 10.5, color: '#64748b', marginBottom: 4 }}>الأرقام مختصرة: M = مليون · K = ألف — اضغط مطوّلاً على الرقم لرؤيته كاملاً</div>}
                   <div style={{ overflowX: 'auto', border: '1px solid #94a3b8' }}>
                     <table style={{ borderCollapse: 'collapse', width: '100%' }}>
                       <thead>
                         <tr>
                           <th style={{ ...pivotTh, textAlign: 'right', right: 0 }}>المحافظة</th>
-                          {companies.map((c, ci) => ci === otherIdx ? (
+                          {companies.map((c, ci) => !colShown(ci) ? null : ci === otherIdx ? (
                             <th key={c} style={{ ...pivotTh, color: '#475569' }} title="مبيع الايتمات غير المُسنَدة لأي مدير شركة — فعّله لعرض أرقامه وجمعها مع الإجمالي">
                               <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
                                 <span style={{ fontStyle: 'italic' }}>{c}</span>
@@ -5612,34 +5597,33 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                               </span>
                             </th>
                           ) : <th key={c} style={pivotTh}>{c}</th>)}
-                          <th style={pivotTh}>الإجمالي</th>
+                          <th style={pivotTh}>{PM ? 'الكل' : 'الإجمالي'}</th>
                         </tr>
                       </thead>
                       <tbody>
                         {rows.map(row => (
                           <tr key={row.provinceName}>
                             <td style={{ ...pivotTd, textAlign: 'right', fontWeight: 700, position: 'sticky', right: 0, background: '#fff' }}>{row.provinceName}</td>
-                            {row.cells.map((v, ci) => (
-                              <td key={ci} style={{ ...pivotTd, fontWeight: v !== 0 ? 700 : 400, background: v < 0 ? 'rgba(239, 68, 68, 0.12)' : ci === otherIdx ? otherBg : undefined }}>
-                                {ci === otherIdx && !showOtherItemsCol ? '' : v !== 0 ? fmtValSigned(v) : '—'}
+                            {row.cells.map((v, ci) => !colShown(ci) ? null : (
+                              <td key={ci} title={v !== 0 ? fmtValSigned(v) : undefined} style={{ ...pivotTd, fontWeight: v !== 0 ? 700 : 400, background: v < 0 ? 'rgba(239, 68, 68, 0.12)' : ci === otherIdx ? otherBg : undefined }}>
+                                {ci === otherIdx && !showOtherItemsCol ? '' : v !== 0 ? fmtCell(v) : '—'}
                               </td>
                             ))}
-                            <td style={{ ...pivotTd, fontWeight: 800, background: row.rowTotal < 0 ? 'rgba(239, 68, 68, 0.12)' : '#f8fafc' }}>{fmtValSigned(row.rowTotal)}</td>
+                            <td title={fmtValSigned(row.rowTotal)} style={{ ...pivotTd, fontWeight: 800, background: row.rowTotal < 0 ? 'rgba(239, 68, 68, 0.12)' : '#f8fafc' }}>{fmtCell(row.rowTotal)}</td>
                           </tr>
                         ))}
                       </tbody>
                       <tfoot>
                         <tr>
-                          <td style={{ ...pivotTd, textAlign: 'right', fontWeight: 800, position: 'sticky', right: 0, background: '#f1f5f9' }}>الإجمالي الكلي</td>
-                          {companyTotals.map((v, ci) => (
-                            <td key={ci} style={{ ...pivotTd, fontWeight: 800, background: v < 0 ? 'rgba(239, 68, 68, 0.16)' : '#f1f5f9' }}>{ci === otherIdx && !showOtherItemsCol ? '' : fmtValSigned(v)}</td>
+                          <td style={{ ...pivotTd, textAlign: 'right', fontWeight: 800, position: 'sticky', right: 0, background: '#f1f5f9' }}>{PM ? 'الكلي' : 'الإجمالي الكلي'}</td>
+                          {companyTotals.map((v, ci) => !colShown(ci) ? null : (
+                            <td key={ci} title={fmtValSigned(v)} style={{ ...pivotTd, fontWeight: 800, background: v < 0 ? 'rgba(239, 68, 68, 0.16)' : '#f1f5f9' }}>{ci === otherIdx && !showOtherItemsCol ? '' : fmtCell(v)}</td>
                           ))}
-                          <td style={{ ...pivotTd, fontWeight: 900, background: grandTotal < 0 ? 'rgba(239, 68, 68, 0.2)' : '#e2e8f0' }}>{fmtValSigned(grandTotal)}</td>
+                          <td title={fmtValSigned(grandTotal)} style={{ ...pivotTd, fontWeight: 900, background: grandTotal < 0 ? 'rgba(239, 68, 68, 0.2)' : '#e2e8f0' }}>{fmtCell(grandTotal)}</td>
                         </tr>
                       </tfoot>
                     </table>
                   </div>
-                  )}
                   {Math.abs(coverageGap) > 1 && (
                     <div style={{ marginTop: 8, padding: '8px 12px', border: '1px solid #94a3b8', background: '#f8fafc', fontSize: 12, color: '#111827' }}>
                       تنبيه: مجموع أعمدة الشركات ({fmtValSigned(assignedTotal)}) يقلّ عن صافي كل المحافظات ({fmtValSigned(provinceNetTotal)}) بمقدار {fmtValSigned(coverageGap)} — مبيع لم يُنسَب لأي شركة.
