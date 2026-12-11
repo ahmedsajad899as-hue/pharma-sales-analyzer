@@ -5283,13 +5283,13 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                   <Icon name="navCommercial" size={11} /> الشركة الرئيسية
                 </div>
                 {/* الهاتف: كل الشرائح بسطر أفقي واحد بعرض الشاشة — تتقاسم العرض بالتساوي */}
-                <div style={{ display: 'flex', gap: isMobile ? 4 : 6, flexWrap: isMobile ? 'nowrap' : 'wrap' }}>
+                <div style={{ display: 'flex', gap: isMobile ? 4 : 6, flexWrap: isMobile ? 'nowrap' : 'wrap', overflowX: isMobile ? 'auto' : undefined, scrollbarWidth: 'none' }}>
                   <button
                     disabled={loading}
                     onClick={() => { setOverallTeamId(null); loadOverallReport(null); }}
                     style={{
-                      ...(isMobile ? { flex: '1 1 0', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } : {}),
-                      padding: isMobile ? '5px 2px' : '5px 14px', borderRadius: 20, fontSize: isMobile ? 11 : 12, fontWeight: 700, cursor: loading ? 'not-allowed' : 'pointer',
+                      ...(isMobile ? { flex: '0 0 auto', whiteSpace: 'nowrap' } : {}),
+                      padding: isMobile ? '4px 5px' : '5px 14px', borderRadius: 20, fontSize: isMobile ? 10.5 : 12, fontWeight: 700, cursor: loading ? 'not-allowed' : 'pointer',
                       border: `1.5px solid ${overallTeamId === null ? '#1e40af' : '#d1d5db'}`,
                       background: overallTeamId === null ? '#eff6ff' : '#fff',
                       color: overallTeamId === null ? '#1e40af' : '#6b7280',
@@ -5303,8 +5303,8 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                       title={team.managerName}
                       onClick={() => { setOverallTeamId(team.managerId); loadOverallReport(team.managerId); }}
                       style={{
-                        padding: isMobile ? '5px 2px' : '5px 14px', borderRadius: 20, fontSize: isMobile ? 11 : 12, fontWeight: 700, cursor: loading ? 'not-allowed' : 'pointer',
-                        ...(isMobile ? { flex: '1 1 0', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } : {}),
+                        padding: isMobile ? '4px 5px' : '5px 14px', borderRadius: 20, fontSize: isMobile ? 10.5 : 12, fontWeight: 700, cursor: loading ? 'not-allowed' : 'pointer',
+                        ...(isMobile ? { flex: '1 1 auto', minWidth: 0, whiteSpace: 'nowrap' } : {}),
                         border: `1.5px solid ${overallTeamId === team.managerId ? '#1e40af' : '#d1d5db'}`,
                         background: overallTeamId === team.managerId ? '#eff6ff' : '#fff',
                         color: overallTeamId === team.managerId ? '#1e40af' : '#6b7280',
@@ -5318,8 +5318,8 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                     title="الايتمات والشركات غير المعيّنة لأي مدير شركة"
                     onClick={() => { setOverallTeamId(OTHERS_TEAM_ID); loadOverallReport(OTHERS_TEAM_ID); }}
                     style={{
-                      padding: isMobile ? '5px 2px' : '5px 14px', borderRadius: 20, fontSize: isMobile ? 11 : 12, fontWeight: 700, cursor: loading ? 'not-allowed' : 'pointer',
-                      ...(isMobile ? { flex: '1 1 0', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } : {}),
+                      padding: isMobile ? '4px 5px' : '5px 14px', borderRadius: 20, fontSize: isMobile ? 10.5 : 12, fontWeight: 700, cursor: loading ? 'not-allowed' : 'pointer',
+                      ...(isMobile ? { flex: '1 1 auto', minWidth: 0, whiteSpace: 'nowrap' } : {}),
                       border: `1.5px solid ${overallTeamId === OTHERS_TEAM_ID ? '#1e40af' : '#d1d5db'}`,
                       background: overallTeamId === OTHERS_TEAM_ID ? '#eff6ff' : '#fff',
                       color: overallTeamId === OTHERS_TEAM_ID ? '#1e40af' : '#6b7280',

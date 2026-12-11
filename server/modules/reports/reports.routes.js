@@ -450,9 +450,9 @@ router.get('/overall', async (req, res) => {
     if (generalRepIds.length && teamAnd.length) teamAnd.push({ representativeId: { notIn: generalRepIds } });
     if (isOthersTeam) {
       const assignedIds = [...itemIdToTeamName.keys()];
+      // Sale.itemId إلزامي (لا null) — شرط itemId:null يرفضه Prisma.
       teamAnd.push({ OR: [
-        { itemId: null },
-        ...(assignedIds.length ? [{ itemId: { notIn: assignedIds } }] : [{ itemId: { not: null } }]),
+        assignedIds.length ? { itemId: { notIn: assignedIds } } : { itemId: { gt: 0 } },
         ...(generalRepIds.length ? [{ representativeId: { in: generalRepIds } }] : []),
       ] });
     }
