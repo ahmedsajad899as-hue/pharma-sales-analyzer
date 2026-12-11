@@ -9,7 +9,9 @@
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="default">
-    <meta name="theme-color" content="#8B1A1A" id="theme-color-meta">
+    <!-- شريط حالة الهاتف بلون واحد ثابت لا يتغيّر أبداً (= لون شريط التطبيق العلوي).
+         كل تغيير للونه (أبيض→أحمر→كحلي) كان يظهر كوميض/نبضة أعلى الشاشة عند الفتح. -->
+    <meta name="theme-color" content="#0f1e35" id="theme-color-meta">
     <meta name="apple-mobile-web-app-title" content="Ordine">
     <title>Ordine</title>
     <link rel="manifest" href="/manifest.json">
@@ -19,6 +21,8 @@
       if (location.pathname.indexOf('/super-admin') === 0) {
         document.querySelector('link[rel="manifest"]').setAttribute('href', '/manifest-sa.json');
         document.title = 'Ordine Admin';
+        document.getElementById('theme-color-meta').setAttribute('content', '#1e2333');
+        document.documentElement.style.setProperty('--sb', '#1e2333');
         var _t = document.querySelector('meta[name="apple-mobile-web-app-title"]'); if (_t) _t.setAttribute('content', 'Ordine Admin');
       }
     </script>
@@ -50,6 +54,8 @@
         background:radial-gradient(ellipse 120% 80% at 50% 38%,#a82626 0%,#7d1717 38%,#4a0d0d 70%,#260505 100%);
         font-family:system-ui,-apple-system,sans-serif;-webkit-user-select:none;user-select:none}
       #splash *{box-sizing:border-box}
+      .sp-topfade{position:absolute;top:0;left:0;right:0;height:72px;pointer-events:none;z-index:1;
+        background:linear-gradient(to bottom,var(--sb,#0f1e35) 0%,rgba(15,30,53,.55) 35%,rgba(15,30,53,0) 100%)}
       /* أرضية شبكية بمنظور */
       .sp-floor{position:absolute;left:0;right:0;bottom:0;height:46%;perspective:260px;perspective-origin:50% 0;overflow:hidden;
         -webkit-mask-image:linear-gradient(to bottom,transparent 0%,#000 45%);mask-image:linear-gradient(to bottom,transparent 0%,#000 45%)}
@@ -140,8 +146,8 @@
       @keyframes spBar{from{left:-40%}to{left:100%}}
       /* الخروج: المشهد يطير نحو الكاميرا */
       #splash.sp-out{animation:spOut .5s cubic-bezier(.4,0,.2,1) .1s forwards;pointer-events:none}
-      #splash.sp-out .sp-world{animation:spFly .6s cubic-bezier(.55,0,.75,.2) forwards}
-      @keyframes spFly{to{transform:translateZ(780px) rotateX(-8deg)}}
+      #splash.sp-out .sp-world{animation:spFly .55s cubic-bezier(.4,0,.2,1) forwards}
+      @keyframes spFly{to{transform:scale(1.12)}}
       @keyframes spOut{to{opacity:0}}
       /* فتح سريع (إعادة تحميل داخل نفس الجلسة): بلا دخول طويل */
       #splash.sp-quick .sp-coin{animation-duration:.5s;animation-delay:0s}
@@ -150,6 +156,7 @@
       }
     </style>
     <div id="splash">
+      <div class="sp-topfade"></div>
       <div class="sp-horizon"></div>
       <div class="sp-floor"><div class="sp-grid"></div></div>
 
@@ -257,42 +264,27 @@
           // نُعلِّم ما تحت الشاشة بلون التطبيق قبل الخروج حتى لا يظهر أحمر الخلفية
           document.body.style.background = '#f1f5f9';
           s.className += ' sp-out';
-          // شريط الحالة (أعلى الهاتف) كان يقفز من الأحمر إلى الأبيض دفعة واحدة فوق شريط
-          // التطبيق الكحلي = «لمضة» بالأعلى. الآن يتدرّج لونه مع تلاشي الشاشة نحو لون
-          // شريط التطبيق نفسه، فيبدو امتداداً له. بلا شريط (شاشة الدخول) → أبيض كما كان.
-          tweenStatusBar();
           setTimeout(function(){ s.remove(); }, 650);
         }
-        function tweenStatusBar() {
-          var tm = document.getElementById('theme-color-meta');
-          if (!tm) return;
-          var to = [255, 255, 255];
-          try {
-            var hd = document.querySelector('.mobile-header');
-            var bg = hd && getComputedStyle(hd).display !== 'none' ? getComputedStyle(hd).backgroundColor : '';
-            var m = bg.match(/rgba?\((\d+),\s*(\d+),\s*(\d+)(?:,\s*([\d.]+))?/);
-            if (m && (m[4] === undefined || +m[4] > 0.5)) to = [+m[1], +m[2], +m[3]];
-          } catch (e) {}
-          var from = [139, 26, 26], t0 = 0, DELAY = 100, DUR = 500;
-          function hex(c) { return '#' + c.map(function (v) { return ('0' + Math.round(v).toString(16)).slice(-2); }).join(''); }
-          function step(now) {
-            if (!t0) t0 = now;
-            var k = Math.min(1, Math.max(0, (now - t0 - DELAY) / DUR));
-            var e = k < .5 ? 2 * k * k : 1 - Math.pow(-2 * k + 2, 2) / 2;   // easeInOut مثل تلاشي الشاشة
-            tm.setAttribute('content', hex(from.map(function (f, i) { return f + (to[i] - f) * e; })));
-            if (k < 1) requestAnimationFrame(step);
-          }
-          requestAnimationFrame(step);
+        // لا نخرج والخط لم يُحمَّل بعد (تبديل الخط بعد الظهور = اهتزاز نص الشريط العلوي)
+        // ولا والصفحة ما زالت مؤشّر «جاري التحميل» (data-splash-wait). سقف 4.5ث.
+        function pageReady() {
+          if (document.querySelector('#root [data-splash-wait]')) return false;
+          if (document.fonts && document.fonts.status !== 'loaded') return false;
+          return true;
         }
-        function hideWhenReady() { setTimeout(hideSplash, Math.max(0, MIN - (Date.now() - start))); }
+        function check() {
+          if (pageReady() || Date.now() - start > 4500) hideSplash(); else setTimeout(check, 80);
+        }
+        function hideWhenReady() { setTimeout(check, Math.max(0, MIN - (Date.now() - start))); }
         // MutationObserver — hide when #root gets children
         var _obs = new MutationObserver(function(_, obs) {
           var root = document.getElementById('root');
           if (root && root.childElementCount > 0) { obs.disconnect(); hideWhenReady(); }
         });
         _obs.observe(document.getElementById('root'), { childList: true });
-        // Fallback: hide after 4s regardless
-        setTimeout(hideSplash, 4000);
+        // Fallback: hide after 5s regardless
+        setTimeout(hideSplash, 5000);
       })();
     </script>
 </body>

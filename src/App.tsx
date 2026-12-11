@@ -118,7 +118,8 @@ const ItemsCatalogManagePage  = lazyWithRetry(_importItemsCatalog);
 // Minimal spinner shown while a page chunk is loading
 function PageLoader() {
   return (
-    <div style={{
+    // data-splash-wait: شاشة البداية (index.html) لا تختفي وهذا المؤشّر ظاهر
+    <div data-splash-wait="" style={{
       display: 'flex', alignItems: 'center', justifyContent: 'center',
       height: '60vh', flexDirection: 'column', gap: 14, color: '#94a3b8',
     }}>
