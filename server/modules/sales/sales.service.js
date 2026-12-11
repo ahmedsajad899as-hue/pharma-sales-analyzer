@@ -2900,14 +2900,15 @@ export function alignRepToFile(name, index) {
   const core = repCoreName(String(name ?? '')) || String(name ?? '').trim();
   if (!core || !index) return core;
   const m = matchRepName(core, index);
-  if (m.status === 'exact' && m.rep?.name) return m.rep.name;
+  const coreKey = normalizeItemKey(core);
+  const otherPerson = (n) => { const k = normalizeItemKey(repCoreName(n) || n); return k !== coreKey && !!index._registered?.has(k) && index._registered.has(coreKey); };
+  // [1211c] «فاضل عباس» ≠ «عباس فاضل»: مطابقة «تامة» بترتيب آخر لاسم شخص مسجّل آخر لا تُعتمد.
+  if (m.status === 'exact' && m.rep?.name) return otherPerson(m.rep.name) ? core : m.rep.name;
   // «حسين قحطان» ⊂ «حسين قحطان العبيدي»: matchRepName يُعيد 'ask' باقتراحات. نحسم
   // تلقائياً فقط حين يتفرّد مرشّح (أو يتطابق الاسم الأول والثاني حرفياً كحسابين لنفس
   // الشخص)، أما لبس بين شخصين مختلفين فيبقى الاسم كما اختاره المراجِع.
   // والمرشّح يجب أن يبدأ بالاسم المختار كلمةً بكلمة: كلمة زائدة في الوسط تعني أباً آخر.
-  const coreKey = normalizeItemKey(core);
-  const otherPerson = (x) => { const k = normalizeItemKey(repCoreName(x.name) || x.name); return k !== coreKey && !!index._registered?.has(k) && index._registered.has(coreKey); };
-  const top = (m.suggestions || []).filter(x => x.score >= 0.7 && isNamePrefixOf(core, x.name) && !otherPerson(x));
+  const top = (m.suggestions || []).filter(x => x.score >= 0.7 && isNamePrefixOf(core, x.name) && !otherPerson(x.name));
   if (!top.length) return core;
   const names = new Set(top.map(x => normalizeItemKey(x.name)));
   const lead = top[0], second = top.find(x => normalizeItemKey(x.name) !== normalizeItemKey(lead.name));
