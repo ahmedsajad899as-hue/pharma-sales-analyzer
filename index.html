@@ -51,9 +51,11 @@
          عند الخروج يطير المشهد نحو الكاميرا. -->
     <style>
       #splash{position:fixed;inset:0;z-index:99999;overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;
-        background:radial-gradient(ellipse 120% 80% at 50% 38%,#a82626 0%,#7d1717 38%,#4a0d0d 70%,#260505 100%);
+        background:#8B1A1A;
         font-family:system-ui,-apple-system,sans-serif;-webkit-user-select:none;user-select:none}
       #splash *{box-sizing:border-box}
+      #splash::before{content:'';position:absolute;inset:0;z-index:-1;pointer-events:none;
+        background:radial-gradient(ellipse 120% 80% at 50% 38%,#a82626 0%,#7d1717 38%,#4a0d0d 70%,#260505 100%)}
       .sp-topfade{position:absolute;top:0;left:0;right:0;height:72px;pointer-events:none;z-index:1;
         background:linear-gradient(to bottom,var(--sb,#0f1e35) 0%,rgba(15,30,53,.55) 35%,rgba(15,30,53,0) 100%)}
       /* أرضية شبكية بمنظور */
@@ -69,8 +71,13 @@
       .sp-cap{position:absolute;top:0;left:var(--x);width:var(--w,14px);height:calc(var(--w,14px)*2.4);border-radius:99px;opacity:var(--o,.35);
         background:linear-gradient(to bottom,#fff 0 50%,#ff8a8a 50% 100%);box-shadow:0 0 12px rgba(255,255,255,.25);
         animation:spCap var(--t,7s) linear var(--d,0s) infinite;will-change:transform}
-      @keyframes spCap{from{transform:translate3d(0,110vh,0) rotate(var(--r,0deg)) rotateY(0)}
-        to{transform:translate3d(0,-15vh,0) rotate(calc(var(--r,0deg) + 300deg)) rotateY(360deg)}}
+      /* دوران «ثلاثي» مُحاكى بـscaleX لا يصل الصفر: rotateY كان يمرّ بزاوية 90° (مصفوفة شبه
+         منفردة بلا perspective) فيرسمها المتصفح خطاً طويلاً يعبر الشاشة = وميض. */
+      @keyframes spCap{0%{transform:translate3d(0,110vh,0) rotate(var(--r,0deg)) scaleX(1)}
+        25%{transform:translate3d(0,78.75vh,0) rotate(calc(var(--r,0deg) + 75deg)) scaleX(.4)}
+        50%{transform:translate3d(0,47.5vh,0) rotate(calc(var(--r,0deg) + 150deg)) scaleX(1)}
+        75%{transform:translate3d(0,16.25vh,0) rotate(calc(var(--r,0deg) + 225deg)) scaleX(.4)}
+        100%{transform:translate3d(0,-15vh,0) rotate(calc(var(--r,0deg) + 300deg)) scaleX(1)}}
       /* المسرح ثلاثي الأبعاد */
       .sp-stage{position:relative;width:250px;height:250px;perspective:900px;animation:spBob 3.2s ease-in-out 1.4s infinite}
       @keyframes spBob{0%,100%{transform:translateY(0)}50%{transform:translateY(-10px)}}
@@ -151,6 +158,15 @@
       @keyframes spOut{to{opacity:0}}
       /* فتح سريع (إعادة تحميل داخل نفس الجلسة): بلا دخول طويل */
       #splash.sp-quick .sp-coin{animation-duration:.5s;animation-delay:0s}
+      /* استلام من شاشة الهاتف الأصلية (التطبيق المثبّت): الأيقونة تبدأ بالحركة فوراً */
+      #splash.sp-handoff .sp-coin{animation:spCoinHand 1.3s cubic-bezier(.55,.05,.25,1) 0s both}
+      @keyframes spCoinHand{
+        0%{transform:translate3d(var(--hx),var(--hy),0) scale(var(--hs)) rotateX(0) rotateY(0)}
+        55%{transform:translate3d(calc(var(--hx) * .2),calc(var(--hy) * .2),0) scale(calc(1 + (var(--hs) - 1) * .25)) rotateX(14deg) rotateY(250deg)}
+        100%{transform:translate3d(0,0,0) scale(1) rotateX(0) rotateY(360deg)}}
+      #splash.sp-handoff::before,#splash.sp-handoff .sp-floor,#splash.sp-handoff .sp-horizon,
+      #splash.sp-handoff .sp-topfade,#splash.sp-handoff .sp-caps{opacity:0;animation:spFade .9s ease .15s forwards}
+      #splash.sp-handoff .sp-shadow{animation-delay:1.1s}
       @media (prefers-reduced-motion:reduce){
         #splash *{animation-duration:.01s!important;animation-delay:0s!important;animation-iteration-count:1!important}
       }
@@ -160,7 +176,7 @@
       <div class="sp-horizon"></div>
       <div class="sp-floor"><div class="sp-grid"></div></div>
 
-      <div aria-hidden="true">
+      <div class="sp-caps" aria-hidden="true">
         <span class="sp-cap" style="--x:8%;--d:-1s;--t:7.5s;--r:25deg;--w:12px;--o:.28"></span>
         <span class="sp-cap" style="--x:22%;--d:-4.2s;--t:9s;--r:-40deg;--w:9px;--o:.2"></span>
         <span class="sp-cap" style="--x:36%;--d:-2.6s;--t:8s;--r:70deg;--w:7px;--o:.18"></span>
@@ -242,6 +258,26 @@
 
       <div class="sp-bar"><div></div></div>
     </div>
+    <script>
+      // التطبيق المثبّت يعرض قبلنا شاشة الهاتف الأصلية: أيقونة في المنتصف على خلفية
+      // background_color (#8B1A1A). نضع الشعار المجسّم بنفس مكانها وحجمها فيبدو أنها هي
+      // التي بدأت تدور — لا قفزة من شاشة ثابتة إلى الحركة. فقط بأول فتح في الجلسة.
+      (function(){
+        try {
+          var sa = window.matchMedia && (matchMedia('(display-mode: standalone)').matches || matchMedia('(display-mode: fullscreen)').matches);
+          if (!(sa || navigator.standalone)) return;
+          if (sessionStorage.getItem('sp_seen')) return;
+          var sp = document.getElementById('splash'), c = sp.querySelector('.sp-sway');
+          var r = c.getBoundingClientRect(), vw = innerWidth, vh = innerHeight;
+          if (!r.width || vw > 700) return;
+          var size = Math.min(vw * 0.656, vh * 0.4, 290);       // حجم أيقونة شاشة الهاتف تقريباً
+          sp.style.setProperty('--hx', (vw / 2 - (r.left + r.width / 2)) + 'px');
+          sp.style.setProperty('--hy', (vh / 2 - (r.top + r.height / 2)) + 'px');
+          sp.style.setProperty('--hs', String(size / r.width));
+          sp.className += ' sp-handoff';
+        } catch (e) {}
+      })();
+    </script>
 
     <div id="root">
       <!-- splash holds the screen; React mounts here then we hide splash -->

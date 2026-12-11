@@ -32,12 +32,25 @@ let lastInput = Date.now();
 let lastCheck = 0;
 let writesInFlight = 0;
 
+/**
+ * طلبات POST خلفية لا يطلقها المستخدم ولا تحفظ شيئاً يضيع: نبضات الاستخدام، مزامنة
+ * الملفات الصامتة، واستعلامات قراءة تُرسَل بـPOST لطول معاملاتها. عدُّها «حفظاً جارياً»
+ * كان يُظهر «يوجد حفظ قيد التنفيذ» عند زر التحديث بلا أي حفظ فعلي.
+ */
+const BACKGROUND_POST = /\/api\/(engagement\/|scientific-reps\/sync-commercials-by-file|reports\/baghdad-area-points)/;
+
+function urlOf(input: RequestInfo | URL): string {
+  return typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+}
+
 /** طلب كتابة (حفظ/رفع) جارٍ — إعادة التحميل تقطعه. */
 function trackWrites() {
   const origFetch = window.fetch;
   window.fetch = function (input: RequestInfo | URL, init?: RequestInit) {
     const method = (init?.method ?? (input instanceof Request ? input.method : 'GET')).toUpperCase();
     if (method === 'GET' || method === 'HEAD') return origFetch(input, init);
+    // keepalive يكمل حتى لو أُغلقت الصفحة، والخلفية لا يضيع منها شيء ⇒ لا تُعدّ.
+    if (init?.keepalive || BACKGROUND_POST.test(urlOf(input))) return origFetch(input, init);
     writesInFlight++;
     return origFetch(input, init).finally(() => { writesInFlight--; });
   };
@@ -47,14 +60,18 @@ function trackWrites() {
   const origOpen = proto.open;
   const origSend = proto.send;
   proto.open = function (this: XMLHttpRequest, method: string, ...rest: unknown[]) {
-    methods.set(this, String(method).toUpperCase());
+    const url = String(rest[0] ?? '');
+    methods.set(this, BACKGROUND_POST.test(url) ? 'GET' : String(method).toUpperCase());
     return origOpen.call(this, method, ...rest);
   };
   proto.send = function (this: XMLHttpRequest, body?: Document | XMLHttpRequestBodyInit | null) {
     const m = methods.get(this);
     if (m && m !== 'GET' && m !== 'HEAD') {
       writesInFlight++;
-      this.addEventListener('loadend', () => { writesInFlight--; }, { once: true });
+      let done = false;
+      const fin = () => { if (!done) { done = true; writesInFlight--; } };
+      this.addEventListener('loadend', fin, { once: true });
+      try { return origSend.call(this, body); } catch (e) { fin(); throw e; }   // send رمى ⇒ لا loadend
     }
     return origSend.call(this, body);
   };
@@ -87,13 +104,22 @@ export const UPDATE_TARGET_KEY = 'au-page';
 
 /**
  * زر «تحديث» اليدوي: يعيد تحميل التطبيق بأحدث نسخة ويبقى على الصفحة نفسها.
- * حفظ جارٍ ⇒ يسأل أولاً كي لا يضيع. الـSW شبكة-أولاً فالتحميل يجلب الأحدث.
+ * حفظ جارٍ ⇒ لا نسأل فوراً: ننتظره بصمت (الأيقونة تدور) حتى ينتهي ثم نحدّث. نسأل فقط
+ * إن بقي أكثر من 8 ثوانٍ (رفع ملف كبير مثلاً). الـSW شبكة-أولاً فالتحميل يجلب الأحدث.
+ * onCancel: يُستدعى إن رفض المستخدم التحديث لتتوقف الأيقونة عن الدوران.
  */
-export function refreshApp(page: string): boolean {
-  if (writesInFlight > 0 && !window.confirm('يوجد حفظ قيد التنفيذ — تحديث التطبيق الآن؟')) return false;
+export function refreshApp(page: string, onCancel?: () => void): boolean {
   try { sessionStorage.setItem(UPDATE_TARGET_KEY, page); } catch {}
   navigator.serviceWorker?.getRegistration?.().then(r => r?.update()).catch(() => {});
-  setTimeout(reload, 250); // تبقى الأيقونة تدور لحظة فيُرى أن الضغطة وصلت
+  const t0 = Date.now();
+  const go = () => {
+    if (writesInFlight <= 0) { reload(); return; }
+    if (Date.now() - t0 < 8000) { setTimeout(go, 150); return; }
+    if (window.confirm('ما زال حفظ قيد التنفيذ — التحديث الآن قد يقطعه. هل تريد التحديث؟')) { reload(); return; }
+    try { sessionStorage.removeItem(UPDATE_TARGET_KEY); } catch {}
+    onCancel?.();
+  };
+  setTimeout(go, 250); // تبقى الأيقونة تدور لحظة فيُرى أن الضغطة وصلت
   return true;
 }
 

@@ -22,7 +22,7 @@ interface SidebarProps {
 
 export default function Sidebar({ activePage, onNavigate, isOpen, onToggle, activeFileIds = [], showAI, onAIToggle }: SidebarProps) {
   const [refreshing, setRefreshing] = useState(false);
-  const doRefresh = () => { if (refreshApp(activePage)) setRefreshing(true); };
+  const doRefresh = () => { if (refreshApp(activePage, () => setRefreshing(false))) setRefreshing(true); };
   const { user, logout, isAdmin, isManager, isManagerOrAdmin, hasFeature, savedAccounts, switchAccount, removeSavedAccount } = useAuth();
   const { t, toggleLang, lang } = useLanguage();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
