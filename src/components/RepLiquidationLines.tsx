@@ -79,10 +79,13 @@ export default function RepLiquidationLines({ token, fileIds, applyMonth, fmtVal
   const total = useMemo(() => shown.reduce((a, r) => ({ qty: a.qty + r.quantity, bonus: a.bonus + (r.bonus || 0), usd: a.usd + r.usd }), { qty: 0, bonus: 0, usd: 0 }), [shown]);
   const orders = useMemo(() => new Set(shown.map(r => r.invoice || `${r.date}|${r.pharmacy}`)).size, [shown]);
 
-  const th: React.CSSProperties = { padding: '8px 8px', fontSize: 12, fontWeight: 800, color: '#334155', background: '#f1f5f9', borderBottom: '1px solid #cbd5e1', textAlign: 'right', whiteSpace: isMobile ? 'normal' : 'nowrap', position: 'sticky', top: 0, zIndex: 1 };
+  // الهاتف: بلا عمود المحافظة (مكتوبة في العنوان) والبونص حين يخلو — مساحته تذهب لخط أكبر وأثخن
+  const showProv = !isMobile;
+  const showBonus = !isMobile || rows.some(r => r.bonus);
+  const th: React.CSSProperties = { padding: isMobile ? '7px 4px' : '8px 8px', fontSize: isMobile ? 13 : 12, fontWeight: 800, color: '#334155', background: '#f1f5f9', borderBottom: '1px solid #cbd5e1', textAlign: 'right', whiteSpace: isMobile ? 'normal' : 'nowrap', position: 'sticky', top: 0, zIndex: 1 };
   // الهاتف: النص يلتف والحشو أصغر كي يبقى الخط أكبر حين يُصغَّر الجدول ليلائم الشاشة
-  const td: React.CSSProperties = { padding: isMobile ? '5px 4px' : '6px 8px', fontSize: 12.5, color: '#0f172a', borderBottom: '1px solid #eef2f7', whiteSpace: isMobile ? 'normal' : 'nowrap', ...(isMobile ? { fontWeight: 600 } : {}) };
-  const num: React.CSSProperties = { ...td, textAlign: 'left', direction: 'ltr', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' };
+  const td: React.CSSProperties = { padding: isMobile ? '6px 3px' : '6px 8px', fontSize: isMobile ? 14.5 : 12.5, color: '#0f172a', borderBottom: '1px solid #eef2f7', whiteSpace: isMobile ? 'normal' : 'nowrap', ...(isMobile ? { fontWeight: 700 } : {}) };
+  const num: React.CSSProperties = { ...td, textAlign: 'left', direction: 'ltr', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', ...(isMobile ? { fontWeight: 800 } : {}) };
   const dash = <span style={{ color: '#cbd5e1' }}>—</span>;
 
   return (
@@ -119,12 +122,12 @@ export default function RepLiquidationLines({ token, fileIds, applyMonth, fmtVal
                   <th style={th}>رقم الفاتورة</th>
                   <th style={th}>الصيدلية</th>
                   <th style={th}>المنطقة</th>
-                  <th style={th}>المحافظة</th>
+                  {showProv && <th style={th}>المحافظة</th>}
                   <th style={th}>المذخر</th>
                   <th style={th}>الايتم</th>
                   <th style={th}>الشركة</th>
                   <th style={{ ...th, textAlign: 'left' }}>الكمية</th>
-                  <th style={{ ...th, textAlign: 'left' }}>البونص</th>
+                  {showBonus && <th style={{ ...th, textAlign: 'left' }}>البونص</th>}
                   <th style={{ ...th, textAlign: 'left' }}>السعر</th>
                   <th style={{ ...th, textAlign: 'left' }}>القيمة ({currencyLabel})</th>
                   <th style={th}>المصدر</th>
@@ -135,27 +138,27 @@ export default function RepLiquidationLines({ token, fileIds, applyMonth, fmtVal
                   <tr key={i} style={{ background: i % 2 ? '#fbfcfe' : '#fff' }}>
                     <td style={{ ...num, textAlign: 'right' }}>{r.date || dash}</td>
                     <td style={{ ...td, direction: 'ltr', textAlign: 'right' }}>{r.invoice || dash}</td>
-                    <td style={{ ...td, whiteSpace: 'normal', minWidth: 140 }}>{r.pharmacy || dash}</td>
+                    <td style={{ ...td, whiteSpace: 'normal', minWidth: isMobile ? 80 : 140 }}>{r.pharmacy || dash}</td>
                     <td style={td}>{r.area || dash}</td>
-                    <td style={td}>{r.province || dash}</td>
+                    {showProv && <td style={td}>{r.province || dash}</td>}
                     <td style={{ ...td, whiteSpace: 'normal' }}>{r.warehouse || dash}</td>
                     <td style={{ ...td, direction: 'ltr', textAlign: 'right', fontWeight: 600 }}>{r.item || dash}</td>
-                    <td style={{ ...td, color: '#64748b' }}>{r.company || dash}</td>
+                    <td style={{ ...td, color: '#475569' }}>{r.company || dash}</td>
                     <td style={{ ...num, color: r.quantity < 0 ? '#be123c' : undefined }}>{nf(r.quantity)}</td>
-                    <td style={num}>{r.bonus ? nf(r.bonus) : dash}</td>
+                    {showBonus && <td style={num}>{r.bonus ? nf(r.bonus) : dash}</td>}
                     <td style={num}>{r.quantity ? fmtVal(r.usd / r.quantity) : dash}</td>
                     <td style={{ ...num, fontWeight: 700, color: r.usd < 0 ? '#be123c' : undefined }}>{fmtVal(r.usd)}</td>
                     <td style={td}>
-                      <span style={{ border: '1px solid', borderRadius: 6, padding: '1px 8px', fontSize: 11.5, fontWeight: 700, ...(SOURCE_STYLE[r.source] ?? DEFAULT_SOURCE) }}>{r.source}</span>
+                      <span style={{ border: '1px solid', borderRadius: 6, padding: isMobile ? '1px 4px' : '1px 8px', fontSize: isMobile ? 12 : 11.5, fontWeight: 700, whiteSpace: isMobile ? 'normal' : 'nowrap', display: 'inline-block', lineHeight: 1.3, ...(SOURCE_STYLE[r.source] ?? DEFAULT_SOURCE) }}>{r.source}</span>
                     </td>
                   </tr>
                 ))}
               </tbody>
               <tfoot>
                 <tr style={{ fontWeight: 900 }}>
-                  <td colSpan={8} style={{ ...td, background: '#f1f5f9', borderTop: '2px solid #cbd5e1', textAlign: 'center' }}>المجموع — {nf(orders)} طلبية</td>
+                  <td colSpan={showProv ? 8 : 7} style={{ ...td, background: '#f1f5f9', borderTop: '2px solid #cbd5e1', textAlign: 'center' }}>المجموع — {nf(orders)} طلبية</td>
                   <td style={{ ...num, background: '#f1f5f9', borderTop: '2px solid #cbd5e1' }}>{nf(total.qty)}</td>
-                  <td style={{ ...num, background: '#f1f5f9', borderTop: '2px solid #cbd5e1' }}>{total.bonus ? nf(total.bonus) : ''}</td>
+                  {showBonus && <td style={{ ...num, background: '#f1f5f9', borderTop: '2px solid #cbd5e1' }}>{total.bonus ? nf(total.bonus) : ''}</td>}
                   <td style={{ ...num, background: '#f1f5f9', borderTop: '2px solid #cbd5e1' }} />
                   <td style={{ ...num, background: '#f1f5f9', borderTop: '2px solid #cbd5e1' }}>{fmtVal(total.usd)}</td>
                   <td style={{ ...td, background: '#f1f5f9', borderTop: '2px solid #cbd5e1' }} />

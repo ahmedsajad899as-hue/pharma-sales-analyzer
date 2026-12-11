@@ -1244,7 +1244,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
         onClick={e => { e.stopPropagation(); if (items) openRepItems(u!, province); else if (msales) setSalesRep({ id: id!, name: label, province }); else if (report) onOpenRep!(id!, province); else if (link) setLinkRep({ id: id!, name: label, province }); }}
         style={{
           // opacity: اسم بلا تقرير يبقى واضحاً، و button:disabled في App.css كان يبهته
-          background: 'none', border: 'none', padding: '0 1px', opacity: 1, cursor: clickable ? 'pointer' : 'default', fontSize: leader ? 12 : 14, lineHeight: 1.5,
+          background: 'none', border: 'none', padding: '0 1px', opacity: 1, cursor: clickable ? 'pointer' : 'default', fontSize: leader ? (isMobile ? 13 : 12) : (isMobile ? 16.5 : 14), lineHeight: 1.5,
           // اسم المندوب أوضح من اسم التيم ليدر (طلب 12-11)
           color: !isActive ? '#94a3b8' : leader ? '#1f4fb4' : '#0f172a', fontWeight: leader ? 700 : 800,
           textDecoration: on ? 'underline' : 'none', textUnderlineOffset: 3, whiteSpace: 'nowrap',
@@ -1267,13 +1267,13 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     // عمود الشركة يمثل تيم المندوب العلمي؛ المسوق بلا شركة رئيسية
     const showCompany = !marketers;
     const colSpan = 3 + (hasCond ? 1 : 0) + (showCompany ? 1 : 0);
-    const th: React.CSSProperties = { ...tableTh, padding: '5px 8px', fontSize: 12 };
-    // الهاتف: حشو أصغر وخط أوضح (الجدول يُصغَّر ليلائم الشاشة، فكل بكسل عرض يكبّر الخط)
-    const td: React.CSSProperties = { ...tableTd, padding: isMobile ? '2px 4px' : '2px 8px', fontSize: 12.5, borderBottom: 'none', ...(isMobile ? { fontWeight: 600 } : {}) };
+    const th: React.CSSProperties = { ...tableTh, padding: isMobile ? '5px 3px' : '5px 8px', fontSize: isMobile ? 12.5 : 12 };
+    // الهاتف: خط أكبر وأثخن على حساب المساحة الأفقية الفارغة (حشو أقل، والأعمدة بعرض محتواها) — طلب 12-11
+    const td: React.CSSProperties = { ...tableTd, padding: isMobile ? '2px 3px' : '2px 8px', fontSize: isMobile ? 14.5 : 12.5, borderBottom: 'none', ...(isMobile ? { fontWeight: 700 } : {}) };
     // الأرقام بمحاذاة خاناتها: الآحاد فوق الآحاد على طول العمود
-    const num: React.CSSProperties = { ...td, textAlign: 'right', direction: 'ltr', fontVariantNumeric: 'tabular-nums', width: '16%' };
-    const lead: React.CSSProperties = { padding: '4px 8px', fontSize: 13.5, borderBottom: 'none', borderTop: '1px solid #cbd5e1' };
-    const foot: React.CSSProperties = { padding: '5px 8px', fontSize: 13.5, fontWeight: 900, background: '#f1f5f9', borderTop: '1px solid #94a3b8', borderBottom: 'none' };
+    const num: React.CSSProperties = { ...td, textAlign: 'right', direction: 'ltr', fontVariantNumeric: 'tabular-nums', width: isMobile ? 1 : '16%', whiteSpace: 'nowrap', ...(isMobile ? { fontSize: 15, fontWeight: 800 } : {}) };
+    const lead: React.CSSProperties = { padding: isMobile ? '4px 3px' : '4px 8px', fontSize: isMobile ? 15.5 : 13.5, borderBottom: 'none', borderTop: '1px solid #cbd5e1' };
+    const foot: React.CSSProperties = { padding: isMobile ? '5px 3px' : '5px 8px', fontSize: isMobile ? 15.5 : 13.5, fontWeight: 900, background: '#f1f5f9', borderTop: '1px solid #94a3b8', borderBottom: 'none' };
     const valColor = (v: number | null) => (v != null && v < 0 ? '#be123c' : undefined);
     const dash = <span style={{ color: '#cbd5e1' }}>—</span>;
     const pctTag = (p: number) => <span style={{ fontSize: 11, fontWeight: 600, color: '#64748b', marginInlineEnd: 6 }}>{pctTxt(p)}</span>;
@@ -1348,9 +1348,9 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                             <td style={{ ...cell, textAlign: 'left' }}>{noteCell(r.key)}</td>
                             <td style={cell}>{nameBtn(r.id, r.name, c.name, { active: r.active, u: r.u })}</td>
                             {/* الشركات أفقياً في سطر واحد ومحاذاة واحدة لكل المندوبين */}
-                            {showCompany && <td style={{ ...cell, whiteSpace: 'nowrap', fontSize: 12, fontWeight: 600, color: '#475569' }}>{r.company || dash}</td>}
-                            <td style={{ ...num, ...sep, paddingTop: 4, paddingBottom: 4, color: valColor(r.sales) ?? '#334155' }}>{r.sales ? fmtVal(r.sales) : dash}</td>
-                            {hasCond && <td style={{ ...num, ...sep, paddingTop: 4, paddingBottom: 4, color: valColor(r.cond) ?? '#334155' }}>{r.cond ? fmtVal(r.cond) : dash}</td>}
+                            {showCompany && <td style={{ ...cell, whiteSpace: 'nowrap', fontSize: isMobile ? 14 : 12, fontWeight: isMobile ? 700 : 600, color: '#475569' }}>{r.company || dash}</td>}
+                            <td style={{ ...num, ...sep, paddingTop: 4, paddingBottom: 4, color: valColor(r.sales) ?? (isMobile ? '#0f172a' : '#334155') }}>{r.sales ? fmtVal(r.sales) : dash}</td>
+                            {hasCond && <td style={{ ...num, ...sep, paddingTop: 4, paddingBottom: 4, color: valColor(r.cond) ?? (isMobile ? '#0f172a' : '#334155') }}>{r.cond ? fmtVal(r.cond) : dash}</td>}
                           </tr>
                         );
                       })}
