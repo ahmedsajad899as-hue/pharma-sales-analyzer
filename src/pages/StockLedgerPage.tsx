@@ -836,11 +836,31 @@ function BalancesTab(p: {
   const [history, setHistory] = useState<{ row: Balance; movements: Movement[] } | null>(null);
   useEffect(() => { setLimit(200); }, [p.rows]);
 
-  // الترتيب: المحافظة ← المذخر ← الايتم، فتتجاور صفوف المذخر الواحد
+  // الترتيب: المحافظة ← المذخر ← الايتم (للتصدير)
   const rows = useMemo(() => [...p.rows].sort((a, b) =>
     a.region.localeCompare(b.region, 'ar') || a.warehouse.localeCompare(b.warehouse, 'ar') || a.itemName.localeCompare(b.itemName, 'ar')),
   [p.rows]);
-  const singleWarehouse = new Set(rows.map(r => r.warehouseId)).size === 1;
+
+  // ── مصفوفة: صف لكل ايتم × عمود لكل مذخر، الخانة = المتبقي ──
+  const matrix = useMemo(() => {
+    const whMap = new Map<number, { id: number; name: string; region: string }>();
+    const itMap = new Map<string, { key: string; name: string; company: string | null; cells: Map<number, Balance>; total: number }>();
+    for (const b of p.rows) {
+      if (!whMap.has(b.warehouseId)) whMap.set(b.warehouseId, { id: b.warehouseId, name: b.warehouse, region: b.region });
+      let it = itMap.get(b.itemKey);
+      if (!it) { it = { key: b.itemKey, name: b.itemName, company: b.companyName, cells: new Map(), total: 0 }; itMap.set(b.itemKey, it); }
+      it.cells.set(b.warehouseId, b);
+      it.total += b.remaining;
+    }
+    const whs = [...whMap.values()].sort((a, b) => a.region.localeCompare(b.region, 'ar') || a.name.localeCompare(b.name, 'ar'));
+    const items = [...itMap.values()].sort((a, b) =>
+      (a.company ?? '').localeCompare(b.company ?? '', 'ar') || a.name.localeCompare(b.name, 'ar'));
+    const colTotals = new Map<number, number>();
+    for (const b of p.rows) colTotals.set(b.warehouseId, (colTotals.get(b.warehouseId) ?? 0) + b.remaining);
+    const grand = p.rows.reduce((s, b) => s + b.remaining, 0);
+    return { whs, items, colTotals, grand };
+  }, [p.rows]);
+  const singleWarehouse = matrix.whs.length === 1;
 
   const openHistory = async (row: Balance) => {
     const r = await fetch(
@@ -871,7 +891,7 @@ function BalancesTab(p: {
           {singleWarehouse && rows.length
             ? <>{rows[0].warehouse} <span className="sl-dim-sm">— {rows[0].region}</span></>
             : 'أرصدة المذاخر'}
-          <span className="sl-dim-sm"> · {fmtNum(rows.length)} صف</span>
+          <span className="sl-dim-sm"> · {fmtNum(matrix.items.length)} ايتم · {fmtNum(matrix.whs.length)} مذخر</span>
         </div>
         <div className="sl-actions">
           <button
@@ -892,50 +912,57 @@ function BalancesTab(p: {
       {!rows.length ? (
         <div className="sl-empty">{emptyReason(p.hasAnyBalances, p.meta)}</div>
       ) : (
-        <div className="table-wrapper sl-table-wrap">
-          <table className="data-table sl-table">
+        <div className="table-wrapper sl-table-wrap sl-mx-wrap">
+          <table className="sl-mx">
             <thead>
               <tr>
-                {!singleWarehouse && <><th>المحافظة</th><th>المذخر</th></>}
-                <th>الايتم</th><th>الشركة</th>
-                <th className="sl-num">الافتتاحي</th>
-                <th className="sl-num">المتبقي</th><th>المتبقي %</th>
+                <th className="sl-mx-idx">#</th>
+                <th className="sl-mx-co">الشركة</th>
+                <th className="sl-mx-item">الايتم</th>
+                {matrix.whs.map(w => (
+                  <th key={w.id} className="sl-mx-wh" title={`${w.name} — ${w.region}`}>
+                    <span className="sl-mx-wh-name">{w.name}</span>
+                    <span className="sl-mx-wh-reg">{w.region}</span>
+                  </th>
+                ))}
+                <th className="sl-mx-total">المجموع</th>
               </tr>
             </thead>
             <tbody>
-              {rows.slice(0, limit).map(b => {
-                const alerting = p.alertingKeys.has(`${b.warehouseId}|${b.itemKey}`);
-                const out = b.remaining <= 0;
-                return (
-                  <tr key={`${b.warehouseId}|${b.itemKey}`} onClick={() => openHistory(b)} title="عرض سجل الحركات"
-                    className={`sl-row${out ? ' sl-row--out' : alerting ? ' sl-row--warn' : ''}`}>
-                    {!singleWarehouse && <>
-                      <td className="sl-dim">{b.region}</td>
-                      <td className="sl-strong">{b.warehouse}</td>
-                    </>}
-                    <td><span className={`sl-item-link${singleWarehouse ? ' sl-strong' : ''}`}>{b.itemName}</span></td>
-                    <td className="sl-dim">{b.companyName ?? '—'}</td>
-                    <td className="sl-num">{fmtNum(b.opening)}</td>
-                    <td className={`sl-num sl-strong${out ? ' sl-out' : ''}`}>{fmtNum(b.remaining)}</td>
-                    <td>
-                      {b.pctLeft === null ? <span className="sl-dim">—</span> : (
-                        <div className="sl-pct">
-                          <span className="sl-pct-track">
-                            <span className={`sl-pct-fill${out || alerting ? ' sl-pct-fill--low' : ''}`}
-                              style={{ width: `${Math.max(0, Math.min(100, b.pctLeft))}%` }} />
-                          </span>
-                          <span className="sl-pct-num">{b.pctLeft}%</span>
-                        </div>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })}
+              {matrix.items.slice(0, limit).map((it, idx) => (
+                <tr key={it.key}>
+                  <td className="sl-mx-idx">{idx + 1}</td>
+                  <td className="sl-mx-co">{it.company ?? '—'}</td>
+                  <td className="sl-mx-item">{it.name}</td>
+                  {matrix.whs.map(w => {
+                    const b = it.cells.get(w.id);
+                    if (!b) return <td key={w.id} className="sl-mx-cell sl-mx-cell--empty">—</td>;
+                    const alerting = p.alertingKeys.has(`${b.warehouseId}|${b.itemKey}`);
+                    const out = b.remaining <= 0;
+                    return (
+                      <td key={w.id}
+                        className={`sl-mx-cell sl-mx-cell--click${out ? ' sl-mx-cell--out' : alerting ? ' sl-mx-cell--warn' : ''}`}
+                        onClick={() => openHistory(b)}
+                        title={`${w.name}\nالافتتاحي ${fmtNum(b.opening)} · تعزيز ${fmtNum(b.inQty)} · مبيع ${fmtNum(b.outQty)} · المتبقي ${fmtNum(b.remaining)}`}>
+                        {fmtNum(b.remaining)}
+                      </td>
+                    );
+                  })}
+                  <td className={`sl-mx-total${it.total <= 0 ? ' sl-mx-total--neg' : ''}`}>{fmtNum(it.total)}</td>
+                </tr>
+              ))}
             </tbody>
+            <tfoot>
+              <tr>
+                <td colSpan={3} className="sl-mx-foot-label">المجموع ({fmtNum(matrix.items.length)} ايتم)</td>
+                {matrix.whs.map(w => <td key={w.id} className="sl-mx-cell sl-mx-foot">{fmtNum(matrix.colTotals.get(w.id) ?? 0)}</td>)}
+                <td className="sl-mx-total">{fmtNum(matrix.grand)}</td>
+              </tr>
+            </tfoot>
           </table>
           <div className="sl-table-foot">
-            <span>عرض {fmtNum(Math.min(limit, rows.length))} من {fmtNum(rows.length)} — اضغط اسم الايتم لعرض الافتتاحي والتعزيز والمبيع والمتبقي</span>
-            {limit < rows.length && (
+            <span>عرض {fmtNum(Math.min(limit, matrix.items.length))} من {fmtNum(matrix.items.length)} ايتم · {fmtNum(matrix.whs.length)} مذخر — الرقم = المتبقي، اضغطه لعرض الافتتاحي والتعزيز والمبيع والمتبقي</span>
+            {limit < matrix.items.length && (
               <button className="btn btn--secondary btn--sm" onClick={() => setLimit(l => l + 200)}>عرض المزيد</button>
             )}
           </div>

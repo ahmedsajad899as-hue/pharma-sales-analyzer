@@ -3622,6 +3622,32 @@ select.comm-input { cursor: pointer; }
 /* ── الجداول: نفس .data-table لكن بكثافة أعلى وأرقام مصفوفة ── */
 .sl-table-wrap { margin-bottom: 14px; }
 .sl-table-wrap--scroll { max-height: 330px; overflow-y: auto; }
+/* رصيد المذاخر — مصفوفة ايتم × مذخر (نفس شكل ستوك المذاخر) */
+.sl-mx-wrap { overflow: auto; max-height: 75vh; border: 1.5px solid var(--c-border); border-radius: 12px; background: #fff; }
+.sl-mx { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 12px; direction: rtl; }
+.sl-mx th { position: sticky; top: 0; z-index: 2; background: var(--c-bg); border-bottom: 2px solid var(--c-border); padding: 10px 10px; font-weight: 700; font-size: 11px; white-space: nowrap; text-align: center; }
+.sl-mx td { padding: 8px 8px; border-bottom: 1px solid var(--c-border-light); white-space: nowrap; }
+.sl-mx tbody tr:hover td { background: var(--c-bg); }
+.sl-mx .sl-mx-idx { color: var(--c-text-muted); font-size: 11px; text-align: center; width: 34px; }
+.sl-mx .sl-mx-co { color: var(--c-text-secondary); font-size: 11px; }
+.sl-mx td.sl-mx-item { font-weight: 700; min-width: 180px; max-width: 280px; white-space: normal; }
+.sl-mx-wh { min-width: 72px; border-left: 1px solid var(--c-border-light); }
+.sl-mx-wh-name { display: block; color: var(--c-accent); }
+.sl-mx-wh-reg { display: block; font-size: 10px; font-weight: 500; color: var(--c-text-muted); margin-top: 2px; }
+.sl-mx-cell { text-align: center; font-weight: 700; color: var(--c-text-primary); border-left: 1px solid var(--c-border-light); }
+.sl-mx-cell--empty { color: var(--c-border); font-weight: 400; }
+.sl-mx-cell--click { cursor: pointer; }
+.sl-mx-cell--click:hover { outline: 2px solid var(--c-accent); outline-offset: -2px; }
+.sl-mx tbody tr td.sl-mx-cell--warn { background: #fff7ed; color: #c2410c; }
+.sl-mx tbody tr td.sl-mx-cell--out { background: var(--c-danger-bg); color: var(--c-danger); }
+.sl-mx .sl-mx-total { position: sticky; left: 0; z-index: 1; text-align: center; font-weight: 800; color: var(--c-success); background: var(--c-success-bg); border-right: 2px solid var(--c-success-border); }
+.sl-mx th.sl-mx-total { z-index: 3; }
+.sl-mx tbody tr:hover td.sl-mx-total { background: var(--c-success-bg); }
+.sl-mx .sl-mx-total--neg { color: var(--c-danger); }
+.sl-mx tfoot td { position: sticky; bottom: 0; background: var(--c-border-light); border-top: 2px solid var(--c-border); font-weight: 800; }
+.sl-mx tfoot td.sl-mx-total { z-index: 3; background: #e7fdf0; }
+.sl-mx-foot-label { color: var(--c-text-secondary); }
+.sl-mx-wrap .sl-table-foot { position: sticky; right: 0; }
 .sl-table { font-variant-numeric: tabular-nums; }
 .sl-table th { padding: 9px 12px; font-size: 11.5px; text-transform: none; letter-spacing: 0; white-space: nowrap; }
 .sl-table td { padding: 7px 12px; font-size: 13px; }
