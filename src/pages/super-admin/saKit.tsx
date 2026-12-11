@@ -50,7 +50,7 @@ export function Seg<T extends string | number>({ value, options, onChange, disab
   value: T; options: readonly (readonly [T, string, string?])[]; onChange: (v: T) => void; disabled?: boolean; danger?: T;
 }) {
   return (
-    <div style={{ display: 'inline-flex', border: `1px solid ${UI.line}`, borderRadius: 7, overflow: 'hidden', opacity: disabled ? 0.6 : 1, flexShrink: 0 }}>
+    <div style={{ display: 'inline-flex', border: `1px solid ${UI.line}`, borderRadius: 7, overflow: 'hidden', overflowX: 'auto', maxWidth: '100%', opacity: disabled ? 0.6 : 1, flexShrink: 1 }}>
       {options.map(([v, label, title], i) => {
         const on = v === value;
         return (

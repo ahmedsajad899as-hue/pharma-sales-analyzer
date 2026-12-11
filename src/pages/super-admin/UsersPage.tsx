@@ -1161,7 +1161,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
     return (
       <div>
         <button onClick={goBack} style={{ ...btnStyle('#64748b', true), marginBottom: 20 }}>← رجوع</button>
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
+        <div className="sa-detail-head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16, gap: 8 }}>
           <div>
             <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>👤 {detail.displayName || detail.username}</h2>
             <span style={{ fontSize: 12, color: '#64748b' }}>{detail.username} · {roleLabelOf(detail)} · {detail.office?.name || '—'}</span>
@@ -1169,7 +1169,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
           <button onClick={() => setForm({ ...detail, role: formRoleOf(detail), password: '', _origName: detail.displayName || detail.username })} style={btnStyle('#3b82f6', true)}>تعديل البيانات</button>
         </div>
 
-        <div style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap', padding: 8, background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 14 }}>
+        <div className="sa-tabs-scroll" style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap', padding: 8, background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 14 }}>
           <TabBtn id="info"       icon="ℹ️" label="معلومات" />
           <TabBtn id="companies"  icon="🏭" label="الشركات"     count={selCompanyIds.length} dirty={companiesDirty} />
           <TabBtn id="lines"      icon="🧬" label="اللاينات"    count={selLineIds.length} />
@@ -1182,7 +1182,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
           <TabBtn id="features"   icon="🎛️" label="المميزات" />
         </div>
 
-        <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 16, padding: 22, boxShadow: '0 1px 3px rgba(15,23,42,.05)' }}>
+        <div className="sa-detail-panel" style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 16, padding: 22, boxShadow: '0 1px 3px rgba(15,23,42,.05)' }}>
           {tab === 'info' && (
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 16 }}>
               {[
@@ -2425,7 +2425,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
                 <div style={{ fontSize: 11.5, color: '#64748b', display: 'flex', alignItems: 'center', gap: 6 }}>
                   🪟 معاينة حيّة للقائمة الجانبية كما تظهر فعلياً داخل حساب <b>{detail.displayName || detail.username}</b> — بدّل أي خانة مباشرة من هنا
                 </div>
-                <div style={{ display: 'flex', borderRadius: 12, overflow: 'hidden', border: '1.5px solid #e2e8f0', minHeight: 560 }}>
+                <div className="sa-feat-wrap" style={{ display: 'flex', borderRadius: 12, overflow: 'hidden', border: '1.5px solid #e2e8f0', minHeight: 560 }}>
 
                   {/* ════ LEFT: نسخة طبق الأصل من الشريط الجانبي الحقيقي ════ */}
                   <div style={{ width: 240, background: 'linear-gradient(180deg, #0f1e35 0%, #0a1628 100%)', display: 'flex', flexDirection: 'column', flexShrink: 0 }}>

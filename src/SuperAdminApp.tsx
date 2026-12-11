@@ -1,6 +1,7 @@
 import { useState, useEffect, Component } from 'react';
 import type { ReactNode } from 'react';
 import { SuperAdminProvider, useSuperAdmin } from './context/SuperAdminContext';
+import { useIsMobile } from './hooks/useIsMobile';
 
 class SAErrorBoundary extends Component<{ children: ReactNode }, { err: string | null; stack: string | null }> {
   constructor(props: { children: ReactNode }) { super(props); this.state = { err: null, stack: null }; }
@@ -143,7 +144,7 @@ function NotificationBell({ token, refreshKey, onOpen }: { token: string; refres
 
 interface SAStats { offices: number; companies: number; users: number; items: number; }
 
-function StatsBar({ token, onOpenItems }: { token: string; onOpenItems: () => void }) {
+function StatsBar({ token, onOpenItems, mobile }: { token: string; onOpenItems: () => void; mobile?: boolean }) {
   const [stats, setStats] = useState<SAStats>({ offices: 0, companies: 0, users: 0, items: 0 });
   const H = { Authorization: `Bearer ${token}` };
 
@@ -173,12 +174,12 @@ function StatsBar({ token, onOpenItems }: { token: string; onOpenItems: () => vo
   ];
 
   return (
-    <div style={{ display: 'flex', gap: 8, padding: '10px 24px', borderBottom: '1px solid #eef1f6', flexShrink: 0, background: '#fff' }}>
+    <div style={{ display: 'flex', gap: mobile ? 5 : 8, padding: mobile ? '6px 8px' : '10px 24px', borderBottom: '1px solid #eef1f6', flexShrink: 0, background: '#fff', overflowX: 'auto' }}>
       {cards.map(s => (
         <div key={s.label} onClick={s.onClick} title={s.title} style={{
-          display: 'flex', alignItems: 'center', gap: 9,
+          display: 'flex', alignItems: 'center', gap: mobile ? 5 : 9,
           background: '#f8fafc', border: '1px solid #eef1f6',
-          borderRadius: 10, padding: '7px 16px', flexShrink: 0,
+          borderRadius: 10, padding: mobile ? '4px 9px' : '7px 16px', flexShrink: 0,
           cursor: s.onClick ? 'pointer' : 'default',
         }}>
           <span style={{ fontSize: 14, flexShrink: 0, opacity: .75 }}>{s.icon}</span>
@@ -188,12 +189,12 @@ function StatsBar({ token, onOpenItems }: { token: string; onOpenItems: () => vo
           </div>
         </div>
       ))}
-      <div style={{ marginRight: 'auto', display: 'flex', alignItems: 'center' }}>
+      {!mobile && <div style={{ marginRight: 'auto', display: 'flex', alignItems: 'center' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#f8fafc', border: '1px solid #eef1f6', borderRadius: 20, padding: '5px 14px' }}>
           <div style={{ width: 6, height: 6, borderRadius: '50%', background: '#22c55e', animation: 'saPulse 2s infinite' }} />
           <span style={{ fontSize: 11, color: '#64748b', fontWeight: 600 }}>نشط</span>
         </div>
-      </div>
+      </div>}
     </div>
   );
 }
@@ -202,6 +203,10 @@ function SuperAdminShell() {
   const { admin, logout, token } = useSuperAdmin();
   const [page,          setPage]          = useState<Page>(() => (localStorage.getItem('sa_last_page') as Page) || 'offices');
   const [collapsed,      setCollapsed]      = useState(false);
+  // الهاتف: الشريط الجانبي درج منزلق فوق المحتوى (مغلق افتراضياً) فتأخذ الصفحة العرض كاملاً
+  const mobile = useIsMobile();
+  const [drawerOpen,     setDrawerOpen]     = useState(false);
+  useEffect(() => { setDrawerOpen(false); }, [page, mobile]);
   const [jumpUserId,     setJumpUserId]     = useState<number | null>(null);
   // يُفتَح فقط عبر بطاقة «ايتم» بشريط الإحصائيات — نظرة عامة على كل الشركات دفعة واحدة
   const [itemsDefaultAll, setItemsDefaultAll] = useState(false);
@@ -212,19 +217,30 @@ function SuperAdminShell() {
   if (!admin || !token) return <SuperAdminLogin />;
 
   const visibleNav = NAV.filter(n => !n.masterOnly || admin.isMaster);
+  const isCollapsed = collapsed && !mobile;
   const activeMeta = NAV.find(n => n.id === page) ?? NAV[0];
 
   return (
     <div style={{
-      display: 'flex', height: '100vh',
+      display: 'flex', height: '100dvh',
       fontFamily: '"Segoe UI", Tahoma, "Arial", sans-serif',
       direction: 'rtl', overflow: 'hidden',
       background: '#f4f6fa',
     }}>
 
       {/* ── Sidebar ───────────────────────────────────────── */}
-      <aside style={{
-        width: collapsed ? 64 : 232,
+      {mobile && drawerOpen && (
+        <div onClick={() => setDrawerOpen(false)} style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,.45)', zIndex: 40 }} />
+      )}
+      <aside style={mobile ? {
+        position: 'fixed', top: 0, bottom: 0, right: 0, width: 250, zIndex: 50,
+        background: '#1e2333',
+        display: 'flex', flexDirection: 'column',
+        transform: drawerOpen ? 'translateX(0)' : 'translateX(100%)',
+        transition: 'transform .2s ease', overflow: 'hidden',
+        boxShadow: drawerOpen ? '-8px 0 24px rgba(0,0,0,.3)' : 'none',
+      } : {
+        width: isCollapsed ? 64 : 232,
         background: '#1e2333',
         borderLeft: '1px solid rgba(255,255,255,0.06)',
         display: 'flex', flexDirection: 'column',
@@ -235,7 +251,7 @@ function SuperAdminShell() {
 
         {/* Logo */}
         <div style={{
-          padding: collapsed ? '18px 14px' : '18px 18px',
+          padding: isCollapsed ? '18px 14px' : '18px 18px',
           borderBottom: '1px solid rgba(255,255,255,0.08)',
           display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0,
         }}>
@@ -245,7 +261,7 @@ function SuperAdminShell() {
             display: 'flex', alignItems: 'center', justifyContent: 'center',
             fontSize: 15,
           }}>🛡️</div>
-          {!collapsed && (
+          {!isCollapsed && (
             <div>
               <div style={{
                 fontWeight: 700, fontSize: 13.5, whiteSpace: 'nowrap',
@@ -261,17 +277,17 @@ function SuperAdminShell() {
           {visibleNav.map(n => {
             const active = page === n.id;
             return (
-              <button key={n.id} onClick={() => setPage(n.id)} title={collapsed ? n.label : undefined} style={{
+              <button key={n.id} onClick={() => { setPage(n.id); setDrawerOpen(false); }} title={isCollapsed ? n.label : undefined} style={{
                 display: 'flex', alignItems: 'center', gap: 10,
-                width: '100%', padding: collapsed ? '10px 0' : '9px 12px',
-                justifyContent: collapsed ? 'center' : 'flex-start',
+                width: '100%', padding: isCollapsed ? '10px 0' : '9px 12px',
+                justifyContent: isCollapsed ? 'center' : 'flex-start',
                 borderRadius: 8, border: 'none', cursor: 'pointer', marginBottom: 2,
                 background: active ? 'rgba(255,255,255,0.09)' : 'transparent',
                 borderRight: active ? `2px solid ${ACCENT}` : '2px solid transparent',
                 transition: 'background .15s', overflow: 'hidden',
               }}>
                 <span style={{ fontSize: 15, flexShrink: 0, opacity: active ? 1 : .8 }}>{n.icon}</span>
-                {!collapsed && (
+                {!isCollapsed && (
                   <span style={{
                     fontSize: 12.5, fontWeight: active ? 700 : 500,
                     color: active ? '#f1f5f9' : '#94a1b8',
@@ -285,7 +301,7 @@ function SuperAdminShell() {
 
         {/* User card + logout */}
         <div style={{ padding: '8px', borderTop: '1px solid rgba(255,255,255,0.08)', flexShrink: 0 }}>
-          {!collapsed && (
+          {!isCollapsed && (
             <div style={{
               padding: '9px 11px', marginBottom: 6, borderRadius: 8,
               background: 'rgba(255,255,255,0.05)',
@@ -307,14 +323,14 @@ function SuperAdminShell() {
           )}
           <button onClick={logout} title="تسجيل خروج" style={{
             display: 'flex', alignItems: 'center', gap: 8,
-            justifyContent: collapsed ? 'center' : 'flex-start',
+            justifyContent: isCollapsed ? 'center' : 'flex-start',
             width: '100%', padding: '8px 11px', borderRadius: 8,
             border: 'none',
             cursor: 'pointer', background: 'transparent',
             color: '#94a1b8', fontSize: 12.5, fontWeight: 500, transition: 'background .15s, color .15s',
           }}>
             <span style={{ fontSize: 14 }}>🚪</span>
-            {!collapsed && <span>تسجيل خروج</span>}
+            {!isCollapsed && <span>تسجيل خروج</span>}
           </button>
         </div>
       </aside>
@@ -324,13 +340,13 @@ function SuperAdminShell() {
 
         {/* Header */}
         <header style={{
-          height: 56, flexShrink: 0,
+          height: mobile ? 48 : 56, flexShrink: 0,
           background: '#ffffff',
           borderBottom: '1px solid #eef1f6',
-          padding: '0 22px',
+          padding: mobile ? '0 10px' : '0 22px',
           display: 'flex', alignItems: 'center', gap: 12,
         }}>
-          <button onClick={() => setCollapsed(c => !c)} style={{
+          <button onClick={() => mobile ? setDrawerOpen(o => !o) : setCollapsed(c => !c)} style={{
             width: 32, height: 32, borderRadius: 8, flexShrink: 0,
             background: '#f8fafc', border: '1px solid #eef1f6',
             cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
@@ -348,24 +364,25 @@ function SuperAdminShell() {
             {admin.isMaster && (
               <NotificationBell token={token} refreshKey={page} onOpen={(p) => setPage(p)} />
             )}
-            <div style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 500 }}>
+            {!mobile && <div style={{ fontSize: 11.5, color: '#94a3b8', fontWeight: 500 }}>
               {new Date().toLocaleDateString('ar-IQ', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}
-            </div>
+            </div>}
           </div>
         </header>
 
         {/* Stats bar */}
-        <StatsBar token={token} onOpenItems={() => { setItemsDefaultAll(true); setPage('items'); }} />
+        <StatsBar mobile={mobile} token={token} onOpenItems={() => { setItemsDefaultAll(true); setPage('items'); }} />
 
         {/* Page content */}
         <main style={{
-          flex: 1, overflowY: 'auto', padding: 22,
+          flex: 1, overflowY: 'auto', overflowX: 'hidden', padding: mobile ? 6 : 22,
           background: '#f4f6fa',
         }}>
-          <div style={{
+          <div className={mobile ? 'sa-main sa-m' : 'sa-main'} style={{
             background: '#ffffff',
             border: '1px solid #eef1f6',
-            borderRadius: 14, padding: 22, minHeight: '100%',
+            borderRadius: mobile ? 10 : 14, padding: mobile ? 10 : 22, minHeight: '100%',
+            minWidth: 0,
           }}>
             {page === 'offices'      && <OfficesPage />}
             {page === 'companies'    && <CompaniesPage onOpenUser={id => { setJumpUserId(id); setPage('users'); }} />}

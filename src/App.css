@@ -4200,3 +4200,41 @@ body.rfs-map-fullscreen-lock { overflow: hidden; }
   background: none; border: none; padding: 0 0 0 0; margin-inline-start: 10px;
   color: var(--c-primary, #2563eb); cursor: pointer; font: inherit; text-decoration: underline;
 }
+
+/* =====================================================================
+   MOBILE — صفحة الفارمسي نت (≤ 767px فقط): ضغط الهيدر وشريط الأدوات
+   ليظهر أكبر عدد من الصيدليات (البطاقات نفسها في PharmacyAnalysisPage.tsx).
+   ===================================================================== */
+@media (max-width: 767px) {
+  .pn-page .pn-filecard { padding: 8px 10px !important; margin-bottom: 8px !important; }
+  .pn-page .pn-tabsrow { flex-wrap: wrap; gap: 6px; }
+  .pn-page .pn-tabsrow .tabs { max-width: 100%; overflow-x: auto; flex-wrap: nowrap; margin-bottom: 0; padding: 3px; }
+  .pn-page .pn-tabsrow .tab { padding: 6px 10px; font-size: 12.5px; white-space: nowrap; }
+  .pn-page .pn-tabsrow > div:not(.tabs) { margin-right: 0 !important; padding-bottom: 0 !important; }
+  .pn-page .pn-tabsrow > div:last-child { margin-right: auto !important; }
+  .pn-page .pn-toolbar { gap: 5px !important; }
+  .pn-page .pn-toolbar > input { flex: 1 1 100% !important; min-width: 0 !important; max-width: none !important; padding: 6px 10px !important; }
+  .pn-page .pn-toolbar > div { flex: 1 1 100%; overflow-x: auto; flex-wrap: nowrap; }
+  .pn-page .pn-toolbar > div button { padding: 4px 8px !important; white-space: nowrap; }
+  .pn-page .pn-toolbar > button { padding: 5px 10px !important; font-size: 11.5px !important; }
+}
+
+/* =====================================================================
+   MOBILE — لوحة السوبر ادمن (≤ 767px فقط). .sa-m يُضاف لحاوية المحتوى في
+   SuperAdminApp.tsx على الهاتف فقط؛ الشريط الجانبي صار درجاً منزلقاً هناك.
+   ===================================================================== */
+@media (max-width: 767px) {
+  .sa-m h2 { font-size: 17px !important; }
+  .sa-m div:has(> table) { overflow-x: auto !important; max-width: 100%; -webkit-overflow-scrolling: touch; }
+  .sa-m table { font-size: 12px; }
+  .sa-m input, .sa-m select, .sa-m textarea { max-width: 100%; }
+  /* النوافذ المنبثقة ذات العرض الثابت لا تتجاوز الشاشة */
+  .sa-m [style*="position: fixed"] > div { max-width: calc(100vw - 12px) !important; max-height: 92dvh; overflow-y: auto; box-sizing: border-box; }
+  /* تفاصيل المستخدم */
+  .sa-m .sa-detail-head { flex-wrap: wrap; margin-bottom: 10px !important; }
+  .sa-m .sa-tabs-scroll { flex-wrap: nowrap !important; overflow-x: auto; gap: 5px !important; padding: 5px !important; margin-bottom: 10px !important; }
+  .sa-m .sa-tabs-scroll > button { padding: 6px 10px !important; font-size: 12px !important; white-space: nowrap; flex-shrink: 0; }
+  .sa-m .sa-detail-panel { padding: 10px !important; border-radius: 12px !important; }
+  .sa-m .sa-feat-wrap { flex-direction: column; min-height: 0 !important; }
+  .sa-m .sa-feat-wrap > div { width: 100% !important; }
+}

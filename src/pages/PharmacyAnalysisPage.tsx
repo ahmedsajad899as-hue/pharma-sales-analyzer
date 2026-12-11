@@ -5,6 +5,7 @@ import * as XLSX from 'xlsx';
 import { Icon } from '../config/icons';
 import { usePageActive } from '../context/PageActiveContext';
 import { sendEngagementPing } from '../lib/engagementPing';
+import { useIsMobile } from '../hooks/useIsMobile';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -110,6 +111,8 @@ function pharmaIndexText(p: PharmacySummary): string {
 
 export default function PharmacyAnalysisPage() {
   const { token, user } = useAuth();
+  // الهاتف: بطاقات مضغوطة تُظهر كل أعمدة الصيدلية بلا تمرير أفقي (نفس الأرقام تماماً)
+  const isMobile = useIsMobile();
   const headers = { Authorization: `Bearer ${token}` };
 
   const {
@@ -709,7 +712,7 @@ export default function PharmacyAnalysisPage() {
 
   // ─────────────────────────────────────────────────────────────
   return (
-    <div dir="rtl" style={{ fontFamily: 'Segoe UI, Tahoma, Arial, sans-serif', background: 'var(--page-bg, #f0f4f8)', minHeight: '100vh', padding: '16px 18px' }}>
+    <div dir="rtl" className="pn-page" style={{ fontFamily: 'Segoe UI, Tahoma, Arial, sans-serif', background: 'var(--page-bg, #f0f4f8)', minHeight: '100vh', padding: isMobile ? '8px 6px' : '16px 18px' }}>
 
       {/* ── Pre-upload currency dialog ─────────────────────── */}
       {pendingFile && (
@@ -763,7 +766,7 @@ export default function PharmacyAnalysisPage() {
       )}
 
       {/* ── File Selector card ──────────────────────────────── */}
-      <div style={CARD}>
+      <div className="pn-filecard" style={CARD}>
         {/* Clear confirm dialog */}
         {showClearConfirm && (
           <div style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.45)', zIndex: 9999, display: 'flex', alignItems: 'center', justifyContent: 'center' }} onClick={() => !clearing && setShowClearConfirm(false)}>
@@ -947,7 +950,7 @@ export default function PharmacyAnalysisPage() {
       </div>
 
       {/* ── Tabs ───────────────────────────────────────────── */}
-      <div style={{ display: 'flex', marginBottom: 14, alignItems: 'center' }}>
+      <div className="pn-tabsrow" style={{ display: 'flex', marginBottom: isMobile ? 8 : 14, alignItems: 'center' }}>
         <div className="tabs">
           {TABS.map(t => (
             <button key={t.id} className={`tab${tab === t.id ? ' tab--active' : ''}`} onClick={() => { setTab(t.id); setSelectedPharma(null); setSelectedItem(null); }} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -1122,7 +1125,7 @@ export default function PharmacyAnalysisPage() {
           ) : (
           <>
           {/* Toolbar */}
-          <div style={{ display: 'flex', gap: 8, marginBottom: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div className="pn-toolbar" style={{ display: 'flex', gap: 8, marginBottom: isMobile ? 6 : 12, alignItems: 'center', flexWrap: 'wrap' }}>
             <input value={pharmaSearch} onChange={e => onPharmaSearch(e.target.value)}
               placeholder="بحث ذكي: صيدلية، منطقة، ايتم، مندوب، شركة... (اترك مسافة بين كل اسم واسم)"
               title="يمكنك كتابة أكثر من اسم — بينها مسافة فقط — ويُبحث في اسم الصيدلية والمنطقة والايتم والمندوب التجاري والمندوب العلمي والشركة الرئيسية معاً"
@@ -1171,7 +1174,111 @@ export default function PharmacyAnalysisPage() {
             </span>
           </div>
 
-          {pharmaLoading && pharmaView.length === 0 ? <Loader /> : (
+          {pharmaLoading && pharmaView.length === 0 ? <Loader /> : isMobile ? (
+            <div style={{ opacity: pharmaLoading && pharmaSearchNow === pharmaResultSearch ? 0.55 : 1, transition: 'opacity .15s' }}>
+              {/* ترتيب — بديل رؤوس الأعمدة على الهاتف */}
+              <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
+                <span style={{ fontSize: 11, color: 'var(--c-text-secondary)' }}>ترتيب:</span>
+                <select value={pharmaSortCol ?? ''} onChange={e => { const v = e.target.value; if (!v) { setPharmaSortCol(null); } else { setPharmaSortCol(v); setPharmaSortDir(v === 'name' || v === 'area' ? 'asc' : 'desc'); } }}
+                  style={{ flex: 1, fontSize: 12, padding: '5px 6px', borderRadius: 6, border: '1px solid var(--c-border)', background: '#fff' }}>
+                  <option value="">الافتراضي</option>
+                  <option value="name">الصيدلية</option>
+                  <option value="area">المنطقة</option>
+                  <option value="orders">الطلبيات</option>
+                  <option value="qty">الكمية</option>
+                  <option value="value">القيمة</option>
+                  <option value="returns">الارجاعات</option>
+                  <option value="items">الايتمات</option>
+                  <option value="last">آخر طلبية</option>
+                  <option value="days">الأيام</option>
+                </select>
+                {pharmaSortCol && (
+                  <button onClick={() => setPharmaSortDir(d => d === 'asc' ? 'desc' : 'asc')} style={{ padding: '5px 10px', borderRadius: 6, border: '1px solid var(--c-border)', background: '#fff', fontSize: 12, cursor: 'pointer' }}>
+                    {pharmaSortDir === 'asc' ? '▲ تصاعدي' : '▼ تنازلي'}
+                  </button>
+                )}
+              </div>
+              {(() => { rowBudget.current = pharmaShown; return null; })()}
+              {grouped.map(g => (
+                <div key={`mg-${g.key}`} style={{ marginBottom: groupBy !== 'none' ? 8 : 0 }}>
+                  {groupBy !== 'none' && (() => {
+                    const totalVal    = g.rows.reduce((s, p) => s + p.totalValue,   0);
+                    const totalRetVal = g.rows.reduce((s, p) => s + p.returnsValue, 0);
+                    return (
+                      <div onClick={() => toggleGroup(g.key)} style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', background: '#e8f0fe', borderRadius: 6, padding: '6px 8px', marginBottom: 4, cursor: 'pointer', fontSize: 12 }}>
+                        <span style={{ fontWeight: 700, color: 'var(--c-accent)' }}>{collapsedGroups.has(g.key) ? '▶' : '▼'} {g.label}</span>
+                        <span style={{ color: 'var(--c-text-secondary)', fontSize: 11 }}>({g.count} صيدلية)</span>
+                        {itemGroupLoading.has(g.key) && <span style={{ color: 'var(--c-text-muted)', fontSize: 11 }}>… جارٍ التحميل</span>}
+                        <span style={{ marginRight: 'auto', fontWeight: 800, color: '#047857' }}>{fmtV(totalVal)}</span>
+                        {totalRetVal > 0 && <span style={{ fontWeight: 700, color: 'var(--c-danger)', fontSize: 11 }}>↩ {fmtV(totalRetVal)}</span>}
+                      </div>
+                    );
+                  })()}
+                  {!collapsedGroups.has(g.key) && takeRows(g.rows).map((p, i) => {
+                    const dc = dayColor(p.daysSinceLast);
+                    const rowKey = `${g.key}|${p.name}`;
+                    const expanded = expandedRows.has(rowKey);
+                    const open = () => openPharma(p.name, groupBy === 'item' ? g.key : null);
+                    const stat = (label: string, val: React.ReactNode, color?: string) => (
+                      <div style={{ textAlign: 'center', minWidth: 0 }}>
+                        <div style={{ fontSize: 9.5, color: 'var(--c-text-muted)', lineHeight: 1.1 }}>{label}</div>
+                        <div style={{ fontSize: 12, fontWeight: 700, color: color || 'var(--c-text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{val}</div>
+                      </div>
+                    );
+                    return (
+                      <div key={rowKey} style={{ background: '#fff', border: '1px solid var(--c-border)', borderRadius: 7, padding: '5px 8px', marginBottom: 4 }}>
+                        <div onClick={open} style={{ display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                          <span style={{ fontSize: 10, color: 'var(--c-text-muted)', minWidth: 16 }}>{i + 1}</span>
+                          <span style={{ fontWeight: 700, fontSize: 12.5, color: 'var(--c-text-primary)', flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.name}</span>
+                          <span style={{ fontSize: 11, color: 'var(--c-text-secondary)', whiteSpace: 'nowrap', maxWidth: '38%', overflow: 'hidden', textOverflow: 'ellipsis' }}>{p.areaName || '—'}</span>
+                          <span title="الأيام منذ آخر طلبية" style={{ background: dc.bg, color: dc.color, borderRadius: 4, padding: '1px 6px', fontWeight: 700, fontSize: 11 }}>{p.daysSinceLast}</span>
+                        </div>
+                        <div onClick={open} style={{ display: 'grid', gridTemplateColumns: 'repeat(5, minmax(0,1fr))', gap: 4, marginTop: 3, cursor: 'pointer' }}>
+                          {stat('طلبيات', p.totalOrders)}
+                          {stat('كمية', fmt(p.totalQty))}
+                          {stat(`قيمة ${currLabel}`, fmtV(p.totalValue), '#047857')}
+                          {stat('ايتمات', p.itemCount)}
+                          {stat('آخر طلبية', p.lastOrder ? fmtDate(p.lastOrder) : '—', 'var(--c-text-secondary)')}
+                        </div>
+                        {(p.returnsQty > 0 || p.repName) && (
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 2, fontSize: 10.5 }}>
+                            {p.repName && <span style={{ color: 'var(--c-text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', minWidth: 0 }}>👤 {p.repName}</span>}
+                            {p.returnsQty > 0 && <span style={{ color: 'var(--c-danger)', fontWeight: 700, whiteSpace: 'nowrap', marginRight: 'auto' }}>ارجاع {fmt(p.returnsQty)} · {fmtV(p.returnsValue)}</span>}
+                          </div>
+                        )}
+                        <div onClick={() => toggleRow(rowKey)} style={{ textAlign: 'center', fontSize: 10, color: 'var(--c-text-muted)', cursor: 'pointer', lineHeight: 1.2 }}>{expanded ? '▲ إخفاء الايتمات' : '▼ الايتمات'}</div>
+                        {expanded && (
+                          <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap', marginTop: 3 }}>
+                            {p.topItems.map(it => (
+                              <span key={it.name} style={{ background: '#e0e7ff', color: '#3730a3', borderRadius: 4, padding: '1px 6px', fontSize: 10.5 }}>{it.name}&nbsp;<b>×{it.qty}</b></span>
+                            ))}
+                            {p.topItems.length === 0 && <span style={{ fontSize: 11, color: 'var(--c-text-muted)' }}>—</span>}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              ))}
+              {(() => {
+                const total = grouped.reduce((n, g) => n + (collapsedGroups.has(g.key) ? 0 : g.rows.length), 0);
+                if (total <= pharmaShown) return null;
+                return (
+                  <div style={{ textAlign: 'center', padding: 10, display: 'flex', gap: 6, justifyContent: 'center', flexWrap: 'wrap', alignItems: 'center' }}>
+                    <span style={{ fontSize: 11, color: 'var(--c-text-secondary)' }}>يُعرض {fmt(pharmaShown)} من {fmt(total)}</span>
+                    <button onClick={() => setPharmaShown(n => n + 500)} style={{ padding: '5px 12px', border: '1px solid var(--c-accent)', borderRadius: 6, background: '#fff', color: 'var(--c-accent)', fontSize: 12, fontWeight: 600 }}>عرض {fmt(Math.min(500, total - pharmaShown))} أخرى</button>
+                    <button onClick={() => setPharmaShown(total)} style={{ padding: '5px 12px', border: '1px solid var(--c-border)', borderRadius: 6, background: '#fff', fontSize: 12 }}>عرض الكل</button>
+                  </div>
+                );
+              })()}
+              {pharmaView.length === 0 && !pharmaLoading && (
+                <div style={{ textAlign: 'center', padding: 30, color: 'var(--c-text-muted)', fontSize: 13 }}>{pharmaSearch.trim() ? 'لا توجد صيدلية تطابق البحث.' : 'لا توجد بيانات. ارفع ملفات مبيعات أولاً.'}</div>
+              )}
+              {pharmaView.length > 0 && groupBy === 'item' && grouped.length === 0 && (
+                <div style={{ textAlign: 'center', padding: 24, color: 'var(--c-text-muted)', fontSize: 13 }}>{itemsLoading ? 'جارٍ تحميل الايتمات…' : 'لا توجد ايتمات لعرضها'}</div>
+              )}
+            </div>
+          ) : (
             <div className="m-xscroll" style={{ background: '#fff', border: '1px solid var(--c-border)', borderRadius: 8, overflow: 'hidden', opacity: pharmaLoading && pharmaSearchNow === pharmaResultSearch ? 0.55 : 1, transition: 'opacity .15s' }}>
               {/* Table header */}
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>

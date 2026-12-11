@@ -13,6 +13,15 @@
     <meta name="apple-mobile-web-app-title" content="Ordine">
     <title>Ordine</title>
     <link rel="manifest" href="/manifest.json">
+    <script>
+      // لوحة السوبر ادمن تطبيق مستقل قابل للتثبيت: manifest خاص (id/start_url = /super-admin).
+      // بنفس manifest التطبيق الأساسي يعتبره المتصفح التطبيق المثبّت نفسه فلا يعرض التثبيت.
+      if (location.pathname.indexOf('/super-admin') === 0) {
+        document.querySelector('link[rel="manifest"]').setAttribute('href', '/manifest-sa.json');
+        document.title = 'Ordine Admin';
+        var _t = document.querySelector('meta[name="apple-mobile-web-app-title"]'); if (_t) _t.setAttribute('content', 'Ordine Admin');
+      }
+    </script>
     <link rel="apple-touch-icon" href="/icon-192.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
