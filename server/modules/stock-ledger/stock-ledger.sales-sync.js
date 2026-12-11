@@ -148,6 +148,29 @@ export async function ensureSalesFlowsSynced({ readIds, writeId }, { force = fal
   return p;
 }
 
+/** مفتاح مضغوط للمقارنة: حروف وأرقام فقط */
+const compactKey = (s) => normalizeItemKey(s).replace(/[^\p{L}\p{N}]/gu, '');
+
+/**
+ * ايتم ميركاتو/المكتب لم يلتقِ بايتم الستوك الافتتاحي لنفس المذخر (مثلاً
+ * «POTAFAST 50MG 30SACHETS» مقابل «Potafast 50 mg») — يُطابَق إن كان أحد
+ * الاسمين بادئةً للآخر بعد الضغط، ولا يقطع رقماً (5000 ≠ 50000)، والبادئة
+ * ≥ 5 أحرف، والمرشّح وحيد. وإلا يبقى المفتاح كما هو.
+ */
+export function matchBaselineItemKey(itemKey, baselineKeys) {
+  if (!baselineKeys || baselineKeys.has(itemKey)) return itemKey;
+  const c = compactKey(itemKey);
+  if (c.length < 5) return itemKey;
+  const hits = [];
+  for (const k of baselineKeys) {
+    const b = compactKey(k);
+    if (b.length < 5 || b === c) { if (b === c) hits.push(k); continue; }
+    const [short, long] = b.length < c.length ? [b, c] : [c, b];
+    if (short.length >= 5 && long.startsWith(short) && !(/\p{N}/u.test(short[short.length - 1]) && /\p{N}/u.test(long[short.length]))) hits.push(k);
+  }
+  return hits.length === 1 ? hits[0] : itemKey;
+}
+
 async function rebuild(writeId, files, since) {
   // حذف الدفعات التلقائية السابقة (الحركات تُحذف معها بالـ cascade)
   const old = await prisma.stockMovementBatch.findMany({
@@ -160,12 +183,24 @@ async function rebuild(writeId, files, since) {
     return { in: 0, out: 0 };
   }
 
-  const [existing, links, countedLines] = await Promise.all([
+  const [existing, links, countedLines, baseRows] = await Promise.all([
     repo.getWarehouses(writeId),
     prisma.warehouseNameLink.findMany({ where: { userId: writeId }, select: { fromKey: true, warehouseId: true } }),
     // طلبيات ميركاتو احتُسبت سلفاً برفع ملف حركات يدوي — لا تُحتسب مرتين
     prisma.stockOrderLine.findMany({ where: { userId: writeId }, select: { orderNumber: true, pharmacyKey: true, itemKey: true } }),
+    // ايتمات الستوك الافتتاحي لكل مذخر — لربط اسم ايتم المبيع باسم الستوك عند اختلاف الصياغة
+    prisma.stockMovement.findMany({
+      where: { userId: writeId, direction: 'baseline' },
+      distinct: ['warehouseId', 'itemKey'], select: { warehouseId: true, itemKey: true, itemName: true },
+    }),
   ]);
+  const baseKeys = new Map();   // warehouseId → Set(itemKey)
+  const baseName = new Map();   // warehouseId|itemKey → itemName
+  for (const r of baseRows) {
+    if (!baseKeys.has(r.warehouseId)) baseKeys.set(r.warehouseId, new Set());
+    baseKeys.get(r.warehouseId).add(r.itemKey);
+    baseName.set(`${r.warehouseId}|${r.itemKey}`, r.itemName);
+  }
   const linkByKey = new Map(links.map(l => [l.fromKey, l]));
   const manualCounted = new Set(countedLines.map(l => `${l.orderNumber}|${l.pharmacyKey}|${l.itemKey}`));
   const whCache = new Map();
@@ -276,9 +311,11 @@ async function rebuild(writeId, files, since) {
         }
         const it = await linkItem(rawItem);
         if (!it.itemKey) continue;
+        const itemKey = matchBaselineItemKey(it.itemKey, baseKeys.get(w.id));
+        const itemName = itemKey === it.itemKey ? it.itemName : (baseName.get(`${w.id}|${itemKey}`) ?? it.itemName);
         movements[kind].push({
           userId: writeId, warehouseId: w.id,
-          itemKey: it.itemKey, itemName: it.itemName, companyName: null, itemId: it.itemId,
+          itemKey, itemName, companyName: null, itemId: it.itemId,
           qty, direction: kind, movementDate: s.saleDate,
           rawRow: JSON.stringify({
             auto: true, file: f.originalName, saleId: s.id,

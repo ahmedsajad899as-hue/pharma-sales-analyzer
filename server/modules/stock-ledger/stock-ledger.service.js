@@ -27,6 +27,25 @@ import { getAllCompanies } from '../sales/sales.repository.js';
 import { resolveStockScope, makeBalanceScopeFilter } from '../../lib/stockScope.js';
 import { OFFICE_SCOPED_ROLES } from '../../lib/officeScope.js';
 import * as repo from './stock-ledger.repository.js';
+import { IRAQ_PROVINCES } from '../../lib/provinces.js';
+
+// أسماء المحافظات ومراكزها مطبَّعة — لاحقة «- بغداد» في اسم مذخر ميركاتو
+const PROVINCE_KEYS = new Set(IRAQ_PROVINCES.flatMap(p => [p.name, ...p.aliases]).map(n => normalizeAreaName(n)).filter(Boolean));
+
+/**
+ * ميركاتو يكتب المذخر «العناية المتميزة - بغداد» وملف الستوك «العناية المتميزة»
+ * (ومنطقته زون مثل «الحارثية ح» لا «بغداد») — فلا تطابق تام ويتعلّق كل شيء
+ * بالتشابه، الذي يصير «ask» (فيسقط المبيع بصمت) متى وُجد مرشّحان. تُحذف اللاحقة
+ * حين تكون منطقة الصف نفسها أو اسم محافظة/مركزها. يُعيد null إن لا لاحقة.
+ */
+export function stripRegionSuffix(name, region) {
+  const m = String(name ?? '').trim().match(/^(.*\S)\s*[-–—]\s*([^-–—]+)$/);
+  if (!m) return null;
+  const tail = normalizeAreaName(m[2].trim());
+  if (!tail) return null;
+  if (tail === regKey(region) || PROVINCE_KEYS.has(tail)) return m[1].trim();
+  return null;
+}
 
 // COLUMN_ALIASES.customer يضع «صيدلية/زبون» قبل «مذخر»، وresolveColumns يأخذ أول
 // تطابق — فملف فيه العمودان معاً يُرجِع الصيدلية. لذلك للمذخر قائمة خاصة تُفحص أولاً.
@@ -192,9 +211,25 @@ export function matchWarehouse(name, region, { linkByKey, existing }) {
   const sameName = existing.filter(w => whKey(w.name) === nk);
   if (sameName.length === 1) return { status: 'exact', key, warehouseId: sameName[0].id };
 
+  // «اسم - بغداد» ← «اسم»: نفس فحوص التطابق التام على الاسم بلا لاحقة المحافظة
+  const stripped = stripRegionSuffix(name, region);
+  const sk = stripped ? whKey(stripped) : '';
+  if (sk) {
+    const sLink = linkByKey.get(warehouseLinkKey(stripped, region));
+    if (sLink) return { status: 'linked', key, warehouseId: sLink.warehouseId ?? null };
+    const sExact = existing.find(w => whKey(w.name) === sk && regKey(w.region) === rk);
+    if (sExact) return { status: 'exact', key, warehouseId: sExact.id };
+    const sSame = existing.filter(w => whKey(w.name) === sk);
+    if (sSame.length === 1) return { status: 'exact', key, warehouseId: sSame[0].id };
+    if (sSame.length > 1) {
+      return { status: 'ask', key, candidates: sSame.map(w => ({ id: w.id, name: w.name, region: w.region, score: 1 })) };
+    }
+  }
+
+  const fuzzyName = stripped || name;
   const sameRegionPool = rk ? existing.filter(w => regKey(w.region) === rk) : existing;
-  let cands = scoreWarehouseCandidates(name, sameRegionPool);
-  if (cands.length === 0 && rk) cands = scoreWarehouseCandidates(name, existing);
+  let cands = scoreWarehouseCandidates(fuzzyName, sameRegionPool);
+  if (cands.length === 0 && rk) cands = scoreWarehouseCandidates(fuzzyName, existing);
   if (cands.length === 1) return { status: 'high', key, warehouseId: cands[0].id, candidates: cands };
   if (cands.length === 0) return { status: 'new', key };
   return { status: 'ask', key, candidates: cands };
