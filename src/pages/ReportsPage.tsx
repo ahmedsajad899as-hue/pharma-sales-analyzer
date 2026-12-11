@@ -4755,7 +4755,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
               type="button"
               onClick={() => setShowDatePop(v => !v)}
               title="مدى تواريخ مخصّص"
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: `1px solid ${selMonth === MONTH_CUSTOM ? 'var(--c-accent, #2563eb)' : '#d1d5db'}`, background: selMonth === MONTH_CUSTOM ? 'var(--c-accent-light, #eff6ff)' : '#fff', color: '#475569', borderRadius: 999, padding: '0 10px', height: 32, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' }}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 5, border: `1px solid ${selMonth === MONTH_CUSTOM ? 'var(--c-accent, #2563eb)' : '#d1d5db'}`, background: selMonth === MONTH_CUSTOM ? 'var(--c-accent-light, #eff6ff)' : '#fff', color: '#475569', borderRadius: 999, padding: isMobile ? '0 8px' : '0 10px', height: 32, fontSize: isMobile ? 11.5 : 12, cursor: 'pointer', whiteSpace: 'nowrap' }}
             >
               <Icon name="calendar" size={12} />
               {fromDate || toDate
@@ -4803,7 +4803,8 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                 ? 'الوضع الحالي: كل بيانات الملف (كل الشركات والايتمات والمناطق والمناديب) — اضغط للرجوع إلى نطاقك المحدَّد'
                 : 'الوضع الحالي: نطاقك المحدَّد فقط — اضغط لتحليل كل بيانات الملف بغض النظر عن التقسيمات'}
               style={{
-                padding: '7px 14px', borderRadius: 6, flexShrink: 0, fontSize: 13, fontWeight: 700,
+                // الهاتف: بنفس ارتفاع زر التاريخ وزر «تحليل» كي تجتمع الثلاثة في سطر واحد
+                padding: isMobile ? '0 10px' : '7px 14px', height: isMobile ? 32 : undefined, borderRadius: isMobile ? 999 : 6, flexShrink: 0, fontSize: isMobile ? 12 : 13, fontWeight: 700,
                 border: `1px solid ${overallRaw ? 'var(--c-accent)' : '#d1d5db'}`,
                 background: overallRaw ? 'var(--c-accent)' : '#fff',
                 color: overallRaw ? '#fff' : '#6b7280',
@@ -4821,7 +4822,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
               onClick={() => { sendEngagementPing('calculate', 'rep-analysis'); mode === 'commercial' ? loadCommReport() : mode === 'scientific' ? loadSciReport() : loadOverallReport(); }}
               disabled={loading}
               title="تحليل"
-              style={{ padding: '0 12px', height: '100%', border: 'none', background: 'transparent', color: '#111827', fontSize: 12, fontWeight: 700, cursor: loading ? 'not-allowed' : 'pointer', opacity: loading ? 0.5 : 1, display: 'inline-flex', alignItems: 'center', gap: 5 }}
+              style={{ padding: isMobile ? '0 10px' : '0 12px', height: '100%', border: 'none', background: 'transparent', color: '#111827', fontSize: 12, fontWeight: 700, cursor: loading ? 'not-allowed' : 'pointer', opacity: loading ? 0.5 : 1, display: 'inline-flex', alignItems: 'center', gap: 5 }}
             >
               {loading ? <><Icon name="loading" size={12} className="icon-spin" /> جاري…</> : <><Icon name="search" size={12} /> تحليل</>}
             </button>
@@ -5275,12 +5276,14 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                 <div style={{ fontSize: 11, fontWeight: 600, color: '#6b7280', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 4 }}>
                   <Icon name="navCommercial" size={11} /> الشركة الرئيسية
                 </div>
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {/* الهاتف: كل الشرائح بسطر أفقي واحد بعرض الشاشة — تتقاسم العرض بالتساوي */}
+                <div style={{ display: 'flex', gap: isMobile ? 4 : 6, flexWrap: isMobile ? 'nowrap' : 'wrap' }}>
                   <button
                     disabled={loading}
                     onClick={() => { setOverallTeamId(null); loadOverallReport(null); }}
                     style={{
-                      padding: '5px 14px', borderRadius: 20, fontSize: 12, fontWeight: 700, cursor: loading ? 'not-allowed' : 'pointer',
+                      ...(isMobile ? { flex: '1 1 0', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } : {}),
+                      padding: isMobile ? '5px 2px' : '5px 14px', borderRadius: 20, fontSize: isMobile ? 11 : 12, fontWeight: 700, cursor: loading ? 'not-allowed' : 'pointer',
                       border: `1.5px solid ${overallTeamId === null ? '#1e40af' : '#d1d5db'}`,
                       background: overallTeamId === null ? '#eff6ff' : '#fff',
                       color: overallTeamId === null ? '#1e40af' : '#6b7280',
@@ -5294,7 +5297,8 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                       title={team.managerName}
                       onClick={() => { setOverallTeamId(team.managerId); loadOverallReport(team.managerId); }}
                       style={{
-                        padding: '5px 14px', borderRadius: 20, fontSize: 12, fontWeight: 700, cursor: loading ? 'not-allowed' : 'pointer',
+                        padding: isMobile ? '5px 2px' : '5px 14px', borderRadius: 20, fontSize: isMobile ? 11 : 12, fontWeight: 700, cursor: loading ? 'not-allowed' : 'pointer',
+                        ...(isMobile ? { flex: '1 1 0', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } : {}),
                         border: `1.5px solid ${overallTeamId === team.managerId ? '#1e40af' : '#d1d5db'}`,
                         background: overallTeamId === team.managerId ? '#eff6ff' : '#fff',
                         color: overallTeamId === team.managerId ? '#1e40af' : '#6b7280',
@@ -5536,17 +5540,11 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
               // ألوان ولا شارات ولا انتقالات حركية — حدود رفيعة كاملة كجدول دفتر.
               const BORDER = '1px solid #cbd5e1';
               // الهاتف: كل الشركات بعرض الشاشة — حشوة وخط أصغر، العناوين بسطر واحد، والأرقام
-              // مختصرة (M مليون / K ألف) والرقم الكامل في title. عمود «باقي الايتمات» يُخفى ما لم يُفعَّل.
+              // كاملة كما هي. عمود «باقي الايتمات» يُخفى ما لم يُفعَّل.
               const PM = isMobile;
               const pivotTh: React.CSSProperties = { padding: PM ? '6px 3px' : '9px 10px', background: '#f1f5f9', color: '#111827', textAlign: 'center', position: 'sticky', top: 0, whiteSpace: 'nowrap', fontSize: PM ? 10.5 : 12.5, fontWeight: 700, border: BORDER };
               const pivotTd: React.CSSProperties = { padding: PM ? '6px 3px' : '7px 10px', textAlign: 'center', whiteSpace: 'nowrap', fontSize: PM ? 11 : 12.5, color: '#111827', border: BORDER };
-              const fmtCell = (v: number) => {
-                if (!PM) return fmtValSigned(v);
-                const a = Math.abs(v), sg = v < 0 ? '-' : '';
-                if (a >= 1e6) return sg + (a / 1e6).toFixed(a >= 1e8 ? 0 : 1) + 'M';
-                if (a >= 1e3) return sg + Math.round(a / 1e3) + 'K';
-                return sg + Math.round(a);
-              };
+              const fmtCell = (v: number) => fmtValSigned(v);
               const colShown = (ci: number) => !PM || ci !== otherIdx || showOtherItemsCol;
               // تحقّق ذاتي: مجموع الجدول يجب أن يساوي صافي كل المحافظات كما يحسبه
               // الخادم مستقلاً (byProvince). فرق معتدّ به = مبيع ضاع في الطريق،
@@ -5579,7 +5577,6 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                       إظهار {companies[otherIdx]}
                     </label>
                   )}
-                  {isMobile && <div style={{ fontSize: 10.5, color: '#64748b', marginBottom: 4 }}>الأرقام مختصرة: M = مليون · K = ألف — اضغط مطوّلاً على الرقم لرؤيته كاملاً</div>}
                   <div style={{ overflowX: 'auto', border: '1px solid #94a3b8' }}>
                     <table style={{ borderCollapse: 'collapse', width: '100%' }}>
                       <thead>
