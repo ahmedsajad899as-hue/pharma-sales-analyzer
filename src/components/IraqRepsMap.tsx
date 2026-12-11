@@ -1215,6 +1215,18 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
   // ثابت أثناء فتح النافذة (وإلا أعاد جلب أسماء الملف مع كل رسم)
   const linkParams = useMemo(() => (linkRep ? paramsFor(monthKey) : new URLSearchParams()), [linkRep, monthKey, fileKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const salesParams = useMemo(() => (salesRep ? paramsFor(monthKey) : new URLSearchParams()), [salesRep, monthKey, fileKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // ما يفعله الضغط على مندوب — يُستعمل للاسم ولسطره كله (الشركة والأرقام أيضاً، طلب 12-11)
+  const repAction = (id: number | null, label: string, province: string, u: number | null): (() => void) | null => {
+    const items = u != null && !marketersOnly && !marketers;
+    const msales = marketers && !items && id != null && !!token;
+    const report = !items && !msales && !!onOpenRep && id != null && repIdSet.has(id);
+    const link = marketers && !items && id != null && !!token;
+    if (items) return () => openRepItems(u!, province);
+    if (msales) return () => setSalesRep({ id: id!, name: label, province });
+    if (report) return () => onOpenRep!(id!, province);
+    if (link) return () => setLinkRep({ id: id!, name: label, province });
+    return null;
+  };
   const nameBtn = (id: number | null, label: string, province: string, opts: { leader?: boolean; active?: boolean; u?: number | null } = {}) => {
     const { leader = false, active: isActive = true, u = null } = opts;
     // مندوب في فريق المحافظة: الضغط يفتح جدول ايتماته (نافذة الفرق). غيره: تقريره كما كان.
@@ -1232,8 +1244,9 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
         onClick={e => { e.stopPropagation(); if (items) openRepItems(u!, province); else if (msales) setSalesRep({ id: id!, name: label, province }); else if (report) onOpenRep!(id!, province); else if (link) setLinkRep({ id: id!, name: label, province }); }}
         style={{
           // opacity: اسم بلا تقرير يبقى واضحاً، و button:disabled في App.css كان يبهته
-          background: 'none', border: 'none', padding: '0 1px', opacity: 1, cursor: clickable ? 'pointer' : 'default', fontSize: leader ? 14.5 : 12.5, lineHeight: 1.5,
-          color: !isActive ? '#94a3b8' : leader ? '#1f4fb4' : on ? '#0f172a' : '#334155', fontWeight: leader ? 800 : on ? 700 : isMobile ? 600 : 500,
+          background: 'none', border: 'none', padding: '0 1px', opacity: 1, cursor: clickable ? 'pointer' : 'default', fontSize: leader ? 12 : 14, lineHeight: 1.5,
+          // اسم المندوب أوضح من اسم التيم ليدر (طلب 12-11)
+          color: !isActive ? '#94a3b8' : leader ? '#1f4fb4' : '#0f172a', fontWeight: leader ? 700 : 800,
           textDecoration: on ? 'underline' : 'none', textUnderlineOffset: 3, whiteSpace: 'nowrap',
         }}>
         {label}{isActive ? '' : ' (غير نشط)'}
@@ -1307,7 +1320,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                         <td colSpan={isMobile ? (showCompany ? 3 : 2) : 1} style={{ ...lead, whiteSpace: 'nowrap', width: isMobile ? undefined : 1 }}>
                           {!marketersOnly && <span style={{ color: '#94a3b8', marginInlineEnd: 4, fontSize: 10 }}>{open ? '▾' : '◂'}</span>}
                           {n?.leader
-                            ? <>{nameBtn(n.leader.id, n.leader.name, c.name, { leader: true })}<span style={{ fontSize: 12.5, fontWeight: 600, color: '#475569', marginInlineStart: 6 }}>{c.name}</span></>
+                            ? <>{nameBtn(n.leader.id, n.leader.name, c.name, { leader: true })}<span style={{ fontSize: 12, fontWeight: 600, color: '#475569', marginInlineStart: 6 }}>{c.name}</span></>
                             : <span style={{ fontSize: 14, fontWeight: 800, color: '#334155' }}>{c.name}</span>}
                           {isMobile && !n?.reps.length && <span style={{ fontSize: 11.5, color: '#64748b', marginInlineStart: 8 }}>لا يوجد {repWord}</span>}
                         </td>
@@ -1325,15 +1338,22 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                           </td>
                         )}
                       </tr>
-                      {n?.reps.map(r => (
-                        <tr key={r.key}>
-                          <td style={{ ...td, textAlign: 'left' }}>{noteCell(r.key)}</td>
-                          <td style={td}>{nameBtn(r.id, r.name, c.name, { active: r.active, u: r.u })}</td>
-                          {showCompany && <td style={{ ...td, whiteSpace: 'normal', fontSize: 12, color: '#475569' }}>{r.company || dash}</td>}
-                          <td style={{ ...num, color: valColor(r.sales) ?? '#334155' }}>{r.sales ? fmtVal(r.sales) : dash}</td>
-                          {hasCond && <td style={{ ...num, color: valColor(r.cond) ?? '#334155' }}>{r.cond ? fmtVal(r.cond) : dash}</td>}
-                        </tr>
-                      ))}
+                      {n?.reps.map((r, ri) => {
+                        const act = repAction(r.id, r.name, c.name, r.u ?? null);
+                        // فاصل خفيف شفاف بين مندوبي المحافظة الواحدة
+                        const sep: React.CSSProperties = ri > 0 ? { borderTop: '1px solid rgba(148,163,184,.22)' } : {};
+                        const cell: React.CSSProperties = { ...td, ...sep, paddingTop: 4, paddingBottom: 4 };
+                        return (
+                          <tr key={r.key} onClick={act ? () => act() : undefined} style={{ cursor: act ? 'pointer' : 'default' }}>
+                            <td style={{ ...cell, textAlign: 'left' }}>{noteCell(r.key)}</td>
+                            <td style={cell}>{nameBtn(r.id, r.name, c.name, { active: r.active, u: r.u })}</td>
+                            {/* الشركات أفقياً في سطر واحد ومحاذاة واحدة لكل المندوبين */}
+                            {showCompany && <td style={{ ...cell, whiteSpace: 'nowrap', fontSize: 12, fontWeight: 600, color: '#475569' }}>{r.company || dash}</td>}
+                            <td style={{ ...num, ...sep, paddingTop: 4, paddingBottom: 4, color: valColor(r.sales) ?? '#334155' }}>{r.sales ? fmtVal(r.sales) : dash}</td>
+                            {hasCond && <td style={{ ...num, ...sep, paddingTop: 4, paddingBottom: 4, color: valColor(r.cond) ?? '#334155' }}>{r.cond ? fmtVal(r.cond) : dash}</td>}
+                          </tr>
+                        );
+                      })}
                       {/* ترانزيت صيدلية لم يُعرف مسوقها (أكثر من مسوق بمنطقتها ولم يبع لها أحدهم) — في مجموع المحافظة فقط */}
                       {marketers && c.unowned && c.unowned.value !== 0 && (
                         <tr title="ترانزيت من المكتب لصيدلية فارمسي في المحافظة، ولم يُعرف صاحبها بين المسوقين (لم يبع لها أحدهم في ملف المسوقين أو اللكوديشن) — يُحسب في مجموع المحافظة فقط">

@@ -54,6 +54,7 @@ const HEAVY_PATHS = [
   /^\/api\/scientific-reps\/\d+\/report$/,
   /^\/api\/province-teams\/directory$/,
   /^\/api\/province-teams\/rep-lines$/,
+  /^\/api\/province-teams\/company-lines$/,
   /^\/api\/province-teams\/all-lines$/,
   /^\/api\/rep-sales\/province-summary$/,
   /^\/api\/rep-sales\/daily-liquidation$/,

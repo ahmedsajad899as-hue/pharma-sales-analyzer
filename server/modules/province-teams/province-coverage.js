@@ -150,7 +150,7 @@ function finalize(st, { itemLimit = 200, areaLimit = 50, customerLimit = 15 } = 
  * @param {Array} teams ناتج loadVisibleTeams
  * @param {{fileIds:number[], month:string}} opts
  */
-export async function computeCoverage(teams, { fileIds, month }) {
+export async function computeCoverage(teams, { fileIds, month, onRow = null }) {
   const result = new Map(); // teamId → { team, assignments: Map, uncovered: Map }
   if (!teams.length || !fileIds.length) {
     for (const t of teams) result.set(t.id, { team: emptyStats(), assignments: new Map(), uncovered: new Map(), overlaps: [] });
@@ -208,6 +208,7 @@ export async function computeCoverage(teams, { fileIds, month }) {
     },
     select: {
       itemId: true, quantity: true, totalValue: true, recordType: true, rawData: true,
+      ...(onRow ? { saleDate: true } : {}),
       item: { select: { name: true } },
       area: { select: { name: true, provinceId: true } },
       uploadedFile: { select: { detectedCurrency: true, exchangeRate: true } },
@@ -251,6 +252,8 @@ export async function computeCoverage(teams, { fileIds, month }) {
       const aid = splitAssignmentId(p, row, companyId) ?? p.owner.get(s.itemId);
       if (aid) {
         addRow(bucket.assignments.get(aid), row);
+        // سطور «مبيع الشركة» في نافذة الفرق: نفس الصفوف التي كوّنت رقم التعيين
+        onRow?.(p.t.id, aid, row, s);
       } else {
         if (!bucket.uncovered.has(companyId)) bucket.uncovered.set(companyId, emptyStats());
         addRow(bucket.uncovered.get(companyId), row);

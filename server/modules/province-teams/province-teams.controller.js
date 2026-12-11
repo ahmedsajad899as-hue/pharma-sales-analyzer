@@ -16,6 +16,7 @@ import { loadSplitPlansForReps } from '../../lib/provinceSplit.js';
 import { assignmentFillsSeat, attributeLine, repSeatIds, repTeamCompany } from './province-teams.rules.js';
 import { liquidationProvinces, loadLiquidationData } from '../scientific-reps/scientific-reps.service.js';
 import { saleValueUSD } from '../sales/sales.repository.js';
+import { warehouseNameFromRawData } from '../../lib/orderKey.js';
 
 const toInt = (v) => { const n = parseInt(v, 10); return Number.isFinite(n) ? n : null; };
 
@@ -164,6 +165,70 @@ export async function repLines(req, res, next) {
       const co = new Map(items.map(i => [i.id, i.company?.name || i.scientificCompany?.name || '']));
       for (const r of rows) if (!r.company && r.itemId) r.company = co.get(r.itemId) || '';
     }
+    rows.sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.pharmacy.localeCompare(b.pharmacy, 'ar'));
+    const repName = team.assignments.find(a => a.repUserId === repUserId)?.repName ?? '';
+    res.json({ success: true, month, province: team.provinceName, repName, files: { currency: files.currency, rate: files.rate }, rows });
+  } catch (e) { next(e); }
+}
+
+// ── GET /api/province-teams/company-lines?repUserId=&province=&month=&fileIds= ──
+// «مبيع الشركة في المحافظة» سطراً سطراً (طلبيات ملفات المكتب كما رُفعت) لايتمات المندوب:
+// نفس صفوف computeCoverage التي كوّنت عمود «مبيع الشركة» في نافذة الفرق، وبنفس تقييد
+// الايتمات (ايتمات المدير ∩ قائمة حساب المندوب)، فالمجموع يطابقه. القيم بالدولار.
+export async function companyLines(req, res, next) {
+  try {
+    const viewer = await loadViewer(req.user);
+    const month = String(req.query.month ?? '').trim() || 'all';
+    const repUserId = toInt(req.query.repUserId);
+    const norm = (x) => String(x ?? '').trim().replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\s+/g, ' ');
+    const [teams, files] = await Promise.all([
+      structure.loadVisibleTeams(viewer),
+      resolveCoverageFiles(viewer, req.query.fileIds),
+    ]);
+    const has = (t) => t.assignments.some(a => a.repUserId === repUserId);
+    const team = teams.find(t => has(t) && norm(t.provinceName) === norm(req.query.province)) ?? teams.find(has);
+    if (!repUserId || !team) return res.status(404).json({ success: false, message: 'المندوب غير موجود في فرق المحافظات المرئية لك' });
+
+    const allowed = viewer.mode === 'company' ? await resolveEffectiveItemIds(viewer.id) : null;
+    const seat = await loadManagerSeat(viewer.id);
+    const shared = seat ? (await loadSharedRepScopes(viewer.id)).byUser.get(repUserId) : null;
+    const allowedSet = shared ?? (allowed ? new Set(allowed) : null);
+    const repIds = await resolveEffectiveItemIds(repUserId);
+    const repSet = repIds ? new Set(repIds) : null;
+    const okItem = (id) => (!allowedSet || allowedSet.has(id)) && (!repSet || repSet.has(id));
+
+    // تعيينات المندوب في الفريق كما في /directory (مدير الشركة: تعيينات مقعده فقط)
+    const officeSeats = seat ? (await loadSeatManagers([seat.officeId])).filter(s => s.officeId === seat.officeId) : [];
+    const explicit = (a) => ({ companyId: a.companyId, allItems: a.allItems, itemIds: a.explicitItemIds });
+    const inSeat = (a) => repSeatIds(
+      team.allAssignments.filter(o => o.repUserId === a.repUserId).map(explicit), a.repManagerIds, officeSeats,
+    ).includes(seat.userId);
+    const mine = new Map(team.assignments
+      .filter(a => a.repUserId === repUserId && (!seat || (assignmentFillsSeat(explicit(a), seat) && inSeat(a))))
+      .map(a => [a.id, a]));
+
+    const rows = [];
+    await computeCoverage([team], {
+      fileIds: files.fileIds, month,
+      onRow: (teamId, aid, row, s) => {
+        const a = mine.get(aid);
+        if (!a || !okItem(row.itemId)) return;
+        const raw = rawOf(s.rawData);
+        const sign = row.isReturn ? -1 : 1;
+        rows.push({
+          date: dayOf(s.saleDate),
+          invoice: String(raw.invoiceNumber ?? rawCol(raw, INVOICE_KEY_RE) ?? '').trim(),
+          pharmacy: row.customer ?? '',
+          area: row.areaName && row.areaName !== 'غير محدد' ? row.areaName : '',
+          province: team.provinceName,
+          warehouse: warehouseNameFromRawData(s.rawData) || (row.channel === 'warehouse' ? 'مذخر' : ''),
+          itemId: row.itemId ?? null, item: row.itemName, company: a.companyName ?? '',
+          quantity: sign * row.qty, bonus: Number(raw.bonus ?? rawCol(raw, BONUS_KEY_RE)) || 0,
+          usd: +(sign * row.value).toFixed(4),
+          source: row.isReturn ? 'إرجاع' : row.channel === 'warehouse' ? 'مذخر' : 'صيدلية',
+        });
+      },
+    });
     rows.sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.pharmacy.localeCompare(b.pharmacy, 'ar'));
     const repName = team.assignments.find(a => a.repUserId === repUserId)?.repName ?? '';
     res.json({ success: true, month, province: team.provinceName, repName, files: { currency: files.currency, rate: files.rate }, rows });

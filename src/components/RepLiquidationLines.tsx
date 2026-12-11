@@ -27,6 +27,8 @@ interface Props {
   /** سطور جاهزة (نافذة المسوّق): بلا جلب من rep-lines */
   preloaded?: LiquidationLine[];
   subtitle?: string;
+  /** company = «مبيع الشركة» في المحافظة لايتمات المندوب (طلبيات ملفات المكتب) بدل لكوديشنه */
+  kind?: 'liquidation' | 'company';
 }
 
 const nf = (n: number) => Math.round(n).toLocaleString('en-US');
@@ -34,10 +36,13 @@ const SOURCE_STYLE: Record<string, React.CSSProperties> = {
   'ميركاتو':          { background: '#ede9fe', color: '#6d28d9', borderColor: '#c4b5fd' },
   'مبيعات المندوب':   { background: '#dcfce7', color: '#15803d', borderColor: '#86efac' },
   'إرجاع':            { background: '#fee2e2', color: '#b91c1c', borderColor: '#fca5a5' },
+  'مذخر':             { background: '#fef3c7', color: '#b45309', borderColor: '#fcd34d' },
+  'صيدلية':           { background: '#e0f2fe', color: '#0369a1', borderColor: '#7dd3fc' },
 };
 const DEFAULT_SOURCE: React.CSSProperties = { background: '#e0f2fe', color: '#0369a1', borderColor: '#7dd3fc' };
 
-export default function RepLiquidationLines({ token, fileIds, applyMonth, fmtVal, currencyLabel, repUserId, repName, province, onClose, preloaded, subtitle }: Props) {
+export default function RepLiquidationLines({ token, fileIds, applyMonth, fmtVal, currencyLabel, repUserId, repName, province, onClose, preloaded, subtitle, kind = 'liquidation' }: Props) {
+  const isCo = kind === 'company';
   const [rows, setRows] = useState<LiquidationLine[]>(preloaded ?? []);
   const [loading, setLoading] = useState(!preloaded);
   const [err, setErr] = useState('');
@@ -54,16 +59,16 @@ export default function RepLiquidationLines({ token, fileIds, applyMonth, fmtVal
         if (fileIds.length) p.set('fileIds', fileIds.join(','));
         p.set('repUserId', String(repUserId));
         p.set('province', province);
-        const r = await fetch(`/api/province-teams/rep-lines?${p}`, { headers: { Authorization: `Bearer ${token}` }, signal: ac.signal });
+        const r = await fetch(`/api/province-teams/${isCo ? 'company-lines' : 'rep-lines'}?${p}`, { headers: { Authorization: `Bearer ${token}` }, signal: ac.signal });
         const j = await r.json();
-        if (!r.ok || j.success === false) throw new Error(j.message || 'تعذّر تحميل اللكوديشن');
+        if (!r.ok || j.success === false) throw new Error(j.message || (isCo ? 'تعذّر تحميل مبيع الشركة' : 'تعذّر تحميل اللكوديشن'));
         setRows(j.rows ?? []);
       } catch (e: any) { if (e.name !== 'AbortError') setErr(e.message || 'تعذّر تحميل اللكوديشن'); }
       finally { if (!ac.signal.aborted) setLoading(false); }
     })();
     return () => ac.abort();
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repUserId, province]);
+  }, [repUserId, province, kind]);
 
   const shown = useMemo(() => {
     const s = q.trim();
@@ -85,8 +90,8 @@ export default function RepLiquidationLines({ token, fileIds, applyMonth, fmtVal
       <div onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 18, width: 'min(1400px, 100%)', height: '92vh', display: 'flex', flexDirection: 'column', boxShadow: '0 24px 60px rgba(15,23,42,.35)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 16px', borderBottom: '1px solid #e2e8f0', flexWrap: 'wrap' }}>
           <div>
-            <div style={{ fontSize: 17, fontWeight: 900, color: '#0f172a' }}>لكوديشن {repName}</div>
-            <div style={{ fontSize: 12, color: '#64748b' }}>{province} · {subtitle ?? 'مبيعاته المؤكدة + ميركاتو وملف اللكوديشن باسمه، بلا تكرار'}</div>
+            <div style={{ fontSize: 17, fontWeight: 900, color: '#0f172a' }}>{isCo ? `مبيع الشركة في ${province}` : `لكوديشن ${repName}`}</div>
+            <div style={{ fontSize: 12, color: '#64748b' }}>{isCo ? `ايتمات ${repName} · طلبيات ملفات المكتب كما رُفعت (مبيع − إرجاع)` : `${province} · ${subtitle ?? 'مبيعاته المؤكدة + ميركاتو وملف اللكوديشن باسمه، بلا تكرار'}`}</div>
           </div>
           <span style={{ flex: 1 }} />
           {!loading && !err && (
@@ -103,7 +108,7 @@ export default function RepLiquidationLines({ token, fileIds, applyMonth, fmtVal
           {loading && <div style={{ color: '#64748b', padding: 24, textAlign: 'center' }}>جاري التحميل…</div>}
           {err && <div style={{ color: '#be123c', padding: 12 }}>{err}</div>}
           {!loading && !err && shown.length === 0 && (
-            <div style={{ color: '#94a3b8', padding: 24, textAlign: 'center' }}>{rows.length ? 'لا نتائج لهذا البحث.' : 'لا يوجد لكوديشن لهذا المندوب في هذه المحافظة للفترة المختارة.'}</div>
+            <div style={{ color: '#94a3b8', padding: 24, textAlign: 'center' }}>{rows.length ? 'لا نتائج لهذا البحث.' : (isCo ? 'لا يوجد مبيع للشركة على ايتمات هذا المندوب في هذه المحافظة للفترة المختارة.' : 'لا يوجد لكوديشن لهذا المندوب في هذه المحافظة للفترة المختارة.')}</div>
           )}
           {!loading && !err && shown.length > 0 && (
             <FitToWidth>

@@ -72,7 +72,7 @@ export default function ProvinceTeamsDirectory({ token, fileIds, applyMonth, fmt
   const [openRep, setOpenRep] = useState<string | null>(() => (prefetched ? openKeyFor(prefetched) : null));
   const focusRef = useRef<HTMLDivElement | null>(null);
   // صفحة «لكوديشن المندوب» للمندوب المفتوح جدوله
-  const [linesOpen, setLinesOpen] = useState(false);
+  const [linesOpen, setLinesOpen] = useState<false | 'liquidation' | 'company'>(false);
   const focusKey = useRef<string | null>(initialRepUserId != null ? openRep : null);
 
   useEffect(() => {
@@ -140,16 +140,21 @@ export default function ProvinceTeamsDirectory({ token, fileIds, applyMonth, fmt
           <div style={{ fontSize: 18, fontWeight: 900, color: '#0f172a' }}>فرق المحافظات</div>
           <input value={q} onChange={e => { setQ(e.target.value); setOpenRep(null); }}placeholder="بحث: محافظة / تيم ليدر / مندوب / شركة"
             style={{ flex: 1, minWidth: 180, border: '1px solid #cbd5e1', borderRadius: 999, padding: '7px 14px', fontSize: 13 }} />
-          <button type="button" disabled={!openInfo} onClick={() => setLinesOpen(true)} className={openInfo ? 'ptd-pulse' : undefined}
+          <button type="button" disabled={!openInfo} onClick={() => setLinesOpen('liquidation')} className={openInfo ? 'ptd-pulse' : undefined}
             title={openInfo ? `كل سطور لكوديشن ${openInfo.repName} في ${openInfo.province}: الصيدلية، التاريخ، الكمية، السعر…` : 'افتح مندوباً أولاً'}
             style={{ border: '1px solid #0f766e', background: openInfo ? '#0f766e' : '#f1f5f9', color: openInfo ? '#fff' : '#94a3b8', borderColor: openInfo ? '#0f766e' : '#e2e8f0', borderRadius: 999, padding: '7px 14px', fontSize: 13, fontWeight: 800, cursor: openInfo ? 'pointer' : 'default', whiteSpace: 'nowrap', opacity: 1 }}>
             🧾 لكوديشن {openInfo ? openInfo.repName : 'المندوب'}
+          </button>
+          <button type="button" disabled={!openInfo} onClick={() => setLinesOpen('company')}
+            title={openInfo ? `طلبيات مبيع الشركة في ${openInfo.province} على ايتمات ${openInfo.repName} كما في ملفات المكتب المرفوعة` : 'افتح مندوباً أولاً'}
+            style={{ border: '1px solid', background: openInfo ? '#fff' : '#f1f5f9', color: openInfo ? '#1f4fb4' : '#94a3b8', borderColor: openInfo ? '#1f4fb4' : '#e2e8f0', borderRadius: 999, padding: '7px 14px', fontSize: 13, fontWeight: 800, cursor: openInfo ? 'pointer' : 'default', whiteSpace: 'nowrap', opacity: 1 }}>
+            🏢 مبيع الشركة
           </button>
           <button type="button" onClick={onClose} style={{ border: 'none', background: '#f1f5f9', borderRadius: 999, width: 32, height: 32, cursor: 'pointer', fontSize: 16 }} aria-label="إغلاق">✕</button>
         </div>
         {linesOpen && openInfo && (
           <RepLiquidationLines token={token} fileIds={fileIds} applyMonth={applyMonth} fmtVal={fmtVal} currencyLabel={currencyLabel}
-            repUserId={openInfo.repUserId} repName={openInfo.repName} province={openInfo.province} onClose={() => setLinesOpen(false)} />
+            repUserId={openInfo.repUserId} repName={openInfo.repName} province={openInfo.province} kind={linesOpen} onClose={() => setLinesOpen(false)} />
         )}
 
         <div style={{ overflowY: 'auto', padding: 14, flex: 1, minHeight: 0 }}>

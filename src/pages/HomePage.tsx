@@ -2006,6 +2006,9 @@ function HomeStyles() {
   .hp-mlbl { display: block; }
   .hp-item-hist { grid-column: 1 / -1; order: 5; }
   .hp-mcell { width: auto; flex: 1; }
+  /* الهاتف: اسم الايتم كاملاً كالحاسوب (كان يُقصّ بـ«…» من بدايته لأن الاسم إنجليزي داخل صفحة RTL) */
+  .hp-item-name { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere;
+    unicode-bidi: plaintext; text-align: right; line-height: 1.35; font-size: 14px; }
   .hp-prov-row { grid-template-columns: 110px 1fr auto; }
   .hp-cmp-table th, .hp-cmp-table td { padding: 8px 10px; }
 }

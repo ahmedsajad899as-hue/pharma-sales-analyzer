@@ -8,6 +8,7 @@ router.get('/overview', ctrl.overview);
 router.get('/months', ctrl.months);
 router.get('/directory', ctrl.directory);
 router.get('/rep-lines', ctrl.repLines); // لكوديشن مندوب في محافظة: سطراً سطراً
+router.get('/company-lines', ctrl.companyLines); // مبيع الشركة لايتمات مندوب في محافظة: طلبيات ملفات المكتب
 router.get('/all-lines', ctrl.allLines); // لكوديشن كل المحافظات: سطراً سطراً
 router.get('/rep-notes', ctrl.repNotes);
 
