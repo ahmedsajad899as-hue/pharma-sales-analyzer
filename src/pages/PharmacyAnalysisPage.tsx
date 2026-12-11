@@ -1421,7 +1421,7 @@ export default function PharmacyAnalysisPage() {
         <div>
           <button onClick={closePharma} style={{ ...BACK_BTN, display: 'inline-flex', alignItems: 'center', gap: 5 }}><Icon name="chevronLeft" size={13} /> رجوع</button>
           <div style={{ ...CARD, marginTop: 10 }}>
-            <h2 style={{ margin: '0 0 6px', fontSize: 16, fontWeight: 700, color: 'var(--c-text-primary)' }}>{selectedPharma}</h2>
+            <h2 style={{ margin: '0 0 6px', fontSize: isMobile ? 14.5 : 16, fontWeight: 700, color: 'var(--c-text-primary)' }}>{selectedPharma}</h2>
             {detailItem && (
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '0 0 14px', flexWrap: 'wrap' }}>
                 <span style={{ background: '#e0e7ff', color: '#3730a3', borderRadius: 5, padding: '3px 10px', fontSize: 12, fontWeight: 700 }}>
@@ -1436,7 +1436,7 @@ export default function PharmacyAnalysisPage() {
             )}
             {pharmaDetailLoading ? <Loader /> : pharmaDetail && (
               <>
-                <div style={{ display: 'flex', gap: 10, marginBottom: 16, flexWrap: 'wrap' }}>
+                <div style={{ display: 'flex', gap: 10, marginBottom: isMobile ? 10 : 16, flexWrap: 'wrap' }}>
                   <KPI label="إجمالي الطلبيات" value={fmt(pharmaDetail.totalOrders)} />
                 </div>
                 {pharmaDetail.byItem.map(b => {
@@ -1451,10 +1451,10 @@ export default function PharmacyAnalysisPage() {
                     : null;
                   const idc = itemDays !== null ? dayColor(itemDays) : null;
                   return (
-                  <div key={b.name} style={{ marginBottom: 16 }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '7px 12px', background: 'var(--c-bg)', borderRadius: '6px 6px 0 0', borderBottom: '1px solid var(--c-border)' }}>
-                      <span style={{ fontWeight: 700, fontSize: 13, color: 'var(--c-text-primary)' }}>{b.name}</span>
-                      <div style={{ display: 'flex', gap: 16, fontSize: 12, alignItems: 'center' }}>
+                  <div key={b.name} style={{ marginBottom: isMobile ? 10 : 16, ...(isMobile ? { border: '1px solid var(--c-border)', borderRadius: 8, overflow: 'hidden' } : {}) }}>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: isMobile ? 'flex-start' : 'center', flexDirection: isMobile ? 'column' : 'row', gap: isMobile ? 4 : 0, padding: isMobile ? '7px 10px' : '7px 12px', background: 'var(--c-bg)', borderRadius: '6px 6px 0 0', borderBottom: '1px solid var(--c-border)' }}>
+                      <span dir="ltr" style={{ fontWeight: 700, fontSize: isMobile ? 12.5 : 13, color: 'var(--c-text-primary)', textAlign: 'right', alignSelf: isMobile ? 'stretch' : undefined, lineHeight: 1.35 }}>{b.name}</span>
+                      <div style={{ display: 'flex', gap: isMobile ? 10 : 16, fontSize: isMobile ? 11 : 12, alignItems: 'center', flexWrap: 'wrap' }}>
                         <span style={{ color: 'var(--c-text-primary)' }}>الكمية: <b>{fmt(b.totalQty)}</b></span>
                         <span style={{ color: '#047857' }}>القيمة: <b>{fmtV(b.totalValue)}</b></span>
                         {idc !== null && itemDays !== null && (
@@ -1466,6 +1466,40 @@ export default function PharmacyAnalysisPage() {
                     </div>
                     {/* عرض أعمدة ثابت: كل جداول الايتمات تصطف عمودياً مهما اختلف محتواها
                         (مكتب بلا اسم مذخر / ميركاتو باسم مذخر طويل) */}
+                    {isMobile ? (
+                      // الهاتف: سطران لكل طلبية بدل جدول من 6 أعمدة ضيّقة متداخلة
+                      <div>
+                        {b.orders.map((o: any, i: number) => {
+                          const k = SOURCE_BADGE[o.kind as string] ?? SOURCE_BADGE[o.source as string] ?? SOURCE_BADGE.office;
+                          const ret = o.type === 'return';
+                          return (
+                            <div key={i} style={{ padding: '6px 10px', background: i % 2 === 0 ? '#fff' : 'var(--c-bg)', borderTop: i ? '1px solid var(--c-border-light, #eef2f7)' : undefined, fontSize: 11.5, color: 'var(--c-text-primary)' }}>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 }}>
+                                <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                                  <span style={{ color: 'var(--c-text-muted)' }}>{fmtDate(o.date)}</span>
+                                  <span style={{ color: 'var(--c-text-muted)', margin: '0 5px' }}>·</span>
+                                  <span style={{ fontWeight: 600 }}>{o.rep || '—'}</span>
+                                </span>
+                                <span style={{ whiteSpace: 'nowrap', flexShrink: 0 }}>
+                                  <b style={{ color: ret ? 'var(--c-danger)' : undefined }}>{fmt(o.qty)}</b>
+                                  <span style={{ color: 'var(--c-text-muted)', margin: '0 4px' }}>|</span>
+                                  <span style={{ color: ret ? 'var(--c-danger)' : '#047857', fontWeight: 600 }}>{fmtV(o.value)}</span>
+                                </span>
+                              </div>
+                              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, marginTop: 3 }}>
+                                <span style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                                  <span title={k.title} style={{ background: k.bg, color: k.color, borderRadius: 4, padding: '0 6px', fontSize: 10, fontWeight: 700, flexShrink: 0 }}>{k.label}</span>
+                                  {o.warehouse && <span style={{ fontSize: 10.5, color: 'var(--c-text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{o.warehouse}</span>}
+                                </span>
+                                <span style={{ background: ret ? 'var(--c-danger-bg)' : '#dcfce7', color: ret ? 'var(--c-danger)' : '#15803d', borderRadius: 4, padding: '0 6px', fontSize: 10, fontWeight: 700, flexShrink: 0 }}>
+                                  {ret ? 'مرتجع' : 'بيع'}
+                                </span>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ) : (
                     <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12, tableLayout: 'fixed' }}>
                       <colgroup>
                         <col style={{ width: '13%' }} />
@@ -1512,6 +1546,7 @@ export default function PharmacyAnalysisPage() {
                         ))}
                       </tbody>
                     </table>
+                    )}
                   </div>
                   );
                 })}
