@@ -6205,16 +6205,18 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
           );
         })();
         // الأزرار الأربعة (ميزات اختيارية) بحجم واحد في مجموعة واحدة على يسار صف البطاقات.
-        const toggleBtn = (key: string, on: boolean, label: string, title: string, onClick: () => void, onColors = { bg: '#d1fae5', bd: '#6ee7b7', fg: '#065f46' }) => (
+        // label: نص واحد، أو [الطويل للكمبيوتر, المختصر للهاتف]. على الهاتف: شرائح صغيرة بشبكة بعرض الشاشة.
+        const toggleBtn = (key: string, on: boolean, label: string | [string, string], title: string, onClick: () => void, onColors = { bg: '#d1fae5', bd: '#6ee7b7', fg: '#065f46' }) => (
           <button key={key} onClick={onClick} title={title}
-            style={{ width: 172, height: 36, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 6, whiteSpace: 'nowrap',
-              background: on ? onColors.bg : '#fff', border: `1.5px solid ${on ? onColors.bd : '#e2e8f0'}`, borderRadius: 10, cursor: 'pointer',
-              fontSize: 12, fontWeight: 800, color: on ? onColors.fg : '#475569', fontFamily: 'inherit', boxShadow: '0 2px 8px rgba(0,0,0,.06)' }}>
-            {label}
+            style={{ width: isMobile ? '100%' : 172, height: isMobile ? 30 : 36, minWidth: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 4, whiteSpace: 'nowrap', overflow: 'hidden',
+              padding: isMobile ? '0 4px' : undefined,
+              background: on ? onColors.bg : '#fff', border: `1.5px solid ${on ? onColors.bd : '#e2e8f0'}`, borderRadius: isMobile ? 8 : 10, cursor: 'pointer',
+              fontSize: isMobile ? 11.5 : 12, fontWeight: 800, color: on ? onColors.fg : '#475569', fontFamily: 'inherit', boxShadow: isMobile ? 'none' : '0 2px 8px rgba(0,0,0,.06)' }}>
+            {typeof label === 'string' ? label : (isMobile ? label[1] : label[0])}
           </button>
         );
         const sciTogglesList = [
-          showExcludePharmacy && canExPharm && toggleBtn('exPharm', excludePharmacy, '🏪 بدون الفارمسي',
+          showExcludePharmacy && canExPharm && toggleBtn('exPharm', excludePharmacy, ['🏪 بدون الفارمسي', '🏪 بلا فارمسي'],
             excludePharmacy
               ? 'مبيعات/مرتجعات المكتب المحسوبة للفارمسي لاين معزولة — اضغط لإرجاعها'
               : 'عزل مبيعات وارجاعات المكتب المحسوبة للفارمسي لاين (بمعلومات الزبون، أو بمطابقة طلبيات اليزن حسب إعداد الشركة)',
@@ -6224,7 +6226,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
               try { sessionStorage.setItem('rpt_exPharm', v ? '1' : '0'); } catch { /* ignore */ }
               if (sciRepId) loadSciReport(sciRepId, { exPharm: v });
             }),
-          showExcludePharmacy && canExComm && toggleBtn('exComm', excludeCommercial, '💼 بدون التجاري',
+          showExcludePharmacy && canExComm && toggleBtn('exComm', excludeCommercial, ['💼 بدون التجاري', '💼 بلا تجاري'],
             excludeCommercial ? 'مبيعات/مرتجعات المكتب المصنّفة «تجاري» معزولة — اضغط لإرجاعها' : 'عزل مبيعات وارجاعات المكتب المصنّفة «تجاري» في معلومات الزبون',
             () => {
               const v = !excludeCommercial;
@@ -6232,11 +6234,11 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
               try { sessionStorage.setItem('rpt_exComm', v ? '1' : '0'); } catch { /* ignore */ }
               if (sciRepId) loadSciReport(sciRepId, { exComm: v });
             }),
-          sciReport.byCustomerClass && canClassTable && toggleBtn('classTable', showClassTable, '📊 علمي / تجاري / فارمسي',
+          sciReport.byCustomerClass && canClassTable && toggleBtn('classTable', showClassTable, ['📊 علمي / تجاري / فارمسي', '📊 التصنيف'],
             'صافي المبيعات (كمية وقيمة) حسب «معلومات الزبون»: علمي / مذاخر / تجاري / فارمسي',
             () => { const v = !showClassTable; setShowClassTable(v); if (v && !isNet) setReportView('net'); },
             { bg: '#ede9fe', bd: '#c4b5fd', fg: '#6d28d9' }),
-          sciReport.byCustomerClass && canMergeWh && toggleBtn('mergeWh', mergeWarehouses, mergeWarehouses ? '🔗 علمي + مذاخر (مدموج)' : '🔗 دمج المذاخر مع العلمي',
+          sciReport.byCustomerClass && canMergeWh && toggleBtn('mergeWh', mergeWarehouses, mergeWarehouses ? ['🔗 علمي + مذاخر (مدموج)', '🔗 مدموج'] : ['🔗 دمج المذاخر مع العلمي', '🔗 دمج المذاخر'],
             mergeWarehouses ? 'المذاخر مدموجة مع العلمي في جدول التصنيف — اضغط لفصلها' : 'دمج المذاخر (ميركاتو / لكوديشن) مع العلمي في حقل واحد في جدول التصنيف',
             () => {
               const v = !mergeWarehouses;
@@ -6244,7 +6246,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
               try { sessionStorage.setItem('rpt_mergeWh', v ? '1' : '0'); } catch { /* ignore */ }
             },
             { bg: '#dbeafe', bd: '#93c5fd', fg: '#1d4ed8' }),
-          sciReport.byCustomerClass && pharmWhAvailable && toggleBtn('pharmWh', pharmWh, pharmWh ? '🏪 فارمسي: مكتب + مذاخر' : '🏪 أضف مذاخر الفارمسي',
+          sciReport.byCustomerClass && pharmWhAvailable && toggleBtn('pharmWh', pharmWh, pharmWh ? ['🏪 فارمسي: مكتب + مذاخر', '🏪 فارمسي+مذاخر'] : ['🏪 أضف مذاخر الفارمسي', '🏪 مذاخر فارمسي'],
             pharmWh ? 'عمود فارمسي يشمل مبيع المسوقين من المذاخر (للمقارنة فقط) — اضغط لإرجاعه للمكتب فقط' : 'إضافة مبيع المسوقين من المذاخر (ميركاتو / لكوديشن) لايتمات الشركة إلى عمود فارمسي — للمقارنة فقط، لا يدخل صافي التقرير',
             () => {
               const v = !pharmWh;
@@ -6256,7 +6258,9 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
         ].filter(Boolean);
         // marginRight:auto في RTL يدفع المجموعة إلى يسار الصف.
         const sciToggles = sciTogglesList.length > 0 && (
-          <div style={{ marginRight: 'auto', alignSelf: 'center', display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'flex-end' }}>
+          <div style={isMobile
+            ? { width: '100%', display: 'grid', gridTemplateColumns: `repeat(${Math.min(3, sciTogglesList.length)}, minmax(0, 1fr))`, gap: 6 }
+            : { marginRight: 'auto', alignSelf: 'center', display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'flex-end' }}>
             {sciTogglesList}
           </div>
         );
