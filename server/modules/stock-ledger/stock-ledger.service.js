@@ -21,7 +21,7 @@ import {
   loadResolutionContext, resolveItemName,
 } from '../../lib/itemResolver.js';
 import { areSimilar, similarity } from '../../lib/fuzzyMatch.js';
-import { flattenStockMatrix } from '../../lib/stockMatrix.js';
+import { flattenStockMatrix, asArray, detectItemNameCol } from '../../lib/stockMatrix.js';
 import { isPlaceholderCompanyValue } from '../../lib/companyResolver.js';
 import { getAllCompanies } from '../sales/sales.repository.js';
 import { resolveStockScope, makeBalanceScopeFilter } from '../../lib/stockScope.js';
@@ -1027,4 +1027,83 @@ export async function resolveBalanceTeams(balances, viewer) {
     teams,
     teamIdsOf: (b) => (b.itemId != null ? ownersByItem.get(b.itemId) ?? [] : []),
   };
+}
+
+// ═══════════════════════════════════════════════════════════════
+//  المتبقي لكل خانة في ملف Stock — زر «الرصيد المتبقي» بصفحة ستوك المذاخر
+// ═══════════════════════════════════════════════════════════════
+
+/**
+ * يربط كل خانة (ايتم × عمود مذخر) في ملف Stock برصيدها في الدفتر بنفس محرّك
+ * الاستيعاب: المذخر عبر matchWarehouse + روابط الأسماء المحفوظة، والايتم عبر
+ * كتالوج الشركة (alias/exact/high ← الاسم القانوني) — قراءة فقط، لا يُنشأ شيء.
+ * المذخر يُطابَق بمفتاح الاسم+المنطقة لا بالـid، فدفاتر المكتب المتعددة (readIds)
+ * تلتقي على نفس المذخر؛ عند تعدد الأرصدة يُؤخذ الأحدث افتتاحياً.
+ *
+ * @returns {{ cells: Record<string, Record<string, {r:number,o:number,i:number,s:number,w:number,k:string,wn:string,rg:string}>>, matchedCols:number, totalCols:number }}
+ */
+export async function remainingForStockFile({ fileOwnerId, ledger, balances, salesDataFileId }) {
+  const file = await prisma.salesDataFile.findFirst({ where: { id: salesDataFileId, userId: fileOwnerId } });
+  if (!file) throw new Error('الملف غير موجود');
+  const fixedCols = asArray(file.fixedCols);
+  const areaCols = asArray(file.areaCols);
+  const rows = asArray(file.rows);
+  const itemCol = detectItemNameCol(fixedCols);
+
+  const [existing, links] = await Promise.all([
+    repo.getWarehouses(ledger.readIds),
+    prisma.warehouseNameLink.findMany({ where: { userId: { in: ledger.readIds } }, select: { fromKey: true, warehouseId: true } }),
+  ]);
+  const linkByKey = new Map(links.map(l => [l.fromKey, l]));
+  const byId = new Map(existing.map(w => [w.id, w]));
+
+  // عمود ← مفتاح المذخر (اسم|منطقة)
+  const colWh = new Map();
+  for (const col of areaCols) {
+    if (!col?.key) continue;
+    const m = matchWarehouse(String(col.label ?? ''), String(col.region ?? ''), { linkByKey, existing });
+    const w = m.warehouseId ? byId.get(m.warehouseId) : null;
+    if (w && m.status !== 'ask' && m.status !== 'new') colWh.set(col.key, whKey(w.name) + '|' + regKey(w.region));
+  }
+
+  // الأرصدة ← (اسم المذخر|المنطقة|itemKey) — الأحدث افتتاحياً يفوز
+  const bal = new Map();
+  for (const b of balances) {
+    const k = whKey(b.warehouse.name) + '|' + regKey(b.warehouse.region) + '|' + b.itemKey;
+    const prev = bal.get(k);
+    if (!prev || new Date(b.openingAt ?? 0) > new Date(prev.openingAt ?? 0)) bal.set(k, b);
+  }
+
+  const ctx = await loadItemCtx(ledger.writeId ?? fileOwnerId);
+  const keyCache = new Map();
+  async function itemKeysOf(name) {
+    const raw = normalizeItemKey(name);
+    if (keyCache.has(raw)) return keyCache.get(raw);
+    const keys = [raw];
+    try {
+      const r = await resolveItemName(name, ctx);
+      if (r?.canonicalItem && ['alias', 'exact', 'high'].includes(r.confidence)) {
+        const ck = normalizeItemKey(r.canonicalItem.name);
+        if (ck !== raw) keys.unshift(ck);
+      }
+    } catch { /* اختياري */ }
+    keyCache.set(raw, keys);
+    return keys;
+  }
+
+  const cells = {};
+  for (const row of rows) {
+    const name = String(row?.[itemCol] ?? '').trim();
+    if (!name || cells[name]) continue;
+    const keys = await itemKeysOf(name);
+    const out = {};
+    for (const [colKey, wk] of colWh) {
+      let b = null;
+      for (const ik of keys) { b = bal.get(wk + '|' + ik); if (b) break; }
+      if (!b) continue;
+      out[colKey] = { r: b.remaining, o: b.opening, i: b.inQty, s: b.outQty, w: b.warehouseId, k: b.itemKey, wn: b.warehouse.name, rg: b.warehouse.region };
+    }
+    if (Object.keys(out).length) cells[name] = out;
+  }
+  return { cells, matchedCols: colWh.size, totalCols: areaCols.length };
 }

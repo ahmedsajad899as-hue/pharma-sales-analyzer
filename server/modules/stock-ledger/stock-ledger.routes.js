@@ -11,7 +11,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import {
   listWarehouses, listBatches, deleteBatchHandler,
-  listBalances, listAlerts, pairHistory,
+  listBalances, listAlerts, pairHistory, fileRemaining,
   listStockFiles, baselineFromStockFile, extractBaselineFromStockFile,
   uploadMovements, extractMovements, commitMovements, manualMovements, recompute,
 } from './stock-ledger.controller.js';
@@ -29,7 +29,8 @@ const upload = multer({
 
 // ─── قراءة ────────────────────────────────────────────────────
 router.get('/balances',   listBalances);
-router.get('/alerts',     listAlerts);      // ?pct=20&qty=10&region=&warehouseId=
+router.get('/alerts',     listAlerts);
+router.get('/file-remaining', fileRemaining); // ?fileId= — المتبقي لكل خانة في ملف Stock      // ?pct=20&qty=10&region=&warehouseId=
 router.get('/warehouses', listWarehouses);
 router.get('/batches',    listBatches);
 router.get('/stock-files', listStockFiles); // ملفات Stock المتاحة كمصدر للستوك الافتتاحي

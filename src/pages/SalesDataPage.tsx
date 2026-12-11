@@ -10,6 +10,7 @@ import {
   parseStockFile, buildMergedFile,
 } from '../lib/stockParser';
 import { getAuthToken } from '../lib/authStorage';
+import StockRemainingModal, { type RemainingCell } from '../components/StockRemainingModal';
 
 
 // ── API helpers (server-side persistence — synced across devices) ─────────────
@@ -299,7 +300,54 @@ export default function SalesDataPage() {
   ]);
   const PAGE_SIZE = 50;
 
-  const activeFile = files.find(f => f.id === activeId);
+  const rawActiveFile = files.find(f => f.id === activeId);
+
+  // ── «الرصيد المتبقي»: أرقام الخانات تُستبدل بالمتبقي من دفتر رصيد المذاخر ──
+  // (الافتتاحي + التعزيز − المبيع) لنفس الايتم والمذخر؛ الضغط على خانة يعرض التفاصيل.
+  const [showRemaining, setShowRemaining] = useState(false);
+  const [remData, setRemData] = useState<{ fileId: string; cells: Record<string, Record<string, RemainingCell>>; matchedCols: number; totalCols: number; hasLedger: boolean } | null>(null);
+  const [remLoading, setRemLoading] = useState(false);
+  const [remErr, setRemErr] = useState('');
+  const [remDetail, setRemDetail] = useState<{ itemName: string; title: string; cells: RemainingCell[] } | null>(null);
+  useEffect(() => {
+    if (!showRemaining || !activeId || remData?.fileId === activeId) return;
+    let dead = false;
+    setRemLoading(true); setRemErr('');
+    fetch(`${API}/api/stock-ledger/file-remaining?fileId=${encodeURIComponent(activeId)}`, { headers: authHeaders() })
+      .then(r => r.json())
+      .then(j => {
+        if (dead) return;
+        if (j.success) setRemData({ fileId: activeId, ...j.data });
+        else setRemErr(j.error || 'تعذّر جلب الرصيد المتبقي');
+      })
+      .catch(() => { if (!dead) setRemErr('تعذّر الاتصال بالخادم'); })
+      .finally(() => { if (!dead) setRemLoading(false); });
+    return () => { dead = true; };
+  }, [showRemaining, activeId, remData?.fileId]);
+  const remItemCol = useMemo(() => rawActiveFile ? detectItemNameCol(rawActiveFile) : '', [rawActiveFile]);
+  const remActive = showRemaining && !!rawActiveFile && remData?.fileId === rawActiveFile.id;
+  const activeFile = useMemo(() => {
+    if (!rawActiveFile || !remActive || !remData) return rawActiveFile;
+    return {
+      ...rawActiveFile,
+      rows: rawActiveFile.rows.map(row => {
+        const c = remData.cells[String(row[remItemCol] ?? '').trim()];
+        const nr: Record<string, string> = { ...row };
+        for (const ac of rawActiveFile.areaCols) nr[ac.key] = c?.[ac.key] ? String(c[ac.key].r) : '';
+        return nr;
+      }),
+    };
+  }, [rawActiveFile, remActive, remData, remItemCol]);
+  /** خلايا الدفتر خلف خانة معروضة (مذخر واحد، أو كل مذاخر عمود مجموع المنطقة) */
+  const openRemaining = useCallback((row: Record<string, string>, col: ViewCol) => {
+    if (!remActive || !remData) return;
+    const name = String(row[remItemCol] ?? '').trim();
+    const c = remData.cells[name];
+    const keys = isRT(col) ? col.cols.map(ac => ac.key) : [col.key];
+    const cells = keys.map(k => c?.[k]).filter((x): x is RemainingCell => !!x);
+    if (!cells.length) return;
+    setRemDetail({ itemName: name, title: isRT(col) ? `${col.region} — ${cells.length} مذخر` : `${cells[0].wn} — ${cells[0].rg}`, cells });
+  }, [remActive, remData, remItemCol]);
 
   // All warehouses present in the currently-active file (for match report)
   const activeWarehousesAll = useMemo(() => {
@@ -1109,6 +1157,7 @@ table{border-collapse:collapse;width:100%}
 
   return (
     <div style={{ padding: '16px 14px 80px', maxWidth: 1300, margin: '0 auto', direction: 'rtl' }}>
+      {remDetail && <StockRemainingModal {...remDetail} onClose={() => setRemDetail(null)} />}
 
       {/* Header — title moved to the app-level topbar */}
       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', flexWrap: 'wrap', gap: 10, marginBottom: 18 }}>
@@ -1533,6 +1582,20 @@ table{border-collapse:collapse;width:100%}
                 display: 'inline-flex', alignItems: 'center', gap: 6,
               }}><Icon name="money" size={14} /> قيمة مالية{showValue ? <Icon name="check" size={12} /> : ''}</button>
             )}
+            {(
+            <button
+              onClick={() => { setTab('table'); setShowRemaining(v => !v); }}
+              title={showRemaining ? 'العودة لأرقام ملف الستوك' : 'عرض الرصيد المتبقي (الافتتاحي + التعزيز − المبيع) بدل أرقام الملف — اضغط أي رقم للتفاصيل'}
+              style={{
+                padding: '5px 14px', borderRadius: 20, fontSize: 12, fontWeight: 700, cursor: 'pointer',
+                border: `1.5px solid ${showRemaining ? 'var(--c-accent)' : 'var(--c-border)'}`,
+                background: showRemaining ? 'var(--c-accent-light)' : 'var(--c-bg)',
+                color: showRemaining ? 'var(--c-accent)' : 'var(--c-text-secondary)',
+                boxShadow: showRemaining ? '0 2px 8px rgba(79,70,229,0.2)' : 'none',
+                transition: 'all 0.15s',
+                display: 'inline-flex', alignItems: 'center', gap: 6,
+              }}><Icon name="navStockLedger" size={14} /> الرصيد المتبقي{remLoading ? ' …' : showRemaining ? <Icon name="check" size={12} /> : ''}</button>
+            )}
             {/* Shortage Radar button */}
             {hasFeature('sales_data_shortage') && (
             <button
@@ -1636,6 +1699,17 @@ table{border-collapse:collapse;width:100%}
                   </span>
                 )}
               </div>
+              {showRemaining && (
+                <div style={{ marginBottom: 10, padding: '8px 12px', borderRadius: 10, fontSize: 12, fontWeight: 600,
+                  background: remErr ? 'var(--c-danger-bg)' : 'var(--c-accent-light)', color: remErr ? 'var(--c-danger)' : 'var(--c-accent)',
+                  border: `1px solid ${remErr ? 'var(--c-danger)' : 'var(--c-accent)'}`, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+                  <Icon name="navStockLedger" size={14} />
+                  {remErr ? remErr
+                    : remLoading || !remActive ? 'جاري حساب الرصيد المتبقي…'
+                    : !remData?.hasLedger ? 'لا توجد أرصدة في دفتر رصيد المذاخر بعد — استورد الستوك الافتتاحي أولاً من صفحة «رصيد المذاخر».'
+                    : <>الأرقام = الرصيد المتبقي (الافتتاحي + التعزيز − المبيع) — اضغط أي رقم لعرض التفاصيل · طوبق {remData.matchedCols} من {remData.totalCols} مذخر{remData.matchedCols < remData.totalCols ? ' (غير المطابَق يظهر «—»)' : ''}</>}
+                </div>
+              )}
 
               {/* ── MULTI-REGION STACKED VIEW ── */}
               {isMultiRegion && (
@@ -1727,12 +1801,12 @@ table{border-collapse:collapse;width:100%}
                                           const aGap = focusA && v === 0;
                                           const aLow = focusA && v > 0 && T > 0 && v < T;
                                           return (
-                                            <td key={col.key} style={{ ...tdA, opacity: dim ? 0.3 : 1, background: aGap || aLow ? 'var(--c-danger-bg)' : (focusA ? 'var(--c-bg)' : undefined), color: isAbove ? 'var(--c-text-muted)' : isShortage ? 'var(--c-danger)' : v > 0 ? 'var(--c-text-primary)' : 'var(--c-border)', fontWeight: isShortage || v > 0 ? 700 : 400, borderRight: focusA ? '1.5px solid var(--c-border)' : undefined, borderLeft: focusA ? '1.5px solid var(--c-border)' : undefined }}>
+                                            <td key={col.key} onClick={remActive ? () => openRemaining(row, col) : undefined} style={{ ...tdA, cursor: remActive && v !== 0 ? 'pointer' : undefined, opacity: dim ? 0.3 : 1, background: aGap || aLow ? 'var(--c-danger-bg)' : (focusA ? 'var(--c-bg)' : undefined), color: isAbove ? 'var(--c-text-muted)' : isShortage ? 'var(--c-danger)' : v > 0 ? 'var(--c-text-primary)' : 'var(--c-border)', fontWeight: isShortage || v > 0 ? 700 : 400, borderRight: focusA ? '1.5px solid var(--c-border)' : undefined, borderLeft: focusA ? '1.5px solid var(--c-border)' : undefined }}>
                                               {isAbove ? '✓' : (shortageOnlyMode && v === 0 ? '0' : fmtNum(v))}
                                             </td>
                                           );
                                         })}
-                                        {!shortageOnlyMode && <td style={{ ...tdA, color: rt > 0 ? 'var(--c-success)' : 'var(--c-border)', fontWeight: 800, position: 'sticky', left: 0, background: 'var(--c-success-bg)', borderRight: '2px solid var(--c-success-border)', zIndex: 1 }}>{rt > 0 ? fmtNum(rt) : '—'}</td>}
+                                        {!shortageOnlyMode && <td style={{ ...tdA, color: rt > 0 ? 'var(--c-success)' : rt < 0 ? 'var(--c-danger)' : 'var(--c-border)', fontWeight: 800, position: 'sticky', left: 0, background: 'var(--c-success-bg)', borderRight: '2px solid var(--c-success-border)', zIndex: 1 }}>{rt !== 0 ? fmtNum(rt) : '—'}</td>}
                                       </tr>
                                     );
                                   })
@@ -1924,8 +1998,9 @@ table{border-collapse:collapse;width:100%}
                                   : (v > 0 ? (showValue ? 'var(--c-warning)' : 'var(--c-text-primary)')
                                   : 'var(--c-border)'));
                               return (
-                                <td key={col.key} style={{
+                                <td key={col.key} onClick={remActive ? () => openRemaining(row, col) : undefined} title={remActive && v !== 0 ? 'اضغط لعرض الافتتاحي والتعزيز والمبيع والمتبقي' : undefined} style={{
                                   ...tdA,
+                                  cursor: remActive && v !== 0 ? 'pointer' : undefined,
                                   background: aGap || aLow ? 'var(--c-danger-bg)' : (focusA ? 'var(--c-bg)' : undefined),
                                   color,
                                   fontWeight: aGap || aLow || v > 0 || showZero ? 700 : 400,
@@ -1937,7 +2012,7 @@ table{border-collapse:collapse;width:100%}
                                 </td>
                               );
                             })}
-                            {!shortageOnlyMode && <td data-export="omit" style={{ ...tdA, color: rt > 0 ? 'var(--c-success)' : 'var(--c-border)', fontWeight: 800, position: 'sticky', left: 0, background: 'var(--c-success-bg)', borderRight: '2px solid var(--c-success-border)', zIndex: 1 }}>{rt > 0 ? fmtNum(rt) : '—'}</td>}
+                            {!shortageOnlyMode && <td data-export="omit" style={{ ...tdA, color: rt > 0 ? 'var(--c-success)' : rt < 0 ? 'var(--c-danger)' : 'var(--c-border)', fontWeight: 800, position: 'sticky', left: 0, background: 'var(--c-success-bg)', borderRight: '2px solid var(--c-success-border)', zIndex: 1 }}>{rt !== 0 ? fmtNum(rt) : '—'}</td>}
                           </tr>
                         );
                       })

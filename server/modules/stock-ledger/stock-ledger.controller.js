@@ -7,6 +7,7 @@ import {
   buildAlerts, removeBatch, recomputeBalances, resolveBalanceTeams,
   classifyMovementRows, classifyBaselineFromStockFile,
   saveWarehouseNameLinks, saveItemLinks, saveStockCompanyNameLinks,
+  remainingForStockFile,
 } from './stock-ledger.service.js';
 import {
   getWarehouses, getBatches, getBatchById, getBalances, getPairHistory, prisma,
@@ -132,6 +133,20 @@ export async function listBalances(req, res) {
       },
       data,
     });
+  } catch (err) { fail(res, err); }
+}
+
+/** المتبقي لكل خانة في ملف Stock — زر «الرصيد المتبقي» بصفحة ستوك المذاخر.
+ *  نفس نطاق /balances (دفتر المكتب + نطاق شركات/ايتمات الستوك). */
+export async function fileRemaining(req, res) {
+  try {
+    const salesDataFileId = parseInt(req.query.fileId, 10);
+    if (!Number.isInteger(salesDataFileId)) return res.status(400).json({ success: false, error: 'اختر ملف ستوك' });
+    const [scope, ledger] = await Promise.all([resolveStockScope(req.user.id), resolveLedgerScope(req.user)]);
+    await syncFromSales(ledger);
+    const balances = (await getBalances(ledger.readIds)).filter(makeBalanceScopeFilter(scope));
+    const data = await remainingForStockFile({ fileOwnerId: req.user.id, ledger, balances, salesDataFileId });
+    res.json({ success: true, data: { ...data, hasLedger: balances.length > 0 } });
   } catch (err) { fail(res, err); }
 }
 
