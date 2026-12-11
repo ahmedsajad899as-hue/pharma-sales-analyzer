@@ -2883,7 +2883,16 @@ export async function loadFileRepIndex(fileId) {
   const ids = groups.map(g => g.representativeId).filter(Boolean);
   if (!ids.length) return null;
   const reps = await prisma.medicalRepresentative.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } });
-  return reps.length ? buildRepIndex(reps) : null;
+  if (!reps.length) return null;
+  const index = buildRepIndex(reps);
+  // [1211c] أسماء أشخاص مسجّلين (مندوبون علميون ومسوقون وحسابات) — اسم في الملف يخصّ شخصاً
+  // مسجّلاً آخر لا يُطابَق عليه (بابل 2026-12-11: «حسن خالد» العلمي صار «حسن خالد سامي» المسوق).
+  const [sci, users] = await Promise.all([
+    prisma.scientificRepresentative.findMany({ where: { isActive: true }, select: { name: true } }),
+    prisma.user.findMany({ where: { isActive: true, displayName: { not: null } }, select: { displayName: true } }),
+  ]);
+  index._registered = new Set([...sci.map(r => r.name), ...users.map(u => u.displayName)].map(n => normalizeItemKey(repCoreName(String(n ?? '')) || String(n ?? ''))).filter(Boolean));
+  return index;
 }
 
 /** الاسم المطابق في الملف إن وُجد مرشّح واحد بلا لبس، وإلا الاسم كما هو. */
@@ -2896,7 +2905,9 @@ export function alignRepToFile(name, index) {
   // تلقائياً فقط حين يتفرّد مرشّح (أو يتطابق الاسم الأول والثاني حرفياً كحسابين لنفس
   // الشخص)، أما لبس بين شخصين مختلفين فيبقى الاسم كما اختاره المراجِع.
   // والمرشّح يجب أن يبدأ بالاسم المختار كلمةً بكلمة: كلمة زائدة في الوسط تعني أباً آخر.
-  const top = (m.suggestions || []).filter(x => x.score >= 0.7 && isNamePrefixOf(core, x.name));
+  const coreKey = normalizeItemKey(core);
+  const otherPerson = (x) => { const k = normalizeItemKey(repCoreName(x.name) || x.name); return k !== coreKey && !!index._registered?.has(k) && index._registered.has(coreKey); };
+  const top = (m.suggestions || []).filter(x => x.score >= 0.7 && isNamePrefixOf(core, x.name) && !otherPerson(x));
   if (!top.length) return core;
   const names = new Set(top.map(x => normalizeItemKey(x.name)));
   const lead = top[0], second = top.find(x => normalizeItemKey(x.name) !== normalizeItemKey(lead.name));

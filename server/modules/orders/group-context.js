@@ -355,7 +355,22 @@ export async function fillRepFromSenderName(rows, { user, senderName, chatTitle 
       const ids = new Set(rows.map(r => r?.area ? provinceIndex.get(normalizeAreaName(r.area))?.id : null).filter(id => id != null));
       if (ids.size === 1) provinceId = [...ids][0];
     }
-    if (senderIsLeader(senderName)) { console.log(`[orders] sender=leader "${senderName}" — يُترك لصاحب الصنف`); return null; } // [1211]
+    if (senderIsLeader(senderName)) {
+      // [1211d] طلبية أرسلها التيم ليدر: تُحسب لمندوب الصنف، وإن كان للصنف أكثر من مندوب يختار
+      // المراجِع (لا احتياط «التيم ليدر») — طلب صاحب المشروع 2026-12-11.
+      let cleared = 0;
+      for (const r of rows) {
+        if (!r || r._repPick !== 'leader') continue;
+        const tl = repNameKey(r.scientificRep);
+        const owners = (Array.isArray(r._repCandidates) ? r._repCandidates : []).filter(c => c?.name && repNameKey(c.name) !== tl);
+        if (owners.length < 2) continue;
+        r.scientificRep = null; delete r._repPick;
+        r._repNote = `أرسلها التيم ليدر و«${r.item || 'الصنف'}» لأكثر من مندوب (${owners.slice(0, 4).map(c => c.name).join('، ')}) — اختر المندوب`;
+        cleared++;
+      }
+      console.log(`[orders] sender=leader "${senderName}" — يُترك لصاحب الصنف${cleared ? ` (${cleared} صف للمراجِع يختار)` : ''}`);
+      return null;
+    } // [1211]
     const rep = pickRepBySenderName(senderName, candidates, provinceId);
     // [1211] إسقاط تخمين قائم يحتاج مطابقة قوية (لا الاسم الأول وحده).
     const strongRep = rep && pickRepBySenderName(senderName, candidates, provinceId, { strong: true });
