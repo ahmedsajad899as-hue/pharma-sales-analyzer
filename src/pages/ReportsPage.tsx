@@ -1054,6 +1054,9 @@ const aiMatchNames = (query: string | null | undefined, names: string[]): string
 // تبويب «تجاري» مخفي مؤقتاً — غيّرها إلى true لإظهاره من جديد.
 const SHOW_COMMERCIAL_MODE = false;
 
+/** شريحة «others» في «الشركة الرئيسية» — قيمة حارسة لا تطابق أي معرّف مستخدم. */
+const OTHERS_TEAM_ID = -1;
+
 export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }: Props) {
   const { token, user, getDefaultReportView, hasFeature } = useAuth();
   const { t } = useLanguage();
@@ -1315,6 +1318,9 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
   interface OverallTeam { managerId: number; managerName: string; name: string }
   const [overallTeams, setOverallTeams] = useState<OverallTeam[]>([]);
   const [overallTeamId, setOverallTeamId] = useState<number | null>(null);
+  // شريحة «others» = الايتمات غير المُسنَدة لأي مدير شركة (الخادم: teamManagerId=others).
+  // معها يظهر عمود «باقي الايتمات» في تبويب المحافظات دائماً — هو كل مبيعها.
+  const showOther = showOtherItemsCol || overallTeamId === OTHERS_TEAM_ID;
   // مدير الشركة: نختار شريحة شركته هو افتراضياً بدل «الكل» عند دخول التحليل
   // الشامل (طلب صريح) — يبقى بإمكانه التبديل لـ«الكل» أو شركة غيره يدوياً.
   // يُستخدم كبوابة ثانية (مع overallFilesReady) أمام التشغيل التلقائي كي لا
@@ -2026,7 +2032,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
     applyMonth(params);
     if (overallRaw) params.set('raw', '1');
     const activeTeamId = teamOverride !== undefined ? teamOverride : overallTeamId;
-    if (activeTeamId) params.set('teamManagerId', String(activeTeamId));
+    if (activeTeamId) params.set('teamManagerId', activeTeamId === OTHERS_TEAM_ID ? 'others' : String(activeTeamId));
     const cacheKey = `${user?.id ?? ''}|${params}`;
     // نفس الطلب بالمعاملات نفسها جارٍ الآن (تشغيل تلقائي + أمر المساعد أو زر «تحليل»
     // معاً) — نتيجته ستصل؛ لا نُطلقه مرتين على سيرفر بمعالج واحد. معاملات مختلفة تمرّ.
@@ -4292,7 +4298,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
 
     const rows = provinceOrder.map(pKey => {
       // عمود «باقي الايتمات» المطفأ = صفر في الحساب (لا يدخل الإجمالي) ويُعرض فارغاً.
-      const cells = companyKeys.map((cKey, ci) => ci === otherIdx ? (showOtherItemsCol ? (otherNet.get(pKey) ?? 0) : 0) : (netByKey.get(`${pKey}::${cKey}`) ?? 0));
+      const cells = companyKeys.map((cKey, ci) => ci === otherIdx ? (showOther ? (otherNet.get(pKey) ?? 0) : 0) : (netByKey.get(`${pKey}::${cKey}`) ?? 0));
       const rowTotal = cells.reduce((s, v) => s + v, 0);
       return { provinceName: provinceNames.get(pKey)!, cells, rowTotal };
     }).filter(row => row.cells.some(v => v !== 0)).sort((a, b) => b.rowTotal - a.rowTotal);
@@ -4342,7 +4348,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
     const pivot = buildProvinceCompanyPivot();
     if (pivot.rows.length === 0) return;
     // «باقي الايتمات» المطفأ لا يُصدَّر عموداً من الأصفار — يُحذف كما هو مخفيّ الأرقام بالشاشة.
-    const drop = pivot.otherIdx >= 0 && !showOtherItemsCol ? pivot.otherIdx : -1;
+    const drop = pivot.otherIdx >= 0 && !showOther ? pivot.otherIdx : -1;
     const keep = <T,>(arr: T[]) => arr.filter((_, i) => i !== drop);
     const companies = keep(pivot.companies);
     const companyTotals = keep(pivot.companyTotals);
@@ -5306,6 +5312,20 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                       }}
                     >{team.name}</button>
                   ))}
+                  {/* «others» — الايتمات/الشركات غير المُسنَدة لأي مدير شركة */}
+                  <button
+                    disabled={loading}
+                    title="الايتمات والشركات غير المعيّنة لأي مدير شركة"
+                    onClick={() => { setOverallTeamId(OTHERS_TEAM_ID); loadOverallReport(OTHERS_TEAM_ID); }}
+                    style={{
+                      padding: isMobile ? '5px 2px' : '5px 14px', borderRadius: 20, fontSize: isMobile ? 11 : 12, fontWeight: 700, cursor: loading ? 'not-allowed' : 'pointer',
+                      ...(isMobile ? { flex: '1 1 0', minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' } : {}),
+                      border: `1.5px solid ${overallTeamId === OTHERS_TEAM_ID ? '#1e40af' : '#d1d5db'}`,
+                      background: overallTeamId === OTHERS_TEAM_ID ? '#eff6ff' : '#fff',
+                      color: overallTeamId === OTHERS_TEAM_ID ? '#1e40af' : '#6b7280',
+                      opacity: loading ? 0.6 : 1,
+                    }}
+                  >others</button>
                 </div>
               </div>
             )}
@@ -5545,7 +5565,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
               const pivotTh: React.CSSProperties = { padding: PM ? '6px 3px' : '9px 10px', background: '#f1f5f9', color: '#111827', textAlign: 'center', position: 'sticky', top: 0, whiteSpace: 'nowrap', fontSize: PM ? 10.5 : 12.5, fontWeight: 700, border: BORDER };
               const pivotTd: React.CSSProperties = { padding: PM ? '6px 3px' : '7px 10px', textAlign: 'center', whiteSpace: 'nowrap', fontSize: PM ? 11 : 12.5, color: '#111827', border: BORDER };
               const fmtCell = (v: number) => fmtValSigned(v);
-              const colShown = (ci: number) => !PM || ci !== otherIdx || showOtherItemsCol;
+              const colShown = (ci: number) => !PM || ci !== otherIdx || showOther;
               // تحقّق ذاتي: مجموع الجدول يجب أن يساوي صافي كل المحافظات كما يحسبه
               // الخادم مستقلاً (byProvince). فرق معتدّ به = مبيع ضاع في الطريق،
               // يُعرض صراحةً بدل أن يظهر الجدول ناقصاً بلا تفسير.
@@ -5603,7 +5623,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                             <td style={{ ...pivotTd, textAlign: 'right', fontWeight: 700, position: 'sticky', right: 0, background: '#fff' }}>{row.provinceName}</td>
                             {row.cells.map((v, ci) => !colShown(ci) ? null : (
                               <td key={ci} title={v !== 0 ? fmtValSigned(v) : undefined} style={{ ...pivotTd, fontWeight: v !== 0 ? 700 : 400, background: v < 0 ? 'rgba(239, 68, 68, 0.12)' : ci === otherIdx ? otherBg : undefined }}>
-                                {ci === otherIdx && !showOtherItemsCol ? '' : v !== 0 ? fmtCell(v) : '—'}
+                                {ci === otherIdx && !showOther ? '' : v !== 0 ? fmtCell(v) : '—'}
                               </td>
                             ))}
                             <td title={fmtValSigned(row.rowTotal)} style={{ ...pivotTd, fontWeight: 800, background: row.rowTotal < 0 ? 'rgba(239, 68, 68, 0.12)' : '#f8fafc' }}>{fmtCell(row.rowTotal)}</td>
@@ -5614,7 +5634,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                         <tr>
                           <td style={{ ...pivotTd, textAlign: 'right', fontWeight: 800, position: 'sticky', right: 0, background: '#f1f5f9' }}>{PM ? 'الكلي' : 'الإجمالي الكلي'}</td>
                           {companyTotals.map((v, ci) => !colShown(ci) ? null : (
-                            <td key={ci} title={fmtValSigned(v)} style={{ ...pivotTd, fontWeight: 800, background: v < 0 ? 'rgba(239, 68, 68, 0.16)' : '#f1f5f9' }}>{ci === otherIdx && !showOtherItemsCol ? '' : fmtCell(v)}</td>
+                            <td key={ci} title={fmtValSigned(v)} style={{ ...pivotTd, fontWeight: 800, background: v < 0 ? 'rgba(239, 68, 68, 0.16)' : '#f1f5f9' }}>{ci === otherIdx && !showOther ? '' : fmtCell(v)}</td>
                           ))}
                           <td title={fmtValSigned(grandTotal)} style={{ ...pivotTd, fontWeight: 900, background: grandTotal < 0 ? 'rgba(239, 68, 68, 0.2)' : '#e2e8f0' }}>{fmtCell(grandTotal)}</td>
                         </tr>
@@ -5632,8 +5652,12 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                       return <div style={{ marginTop: 10, textAlign: 'center', padding: 24, color: '#94a3b8', fontSize: 13, background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10 }}>لا توجد كميات صافية لعرضها</div>;
                     }
                     const qtyBorder = '1px solid #cbd5e1';
-                    const qtyTh: React.CSSProperties = { padding: '9px 10px', background: '#f1f5f9', color: '#111827', textAlign: 'center', position: 'sticky', top: 0, whiteSpace: 'nowrap', fontSize: 12.5, fontWeight: 700, border: qtyBorder };
-                    const qtyTd: React.CSSProperties = { padding: '7px 10px', textAlign: 'center', whiteSpace: 'nowrap', fontSize: 12.5, color: '#111827', border: qtyBorder };
+                    // الهاتف: أكبر عدد من المحافظات بالشاشة — خط وحشوة أصغر، اسم المحافظة يلتف لسطرين،
+                    // واسم الايتم بعمود ضيّق يلتف بدل أن يأخذ نصف العرض.
+                    const QM = isMobile;
+                    const qtyTh: React.CSSProperties = { padding: QM ? '5px 2px' : '9px 10px', background: '#f1f5f9', color: '#111827', textAlign: 'center', position: 'sticky', top: 0, whiteSpace: QM ? 'normal' : 'nowrap', fontSize: QM ? 10 : 12.5, fontWeight: 700, border: qtyBorder, lineHeight: QM ? 1.25 : undefined };
+                    const qtyTd: React.CSSProperties = { padding: QM ? '5px 2px' : '7px 10px', textAlign: 'center', whiteSpace: 'nowrap', fontSize: QM ? 10.5 : 12.5, color: '#111827', border: qtyBorder };
+                    const itemCell: React.CSSProperties = QM ? { whiteSpace: 'normal', overflowWrap: 'anywhere', fontSize: 9.5, lineHeight: 1.25, minWidth: 78, maxWidth: 96, padding: '4px 4px' } : {};
                     return (
                       <div style={{ marginTop: 14 }}>
                         <div style={{ marginBottom: 8, fontSize: 13, fontWeight: 700, color: '#111827' }}>الكمية الصافية (قطع نت) — ايتم × محافظة</div>
@@ -5641,15 +5665,15 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                           <table style={{ borderCollapse: 'collapse', width: '100%' }}>
                             <thead>
                               <tr>
-                                <th style={{ ...qtyTh, textAlign: 'right', right: 0 }}>الايتم</th>
+                                <th style={{ ...qtyTh, textAlign: 'right', right: 0, zIndex: 2, ...(QM ? { minWidth: 78, maxWidth: 96, padding: '5px 4px' } : {}) }}>الايتم</th>
                                 {provinces.map(name => <th key={name} style={qtyTh}>{name}</th>)}
-                                <th style={qtyTh}>الإجمالي</th>
+                                <th style={qtyTh}>{QM ? 'الكل' : 'الإجمالي'}</th>
                               </tr>
                             </thead>
                             <tbody>
                               {itemRows.map(row => (
                                 <tr key={row.itemName}>
-                                  <td style={{ ...qtyTd, textAlign: 'right', fontWeight: 700, position: 'sticky', right: 0, background: '#fff' }}>{row.itemName}</td>
+                                  <td style={{ ...qtyTd, textAlign: 'right', fontWeight: 700, position: 'sticky', right: 0, background: '#fff', ...itemCell }}>{row.itemName}</td>
                                   {row.cells.map((v, ci) => (
                                     <td key={ci} style={{ ...qtyTd, fontWeight: v !== 0 ? 700 : 400, background: v < 0 ? 'rgba(239, 68, 68, 0.12)' : undefined }}>
                                       {v !== 0 ? v : '—'}
@@ -5661,7 +5685,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                             </tbody>
                             <tfoot>
                               <tr>
-                                <td style={{ ...qtyTd, textAlign: 'right', fontWeight: 800, position: 'sticky', right: 0, background: '#f1f5f9' }}>الإجمالي الكلي</td>
+                                <td style={{ ...qtyTd, textAlign: 'right', fontWeight: 800, position: 'sticky', right: 0, background: '#f1f5f9', ...itemCell }}>{QM ? 'الكلي' : 'الإجمالي الكلي'}</td>
                                 {provinceTotals.map((v, ci) => (
                                   <td key={ci} style={{ ...qtyTd, fontWeight: 800, background: v < 0 ? 'rgba(239, 68, 68, 0.16)' : '#f1f5f9' }}>{v}</td>
                                 ))}

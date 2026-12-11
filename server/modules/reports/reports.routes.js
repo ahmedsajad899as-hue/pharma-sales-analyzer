@@ -283,7 +283,12 @@ router.get('/overall', async (req, res) => {
     // «مدير المسوقين» يرى التحليل الشامل كموظف المكتب تماماً (طلب صريح 2026-11-02): كل
     // مبيع ملفاته مع شرائح «الشركة الرئيسية» — لا مبيع فريقه من المسوقين وحده. هو company_manager
     // فيُعفى من نطاق الايتمات والمناطق أدناه، ولا شريحة له (مستثنى من loadOfficeTeams) فيبدأ على «الكل».
-    const mgrId = teamManagerId ? Number(teamManagerId) : 0;
+    // teamManagerId=others — شريحة «others»: الايتمات غير المُسنَدة لأي مدير شركة في
+    // المكتب (+ مبيع «المندوب العام» المعامَل كغير مُسنَد)، أي مكمّل كل الشرائح الأخرى
+    // بحيث مجموع الشرائح كلها = «الكل». mgrId يبقى 0 فتسري عليه منطقيات «الكل» في
+    // تبويب المحافظات (عمود «باقي الايتمات»).
+    const isOthersTeam = String(teamManagerId ?? '') === 'others';
+    const mgrId = teamManagerId && !isOthersTeam ? Number(teamManagerId) : 0;
     // officeTeams محصورة أصلاً بمدراء الشركات النشطين في مكتب الطالب، فالعضوية
     // فيها هي نفسها فحص الصلاحية الذي كان يتم باستعلام منفصل.
     const selectedTeam = mgrId ? (officeTeams.find(t => t.managerId === mgrId) ?? null) : null;
@@ -443,6 +448,14 @@ router.get('/overall', async (req, res) => {
       ? [{ itemId: { in: selectedTeam.itemIds } }]
       : mgrId ? [{ itemId: { in: [] } }] : [];
     if (generalRepIds.length && teamAnd.length) teamAnd.push({ representativeId: { notIn: generalRepIds } });
+    if (isOthersTeam) {
+      const assignedIds = [...itemIdToTeamName.keys()];
+      teamAnd.push({ OR: [
+        { itemId: null },
+        ...(assignedIds.length ? [{ itemId: { notIn: assignedIds } }] : [{ itemId: { not: null } }]),
+        ...(generalRepIds.length ? [{ representativeId: { in: generalRepIds } }] : []),
+      ] });
+    }
     const teamCompanyFilter = teamAnd.length ? { AND: teamAnd } : {};
     const baseWhere = {
       isHidden: false,
@@ -700,6 +713,12 @@ router.get('/overall', async (req, res) => {
         const po = provinceOtherMap.get(provinceName);
         po.totalQuantity += qty;
         po.totalValue    += val;
+        // شريحة «others»: جدول «ايتم × محافظة» يعرض ايتماتها هي (وإلا يبقى فارغاً).
+        if (isOthersTeam && s.item) {
+          const piKey = `${provinceName}::${normalizeItemKey(s.item.name)}`;
+          if (!provinceItemMap.has(piKey)) provinceItemMap.set(piKey, { provinceName, itemName: s.item.name, totalQuantity: 0 });
+          provinceItemMap.get(piKey).totalQuantity += qty;
+        }
       }
 
       if (provinceName === 'بغداد' && isWarehouseSaleRow(s.rawData)) {
