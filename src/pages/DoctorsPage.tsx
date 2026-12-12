@@ -5505,15 +5505,20 @@ export default function DoctorsPage() {
         </div>
       )}
 
-      {visitsImportMsg && (
-        <div style={{
-          position: 'fixed', bottom: 20, insetInlineStart: 20, zIndex: 10001, maxWidth: 380,
-          background: 'var(--c-success-bg)', border: '1px solid var(--c-success-border)', borderRadius: 10, padding: '10px 14px',
-          color: 'var(--c-success)', fontSize: 12.5, whiteSpace: 'pre-line', boxShadow: '0 8px 24px rgba(0,0,0,0.15)',
-        }}>
-          <Icon name="checkCircle" size={13} style={{ verticalAlign: 'middle', marginLeft: 4 }} /> {visitsImportMsg}
-        </div>
-      )}
+      {visitsImportMsg && (() => {
+        // الأخطاء (⚠️) كانت تظهر بلون النجاح وعلامة ✓ — فشل دوفايد 403 بدا كأنه نجح (2026-12-12)
+        const isErr = visitsImportMsg.startsWith('⚠️');
+        const tone = isErr ? 'danger' : 'success';
+        return (
+          <div style={{
+            position: 'fixed', bottom: 20, insetInlineStart: 20, zIndex: 10001, maxWidth: 380,
+            background: `var(--c-${tone}-bg)`, border: `1px solid var(--c-${tone}-border)`, borderRadius: 10, padding: '10px 14px',
+            color: `var(--c-${tone})`, fontSize: 12.5, whiteSpace: 'pre-line', boxShadow: '0 8px 24px rgba(0,0,0,0.15)',
+          }}>
+            {!isErr && <Icon name="checkCircle" size={13} style={{ verticalAlign: 'middle', marginLeft: 4 }} />} {visitsImportMsg}
+          </div>
+        );
+      })()}
     </div>
   );
 }
