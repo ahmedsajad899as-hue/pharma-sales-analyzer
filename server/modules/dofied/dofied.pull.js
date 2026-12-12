@@ -123,11 +123,19 @@ async function windowFor(repIds) {
   return pullWindow(await importedRepsPerDay(repIds, today), today);
 }
 
+/**
+ * 2026-12-12: دوفايد صار يرفض التصدير الآلي من الخادم (HTTP 403) بينما المتصفح يصدّر بنفس
+ * الحساب — فالزر صار للحساب المستلم في صفحة «ربط دوفايد» وحده (طلب المستخدم: موظف المكتب
+ * احمد فقط)، لا لكل من فُعّلت له الميزة. الباقون يصدّرون من دوفايد ويرفعون بزر «استيراد».
+ */
+const pullAllowed = (user, cfg) => userFeatureOn(user, PULL_FEATURE, { optIn: true })
+  && cfg.userId != null && Number(cfg.userId) === Number(user?.id);
+
 /** ما يحتاجه الزر قبل الضغط: هل الميزة متاحة، والمدى المتوقع، وحالة آخر سحب. */
 export async function pullInfo(userId) {
   const { user, windowRepIds } = await scopeOf(userId);
-  const enabled = userFeatureOn(user, PULL_FEATURE, { optIn: true });
   const cfg = await getConfig();
+  const enabled = pullAllowed(user, cfg);
   const configured = Boolean(cfg.username && cfg.passwordEnc);
   const win = enabled ? await windowFor(windowRepIds) : null;
   return {
@@ -145,10 +153,10 @@ export async function startPull(userId) {
     throw Object.assign(new Error('سُحب للتوّ — انتظر دقيقتين قبل سحب جديد'), { status: 429 });
   }
   const { user, repIds, windowRepIds, officeWide } = await scopeOf(userId);
-  if (!userFeatureOn(user, PULL_FEATURE, { optIn: true })) {
-    throw Object.assign(new Error('هذه الميزة غير مفعّلة لحسابك'), { status: 403 });
-  }
   const cfg = await getConfig();
+  if (!pullAllowed(user, cfg)) {
+    throw Object.assign(new Error('السحب من دوفايد متوقف لحسابك — صدّر الملف من دوفايد وارفعه بزر «استيراد»'), { status: 403 });
+  }
   if (!cfg.username || !cfg.passwordEnc) {
     throw Object.assign(new Error('ربط دوفايد غير مُعدّ بعد — تواصل مع الإدارة'), { status: 400 });
   }

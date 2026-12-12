@@ -235,7 +235,7 @@ export default function DoctorsPage() {
   // السحب يجري بالخادم في الخلفية (من آخر يوم فيه كولات لمندوبي الحساب ← اليوم،
   // بلا ما رُفع سابقاً)، والنتيجة تصير ملفاً معلَّقاً تُفتح له نافذة التدقيق نفسها.
   const showDofiedPull = !isMarketer && !isFieldRep && hasFeature('visits_dofied_pull');
-  const [dofiedInfo, setDofiedInfo] = useState<{ window?: { from: string; to: string; lastPulled?: string | null } | null; repCount?: number; configured?: boolean; job?: any } | null>(null);
+  const [dofiedInfo, setDofiedInfo] = useState<{ enabled?: boolean; window?: { from: string; to: string; lastPulled?: string | null } | null; repCount?: number; configured?: boolean; job?: any } | null>(null);
   const [dofiedJob, setDofiedJob] = useState<any>(null);
   const dofiedPollRef = useRef<number | null>(null);
 
@@ -2330,7 +2330,8 @@ export default function DoctorsPage() {
                   padding: '4px 10px', borderRadius: 999, fontSize: 11, fontWeight: 700, cursor: 'pointer',
                   border: '1px solid var(--c-border)', background: 'var(--c-bg)', color: 'var(--c-text-secondary)',
                 }}><Icon name="import" size={12} /> استيراد</button>}
-              {showDofiedPull && <button
+              {/* 2026-12-12: الخادم يسمح به للحساب المستلم في «ربط دوفايد» فقط (enabled) */}
+              {showDofiedPull && dofiedInfo?.enabled && <button
                 onClick={startDofiedPull}
                 disabled={dofiedRunning || dofiedInfo?.configured === false}
                 title={dofiedRunning ? (dofiedJob?.message || 'جارِ السحب…')
