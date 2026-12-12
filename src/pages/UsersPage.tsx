@@ -865,26 +865,15 @@ export default function UsersPage() {
                 });
               }
 
-              // ── عرض مدير الشركة: حسب منطقة العمل، والمندوبون الجدد بلا تيم ليدر في قسم أعلى ──
-              const fresh = filtered.filter(m => m.unassigned);
-              return [
-                fresh.length > 0 && (
-                  <div key="__new_reps" style={{ marginBottom: 18 }}>
-                    {sectionHeader('🆕', 'مندوبون جدد — بانتظار تعيين تيم ليدر', fresh.length)}
-                    <div style={{ background: '#fff', borderRadius: 14, border: '1.5px solid #fca5a5', overflow: 'hidden' }}>
-                      {fresh.map((member, idx) => renderMember(member, idx))}
-                    </div>
-                  </div>
-                ),
-                ...memberSections(filtered.filter(m => !m.unassigned)).map(section => (
+              // ── عرض مدير الشركة: حسب منطقة العمل (المندوب بلا تيم ليدر في مكانه مع قائمة «تعيين تيم ليدر») ──
+              return memberSections(filtered).map(section => (
                 <div key={section.key} style={{ marginBottom: 18 }}>
                   {sectionHeader(section.province === NO_AREAS_SECTION ? '⚪' : '🗺️', regionLabel(section), section.members.length)}
                   <div style={{ background: '#fff', borderRadius: 14, border: '1px solid #e2e8f0', overflow: 'hidden' }}>
                     {section.members.map((member, idx) => renderMember(member, idx))}
                   </div>
                 </div>
-              )),
-              ];
+              ));
             })()}
           </>
         )}
