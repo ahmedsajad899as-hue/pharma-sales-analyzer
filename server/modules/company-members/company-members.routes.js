@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { listCompanyMembers, getMemberAreas, setMemberAreas, getRepAreas, setRepAreas, updateMember } from './company-members.controller.js';
+import { listCompanyMembers, getMemberAreas, setMemberAreas, getRepAreas, setRepAreas, updateMember, setMemberTeamLeader } from './company-members.controller.js';
 import { newUserOptions, newUserCompanyItems, createMemberUser } from './company-members.create.js';
 import { requireAuth } from '../../middleware/authMiddleware.js';
 
@@ -26,6 +26,7 @@ router.get('/by-rep/:repId/areas',  getRepAreas);
 router.put('/by-rep/:repId/areas',  setRepAreas);
 router.get('/:userId/areas',        getMemberAreas);
 router.put('/:userId/areas',        setMemberAreas);
+router.put('/:userId/team-leader',  setMemberTeamLeader);
 router.patch('/:userId',            updateMember);
 
 export default router;

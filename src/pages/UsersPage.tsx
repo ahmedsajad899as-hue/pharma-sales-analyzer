@@ -69,6 +69,8 @@ interface CompanyMember {
   provinces?: string[];
   /** تيم المندوب في فرق المحافظات: «deva» أو للمشترك «deva + osel» */
   teamCompany?: string | null;
+  /** مدير الشركة: مندوب جديد في شركته بلا تيم ليدر بعد */
+  unassigned?: boolean;
 }
 
 interface AreaItem {
@@ -267,6 +269,9 @@ export default function UsersPage() {
   const [membersLoading, setMembersLoading]       = useState(true);
   const [membersError, setMembersError]           = useState('');
   const [canEditMembers, setCanEditMembers]       = useState(true);
+  // مدير الشركة: التيم ليدرية تحته — يعيّن منهم تيم ليدر للمندوب (يُحفظ كمدير للمندوب عند السوبر أدمن)
+  const [teamLeaders, setTeamLeaders]             = useState<{ id: number; name: string }[]>([]);
+  const [tlSavingId, setTlSavingId]               = useState<number | null>(null);
   const [onlyProvince, setOnlyProvince]           = useProvinceRepScope('users');
   // عرض المكتب: العلميين / المسوقين / الكل — تفضيل عرض يُحفظ في المتصفح
   const [kindFilter, setKindFilterState]          = useState<KindFilter>(() => {
@@ -328,6 +333,7 @@ export default function UsersPage() {
         const j = await r.json();
         if (!r.ok) throw new Error(j.error || 'فشل تحميل أعضاء الشركة');
         setCompanyMembers(j.data ?? []);
+        setTeamLeaders(Array.isArray(j.teamLeaders) ? j.teamLeaders : []);
         setCanEditMembers(j.canEdit !== false);
         setMembersNoOffice(j.reason === 'no_office');
       } catch (err: any) { setMembersError(err.message || 'فشل تحميل أعضاء الشركة'); }
@@ -561,6 +567,25 @@ export default function UsersPage() {
     finally { setAccSaving(false); }
   };
 
+  const assignTeamLeader = async (member: CompanyMember, teamLeaderId: number) => {
+    const tl = teamLeaders.find(t => t.id === teamLeaderId);
+    if (!tl || !confirm(`تعيين «${tl.name}» تيم ليدر لـ«${member.displayName || member.username}»؟\nيُحفظ عند السوبر أدمن ويُعتمد في كل الصفحات.`)) return;
+    setTlSavingId(member.id);
+    try {
+      const r = await fetch(`/api/company-members/${member.id}/team-leader`, {
+        method: 'PUT', headers: { 'Content-Type': 'application/json', ...authH() },
+        body: JSON.stringify({ teamLeaderId }),
+      });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.error || 'فشل تعيين التيم ليدر');
+      setCompanyMembers(prev => prev.map(m => m.id === member.id
+        ? { ...m, managerIds: j.managerIds ?? [teamLeaderId], unassigned: false } : m));
+    } catch (err: any) { alert(err.message || 'فشل تعيين التيم ليدر'); }
+    finally { setTlSavingId(null); }
+  };
+  const canAssignTL = (m: CompanyMember) => currentUser?.role === 'company_manager' && canEditMembers
+    && (m.role === 'scientific_rep' || m.role === 'commercial_rep') && !isMarketerMember(m);
+
   // عرض المكتب: التيم ليدر + المندوبون العلميون فقط، بغداد افتراضياً و«مندوبي المحافظات» بالزر
   const officeFieldMembers = companyMembers
     .filter(m => OFFICE_VIEW_ROLES.has(m.role))
@@ -701,6 +726,22 @@ export default function UsersPage() {
                       </div>
 
                       <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                        {canAssignTL(member) && (() => {
+                          const current = teamLeaders.find(t => member.managerIds?.includes(t.id));
+                          return (
+                            <select value={current?.id ?? ''} disabled={tlSavingId === member.id || teamLeaders.length === 0}
+                              onChange={e => { const v = Number(e.target.value); if (v) assignTeamLeader(member, v); }}
+                              title={teamLeaders.length === 0 ? 'لا يوجد تيم ليدر تحتك' : 'التيم ليدر — يُحفظ عند السوبر أدمن'}
+                              style={{
+                                padding: '3px 6px', fontSize: 11, fontWeight: 700, borderRadius: 6, cursor: 'pointer', maxWidth: 170,
+                                border: `1px solid ${current ? '#c7d2fe' : '#fca5a5'}`,
+                                background: current ? '#f8fafc' : '#fef2f2', color: current ? '#334155' : '#b91c1c',
+                              }}>
+                              {!current && <option value="">🎯 تعيين تيم ليدر…</option>}
+                              {teamLeaders.map(t => <option key={t.id} value={t.id}>🎯 {t.name}</option>)}
+                            </select>
+                          );
+                        })()}
                         {member.areas.length > 0 && (
                           <button onClick={toggle} style={{
                             padding: '3px 8px', fontSize: 11, fontWeight: 600, background: '#f8fafc', color: '#475569',
@@ -812,15 +853,26 @@ export default function UsersPage() {
                 });
               }
 
-              // ── عرض مدير الشركة: حسب منطقة العمل ──
-              return memberSections(filtered).map(section => (
+              // ── عرض مدير الشركة: حسب منطقة العمل، والمندوبون الجدد بلا تيم ليدر في قسم أعلى ──
+              const fresh = filtered.filter(m => m.unassigned);
+              return [
+                fresh.length > 0 && (
+                  <div key="__new_reps" style={{ marginBottom: 18 }}>
+                    {sectionHeader('🆕', 'مندوبون جدد — بانتظار تعيين تيم ليدر', fresh.length)}
+                    <div style={{ background: '#fff', borderRadius: 14, border: '1.5px solid #fca5a5', overflow: 'hidden' }}>
+                      {fresh.map((member, idx) => renderMember(member, idx))}
+                    </div>
+                  </div>
+                ),
+                ...memberSections(filtered.filter(m => !m.unassigned)).map(section => (
                 <div key={section.key} style={{ marginBottom: 18 }}>
                   {sectionHeader(section.province === NO_AREAS_SECTION ? '⚪' : '🗺️', regionLabel(section), section.members.length)}
                   <div style={{ background: '#fff', borderRadius: 14, border: '1px solid #e2e8f0', overflow: 'hidden' }}>
                     {section.members.map((member, idx) => renderMember(member, idx))}
                   </div>
                 </div>
-              ));
+              )),
+              ];
             })()}
           </>
         )}

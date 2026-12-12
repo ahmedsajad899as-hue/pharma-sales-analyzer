@@ -78,6 +78,33 @@ async function hierarchySubordinateIds(managerId) {
   return seen;
 }
 
+/** أدوار التيم ليدر التي يختار منها مدير الشركة للمندوب. */
+const TEAM_LEAD_ROLES = ['team_leader', 'supervisor', 'commercial_team_leader', 'commercial_supervisor'];
+/** مدراء لا يُحتسبون في الهيكلية (موظف المكتب يُعيَّن «مديراً» لرؤية الزيارات فقط). */
+const NON_HIERARCHY_MANAGER_ROLES = new Set(['office_manager', 'office_hr', 'office_employee', 'admin', 'super_admin']);
+
+/**
+ * مندوبون جدد بلا تيم ليدر: شركتهم الرئيسية = شركة مدير الشركة، ولا مدير لهم في
+ * الهيكلية (عدا حسابات المكتب). يراهم مدير الشركة ليعيّن لهم تيم ليدر.
+ */
+async function unassignedCompanyRepIds(manager) {
+  const companyIds = await getManagerCompanyIds(manager.id, manager.role);
+  if (!companyIds.length) return new Set();
+  const reps = await prisma.user.findMany({
+    where: {
+      id: { not: manager.id },
+      role: { in: ['scientific_rep', 'commercial_rep'] },
+      companyAssignments: { some: { companyId: { in: companyIds }, isPrimary: true } },
+      // المسوقون (لاين الفارمسي) لا شركة لهم — خارج هذه القائمة
+      NOT: { linkedRep: { repKind: PHARMACY_KIND } },
+    },
+    select: { id: true, managersOfUser: { select: { manager: { select: { role: true } } } } },
+  });
+  return new Set(reps
+    .filter(r => !r.managersOfUser.some(x => !NON_HIERARCHY_MANAGER_ROLES.has(x.manager.role)))
+    .map(r => r.id));
+}
+
 async function canManage(manager, targetUserId) {
   if (!targetUserId || targetUserId === manager.id) return false;
   if (READ_ONLY_ROLES.has(manager.role)) return false;
@@ -86,7 +113,8 @@ async function canManage(manager, targetUserId) {
     if (!target || OFFICE_LEVEL_ROLES.has(target.role)) return false;
   }
   if (manager.role === 'company_manager') {
-    return (await hierarchySubordinateIds(manager.id)).has(targetUserId);
+    if ((await hierarchySubordinateIds(manager.id)).has(targetUserId)) return true;
+    return (await unassignedCompanyRepIds(manager)).has(targetUserId);
   }
   const companyIds = await getManagerCompanyIds(manager.id, manager.role);
   return verifyInSameCompany(companyIds, targetUserId, isOfficeWide(manager.role));
@@ -393,9 +421,13 @@ export async function listCompanyMembers(req, res, next) {
     const officeWide = isOfficeWide(req.user.role);
 
     let where;
+    let unassignedIds = new Set();
     if (req.user.role === 'company_manager') {
       // فقط من تحته في التسلسل الإداري
-      const subIds = [...(await hierarchySubordinateIds(managerId))];
+      // + المندوبون الجدد في شركته بلا تيم ليدر (يعيّن لهم تيم ليدر من هنا)
+      const [subSet, newReps] = await Promise.all([hierarchySubordinateIds(managerId), unassignedCompanyRepIds(req.user)]);
+      unassignedIds = newReps;
+      const subIds = [...new Set([...subSet, ...newReps])];
       if (subIds.length === 0) return res.json({ success: true, data: [] });
       where = { id: { in: subIds } };
     } else {
@@ -455,9 +487,16 @@ export async function listCompanyMembers(req, res, next) {
       isProvinceLeader: provLeaders.has(m.id),
       provinces: [...(provIdsByMember.get(m.id) ?? [])].map(id => provName.get(id)).filter(Boolean),
       teamCompany: teamCompanies.get(m.id) ?? null,
+      unassigned: unassignedIds.has(m.id),
     }));
 
-    res.json({ success: true, data, canEdit: !READ_ONLY_ROLES.has(req.user.role) });
+    // مدير الشركة: التيم ليدرية الذين تحته — خيارات «تعيين تيم ليدر» للمندوب
+    const teamLeaders = req.user.role === 'company_manager'
+      ? data.filter(m => TEAM_LEAD_ROLES.includes(m.role) && m.isActive && !m.unassigned)
+          .map(m => ({ id: m.id, name: m.displayName || m.username, role: m.role }))
+      : [];
+
+    res.json({ success: true, data, teamLeaders, canEdit: !READ_ONLY_ROLES.has(req.user.role) });
   } catch (err) { next(err); }
 }
 
@@ -610,5 +649,70 @@ export async function updateMember(req, res, next) {
     } catch (e) { console.warn('[company-members] activity log failed (non-fatal):', e.message); }
 
     res.json({ success: true, data: user });
+  } catch (err) { next(err); }
+}
+
+/**
+ * PUT /api/company-members/:userId/team-leader — مدير الشركة يعيّن تيم ليدر لمندوب
+ * (مندوب جديد في شركته أو مندوب تحته). يكتب UserManagerAssignment نفسها التي
+ * يكتبها السوبر أدمن من تبويب «المدراء»، فيظهر التعيين عنده ويُعتمد في كل الصفحات.
+ * يستبدل فقط روابط التيم ليدر الواقعة تحت هذا المدير (ومدير الشركة نفسه)،
+ * ولا يمسّ مدراء آخرين (موظف المكتب، تيم ليدر شركة أخرى لمندوب مشترك).
+ */
+export async function setMemberTeamLeader(req, res, next) {
+  try {
+    if (req.user.role !== 'company_manager') {
+      return res.status(403).json({ error: 'تعيين التيم ليدر متاح لمدير الشركة فقط.' });
+    }
+    const targetUserId = +req.params.userId;
+    const teamLeaderId = Number(req.body?.teamLeaderId);
+    if (!teamLeaderId) return res.status(400).json({ error: 'اختر التيم ليدر.' });
+    if (!(await canManage(req.user, targetUserId))) {
+      return res.status(403).json({ error: 'ليس لديك صلاحية لتعديل هذا المستخدم.' });
+    }
+    const [target, subs] = await Promise.all([
+      prisma.user.findUnique({ where: { id: targetUserId }, select: { id: true, role: true, username: true, displayName: true } }),
+      hierarchySubordinateIds(req.user.id),
+    ]);
+    if (!target || !['scientific_rep', 'commercial_rep'].includes(target.role)) {
+      return res.status(400).json({ error: 'تعيين التيم ليدر للمندوبين فقط.' });
+    }
+    const tl = subs.has(teamLeaderId)
+      ? await prisma.user.findUnique({ where: { id: teamLeaderId }, select: { id: true, role: true, isActive: true, username: true, displayName: true } })
+      : null;
+    if (!tl || !TEAM_LEAD_ROLES.includes(tl.role) || !tl.isActive) {
+      return res.status(400).json({ error: 'التيم ليدر المختار ليس ضمن فريقك.' });
+    }
+
+    // روابط التيم ليدر الحالية للمندوب داخل فريق هذا المدير (تُستبدل)
+    const leadsInTeam = await prisma.user.findMany({
+      where: { id: { in: [...subs].filter(id => id !== targetUserId) }, role: { in: TEAM_LEAD_ROLES } },
+      select: { id: true },
+    });
+    const replaceIds = [...leadsInTeam.map(u => u.id), req.user.id].filter(id => id !== teamLeaderId);
+    const before = await prisma.userManagerAssignment.findMany({ where: { userId: targetUserId }, select: { managerId: true } });
+    await prisma.$transaction([
+      prisma.userManagerAssignment.deleteMany({ where: { userId: targetUserId, managerId: { in: replaceIds } } }),
+      prisma.userManagerAssignment.createMany({ data: [{ userId: targetUserId, managerId: teamLeaderId }], skipDuplicates: true }),
+    ]);
+
+    try {
+      await prisma.activityLog.create({
+        data: {
+          userId: req.user.id,
+          action: 'rep_team_leader_set',
+          module: 'company-members',
+          details: JSON.stringify({
+            targetUserId, repName: target.displayName || target.username,
+            teamLeaderId, teamLeaderName: tl.displayName || tl.username,
+            previousManagerIds: before.map(b => b.managerId),
+          }),
+        },
+      });
+    } catch (e) { console.warn('[company-members] activity log failed (non-fatal):', e.message); }
+
+    const managerIds = (await prisma.userManagerAssignment.findMany({ where: { userId: targetUserId }, select: { managerId: true } }))
+      .map(r => r.managerId);
+    res.json({ success: true, managerIds });
   } catch (err) { next(err); }
 }
