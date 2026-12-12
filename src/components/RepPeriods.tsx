@@ -11,7 +11,7 @@ const API = import.meta.env.VITE_API_URL || '';
 
 export interface RepPeriod {
   start: string | null;               // YYYY-MM-DD
-  source: 'manual' | 'account' | 'all' | null;
+  source: 'manual' | 'account' | 'handover' | 'all' | null;
   names: { name: string; until: string; endsAt: string }[];
 }
 
@@ -63,8 +63,8 @@ export function RepPeriodNote({ period, name }: {
 }) {
   if (!period) return null;
   const parts: string[] = [];
-  if (period.start && (period.source === 'account' || period.source === 'manual')) {
-    parts.push(`مبيعات ${name} تُحتسب من ${fmtDay(period.start)}${period.source === 'account' ? ' (تاريخ إنشاء الحساب)' : ''} — ما قبله لا يُحسب له.`);
+  if (period.start && (period.source === 'account' || period.source === 'manual' || period.source === 'handover')) {
+    parts.push(`مبيعات ${name} تُحتسب من ${fmtDay(period.start)}${period.source === 'account' ? ' (تاريخ إنشاء الحساب)' : period.source === 'handover' ? ' (تاريخ تغيير الاسم)' : ''} — ما قبله لا يُحسب له.`);
   }
   for (const h of period.names ?? []) {
     if (h.name === name) continue;
@@ -137,7 +137,7 @@ export function SalesStartField({ userId, value, onChange, onLoaded, url, token:
 }) {
   const auth = useAuth();
   const token = tokenProp ?? auth.token;
-  const [info, setInfo] = useState<{ value: string; auto: string | null } | null | undefined>(undefined);
+  const [info, setInfo] = useState<{ value: string; auto: string | null; autoSource?: string | null } | null | undefined>(undefined);
   useEffect(() => {
     let alive = true;
     fetch(`${API}${url ?? `/api/scientific-reps/user-period/${userId}`}`, { headers: { Authorization: `Bearer ${token}` } })
@@ -145,7 +145,7 @@ export function SalesStartField({ userId, value, onChange, onLoaded, url, token:
       .then(j => {
         if (!alive) return;
         const d = j?.success ? j.data : null;
-        setInfo(d ? { value: d.value ?? '', auto: d.auto ?? null } : null);
+        setInfo(d ? { value: d.value ?? '', auto: d.auto ?? null, autoSource: d.autoSource ?? null } : null);
         onLoaded(d ? (d.value ?? '') : null);
       })
       .catch(() => { if (alive) { setInfo(null); onLoaded(null); } });
@@ -174,9 +174,13 @@ export function SalesStartField({ userId, value, onChange, onLoaded, url, token:
           style={{ marginTop: 6, padding: '6px 8px', border: '1px solid #cbd5e1', borderRadius: 8, fontSize: 13 }} />
       )}
       <small style={{ display: 'block', color: '#64748b', fontSize: 11.5, marginTop: 4, lineHeight: 1.6 }}>
-        {kind === 'auto' && (info.auto
-          ? `يُحسب مبيعه من ${fmtDay(info.auto)} (تاريخ إنشاء الحساب).`
-          : 'حساب قديم — كل مبيعاته تُحسب.')}
+        {kind === 'auto' && (<>
+          <b>تلقائي</b> = يُحسب المبيع من تاريخ إنشاء الحساب، أو من تاريخ تغيير الاسم إن استلم الحساب مندوب جديد (الأحدث منهما).
+          <br />
+          {info.auto
+            ? `هذا الحساب: يُحسب مبيعه من ${fmtDay(info.auto)} (${info.autoSource === 'handover' ? 'تاريخ تغيير الاسم' : 'تاريخ إنشاء الحساب'}).`
+            : 'هذا الحساب: قديم (قبل 2026-11-01) ولم يُغيَّر اسمه لمندوب جديد — كل مبيعاته تُحسب.'}
+        </>)}
         {kind === 'date' && 'المبيع قبل هذا التاريخ لا يُحسب لهذا المندوب.'}
         {kind === 'all' && 'كل المبيعات تُحسب بلا قيد تاريخ.'}
       </small>

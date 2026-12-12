@@ -597,7 +597,7 @@ export async function listAreaChanges(req, res) {
         isUnread:    lastSeen ? new Date(r.createdAt) > lastSeen : true,
         manager:     r.user ? (r.user.displayName || r.user.username) : 'غير معروف',
         managerRole: r.user?.role ?? null,
-        target:      t ? (t.displayName || t.username) : (d.targetUserId ? `#${d.targetUserId}` : 'غير معروف'),
+        target:      t ? (t.displayName || t.username) : (d.targetName || (d.targetUserId ? `#${d.targetUserId}` : 'غير معروف')),
         targetRole:  t?.role ?? null,
         added:       Array.isArray(d.added)   ? d.added   : [],
         removed:     Array.isArray(d.removed) ? d.removed : [],
@@ -606,6 +606,7 @@ export async function listAreaChanges(req, res) {
         oldName:     d.oldName ?? null,
         newName:     d.newName ?? null,
         isActive:    typeof d.isActive === 'boolean' ? d.isActive : null,
+        deleteRequested: d.deleteRequested === true,
         ...(r.action === 'member_create' ? {
           created: {
             kind: d.kind === 'marketer' ? 'marketer' : 'scientific',

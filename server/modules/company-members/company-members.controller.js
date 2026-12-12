@@ -619,12 +619,16 @@ export async function updateMember(req, res, next) {
       try { await setUserSalesStart(targetUserId, req.body.salesFrom); }
       catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
     }
-    if (!Object.keys(data).length) return res.json({ success: true, data: before });
+    // طلب حذف نهائي من السوبر أدمن — مع التعطيل فقط (يظهر في «تغييرات المناطق» وجرسها)
+    const deleteRequested = req.body?.requestDelete === true && (data.isActive === false || (data.isActive === undefined && !before.isActive));
+    if (!Object.keys(data).length && !deleteRequested) return res.json({ success: true, data: before });
 
-    const user = await prisma.user.update({
-      where: { id: targetUserId }, data,
-      select: { id: true, username: true, displayName: true, isActive: true },
-    });
+    const user = Object.keys(data).length
+      ? await prisma.user.update({
+          where: { id: targetUserId }, data,
+          select: { id: true, username: true, displayName: true, isActive: true },
+        })
+      : before;
     let rename = null;
     if (data.displayName !== undefined) {
       await prisma.scientificRepresentative.updateMany({
@@ -648,6 +652,7 @@ export async function updateMember(req, res, next) {
             targetUserId,
             ...(data.displayName !== undefined ? { oldName: before.displayName || before.username, newName: data.displayName, renameMode: rename?.mode, renameFrom: rename?.effectiveFrom } : {}),
             ...(data.isActive !== undefined ? { isActive: data.isActive } : {}),
+            ...(deleteRequested ? { deleteRequested: true, targetName: before.displayName || before.username } : {}),
           }),
         },
       });

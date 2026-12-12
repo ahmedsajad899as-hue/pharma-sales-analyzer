@@ -23,6 +23,8 @@ interface AreaChange {
   oldName?: string | null;
   newName?: string | null;
   isActive?: boolean | null;
+  /** المدير طلب حذف الحساب نهائياً */
+  deleteRequested?: boolean;
 }
 
 const ROLE_LABEL: Record<string, string> = {
@@ -189,6 +191,11 @@ export default function AreaChangesPage() {
                 {r.isActive != null && (
                   <div style={{ marginTop: 8, fontSize: 12.5, fontWeight: 800, color: r.isActive ? '#059669' : '#dc2626' }}>
                     {r.isActive ? '✅ تفعيل الحساب' : '🚫 تعطيل الحساب'}
+                  </div>
+                )}
+                {r.deleteRequested && (
+                  <div style={{ marginTop: 8, fontSize: 12.5, fontWeight: 900, color: '#fff', background: '#dc2626', borderRadius: 8, padding: '6px 10px', display: 'inline-block' }}>
+                    🗑️ يطلب حذف هذا الحساب نهائياً من التطبيق — احذفه من صفحة المستخدمين
                   </div>
                 )}
 

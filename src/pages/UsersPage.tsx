@@ -290,6 +290,8 @@ export default function UsersPage() {
   const [accName, setAccName]                     = useState('');
   const [accActive, setAccActive]                 = useState(true);
   const [accSaving, setAccSaving]                 = useState(false);
+  // مع التعطيل: إعلام السوبر أدمن بطلب حذف الحساب نهائياً
+  const [accDeleteReq, setAccDeleteReq]           = useState(false);
   // بداية احتساب المبيعات (null = ليس حساب مندوب / لم يُحمَّل) + سؤال «نفس المندوب أم جديد؟» عند تغيير الاسم
   const [accSalesFrom, setAccSalesFrom]           = useState<string | null>(null);
   const [accSalesFromOrig, setAccSalesFromOrig]   = useState<string | null>(null);
@@ -533,6 +535,7 @@ export default function UsersPage() {
     setAccountMember(member);
     setAccName(member.displayName || member.username);
     setAccActive(member.isActive);
+    setAccDeleteReq(false);
     setAccSalesFrom(null); setAccSalesFromOrig(null); setRenameAsk(null);
   };
 
@@ -553,6 +556,7 @@ export default function UsersPage() {
         headers: { 'Content-Type': 'application/json', ...authH() },
         body: JSON.stringify({
           displayName: name, isActive: accActive,
+          ...(!accActive && accDeleteReq ? { requestDelete: true } : {}),
           ...(choice ? { renameMode: choice.mode, renameFrom: choice.from } : {}),
           ...(accSalesFrom !== null && accSalesFrom !== accSalesFromOrig ? { salesFrom: accSalesFrom } : {}),
         }),
@@ -924,6 +928,22 @@ export default function UsersPage() {
                   </div>
                   {!accActive && (
                     <small style={{ color: '#b91c1c', fontSize: 12 }}>الحساب المعطّل لا يستطيع تسجيل الدخول. بياناته ومناطقه تبقى كما هي.</small>
+                  )}
+                  {!accActive && (
+                    <button type="button" onClick={() => setAccDeleteReq(v => !v)} style={{
+                      marginTop: 8, width: '100%', display: 'flex', alignItems: 'center', gap: 10, padding: '9px 12px',
+                      borderRadius: 8, cursor: 'pointer', textAlign: 'start', fontSize: 12.5, fontWeight: 700,
+                      border: `1.5px solid ${accDeleteReq ? '#dc2626' : '#fecaca'}`,
+                      background: accDeleteReq ? '#fef2f2' : '#fff', color: '#991b1b',
+                    }}>
+                      <span style={{
+                        width: 18, height: 18, borderRadius: '50%', flexShrink: 0,
+                        border: `2px solid ${accDeleteReq ? '#dc2626' : '#fca5a5'}`,
+                        background: accDeleteReq ? '#dc2626' : '#fff', color: '#fff',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11,
+                      }}>{accDeleteReq ? '✓' : ''}</span>
+                      🗑️ إعلام السوبر أدمن بحذف هذا الحساب نهائياً من التطبيق
+                    </button>
                   )}
                 </div>
               </div>

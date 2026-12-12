@@ -4,6 +4,7 @@
 //    - null  = تلقائي: يوم إنشاء أقدم حساب دخول مرتبط به (User.linkedRepId)، إن أُنشئ الحساب
 //              في ACCOUNT_START_FROM أو بعده. الحسابات الأقدم بلا قيد (بياناتها التاريخية
 //              رُفعت بعد إنشائها، فقيدها كان سيُسقط أشهراً كاملة من تقاريرها).
+//              أو يوم استلام الحساب بتغيير الاسم إلى «مندوب جديد» (آخر SciRepNameHistory) إن كان أحدث.
 //    - 1970-01-01 (ALL_SALES) = كل المبيعات بلا قيد، يضبطه المدير يدوياً.
 //    - غير ذلك = تاريخ صريح.
 //    المبيع قبل هذا اليوم لا يُنسب للمندوب (resolveSciRepSales يرفع startDate إليه).
@@ -52,14 +53,18 @@ function isAllSales(d) { return d && new Date(d).getTime() <= ALL_SALES.getTime(
  * بداية الاحتساب الفعلية من قيم محمَّلة مسبقاً (دالة صرفة — مختبَرة).
  * @param {Date|null} activeFrom
  * @param {Date[]} accountCreatedAt تواريخ إنشاء الحسابات المرتبطة
- * @returns {{start: Date|null, source: 'manual'|'account'|'all'|null}}
+ * @returns {{start: Date|null, source: 'manual'|'account'|'handover'|'all'|null}}
  */
-export function effectiveStart(activeFrom, accountCreatedAt = []) {
+export function effectiveStart(activeFrom, accountCreatedAt = [], history = []) {
   if (activeFrom) return isAllSales(activeFrom) ? { start: null, source: 'all' } : { start: new Date(activeFrom), source: 'manual' };
   const times = accountCreatedAt.map(d => new Date(d).getTime()).filter(Number.isFinite);
-  if (!times.length) return { start: null, source: null };
-  const first = new Date(Math.min(...times));
-  return first >= ACCOUNT_START_FROM ? { start: baghdadDayStart(first), source: 'account' } : { start: null, source: null };
+  const first = times.length ? new Date(Math.min(...times)) : null;
+  const account = first && first >= ACCOUNT_START_FROM ? { start: baghdadDayStart(first), source: 'account' } : { start: null, source: null };
+  // استلام الحساب (تغيير الاسم إلى مندوب جديد): مبيع ما قبله لصاحب الاسم القديم
+  const handovers = (history ?? []).filter(h => !h.isAlias).map(h => new Date(h.endsAt).getTime()).filter(Number.isFinite);
+  if (!handovers.length) return account;
+  const handover = new Date(Math.max(...handovers));
+  return !account.start || handover > account.start ? { start: handover, source: 'handover' } : account;
 }
 
 /**
@@ -115,7 +120,7 @@ export async function loadRepPeriods(repIds = null) {
   });
   const out = new Map();
   for (const r of reps) {
-    const { start, source } = effectiveStart(r.activeFrom, r.linkedUsers.map(u => u.createdAt));
+    const { start, source } = effectiveStart(r.activeFrom, r.linkedUsers.map(u => u.createdAt), r.nameHistory);
     out.set(r.id, { start, source, activeFrom: r.activeFrom, history: r.nameHistory });
   }
   return out;
@@ -226,6 +231,6 @@ export async function userSalesStart(userId) {
   const p = periods.get(repIds[0]);
   if (!p) return null;
   const value = !p.activeFrom ? '' : isAllSales(p.activeFrom) ? 'all' : baghdadYmd(p.activeFrom);
-  const auto = effectiveStart(null, (await prisma.user.findMany({ where: { linkedRepId: { in: repIds } }, select: { createdAt: true } })).map(u => u.createdAt));
-  return { repId: repIds[0], value, auto: baghdadYmd(auto.start), ...periodJson(p) };
+  const auto = effectiveStart(null, (await prisma.user.findMany({ where: { linkedRepId: { in: repIds } }, select: { createdAt: true } })).map(u => u.createdAt), p.history);
+  return { repId: repIds[0], value, auto: baghdadYmd(auto.start), autoSource: auto.source, ...periodJson(p) };
 }
