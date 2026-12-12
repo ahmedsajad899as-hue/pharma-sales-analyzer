@@ -459,7 +459,7 @@ export async function listCompanyMembers(req, res, next) {
         companyAssignments: {
           select: { isPrimary: true, company: { select: { id: true, name: true } } },
         },
-        managersOfUser: { select: { managerId: true } },
+        managersOfUser: { select: { managerId: true, manager: { select: { role: true, isActive: true, username: true, displayName: true } } } },
       },
       orderBy: { username: 'asc' },
     }), provinceByAreaName()]);
@@ -488,6 +488,12 @@ export async function listCompanyMembers(req, res, next) {
       provinces: [...(provIdsByMember.get(m.id) ?? [])].map(id => provName.get(id)).filter(Boolean),
       teamCompany: teamCompanies.get(m.id) ?? null,
       unassigned: unassignedIds.has(m.id),
+      // التيم ليدر الحالي للمندوب (تيم ليدر الشركة أو تيم ليدر المحافظة المعيَّن تلقائياً)
+      teamLeader: (() => {
+        const x = m.managersOfUser.find(a => TEAM_LEAD_ROLES.includes(a.manager.role) && a.manager.isActive)
+          ?? m.managersOfUser.find(a => TEAM_LEAD_ROLES.includes(a.manager.role));
+        return x ? { id: x.managerId, name: x.manager.displayName || x.manager.username } : null;
+      })(),
     }));
 
     // مدير الشركة: التيم ليدرية الذين تحته — خيارات «تعيين تيم ليدر» للمندوب
@@ -670,6 +676,11 @@ export async function setMemberTeamLeader(req, res, next) {
     if (!(await canManage(req.user, targetUserId))) {
       return res.status(403).json({ error: 'ليس لديك صلاحية لتعديل هذا المستخدم.' });
     }
+    // المندوب الذي له تيم ليدر (مثل مندوب المحافظة ← تيم ليدر محافظته تلقائياً) لا يُغيَّر من هنا
+    const hasLead = await prisma.userManagerAssignment.findFirst({
+      where: { userId: targetUserId, manager: { role: { in: TEAM_LEAD_ROLES } } }, select: { managerId: true },
+    });
+    if (hasLead) return res.status(400).json({ error: 'لهذا المندوب تيم ليدر بالفعل — يغيّره السوبر أدمن.' });
     const [target, subs] = await Promise.all([
       prisma.user.findUnique({ where: { id: targetUserId }, select: { id: true, role: true, username: true, displayName: true } }),
       hierarchySubordinateIds(req.user.id),

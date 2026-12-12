@@ -71,6 +71,8 @@ interface CompanyMember {
   teamCompany?: string | null;
   /** مدير الشركة: مندوب جديد في شركته بلا تيم ليدر بعد */
   unassigned?: boolean;
+  /** التيم ليدر الحالي (تيم ليدر الشركة أو المحافظة) */
+  teamLeader?: { id: number; name: string } | null;
 }
 
 interface AreaItem {
@@ -579,7 +581,7 @@ export default function UsersPage() {
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || 'فشل تعيين التيم ليدر');
       setCompanyMembers(prev => prev.map(m => m.id === member.id
-        ? { ...m, managerIds: j.managerIds ?? [teamLeaderId], unassigned: false } : m));
+        ? { ...m, managerIds: j.managerIds ?? [teamLeaderId], unassigned: false, teamLeader: { id: tl.id, name: tl.name } } : m));
     } catch (err: any) { alert(err.message || 'فشل تعيين التيم ليدر'); }
     finally { setTlSavingId(null); }
   };
@@ -726,7 +728,13 @@ export default function UsersPage() {
                       </div>
 
                       <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
-                        {canAssignTL(member) && (() => {
+                        {canAssignTL(member) && member.teamLeader && (
+                          <span title="التيم ليدر — يغيّره السوبر أدمن" style={{
+                            padding: '3px 8px', fontSize: 11, fontWeight: 700, borderRadius: 6, whiteSpace: 'nowrap',
+                            background: '#f5f3ff', color: '#5b21b6', border: '1px solid #ddd6fe', alignSelf: 'center',
+                          }}>🎯 {member.teamLeader.name}</span>
+                        )}
+                        {canAssignTL(member) && !member.teamLeader && (() => {
                           const current = teamLeaders.find(t => member.managerIds?.includes(t.id));
                           return (
                             <select value={current?.id ?? ''} disabled={tlSavingId === member.id || teamLeaders.length === 0}
