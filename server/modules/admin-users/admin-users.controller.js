@@ -19,6 +19,7 @@ import * as provinceTeamsService from '../province-teams/province-teams.service.
 import { repSeatIds, removedProvinceIds, REP_ONLY_ROLES } from '../province-teams/province-teams.rules.js';
 import { resolveUserItemTiers, SECONDARY_MODES, TIER_MAIN, TIER_SECONDARY, DEFAULT_SECONDARY_MODE } from '../../lib/itemTiers.js';
 import { clearMarketersTeamCache } from '../scientific-reps/scientific-reps.service.js';
+import { linkPrimaryCompanyManager } from '../../lib/companyManagerLink.js';
 
 const userSelect = {
   id: true, username: true, displayName: true, role: true,
@@ -596,6 +597,7 @@ export async function setUserCompanies(req, res) {
     let primaryId = req.body?.primaryCompanyId != null ? parseInt(req.body.primaryCompanyId) : null;
     if (!Number.isInteger(primaryId) || !ids.includes(primaryId)) primaryId = ids[0] ?? null; // fallback: الأولى
 
+    const prevPrimary = (await prisma.userCompanyAssignment.findFirst({ where: { userId, isPrimary: true }, select: { companyId: true } }))?.companyId ?? null;
     await prisma.$transaction([
       prisma.userCompanyAssignment.deleteMany({ where: { userId } }),
       ...(ids.length ? [prisma.userCompanyAssignment.createMany({
@@ -603,6 +605,12 @@ export async function setUserCompanies(req, res) {
         skipDuplicates: true,
       })] : []),
     ]);
+
+    // شركة رئيسية جديدة/متغيّرة لمندوب ← مدير تلك الشركة مديره (lib/companyManagerLink.js)
+    if (!isProvLeader && !isOfficeManager && primaryId && primaryId !== prevPrimary) {
+      try { await linkPrimaryCompanyManager(userId); }
+      catch (e) { console.warn('[setUserCompanies] company manager link failed (non-fatal):', e.message); }
+    }
 
     // مندوب له محافظات ثم أُضيفت له شركات: يُسجَّل في فرق محافظاته الآن.
     try { await provinceTeamsService.autoEnrollRep(userId); }
@@ -969,6 +977,11 @@ export async function setUserManagers(req, res) {
       data: ids.map(managerId => ({ userId, managerId })),
     }),
   ]);
+  // نماذج الإنشاء تحفظ المدراء بعد الشركات: لا تمسح مدير الشركة الرئيسية الذي رُبط للتو
+  if (req.body?.keepCompanyManager) {
+    try { await linkPrimaryCompanyManager(userId); }
+    catch (e) { console.warn('[setUserManagers] company manager link failed (non-fatal):', e.message); }
+  }
   res.json({ success: true });
 }
 

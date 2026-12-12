@@ -281,7 +281,7 @@ export async function createMemberUser(req, res, next) {
       ...(v.itemIds.length ? [['الايتمات', setUserItems, { itemIds: v.itemIds }]] : []),
       ...(v.subRows.length ? [['الأقسام', setUserSubProvinces, { subProvinceIds: v.subRows.map(s => s.id) }]] : []),
       ...(v.areaIds.length ? [['المناطق', setUserAreas, { areaIds: v.areaIds }]] : []),
-      ...(v.managers.length ? [['المدراء', setUserManagers, { managerIds: v.managers.map(m => m.id) }]] : []),
+      ...(v.managers.length ? [['المدراء', setUserManagers, { managerIds: v.managers.map(m => m.id), keepCompanyManager: true }]] : []),
       ...(v.province ? [['المحافظة', setUserProvinces, { provinceIds: [v.province.id] }]] : []),
     ];
     for (const [label, handler, body] of steps) {

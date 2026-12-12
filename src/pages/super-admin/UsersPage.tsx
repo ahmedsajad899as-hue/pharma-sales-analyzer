@@ -566,7 +566,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
       }
       if ((form.subProvinceIds ?? []).length && !await put('sub-provinces', { subProvinceIds: form.subProvinceIds })) failed.push('الأقسام');
       if ((form.areaIds ?? []).length && !await put('areas', { areaIds: form.areaIds })) failed.push('المناطق');
-      if ((form.managerIds ?? []).length && !await put('managers', { managerIds: form.managerIds })) failed.push('المدراء');
+      if ((form.managerIds ?? []).length && !await put('managers', { managerIds: form.managerIds, keepCompanyManager: true })) failed.push('المدراء');
       if ((form.subordinateIds ?? []).length && !await put('subordinates', { userIds: form.subordinateIds })) failed.push('التابعون');
       if (failed.length) alert(`تم إنشاء المستخدم، لكن تعذّر حفظ: ${failed.join('، ')} — أكملها من صفحة المستخدم.`);
     }

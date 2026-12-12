@@ -80,12 +80,10 @@ async function hierarchySubordinateIds(managerId) {
 
 /** أدوار التيم ليدر التي يختار منها مدير الشركة للمندوب. */
 const TEAM_LEAD_ROLES = ['team_leader', 'supervisor', 'commercial_team_leader', 'commercial_supervisor'];
-/** مدراء لا يُحتسبون في الهيكلية (موظف المكتب يُعيَّن «مديراً» لرؤية الزيارات فقط). */
-const NON_HIERARCHY_MANAGER_ROLES = new Set(['office_manager', 'office_hr', 'office_employee', 'admin', 'super_admin']);
 
 /**
- * مندوبون جدد بلا تيم ليدر: شركتهم الرئيسية = شركة مدير الشركة، ولا مدير لهم في
- * الهيكلية (عدا حسابات المكتب). يراهم مدير الشركة ليعيّن لهم تيم ليدر.
+ * مندوبون بلا تيم ليدر: شركتهم الرئيسية = شركة مدير الشركة، ولا تيم ليدر/مشرف
+ * بين مدرائهم. يراهم مدير الشركة ليعيّن لهم تيم ليدر.
  */
 async function unassignedCompanyRepIds(manager) {
   const companyIds = await getManagerCompanyIds(manager.id, manager.role);
@@ -101,7 +99,8 @@ async function unassignedCompanyRepIds(manager) {
     select: { id: true, managersOfUser: { select: { manager: { select: { role: true } } } } },
   });
   return new Set(reps
-    .filter(r => !r.managersOfUser.some(x => !NON_HIERARCHY_MANAGER_ROLES.has(x.manager.role)))
+    // بلا تيم ليدر = بانتظار التعيين (مدير الشركة نفسه يُربط تلقائياً بشركته الرئيسية — لا يكفي)
+    .filter(r => !r.managersOfUser.some(x => TEAM_LEAD_ROLES.includes(x.manager.role)))
     .map(r => r.id));
 }
 
@@ -700,7 +699,8 @@ export async function setMemberTeamLeader(req, res, next) {
       where: { id: { in: [...subs].filter(id => id !== targetUserId) }, role: { in: TEAM_LEAD_ROLES } },
       select: { id: true },
     });
-    const replaceIds = [...leadsInTeam.map(u => u.id), req.user.id].filter(id => id !== teamLeaderId);
+    // رابط مدير الشركة نفسه يبقى (هو مدير الشركة الرئيسية للمندوب)
+    const replaceIds = leadsInTeam.map(u => u.id).filter(id => id !== teamLeaderId);
     const before = await prisma.userManagerAssignment.findMany({ where: { userId: targetUserId }, select: { managerId: true } });
     await prisma.$transaction([
       prisma.userManagerAssignment.deleteMany({ where: { userId: targetUserId, managerId: { in: replaceIds } } }),
