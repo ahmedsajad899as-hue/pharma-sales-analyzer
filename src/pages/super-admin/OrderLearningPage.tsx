@@ -38,6 +38,9 @@ export default function OrderLearningPage() {
   const [caseStatus, setCaseStatus] = useState<'open' | 'fixed'>('open');
   const [senders, setSenders] = useState<Sender[] | null>(null);
   const [edit, setEdit] = useState<Record<string, string>>({});
+  // [recheck] قراءة المحلّل الحالي لكل رسالة ما زالت مفتوحة بعد «أعد الفحص» + سبب الاختلاف.
+  const [recheck, setRecheck] = useState<Record<number, { why: string | null; current: Side[] }>>({});
+  const [rechecking, setRechecking] = useState(false);
 
   const loadSenders = useCallback(() => {
     fetch('/api/sa/order-learning/senders', { headers: H() }).then(r => r.json())
@@ -82,8 +85,21 @@ export default function OrderLearningPage() {
   if (!data && !error) return <Spinner />;
   const openCases = (data?.cases ?? []).filter(c => c.status === 'open');
 
+  const runRecheck = async () => {
+    setError(''); setNotice(''); setRechecking(true);
+    const res = await fetch('/api/sa/order-learning/cases/recheck', { method: 'POST', headers: H() }).catch(() => null);
+    const d = await res?.json().catch(() => ({}));
+    setRechecking(false);
+    if (!res?.ok || d?.success === false) { setError(d?.error || 'فشل الفحص'); return; }
+    const r = d.data as { checked: number; fixedIds: number[]; still: { id: number; why: string | null; current: Side[] }[] };
+    setRecheck(Object.fromEntries(r.still.map(x => [x.id, { why: x.why, current: x.current }])));
+    setNotice(`فُحصت ${r.checked} رسالة: ${r.fixedIds.length} صارت تُقرأ صحيحة فعُلّمت «أُصلحت»، و${r.still.length} ما زالت تحتاج إصلاحاً`);
+    load();
+  };
+
   const copyOpen = async () => {
-    const text = JSON.stringify(openCases.map(c => ({ id: c.id, reasons: c.reasons, sourceText: c.sourceText, parsed: c.parsed, saved: c.saved })), null, 1);
+    const text = JSON.stringify(openCases.map(c => ({ id: c.id, reasons: c.reasons, sourceText: c.sourceText, parsed: c.parsed, saved: c.saved,
+      ...(recheck[c.id] ? { now: recheck[c.id].current, why: recheck[c.id].why } : {}) })), null, 1);
     try { await navigator.clipboard.writeText(text); setNotice(`نُسخت ${openCases.length} رسالة — الصقها لـ Claude ليصلح المحلّل`); }
     catch { setError('تعذّر النسخ'); }
   };
@@ -216,6 +232,12 @@ export default function OrderLearningPage() {
         <Section title="رسائل غيّر فيها المراجعون الأسطر أو الكميات" count={cases.length}
           end={<>
             <Seg value={caseStatus} onChange={setCaseStatus} options={[['open', 'بانتظار الإصلاح'], ['fixed', 'أُصلحت']]} />
+            {caseStatus === 'open' && openCases.length > 0 && (
+              <button style={ghost('#1d4ed8')} disabled={rechecking} onClick={runRecheck}
+                title="يقرأ كل رسالة بالمحلّل الحالي ويقارنها بما حفظه المراجِع — المطابقة تُعلَّم «أُصلحت» تلقائياً (بلا ذكاء ولا توكنات)">
+                {rechecking ? 'جارٍ الفحص…' : 'أعد الفحص'}
+              </button>
+            )}
             {caseStatus === 'open' && openCases.length > 0 && <button style={ghost()} onClick={copyOpen} title="نسخ الرسائل المفتوحة بصيغة JSON لإصلاح المحلّل دفعة واحدة">نسخ الكل</button>}
           </>}>
           {!cases.length ? <Empty text={caseStatus === 'open' ? 'لا رسائل بانتظار الإصلاح' : 'لا شيء هنا'} /> : cases.map(c => (
@@ -234,6 +256,9 @@ export default function OrderLearningPage() {
                 </Pane>
                 <Pane title="قرأها المحلّل"><SideView sides={c.parsed} /></Pane>
                 <Pane title="حفظها المراجِع"><SideView sides={c.saved} /></Pane>
+                {c.status === 'open' && recheck[c.id] && (
+                  <Pane title={`يقرأها المحلّل الآن${recheck[c.id].why ? ` — ${recheck[c.id].why}` : ''}`}><SideView sides={recheck[c.id].current} /></Pane>
+                )}
               </div>
             </Card>
           ))}

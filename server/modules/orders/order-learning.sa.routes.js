@@ -5,6 +5,8 @@ import { Router } from 'express';
 import prisma from '../../lib/prisma.js';
 import { requireMasterAdmin } from '../../middleware/superAdminMiddleware.js';
 import { listGroupSenders, setSenderName } from '../wa-groups/sender-names.js';
+import { parseOrderRowsWithoutAi, parseOrderRowsForReview } from './order-extract.js';
+import { compareCaseToRows, rowsToSides } from '../../lib/orderCaseRecheck.js';
 
 const router = Router();
 router.use(requireMasterAdmin);
@@ -71,6 +73,27 @@ router.patch('/cases/:id', async (req, res, next) => {
     const status = req.body?.status === 'fixed' ? 'fixed' : 'open';
     await prisma.orderCorrectionCase.updateMany({ where: { id: Number(req.params.id) }, data: { status } });
     res.json({ success: true });
+  } catch (e) { next(e); }
+});
+
+// «أعد الفحص» (2026-12-14): كل رسالة مفتوحة تُقرأ بالمحلّل الحالي (بلا ذكاء ولا توكنات) وتُقارن بما
+// حفظه المراجِع. المطابقة ⇒ «أُصلحت» تلقائياً. الباقي يُعاد مع قراءته الآن وسبب الاختلاف.
+router.post('/cases/recheck', async (_req, res, next) => {
+  try {
+    const open = await prisma.orderCorrectionCase.findMany({ where: { status: 'open' }, orderBy: { id: 'asc' }, take: 500 });
+    const fixedIds = [], still = [];
+    for (const c of open) {
+      const text = String(c.sourceText ?? '').trim();
+      if (!text) { still.push({ id: c.id, why: 'بلا نص', current: [] }); continue; }
+      let rows = null;
+      try { rows = (await parseOrderRowsWithoutAi(text)) || (await parseOrderRowsForReview(text)) || []; }
+      catch (e) { still.push({ id: c.id, why: `خطأ: ${e?.message || e}`, current: [] }); continue; }
+      const { ok, why } = compareCaseToRows(c, rows);
+      if (ok) fixedIds.push(c.id); else still.push({ id: c.id, why, current: rowsToSides(rows) });
+    }
+    if (fixedIds.length) await prisma.orderCorrectionCase.updateMany({ where: { id: { in: fixedIds } }, data: { status: 'fixed' } });
+    console.log(`[order-learning] recheck: ${open.length} open → ${fixedIds.length} fixed`);
+    res.json({ success: true, data: { checked: open.length, fixedIds, still } });
   } catch (e) { next(e); }
 });
 
