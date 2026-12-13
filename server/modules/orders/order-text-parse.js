@@ -164,6 +164,8 @@ const isPhoneLine = (l) => /^\+?[\d\s\-()]+$/.test(l) && l.replace(/\D/g, '').le
 // [/1201b]
 // «( الدكتور محمد سعيد )»، «د. علي» — الطبيب صاحب الوصفة، ليس صيدلية ولا منطقة ولا مذخراً.
 const DOCTOR_LINE_RE = /^\(?\s*(?:ال)?(?:دكتور[ةه]?|طبيب[ةه]?|د)(?:\s*[.:：\-/]\s*|\s+)\S/;
+// [1214] «اختصاص اطفال / كلاس B» (السماوة): وصف الطبيب المرسَل إليه — ملاحظة لا صنف (الحرف B لاتيني).
+const SPECIALTY_NOTE_RE = /^(?:ال)?(?:اختصاص|تخصص|اخصائي[ةه]?|أخصائي[ةه]?)(?:\s|[.:/]|$)|(?:^|\s)(?:كلاس|class|فئ[ةه])\s*[a-d](?:\s|$)/i;
 // سطر عربي محاط بقوسين بلا رقم = ملاحظة («( عاجل )»)، لا ترويسة.
 const NOTE_LINE_RE = /^\(\s*[^()\da-z]*\)$/i;
 // «@244168991453375» أو «@Ahmed» — إشارة لعضو في الكروب (كلمة واحدة بعد @).
@@ -366,6 +368,7 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
       return;
     }
     if (!HAS_LATIN.test(line) && (DOCTOR_LINE_RE.test(line) || NOTE_LINE_RE.test(line))) return;
+    if (SPECIALTY_NOTE_RE.test(line)) return; // [1214]
     if (STATUS_LINE_RE.test(line)) return; // [arabic-item-qty]
     // [1205] «صيدليه» وحدها: السطر العربي التالي (بلا رقم ولا لاتيني) هو اسمها.
     if (PHARMACY_LABEL_ONLY_RE.test(line)) { pharmacyLabel = true; return; }
@@ -439,6 +442,16 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
       }
       return;
     }
+    // [1214] «١ق ⏎ بليداسيز» (ذي قار): كمية وحدها ثم اسم صنف عربي في السطر التالي — كان الاسم يُعدّ منطقة.
+    if (pendingQty && pendingQty.idx === idx - 1 && !HAS_DIGIT.test(line) && line.split(/\s+/).length <= 3
+        && !areaOf(line) && !isKnownWarehouse(line) && !TAIL_NOT_WAREHOUSE_RE.test(` ${line} `)) {
+      if (firstItemIdx < 0) firstItemIdx = idx;
+      itemLines.push(`${line} (${pendingQty.text})`);
+      pendingQty = null;
+      lastItemIdx = idx;
+      return;
+    }
+    // [/1214]
     qtyTarget = -1; // [1201] سطر عربي حرّ يقطع انتظار الكمية
     if (line.split(/\s+/).length <= MAX_HEADER_WORDS) loose.push({ text: line, idx });
   };
@@ -710,7 +723,8 @@ export function parseItemLine(line, opts = {}) {
   // [1208] «Osetron Amp 8mg/4ml .10 ق»، «ق 10. Osetron …» (ميسان): نقطة فاصلة ملتصقة بالكمية — تُحذف
   // (لا تمسّ العشري «0.5mg»: النقطة هنا أول كلمة أو بعد رقم يليه فراغ). والكمية بالحروف «قطعتين».
   const s = stripBonusWord(tidy(wordQty(toLatinDigits(line).replace(/>+/g, ' '))
-    .replace(/(^|\s)\.+(?=\s|\d)/g, '$1').replace(/(\d)\.(?=\s)/g, '$1')));
+    .replace(/(^|\s)\.+(?=\s|\d)/g, '$1').replace(/(\d)\.(?=\s)/g, '$1')
+    .replace(/(\d)\s*\+\s*$/, '$1'))); // [1214] «mondokos/300+» (ديالى): «+» بلا بونص بعدها
   const strict = opts.strict === true; // [1208] بلا قواعد الرقم المجرّد (جرعة أم كمية؟)
   let m, name, quantity, bonus = null;
   if ((m = s.match(EQ_QTY_END))) { // [1211] «Devit-3 50.000 =10»، «Demeprazol 20mg=10»
@@ -763,7 +777,7 @@ export function parseItemLine(line, opts = {}) {
   } else {
     return null;
   }
-  name = tidy(name)
+  name = tidy(name.replace(/\s*(?:…|\.{2,})\s*/g, ' ')) // [1214] «Ostern … 20 p» (الحلة)
     // «Amikavir. 5 amp» ← «Amikavir 5 amp»: نقطة بعد كلمة لاتينية (لا داخل «0.5mg»).
     .replace(/([a-z])\.(?=\s|$)/gi, '$1')
     // «Devit50» ← «Devit 50»: الالتصاق يُفشل مطابقة الكتالوج («Devit 50,000 IU»).

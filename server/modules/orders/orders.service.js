@@ -95,7 +95,7 @@ async function buildItemContext(userId) {
 // أرقام الجرعة في اسم صنف. فاصل الآلاف («50.000IU»، «50,000»، «50'000») يُدمج **قبل**
 // normalizeItemKey (التطبيع يحوّل «,» مسافة فتصير رقمين). الرقم الأول غير صفري شرطٌ
 // كي تبقى «0.125mg» عشرية. أعداد العبوة («8CAP»، «1AMP»، «15ML»، «30TAB») ليست جرعة.
-const PACK_RE = /\b\d+\s*(?:x\s*\d+\s*)?(?:tabs?|tablets?|caps?|capsules?|amps?|ampoules?|vials?|sachets?|pcs?|strips?|ml|kapsul|film)\b/gi;
+const PACK_RE = /\b\d{1,3}(?!\d)\s*(?:x\s*\d+\s*)?(?:tabs?|tablets?|caps?|capsules?|amps?|ampoules?|vials?|sachets?|pcs?|strips?|ml|kapsul|film)\b/gi;
 // [1211] «Amikaver amp 5» (2026-12-09): العدد **بعد** كلمة العبوة = عدد الامبولات لا جرعة
 // (= «Amikaver 500mg 2ml 5 amp»). للامبول/الفيال/الساشيه فقط — «Concor tab 5» جرعة.
 const REV_PACK_RE = /\b(?:amps?|ampoules?|ampul|vials?|sachets?)\s+(\d{1,2})\b(?![.,]\d|\s*(?:mg|mcg|g|gm|ml|iu|%))/gi;
@@ -111,7 +111,7 @@ function doseNumbers(s) {
 }
 // عدد العبوة («5 amp»، «8CAP»، «30 tab») — يفصل أحجام نفس الصنف («Amikaver 500mg 2ml 5 amp»
 // عن «… 1 amp»). ml ليس عدداً بل حجماً.
-const PACK_COUNT_RE = /\b(\d+)\s*(?:x\s*\d+\s*)?(?:amps?|ampoules?|ampul|vials?|sachets?|tabs?|tablets?|caps?|capsules?|supp|suppositor(?:y|ies))\b/gi;
+const PACK_COUNT_RE = /\b(\d{1,3})(?!\d)\s*(?:x\s*\d+\s*)?(?:amps?|ampoules?|ampul|vials?|sachets?|tabs?|tablets?|caps?|capsules?|supp|suppositor(?:y|ies))\b/gi;
 function packCounts(s) {
   const k = normalizeItemKey(s);
   return [...k.matchAll(PACK_COUNT_RE), ...k.matchAll(REV_PACK_RE)].map(m => Number(m[1]));
@@ -186,14 +186,19 @@ const formOf = (s) => {
 export function brandDoseFallback(name, catalog) {
   if (!Array.isArray(catalog)) return null;
   const brand = brandWord(name);
-  let family = brand.length < 4 ? [] : catalog.filter(c => {
+  // [1214] «Vitamin k1 / 10mg / Haver» (ذي قار) = Phytmenodine K1 10mg: المرادف العلمي أولاً — وإلا
+  // عائلة «Vitamin» (Vitamin C…) تسبقه فلا تطابق الجرعة ولا يُربط.
+  const syn0 = GENERIC_SYNONYMS.find(([inName]) => inName.test(name));
+  const synFamily = syn0 ? catalog.filter(c => syn0[1].test(c.name)) : [];
+  let family = synFamily.length ? synFamily : brand.length < 4 ? [] : catalog.filter(c => {
     const b = brandWord(c.name);
     return b === brand || (b.length >= 4 && similarity(b, brand) >= 0.75) || oneSwap(b, brand);
   });
   // [vowel-skel] Senral ← Sineral — فقط إن كُتبت جرعة: الجرعة تؤكّد الصنف أدناه.
   // [1208] «Glutathione» = «GLUTHION 600mg» (الديوانية 2026-12-08): هيكل ≥5 حروف (GLTHN) يكفي بلا جرعة —
   // ما زال يشترط علامة واحدة في الكتالوج كله، وأكثر من صنف لها = اقتراحات بلا ربط.
-  if (!family.length && (doseNumbers(name).length || latinSkeleton(brand).length >= 5)) family = vowelSkeletonFamily(brand, catalog);
+  // [1214] «Ostern» = Osetron (الحلة): هيكل 4 حروف (STRN) بلا جرعة يكفي إن كانت العلامة ≥6 أحرف.
+  if (!family.length && (doseNumbers(name).length || latinSkeleton(brand).length >= 5 || brand.length >= 6)) family = vowelSkeletonFamily(brand, catalog);
   // [1209] الاسم العلمي بدل التجاري: «Vit k adult» = «Phytmenodine K1 2mg» (النجف 2026-12-09).
   if (!family.length) {
     const syn = GENERIC_SYNONYMS.find(([inName]) => inName.test(name));

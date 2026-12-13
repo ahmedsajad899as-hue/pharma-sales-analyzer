@@ -111,9 +111,20 @@ const FEEDBACK_WORD_RE = new RegExp(String.raw`(?:^|\s)(?:${[
   'موافقه', 'وافق', 'وافقت', 'موافق', 'اخصائي', 'اخصائيه', 'اختصاص', 'استشاري', 'متابعه', 'المتابعه',
   'فيدباك', 'feedback', 'ملاحظه', 'زياره', 'زرت', 'يصف', 'وصف', 'وصفت', 'اعتماد', 'اعتمد', 'اعتمدت', 'تجربه',
 ].join('|')})(?:\s|$)`);
+// [1214] ليست طلبية (كربلاء 2026-12-14): لا اسم صنف فيها أصلاً.
+//  • «2027/4 ⏎ 247 قطعة» — تاريخ انتهاء وعدد، بلا حرف واحد غير كلمة العدّ.
+//  • «سيد متوفر 11 قطعه بامزون» — إخبار بتوفّر مادة في مذخر، بلا لاتيني ولا سطر صيدلية/مذخر.
+const COUNT_WORDS_RE = /(?:^|\s)(?:ال)?(?:عدد|قطع[ةه]?|قطعات|ق|باكيت|بكيت|باكت|علب[ةه]?|علب|حب[ةه]|حبات|شريط|امبول|p|pc|pcs|psc|box|pack)(?=\s|$)/gi;
+const AVAILABILITY_RE = /(?:^|\s)(?:غير\s+)?(?:متوفر[ةه]?|متوفرات|موجود[ةه]?|ماكو|نفذ|نافذ[ةه]?|خلص(?:ت)?)(?:\s|$)/;
+function hasNoItemName(s) {
+  const words = normalizeAr(s.replace(/@\S+/g, ' ')).replace(/[\d\p{P}\p{S}]+/gu, ' ').replace(COUNT_WORDS_RE, ' ');
+  return !/[a-z؀-ۿ]{2,}/i.test(words);
+}
 export function isFeedbackText(raw) {
   const s = toLatin(raw ?? '');
   const norm = normalizeAr(s);
+  if (hasNoItemName(s)) return true; // [1214]
+  if (AVAILABILITY_RE.test(norm) && !LATIN_WORD_RE.test(s) && !ORDER_HEADER_LINE_RE.test(s)) return true; // [1214]
   if (FUTURE_SUPPLY_RE.test(norm) && !PAST_SUPPLY_RE.test(norm) && !PHARMACY_HEAD_LINE_RE.test(s)) return true; // [1208]
   const noDose = normalizeAr(s.replace(DOSE_NUM_RE, ' '));
   if (/\d/.test(noDose) || QUANTITY_WORD_RE.test(noDose)) return false;

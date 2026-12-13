@@ -137,7 +137,9 @@ check('Senral 500mg ← Sineral 500 mg', brandDoseFallback('Senral 500mg', catSk
 check('Senral 250mg جرعة غير موجودة ⇒ لا ربط', brandDoseFallback('Senral 250mg', catSkel)?.canonicalItem?.id ?? null, null);
 check('هيكل مشترك بين علامتين ⇒ لا ربط', brandDoseFallback('Senral 500mg', [...catSkel, { id: 33, name: 'Saneral 500mg' }])?.canonicalItem?.id ?? null, null);
 check('Pondav 20 ← Pandev 20mg (هيكل PNDV + جرعة)', brandDoseFallback('Pondav 20', cat)?.canonicalItem?.id, 3);
-check('Senral بلا جرعة ⇒ لا توسيع بالهيكل', brandDoseFallback('Senral', catSkel), null);
+// [1214] صاحب المشروع طلب ربط «Ostern» ← Osetron بلا جرعة: علامة ≥6 أحرف بهيكل فريد في الكتالوج تُربط.
+check('Senral بلا جرعة ← Sineral (علامة ≥6، هيكل فريد) [1214]', brandDoseFallback('Senral', catSkel)?.canonicalItem?.id, 30);
+check('Senal (5 أحرف) بلا جرعة ⇒ لا توسيع بالهيكل', brandDoseFallback('Senal', catSkel), null);
 // [/vowel-skel]
 
 console.log('\n── الجرعة المركّبة (400/57 = 457) ──');
@@ -801,6 +803,36 @@ check('منطقة الموديل غير المذكورة في سطر المذخ�
   check('1212 «بونص - 10»', parseOrderText('ص النور\nPandev 40mg\n20p\nبونص - 10').itemLines.map(l => parseItemLine(l)), [{ name: 'Pandev 40mg', quantity: 20, bonus: 10 }]);
 }
 // [/1212]
+
+// [1214] 8 حالات من صاحب المشروع 2026-12-14 (ذي قار، الحلة، كربلاء، ديالى، السماوة، الأنبار).
+{
+  const { isFeedbackText, looksLikeOrderText } = await import('../server/modules/orders/order-trigger.js');
+  const show = (s) => { const r = parseOrderText(s); return [r.header.pharmacy, r.header.area, r.header.warehouse, r.itemLines.map(l => { const p = parseItemLine(l); return p ? `${p.name}=${p.quantity}+${p.bonus ?? 0}` : `✗ ${l}`; })]; };
+  check('1214 #1 «١ق ⏎ بليداسيز» كمية ثم صنف عربي (لا منطقة)', show('صيدليه الغد\nمذخر دجله\n١ق\nبليداسيز\n@229880172130377'),
+    ['الغد', null, 'دجله', ['بليداسيز=1+0']]);
+  check('1214 #3 «Ostern … 20 p» بلا «…»', show('ص. دار السلام\n\nOstern … 20 p\nمذخر الصادق'), ['دار السلام', null, 'الصادق', ['Ostern=20+0']]);
+  check('1214 #4 «سيد متوفر 11 قطعه بامزون» ليست طلبية', [isFeedbackText('سيد متوفر 11 قطعه بامزون'), looksLikeOrderText('سيد متوفر 11 قطعه بامزون')], [true, false]);
+  check('1214 #5 «2027/4 ⏎ 247 قطعة» ليست طلبية', [isFeedbackText('2027/4\n247 قطعة'), looksLikeOrderText('2027/4\n247 قطعة')], [true, false]);
+  check('1214 «ص النور ⏎ متوفر Pandev 10» تبقى طلبية', isFeedbackText('ص النور\nPandev 40 (10)\nمتوفر بالمذخر'), false);
+  check('1214 #6 «mondokos/300+»', show('ص/ الرافدين\nmondokos/300+\n@265867115913236'), ['الرافدين', null, null, ['mondokos=300+0']]);
+  check('1214 #7 «اختصاص اطفال / كلاس B» ملاحظة لا صنف',
+    show('ص اوروك\nعدد 10 > Azitro susp\nعدد 10 > Azitro 250 mg\n\nالى د.ايهاب الشريفي\nاختصاص اطفال / كلاس B\nجهزت م الغدير ..'),
+    ['اوروك', null, 'الغدير', ['Azitro susp=10+0', 'Azitro 250 mg=10+0']]);
+  check('1214 #8 «Devit 10,000 cap ⏎ العدد 50 ⏎ بونص 20%»',
+    show('صيدلية نبع النقاء\nDevit 10,000 cap\nالعدد 50\nبونص 20%\nتجهز ترانزيت عبر مذخر التميز او الاتحاد'), ['نبع النقاء', null, 'التميز', ['Devit 10000 cap=50+10']]);
+  const cat = [{ id: 1, name: 'Bleedaceas amp' }, { id: 2, name: 'Phytmenodine K1 10mg' }, { id: 3, name: 'Phytmenodine K1 2mg' },
+    { id: 4, name: 'Osetron 8mg 4ml 5 amp' }, { id: 6, name: 'Monodoks 100mg' }, { id: 7, name: 'DEVIT 3 10.000IU 30CAP' },
+    { id: 8, name: 'DEVIT 3 50.000IU 4CAP' }, { id: 9, name: 'DEVIT 3 5.000IU 30CAP' }, { id: 10, name: 'Vitamin C 1000mg' }];
+  const link = (n) => brandDoseFallback(n, cat)?.canonicalItem?.id ?? null;
+  check('1214 #1 «بليداسيز» ← Bleedaceas amp', link('بليداسيز'), 1);
+  check('1214 #2 «Vitamin k1 / 10mg / Haver» ← Phytmenodine K1 10mg (لا عائلة Vitamin C)', link('Vitamin k1 / 10mg / Haver'), 2);
+  check('1214 #3 «Ostern» ← Osetron', link('Ostern'), 4);
+  check('1214 #3 «Ostern» مع جرعتين للعلامة ⇒ لا ربط', brandDoseFallback('Ostern', [...cat, { id: 5, name: 'Osetron 4mg 2ml 5 amp' }])?.canonicalItem ?? null, null);
+  check('1214 #6 «mondokos» ← Monodoks 100mg', link('mondokos'), 6);
+  check('1214 #8 «Devit 10000 cap» ← DEVIT 3 10.000IU (10000 جرعة لا عدد كبسولات)', link('Devit 10000 cap'), 7);
+  check('1214 «Devit 5000 30cap» ← 5.000IU', link('Devit 5000 30cap'), 9);
+}
+// [/1214]
 
 console.log(failed ? `\n✗ ${failed} فشل` : '\n✓ كلها ناجحة');
 process.exit(failed ? 1 : 0);
