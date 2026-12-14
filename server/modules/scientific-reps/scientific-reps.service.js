@@ -3131,7 +3131,12 @@ async function resolveGroupSales(repIds, query, select, viewerId) {
         if (s.id == null) continue;
         if (sharedItems && !sharedItems.has(s.itemId)) continue;
         const prev = byId.get(s.id);
-        if (!prev || tierRank(s) > tierRank(prev)) byId.set(s.id, s);
+        // سطور مصدر (?sourceLines): لمن حُسب كل سطر داخل المجموعة — يكشف مندوباً من محافظة
+        // أخرى دخل قائمة بغداد (مثلاً بلا ليدر مدير له).
+        const via = query.sourceLines && r.rep?.name
+          ? [...new Set([...(prev?._via ?? []), r.rep.name])] : undefined;
+        if (!prev || tierRank(s) > tierRank(prev)) byId.set(s.id, via ? { ...s, _via: via } : s);
+        else if (via) prev._via = via;
       }
       for (const l of r.areaLinks) areas.set(l.area.id, l);
       for (const l of r.itemLinks) items.set(l.item.id, l);
@@ -3409,6 +3414,7 @@ async function buildReport(resolved, query) {
         type: String(s.recordType ?? '').trim().toLowerCase() === 'return' ? 'return' : 'sale',
         item: s.item?.name ?? null, area: s.area?.name ?? null, pharmacy: s.customer?.name ?? null,
         rep: s.representative?.name ?? null, quantity: s.quantity, value: s.totalValue,
+        via: s._via?.join('، ') ?? null,
         currency: s.uploadedFile?.detectedCurrency ?? null,
         raw: raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null,
       };

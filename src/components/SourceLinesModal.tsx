@@ -10,6 +10,8 @@ interface Line {
   date: string | null; type: 'sale' | 'return';
   item: string | null; area: string | null; pharmacy: string | null; rep: string | null;
   quantity: number; value: number; currency: string | null;
+  /** تقرير مجموعة: المندوب العلمي (أو أكثر) الذي حُسب له السطر */
+  via?: string | null;
   raw: Record<string, unknown> | null;
 }
 
@@ -80,19 +82,21 @@ export default function SourceLinesModal({ url, title, headers, onClose }: {
     ['التاريخ', l => l.date], ['النوع', l => (l.type === 'return' ? 'إرجاع' : 'مبيع')], ['الصيدلية', l => l.pharmacy],
     ['المنطقة', l => l.area], ['الايتم', l => l.item], ['الكمية', l => l.quantity], ['القيمة', l => l.value], ['المندوب', l => l.rep],
   ];
+  const hasVia = useMemo(() => (rows ?? []).some(r => r.via), [rows]);
   const cellsOf = (l: Line): unknown[] => {
-    if (!useRaw) return parsedCols.map(([, f]) => f(l));
+    const lead = hasVia ? [l.via ?? ''] : [];
+    if (!useRaw) return [...lead, ...parsedCols.map(([, f]) => f(l))];
     const m = rawOf.get(l);
-    return m ? cols.map(c => m[c]) : cols.map(() => '');
+    return [...lead, ...(m ? cols.map(c => m[c]) : cols.map(() => ''))];
   };
-  const heads = useRaw ? labels : parsedCols.map(([h]) => h);
+  const heads = [...(hasVia ? ['محسوب على'] : []), ...(useRaw ? labels : parsedCols.map(([h]) => h))];
 
   const filtered = useMemo(() => {
     if (!rows) return [];
     const terms = norm(q.trim()).split(/\s+/).filter(Boolean);
     if (!terms.length) return rows;
     return rows.filter(l => {
-      const hay = norm([l.date, l.item, l.area, l.pharmacy, l.rep, ...Object.values(l.raw ?? {})].map(v => (v == null ? '' : String(v))).join(' '));
+      const hay = norm([l.via, l.date, l.item, l.area, l.pharmacy, l.rep, ...Object.values(l.raw ?? {})].map(v => (v == null ? '' : String(v))).join(' '));
       return terms.every(t => hay.includes(t));
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -137,7 +141,7 @@ export default function SourceLinesModal({ url, title, headers, onClose }: {
                 {shown.map((l, i) => (
                   <tr key={i} style={{ background: l.type === 'return' ? '#fef2f2' : i % 2 ? '#f8fafc' : '#fff' }}>
                     <td style={{ ...tdSt, color: '#94a3b8' }}>{i + 1}</td>
-                    {cellsOf(l).map((v, j) => <td key={j} style={tdSt}>{fmtCell(v)}</td>)}
+                    {cellsOf(l).map((v, j) => <td key={j} style={j === 0 && hasVia ? { ...tdSt, fontWeight: 700, color: '#4338ca' } : tdSt}>{fmtCell(v)}</td>)}
                   </tr>
                 ))}
               </tbody>
