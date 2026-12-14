@@ -142,7 +142,8 @@ export async function backfillMercatoManualRows() {
  */
 export async function repairCrossPersonAlignment({ dryRun = false } = {}) {
   const rows = await prisma.sale.findMany({
-    where: { OR: MANUAL_SOURCE_FILTERS, rawData: { contains: '"scientificRep":"' } },
+    // كل مصادر الطلبيات («…-order»: wa_group-order وغيرها) + الفاتورة اليدوية — لا القائمة الثابتة.
+    where: { AND: [{ rawData: { contains: '"scientificRep":"' } }, { OR: [...MANUAL_SOURCE_FILTERS, { rawData: { contains: '-order"' } }] }] },
     select: { id: true, userId: true, uploadedFileId: true, rawData: true, representative: { select: { name: true } } },
   });
   const indexByFile = new Map(), headersByFile = new Map();
@@ -150,6 +151,7 @@ export async function repairCrossPersonAlignment({ dryRun = false } = {}) {
   for (const s of rows) {
     try {
       let raw; try { raw = JSON.parse(s.rawData); } catch { continue; }
+      if (!isManualInvoiceSource(raw?.source)) continue;
       const current = s.representative?.name ?? '';
       if (!indexByFile.has(s.uploadedFileId)) indexByFile.set(s.uploadedFileId, await loadFileRepIndex(s.uploadedFileId).catch(() => null));
       const index = indexByFile.get(s.uploadedFileId);
