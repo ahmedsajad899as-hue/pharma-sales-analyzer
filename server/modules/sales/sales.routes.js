@@ -154,6 +154,37 @@ router.post('/sales/condition-dofied-pull', async (req, res) => {
 });
 
 /**
+ * «المرفوعات السابقة» في نافذة لكوديشن المحافظات (2026-12-14): GET قائمة رفعات صفوف
+ * مسوقي المحافظات في ملفات لكوديشن المكتب، وPOST /delete { all | batchIds } يمسحها.
+ * نفس صلاحية السحب من دوفايد (ميزة province_condition_import، وليس مندوباً علمياً).
+ */
+async function provinceUploadsGate(req) {
+  const { userFeatureOn } = await import('../../lib/userFeatures.js');
+  const { default: prisma } = await import('../../lib/prisma.js');
+  const u = await prisma.user.findUnique({ where: { id: req.user.id }, select: { role: true, permissions: true, isActive: true } });
+  if (!u?.isActive || u.role === 'scientific_rep' || !userFeatureOn(u, 'province_condition_import')) {
+    throw Object.assign(new Error('هذه الميزة غير مفعّلة لحسابك'), { status: 403 });
+  }
+}
+router.get('/sales/province-condition-uploads', async (req, res) => {
+  try {
+    await provinceUploadsGate(req);
+    const { listProvinceUploads } = await import('../../lib/provinceConditionPurge.js');
+    res.json({ success: true, data: await listProvinceUploads(req.user.id) });
+  } catch (e) { res.status(e?.status || 500).json({ success: false, error: e?.message || 'تعذّر التحميل' }); }
+});
+router.post('/sales/province-condition-uploads/delete', async (req, res) => {
+  try {
+    await provinceUploadsGate(req);
+    const all = req.body?.all === true;
+    const batchIds = Array.isArray(req.body?.batchIds) ? req.body.batchIds : [];
+    if (!all && !batchIds.length) return res.status(400).json({ success: false, error: 'حدّد ما يُمسح' });
+    const { purgeProvinceUploads } = await import('../../lib/provinceConditionPurge.js');
+    res.json({ success: true, data: await purgeProvinceUploads(req.user.id, { all, batchIds }) });
+  } catch (e) { res.status(e?.status || 500).json({ success: false, error: e?.message || 'تعذّر المسح' }); }
+});
+
+/**
  * PUT /api/active-files
  * JSON: { fileIds: number[] } — صورة «الملفات المفعّلة» بمتصفح هذا الحساب، كي
  * تستعملها الميزات التي تعمل بلا متصفح (بوت تلكرام) فتطابق أرقام التطبيق.

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import SmartSuggestInput from './SmartSuggestInput';
+import ProvinceUploadsPanel from './ProvinceUploadsPanel';
 
 /**
  * Modal for company_manager / team_leader: download a personal Excel template
@@ -202,6 +203,7 @@ export default function WarehouseGapImportModal({ token, onClose, onSaved, onPro
   const [remember, setRemember] = useState<Remember[]>([]);
   const [matchMsg, setMatchMsg] = useState('');
   const [savedNote, setSavedNote] = useState('');
+  const [showUploads, setShowUploads] = useState(false);
 
   useEffect(() => {
     fetch(`${API}/api/sales/warehouse-gap-scope`, { headers: authH })
@@ -399,6 +401,7 @@ export default function WarehouseGapImportModal({ token, onClose, onSaved, onPro
       notes: r.notes.trim() || undefined,
       province: r.province.trim() || undefined,
       source: 'warehouse-gap-template',
+      ...(provinceMode ? { channel: 'province' } : {}),
     }));
 
   const doSave = async (payloadRows: any[], rememberItems: Remember[] = []): Promise<{ added: number; skipped: number; fileId?: number } | null> => {
@@ -740,12 +743,22 @@ export default function WarehouseGapImportModal({ token, onClose, onSaved, onPro
             </span>
           )}
           <button onClick={addManualRow} style={addBtn}>✍️ إضافة صف يدوياً هنا</button>
+          {provinceMode && (
+            <button onClick={() => setShowUploads(v => !v)}
+              style={{ ...addBtn, borderColor: '#fca5a5', color: '#b91c1c', background: showUploads ? '#fee2e2' : '#fff' }}>
+              🗂️ المرفوعات السابقة / مسح
+            </button>
+          )}
           {provinceMode && rows.length > 0 && (
             <button onClick={() => (matchOpen ? setMatchOpen(false) : runMatch(rows))} disabled={matching} style={matchBtn}>
               {matching ? '⏳ جاري المطابقة…' : `🔗 مطابقة الأسماء مع النظام${unresolvedRows ? ` (${unresolvedRows} صف)` : ''}`}
             </button>
           )}
         </div>
+
+        {provinceMode && showUploads && (
+          <ProvinceUploadsPanel token={token} onChanged={(m) => (onProgress ?? (() => {}))(m)} />
+        )}
 
         {provinceMode && dofiedMsg && (
           <div style={{ ...warnBox, background: '#eef2ff', borderColor: '#c7d2fe', color: '#3730a3', fontWeight: 700 }}>☁️ دوفايد: {dofiedMsg}</div>
