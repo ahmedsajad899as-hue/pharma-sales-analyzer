@@ -3204,6 +3204,15 @@ async function loadRowProvinceCtx() {
 }
 /** محافظة صف واحد كما يعدّها مبيع المسوّق في المحافظة (rowProvinceTotals) — '' إن لم تُعرف. */
 function rowProvinceOf(s, { lookup, byId, byName }) {
+  // صف ملف المسوقين يحمل محافظته صراحةً (rawData.province من client_city/اسم المسوق) — تُقدَّم على
+  // محافظة المنطقة: أسماء المناطق تتكرر بين المحافظات («حي العامل»، «حي الحسين» في بغداد،
+  // «شارع الاطباء» في واسط) فكان صف مسوق كربلاء يُنسب لبغداد ويسقط من محافظته (12-14: 52 صفاً).
+  if (typeof s.rawData === 'string' && s.rawData.includes('"province":"')) {
+    let raw = null;
+    try { raw = JSON.parse(s.rawData); } catch { raw = null; }
+    const own = raw?.province && (raw.channel === 'province' || raw.source === 'warehouse-gap-template') ? matchProvinceName(raw.province, lookup)?.name : '';
+    if (own) return own;
+  }
   const areaName = s.area?.name && s.area.name.trim() !== 'غير محدد' ? s.area.name : '';
   // منطقة «غير محدد» (صفوف ملف المسوقين بلا منطقة) مسنَدة لبغداد في الإنتاج — محافظتها لا تُعتمد،
   // وإلا ذهب لكوديشن كل مسوق لبغداد وسقط من محافظته (12-03). المحافظة من عمود الصف نفسه.
