@@ -1338,7 +1338,9 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
             <div style={{ margin: '0 0 8px', padding: '7px 10px', borderRadius: 10, background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: 12.5, lineHeight: 1.7 }}>
               ⚠️ {all.length} اسم في ملف المسوقين لا يطابق أي مسوّق في التطبيق — {fmtVal(sum)} {currencyLabel} لا تُحسب لأحد
               (لذلك لكوديشن الصفحة أقل من الملف). تظهر بالأحمر تحت محافظتها؛ اربطها من زر «غير مربوط» أو 🔗 بجانب المسوّق الصحيح.
-              {orphans.length > 0 && <div style={{ marginTop: 3 }}>بلا محافظة معروفة: {orphans.map(u => `${u.name} (${fmtVal(u.value)} · ${u.rows} صف)`).join('، ')}</div>}
+              <div style={{ marginTop: 3, fontWeight: 700 }}>
+                {all.map(u => `${u.name} — ${u.province && !orphans.includes(u) ? u.province : 'بلا محافظة معروفة'} (${fmtVal(u.value)} · ${u.rows} صف)`).join('، ')}
+              </div>
             </div>
           );
         })()}
