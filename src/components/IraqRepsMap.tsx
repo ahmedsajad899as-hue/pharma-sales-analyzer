@@ -118,7 +118,8 @@ const FULL_DIR = new Map<string, { teams: any[]; t: number }>();
 // v7: تُسقط ردوداً فارغة خُزّنت من 502 أثناء إعادة تشغيل السيرفر
 // v8: province-map أعاد [] للمسوقين دقائق (12-03، خطأ groupBy) وخُزّن — الصفحة الباقية بالذاكرة لا تعيد الجلب
 // v9: عرض المسوقين لغير مديرهم — أرقام الفرق كانت تمحو أرقام المسوقين
-const LS_PREFIX = 'iqmap:v10:';
+// v11: مسح ملف المسوقين 12-14 — أرقام قديمة بقيت بالمتصفح
+const LS_PREFIX = 'iqmap:v11:';
 const LS_MAX = 24;
 const FRESH_MS = 3 * 60 * 1000;
 // 502/503/504 أو انقطاع (إعادة تشغيل السيرفر عند النشر): يُعاد الطلب بدل اعتبار الرد «لا بيانات».
@@ -157,6 +158,20 @@ function cacheSet(k: string, v: any) {
     }
     if (keys.length > LS_MAX) keys.sort((x, y) => x.t - y.t).slice(0, keys.length - LS_MAX).forEach(x => localStorage.removeItem(x.k));
   } catch { /* امتلاء/حظر — الذاكرة تكفي */ }
+}
+/** يرمي المخبأ كله (ذاكرة + localStorage). مفاتيحه تحمل conditionRev الذي يعود 0 مع كل تحميل
+ *  للصفحة، فبعد مسح/حفظ ثم تحديث كانت الأرقام القديمة تُعرض كأنها حديثة (12-14: مسح ملف المسوقين). */
+function cacheClearAll() {
+  MEM.clear(); FULL_DIR.clear();
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k?.startsWith(LS_PREFIX)) keys.push(k); }
+    keys.forEach(k => localStorage.removeItem(k));
+  } catch { /* تخزين غير متاح */ }
+}
+if (typeof window !== 'undefined') {
+  window.addEventListener('report-data-changed', cacheClearAll);
+  window.addEventListener('sales-files-changed', cacheClearAll);
 }
 const packSales = (r: SalesRows) => ({ prov: [...r.prov], pc: r.pc, bga: r.bga });
 const unpackSales = (v: any): SalesRows => ({ prov: new Map(v?.prov ?? []), pc: v?.pc ?? [], bga: v?.bga ?? [] });
