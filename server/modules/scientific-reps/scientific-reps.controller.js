@@ -126,6 +126,7 @@ export async function getGroupReport(req, res, next) {
       recordType: req.query.recordType || null,
       excludePharmacy: req.query.excludePharmacy === '1',
       excludeCommercial: req.query.excludeCommercial === '1',
+      sourceLines: ['office', 'mercato', 'condition'].includes(req.query.sourceLines) ? req.query.sourceLines : undefined,
     };
     const report = await svc.getGroupReport(repIds, String(req.query.label || ''), applyMonth(query, req.query.month), req.user?.id ?? null);
     res.json({ success: true, data: report });
@@ -443,6 +444,7 @@ export async function getRepReport(req, res, next) {
       liquidation: req.query.liquidation === '1', // تقرير «مندوبين المحافظات»: مبيعات مؤكدة + ميركاتو واللكوديشن باسمه
       iqdRate: req.query.iqdRate,
       province: req.query.province || undefined,
+      sourceLines: ['office', 'mercato', 'condition'].includes(req.query.sourceLines) ? req.query.sourceLines : undefined,
     };
     const report = await svc.getReport(id, applyMonth(query, req.query.month), req.user?.id ?? null);
     res.json({ success: true, data: report });

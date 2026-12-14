@@ -3393,6 +3393,29 @@ async function buildReport(resolved, query) {
   const isConditionRow   = s => !!s.transit || isConditionFileRow(s);
   const conditionRows    = salesForAggregation.filter(isConditionRow);
   const conditionOrderRows = rawSales.filter(s => isConditionRow(s) && isOrderRow(s));
+
+  // ?sourceLines=office|mercato|condition — سطور مصدر واحد كما وردت في الملف (rawData)،
+  // لسهم صندوق Office/Mercato/Liquidation في التقرير. نفس فرز bySource أدناه بالضبط
+  // (ميركاتو بدون ملف اللكوديشن، كسطر Mercato المعروض).
+  if (query.sourceLines) {
+    const pickSrc = query.sourceLines === 'office' ? isOfficeSrc
+      : query.sourceLines === 'mercato' ? (s => isMercatoSrc(s) && !isConditionFileRow(s))
+      : isConditionRow;
+    const lines = rawSales.filter(pickSrc).map(s => {
+      let raw = s.rawData;
+      if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch { raw = null; } }
+      return {
+        date: s.saleDate ? new Date(s.saleDate).toISOString().slice(0, 10) : null,
+        type: String(s.recordType ?? '').trim().toLowerCase() === 'return' ? 'return' : 'sale',
+        item: s.item?.name ?? null, area: s.area?.name ?? null, pharmacy: s.customer?.name ?? null,
+        rep: s.representative?.name ?? null, quantity: s.quantity, value: s.totalValue,
+        currency: s.uploadedFile?.detectedCurrency ?? null,
+        raw: raw && typeof raw === 'object' && !Array.isArray(raw) ? raw : null,
+      };
+    });
+    lines.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    return { sourceLines: query.sourceLines, rows: lines };
+  }
   const bySource = (officeRows.length > 0 || mercatoRows.length > 0 || conditionRows.length > 0) ? {
     office:     { totalQuantity: aggregateSalesWithReps(officeRows).totals.totalQuantity,  totalValue: aggregateSalesWithReps(officeRows).totals.totalValue,  orderCount: countDistinctOrders(officeOrderRows) },
     mercato:    { totalQuantity: aggregateSalesWithReps(mercatoRows).totals.totalQuantity, totalValue: aggregateSalesWithReps(mercatoRows).totals.totalValue, orderCount: countDistinctOrders(mercatoOrderRows) },

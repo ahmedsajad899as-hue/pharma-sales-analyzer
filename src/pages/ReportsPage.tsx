@@ -12,6 +12,7 @@ import { sendEngagementPing } from '../lib/engagementPing';
 import IraqRepsMap from '../components/IraqRepsMap';
 import AllProvincesLiquidation from '../components/AllProvincesLiquidation';
 import WarehouseGapImportModal from '../components/WarehouseGapImportModal';
+import SourceLinesModal from '../components/SourceLinesModal';
 import { useExternalRepLinks, ExternalLinkMark } from '../components/ExternalLinkMark';
 import { useRepPeriods, periodName, startsAfter, RepPeriodNote, type RepPeriod } from '../components/RepPeriods';
 import MonthChips, { useSalesMonths, monthDateRange, MONTH_CUSTOM } from '../components/MonthChips';
@@ -1061,6 +1062,8 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
   const { token, user, getDefaultReportView, hasFeature } = useAuth();
   const { t } = useLanguage();
   const authH = () => ({ Authorization: `Bearer ${token}` });
+  // سهم صندوق Office/Mercato/Liquidation ← سطور ذلك المصدر كما في الملف (SourceLinesModal)
+  const [srcLines, setSrcLines] = useState<{ url: string; title: string } | null>(null);
   const [mode, setMode]           = useState<Mode>(() => {
     const saved = sessionStorage.getItem('rpt_mode') as Mode | null;
     return (saved && (SHOW_COMMERCIAL_MODE || saved !== 'commercial')) ? saved : 'scientific';
@@ -6171,6 +6174,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
         );
       })()}
 
+      {srcLines && <SourceLinesModal url={srcLines.url} title={srcLines.title} headers={authH()} onClose={() => setSrcLines(null)} />}
       {/* ─── Scientific Rep Report ─── */}
       {repMode === 'scientific' && sciReport?.period && !isGroupId(sciRepId) && (
         <RepPeriodNote period={sciReport.period} name={sciReport.repName} />
@@ -6199,20 +6203,34 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
         // صندوق واحد مدمج (قيمة + عدد طلبيات معاً) لكل مصدر ملف — Office/Mercato
         // بدل الشرح العربي الطويل، للدلالة المختصرة فقط.
         const condNetVal = (src?.condition?.totalValue ?? 0) - (sciReturnsReport?.bySource?.condition?.totalValue ?? 0);
+        const srcArrow = (kind: 'office' | 'mercato' | 'condition', label: string) => (
+          <button type="button" title={`عرض سطور ${label} كما في الملف`}
+            onClick={() => {
+              const req = sciReportReq(sciRepId);
+              if (!req) return;
+              setSrcLines({ url: `${req.base}&sourceLines=${kind}`, title: `${label} — ${sciReport.repName ?? ''}` });
+            }}
+            style={{ width: 22, height: 22, padding: 0, border: '1px solid #c7d2fe', background: '#eef2ff', color: '#4338ca', borderRadius: 6, cursor: 'pointer', fontSize: 12, fontWeight: 800, lineHeight: 1 }}>
+            ‹
+          </button>
+        );
         const renderSourceBox = (officeValStr: string, mercatoValStr: string, officeColor: string, mercatoColor: string, officeCount: number, mercatoCount: number,
           liq?: { valStr: string; color: string; count: number } | null) => (
           <div style={{ background: '#f8fafc', border: '1.5px solid #e2e8f0', borderRadius: 10, padding: '8px 14px', display: 'flex', alignItems: 'center', boxShadow: '0 2px 8px rgba(0,0,0,.06)' }}
             title="توزيع القيمة وعدد الطلبيات حسب مصدر الملف (Office = ملف المكتب، Mercato = ميركاتو)">
-            <div style={{ display: 'grid', gridTemplateColumns: 'auto auto auto', columnGap: 8, rowGap: 5, alignItems: 'center' }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'auto auto auto auto', columnGap: 8, rowGap: 5, alignItems: 'center' }}>
               {!provLiqReport && (<>
+                {srcArrow('office', 'Office')}
                 <Icon name="navOrgStructure" size={13} style={{ color: '#64748b' }} />
                 <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b' }}>Office</span>
                 <span style={{ fontSize: 12.5, fontWeight: 800, color: officeColor, whiteSpace: 'nowrap' }}>{officeValStr} <span style={{ fontSize: 14, fontWeight: 800, color: '#1d4ed8' }}>· {fmt(officeCount)}🧾</span></span>
               </>)}
+              {srcArrow('mercato', 'Mercato')}
               <Icon name="pharmacy" size={13} style={{ color: '#64748b' }} />
               <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b' }}>Mercato</span>
               <span style={{ fontSize: 12.5, fontWeight: 800, color: mercatoColor, whiteSpace: 'nowrap' }}>{mercatoValStr} <span style={{ fontSize: 14, fontWeight: 800, color: '#1d4ed8' }}>· {fmt(mercatoCount)}🧾</span></span>
               {liq && (<>
+                {srcArrow('condition', provLiqReport ? 'مبيعات المندوب' : 'Liquidation')}
                 <Icon name="uploadSales" size={13} style={{ color: '#64748b' }} />
                 <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b' }} title={provLiqReport ? 'المبيع المؤكد في صفحة «مبيعات المندوبين»، عدا الموجود منه في Mercato' : 'ملف اللكوديشن (طلبيات البوت والفواتير) + طلبيات الترانزيت من ملف المكتب — مفصول عن Mercato وOffice'}>{provLiqReport ? 'مبيعات المندوب' : 'Liquidation'}</span>
                 <span style={{ fontSize: 12.5, fontWeight: 800, color: liq.color, whiteSpace: 'nowrap' }}>{liq.valStr} <span style={{ fontSize: 14, fontWeight: 800, color: '#1d4ed8' }}>· {fmt(liq.count)}🧾</span></span>
