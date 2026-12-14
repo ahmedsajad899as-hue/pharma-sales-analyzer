@@ -2889,9 +2889,22 @@ export async function loadFileRepIndex(fileId) {
   // مسجّلاً آخر لا يُطابَق عليه (بابل 2026-12-11: «حسن خالد» العلمي صار «حسن خالد سامي» المسوق).
   const [sci, users] = await Promise.all([
     prisma.scientificRepresentative.findMany({ where: { isActive: true }, select: { name: true } }),
-    prisma.user.findMany({ where: { isActive: true, displayName: { not: null } }, select: { displayName: true } }),
+    prisma.user.findMany({ where: { isActive: true }, select: { displayName: true, username: true } }),
   ]);
-  index._registered = new Set([...sci.map(r => r.name), ...users.map(u => u.displayName)].map(n => normalizeItemKey(repCoreName(String(n ?? '')) || String(n ?? ''))).filter(Boolean));
+  const regKey = (n) => normalizeItemKey(repCoreName(String(n ?? '')) || String(n ?? ''));
+  // [1215] اسم الدخول اسمٌ مسجّل أيضاً: حساب أُعيدت تسميته («حسين علي» ← «حسين فاضل») تبقى طلبياته
+  // القديمة باسمه السابق = اسم دخوله، وبدونه مُدَّ «حسين علي» (ذي قار) إلى «حسين علي عبدالله» (الرصافة).
+  index._registered = new Set([...sci.map(r => r.name), ...users.flatMap(u => [u.displayName, u.username])].map(regKey).filter(Boolean));
+  // اسم الدخول ← الاسم الحالي، حين لا يكون اسم الدخول اسماً حالياً لأحد (وإلا فهو ملتبس).
+  const displayKeys = new Set(users.map(u => regKey(u.displayName)).filter(Boolean));
+  const loginToCurrent = new Map(), clash = new Set();
+  for (const u of users) {
+    const lk = regKey(u.username), cur = String(u.displayName ?? '').trim();
+    if (!lk || !cur || lk === regKey(cur) || displayKeys.has(lk)) continue;
+    if (loginToCurrent.has(lk) && loginToCurrent.get(lk) !== cur) clash.add(lk); else loginToCurrent.set(lk, cur);
+  }
+  for (const k of clash) loginToCurrent.delete(k);
+  index._loginToCurrent = loginToCurrent;
   return index;
 }
 
