@@ -1566,24 +1566,38 @@ export async function getMarketerFileNames(id, query = {}) {
       })
     : [];
   const fileOf = new Map(condFiles.map(f => [f.id, f]));
-  const base = { uploadedFileId: { in: condFiles.map(f => f.id) }, isHidden: false, recordType: 'sale' };
+  // صفوف ملف المسوقين فقط (2026-12-14): ملف اللكوديشن مشترك مع طلبيات البوت/فواتير العلميين،
+  // فكانت أسماء العلميين («حسين ثابت»، «امير مضر») تظهر في نافذة ربط المسوّق.
+  const { isProvinceUploadRow } = await import('../../lib/provinceConditionPurge.js');
+  const base = { uploadedFileId: { in: condFiles.map(f => f.id) }, isHidden: false, recordType: 'sale', rawData: { contains: '"source":"warehouse-gap-template"' } };
   const range = dateRangeWhere({ startDate: query.startDate, endDate: query.endDate });
-  const groupFor = (where) => condFiles.length
-    ? prisma.sale.groupBy({ by: ['representativeId', 'uploadedFileId'], where, _count: { _all: true }, _sum: { totalValue: true } })
-    : Promise.resolve([]);
+  const groupFor = async (where) => {
+    if (!condFiles.length) return new Map();
+    const out = new Map();
+    let cursor = 0;
+    for (;;) {
+      const rows = await prisma.sale.findMany({
+        where: { ...where, id: { gt: cursor } }, orderBy: { id: 'asc' }, take: 5000,
+        select: { id: true, representativeId: true, uploadedFileId: true, totalValue: true, rawData: true, representative: { select: { name: true } } },
+      });
+      if (!rows.length) break;
+      cursor = rows[rows.length - 1].id;
+      for (const s of rows) {
+        let raw = {};
+        try { raw = JSON.parse(s.rawData || '{}') || {}; } catch { /* */ }
+        if (s.representativeId == null || !isProvinceUploadRow(raw, s.representative?.name)) continue;
+        const cur = out.get(s.representativeId) ?? { rows: 0, value: 0 };
+        cur.rows += 1;
+        cur.value += saleValueUSD({ totalValue: s.totalValue ?? 0, uploadedFile: fileOf.get(s.uploadedFileId) });
+        out.set(s.representativeId, cur);
+      }
+    }
+    return out;
+  };
   // أسماء الفترة المختارة؛ إن خلت (ملف شهر آخر) فكل أسماء الملف
-  let groups = await groupFor({ ...base, ...range });
-  const inPeriod = groups.length > 0 || !Object.keys(range).length;
-  if (!groups.length && Object.keys(range).length) groups = await groupFor(base);
-
-  const byRep = new Map();
-  for (const g of groups) {
-    const f = fileOf.get(g.uploadedFileId);
-    const usd = saleValueUSD({ totalValue: g._sum.totalValue ?? 0, uploadedFile: f });
-    const cur = byRep.get(g.representativeId) ?? { rows: 0, value: 0 };
-    cur.rows += g._count._all; cur.value += usd;
-    byRep.set(g.representativeId, cur);
-  }
+  let byRep = await groupFor({ ...base, ...range });
+  const inPeriod = byRep.size > 0 || !Object.keys(range).length;
+  if (!byRep.size && Object.keys(range).length) byRep = await groupFor(base);
   const medReps = byRep.size
     ? await prisma.medicalRepresentative.findMany({ where: { id: { in: [...byRep.keys()] } }, select: { id: true, name: true } })
     : [];
