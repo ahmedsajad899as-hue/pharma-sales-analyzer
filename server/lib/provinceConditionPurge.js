@@ -80,7 +80,7 @@ export async function listProvinceUploads(userId) {
       batchId: b.batchId, fileId: b.fileId, name: m?.originalName || 'صفوف بلا رفعة', uploadedAt: m?.uploadedAt ?? null,
       uploadedBy: m?.uploadedBy ?? null, rows: b.rows, orders: b.orders.size, total: Math.round(b.total), from: b.from, to: b.to,
     };
-  }).sort((a, b) => String(b.uploadedAt ?? '').localeCompare(String(a.uploadedAt ?? '')));
+  }).sort((a, b) => (b.uploadedAt ? new Date(b.uploadedAt).getTime() : 0) - (a.uploadedAt ? new Date(a.uploadedAt).getTime() : 0));
   return { rows: rows.length, orders: new Set(rows.map(r => String(r.raw.invoiceNumber ?? r.id))).size, batches };
 }
 
