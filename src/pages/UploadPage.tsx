@@ -303,6 +303,7 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
 
   // «إلغاء الكل» (2026-12-01): طلب واحد للسيرفر بدل مئات الطلبات المتوازية.
   const [cancellingAll, setCancellingAll] = useState(false);
+  const [pendingListOpen, setPendingListOpen] = useState(false);
   const cancelAllPending = useCallback(async () => {
     const ids = pendingOrders.map(o => o.id);
     if (!ids.length) return;
@@ -1228,7 +1229,11 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
               </button>
             )}
           </div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <button onClick={() => setPendingListOpen(v => !v)}
+            style={{ width: '100%', padding: '7px', background: '#fff', color: '#92400e', border: '1px dashed #fbbf24', borderRadius: 8, fontWeight: 800, fontSize: 12.5, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+            {pendingListOpen ? '▲ طيّ الطلبيات' : `▼ عرض الطلبيات (${pendingOrders.length})`}
+          </button>
+          {pendingListOpen && <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
             {pendingOrders.map(o => (
               <div key={o.id} style={{ display: 'flex', alignItems: 'center', gap: 6, background: '#fff', border: '1px solid #fde68a', borderRadius: 8, padding: '7px 8px' }}>
                 <div onClick={() => { if (loadingOrder == null) reviewOrder(o.id); }} style={{ flex: 1, minWidth: 0, cursor: 'pointer' }}>
@@ -1258,7 +1263,7 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
                 </button>
               </div>
             ))}
-          </div>
+          </div>}
         </div>
       )}
 
@@ -1319,7 +1324,11 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
               </div>
             </div>
           )}
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <button onClick={() => setPendingListOpen(v => !v)}
+            style={{ width: '100%', padding: '7px', background: '#fff', color: '#92400e', border: '1px dashed #fbbf24', borderRadius: 8, fontWeight: 800, fontSize: 12.5, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
+            {pendingListOpen ? '▲ طيّ الطلبيات' : `▼ عرض الطلبيات (${pendingOrders.length})`}
+          </button>
+          {pendingListOpen && <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 6 }}>
             {pendingOrders.map(o => (
               <div key={o.id} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', background: '#fff', border: '1px solid #fde68a', borderRadius: 8, padding: '7px 10px' }}>
                 <span style={{ fontSize: 12.5, fontWeight: 600, color: '#1f2937' }}>
@@ -1374,7 +1383,7 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
                 </button>
               </div>
             ))}
-          </div>
+          </div>}
         </div>
       )}
 
