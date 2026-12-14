@@ -4940,7 +4940,8 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
             )}
             <MonthChips months={monthsState.months} undatedCount={monthsState.undatedCount} value={selMonth} onChange={monthsState.setMonth} loading={monthsState.loading} />
             <span style={{ flex: 1 }} />
-            {provLiquidation && (
+            {/* العلميون: /province-teams/all-lines — المسوقون: /scientific-reps/marketer-all-lines */}
+            {(
               <button type="button" onClick={() => setShowAllProvLiq(true)}
                 title="كل سطور لكوديشن المحافظات: محافظة ← مندوب ← طلبياته — لكل الأيام أو اليوم فقط، مع فلتر محافظة / مندوب / ايتم"
                 style={{ border: '1px solid #0f766e', background: '#0f766e', color: '#fff', borderRadius: 999, padding: '5px 14px', fontSize: 12.5, fontWeight: 800, cursor: 'pointer', whiteSpace: 'nowrap' }}>
@@ -4981,6 +4982,8 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
           {showAllProvLiq && (
             <AllProvincesLiquidation token={token} fileIds={activeFileIds} applyMonth={applyMonth} fmtVal={fmtVal}
               currencyLabel={fileCurrencyMode === 'USD' ? '$' : 'د.ع'} onClose={() => setShowAllProvLiq(false)}
+              marketerRepIds={provLiquidation ? undefined : provReps.map(r => Number(r.id)).filter(n => Number.isInteger(n) && n > 0)}
+              scopedProvinces={isMarketersManager ? marketersScope?.provinces : undefined}
               periodLabel={selMonth === 'all' ? 'الكل' : selMonth === 'none' ? 'بلا تاريخ' : selMonth === 'custom' ? `${fromDate} إلى ${toDate}` : selMonth} />
           )}
           {showProvCondition && token && (

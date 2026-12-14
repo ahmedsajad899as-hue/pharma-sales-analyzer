@@ -49,6 +49,7 @@ const PORT = process.env.PORT || 8080;
 const HEAVY_PATHS = [
   /^\/api\/scientific-reps\/province-map$/,
   /^\/api\/scientific-reps\/group-report$/,
+  /^\/api\/scientific-reps\/marketer-all-lines$/,
   /^\/api\/scientific-reps\/warehouse-summary$/,
   /^\/api\/scientific-reps\/rep-names\/check$/,
   /^\/api\/scientific-reps\/\d+\/report$/,

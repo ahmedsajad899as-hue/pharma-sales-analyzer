@@ -469,6 +469,46 @@ export async function getMarketerLines(req, res, next) {
   } catch (err) { next(err); }
 }
 
+// ── GET /api/scientific-reps/marketer-all-lines?repIds=&fileIds=&month=&day=YYYY-MM-DD ──
+// «لكوديشن كل المحافظات» في عرض المسوقين: سطور marketer-lines لكل مسوّق (بلا حصر محافظة)،
+// كل سطر بمحافظته (rowProvinceOf) وبلا بغداد — فمجموع المسوّق في محافظة = رقمه في الجدول.
+export async function getMarketerAllLines(req, res, next) {
+  try {
+    const repIds = [...new Set(String(req.query.repIds || '').split(',').map(Number).filter(n => Number.isInteger(n) && n > 0))].slice(0, 500);
+    const day = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.day ?? '')) ? String(req.query.day) : null;
+    const base = { fileIds: parseFileIds(req.query.fileIds || req.query.fileId), iqdRate: req.query.iqdRate };
+    const query = day ? applyMonth(base, day.slice(0, 7)) : applyMonth({ ...base, startDate: req.query.startDate || undefined, endDate: req.query.endDate || undefined }, req.query.month);
+    const reps = repIds.length ? await prisma.scientificRepresentative.findMany({
+      where: { id: { in: repIds } }, select: { id: true, name: true, user: { select: { displayName: true, username: true } } },
+    }) : [];
+    const nameOf = new Map(reps.map(r => [r.id, r.user?.displayName || r.user?.username || r.name]));
+    const norm = (x) => String(x ?? '').trim().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه');
+    const rows = [];
+    const seen = new Map(); // `${province}|${repId}` → rep
+    const failed = [];
+    let next_ = 0;
+    const worker = async () => {
+      while (next_ < reps.length) {
+        const rep = reps[next_++];
+        try {
+          const d = await svc.getMarketerLines(rep.id, query, req.user?.id ?? null);
+          for (const l of d.rows) {
+            if (!l.province || norm(l.province) === norm('بغداد')) continue;
+            if (day && l.date !== day) continue;
+            const repName = nameOf.get(rep.id) || d.repName;
+            rows.push({ ...l, repUserId: rep.id, repName, leaderName: '' });
+            seen.set(`${l.province}|${rep.id}`, { province: l.province, repUserId: rep.id, repName, leaderName: '' });
+          }
+        } catch (e) { failed.push(`${rep.id}:${e?.message}`); }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(4, reps.length) }, worker));
+    if (failed.length) console.log(`[marketer-all-lines] failed ${failed.join(' | ')}`);
+    rows.sort((a, b) => (b.date || '').localeCompare(a.date || '') || a.pharmacy.localeCompare(b.pharmacy, 'ar'));
+    res.json({ success: true, day, rows, reps: [...seen.values()] });
+  } catch (err) { next(err); }
+}
+
 // ── ملخص صافي المبيع + طلبيات المكتب/المذخر لكل المندوبين العلميين دفعة
 // واحدة — القائمة الثانوية «كل المندوبين العلميين» في تحليل التقارير ──────
 export async function getWarehouseSummaryAll(req, res, next) {

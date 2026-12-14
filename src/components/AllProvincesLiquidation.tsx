@@ -25,6 +25,10 @@ interface Props {
   currencyLabel: string;
   /** وصف فترة الصفحة (الشهر المختار) لاسم الملف وعنوان الصورة. */
   periodLabel?: string;
+  /** عرض المسوقين: معرّفات ScientificRepresentative للمسوقين → /api/scientific-reps/marketer-all-lines */
+  marketerRepIds?: number[];
+  /** مدير المسوقين: محافظاته فقط */
+  scopedProvinces?: string[];
   onClose: () => void;
 }
 
@@ -50,7 +54,11 @@ type Sum = { qty: number; bonus: number; usd: number; orders: Set<string> };
 const newSum = (): Sum => ({ qty: 0, bonus: 0, usd: 0, orders: new Set() });
 const addTo = (s: Sum, r: Line) => { s.qty += r.quantity; s.bonus += r.bonus || 0; s.usd += r.usd; s.orders.add(r.invoice || `${r.date}|${r.pharmacy}`); };
 
-export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fmtVal, currencyLabel, periodLabel, onClose }: Props) {
+const normP = (s: string) => String(s || '').trim().replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\s+/g, ' ');
+
+export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fmtVal, currencyLabel, periodLabel, marketerRepIds, scopedProvinces, onClose }: Props) {
+  const marketers = !!marketerRepIds;
+  const title = marketers ? 'لكوديشن مسوقي المحافظات' : 'لكوديشن كل المحافظات';
   // '' = فترة الصفحة (الشهر المختار)، وإلا يوم واحد YYYY-MM-DD
   const [day, setDay] = useState<string>('');
   const [rows, setRows] = useState<Line[]>([]);
@@ -76,11 +84,15 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
         const p = new URLSearchParams();
         if (day) p.set('day', day); else applyMonth(p);
         if (fileIds.length) p.set('fileIds', fileIds.join(','));
-        const r = await fetch(`/api/province-teams/all-lines?${p}`, { headers: { Authorization: `Bearer ${token}` }, signal: ac.signal });
+        if (marketers) p.set('repIds', (marketerRepIds ?? []).join(','));
+        const url = marketers ? `/api/scientific-reps/marketer-all-lines?${p}` : `/api/province-teams/all-lines?${p}`;
+        const r = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: ac.signal });
         const j = await r.json();
         if (!r.ok || j.success === false) throw new Error(j.message || 'تعذّر تحميل اللكوديشن');
-        setRows(j.rows ?? []);
-        setAllReps(j.reps ?? []);
+        const scope = scopedProvinces ? new Set(scopedProvinces.map(normP)) : null;
+        const inScope = (prov: string) => !scope || scope.has(normP(prov));
+        setRows(((j.rows ?? []) as Line[]).filter(r => inScope(r.province)));
+        setAllReps(((j.reps ?? []) as { province: string }[]).filter(r => inScope(r.province)) as any);
       } catch (e: any) { if (e.name !== 'AbortError') setErr(e.message || 'تعذّر تحميل اللكوديشن'); }
       finally { if (!ac.signal.aborted) setLoading(false); }
     })();
@@ -134,7 +146,7 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
   const period = day ? (day === today ? `اليوم ${day}` : day) : (periodLabel || 'الشهر المختار');
   const filterDesc = [province, repId !== '' ? reps.find(([id]) => id === repId)?.[1] : '', item, q.trim() ? `بحث «${q.trim()}»` : '']
     .filter(Boolean).join(' · ');
-  const fileBase = `لكوديشن كل المحافظات - ${period}${filterDesc ? ` - ${filterDesc}` : ''}`.replace(/[\\/:*?"<>|]/g, '-').slice(0, 150);
+  const fileBase = `${title} - ${period}${filterDesc ? ` - ${filterDesc}` : ''}`.replace(/[\\/:*?"<>|]/g, '-').slice(0, 150);
 
   // ── إكسل: كل السطور المعروضة بعد الفلاتر (حتى المطوية)، مجمّعة كالشاشة + ورقة ملخص ──
   const exportExcel = async () => {
@@ -151,7 +163,7 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
       const NUM_COLS = [10, 11, 12, 13];
       // سطور فقط — بلا صفوف عناوين للمحافظة/المندوب (المحافظة والمندوب في أعمدتهما بكل سطر)
       type Kind = 'title' | 'head' | 'line' | 'total';
-      const aoa: any[][] = [[`لكوديشن كل المحافظات — ${period}${filterDesc ? ` — ${filterDesc}` : ''}`], head];
+      const aoa: any[][] = [[`${title} — ${period}${filterDesc ? ` — ${filterDesc}` : ''}`], head];
       const kinds: Kind[] = ['title', 'head'];
       for (const g of groups) {
         for (const rp of g.reps) {
@@ -230,7 +242,7 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
     const left = document.createElement('div');
     const t1 = document.createElement('div');
     t1.style.cssText = 'font-size:18px;font-weight:900;';
-    t1.textContent = `لكوديشن كل المحافظات — ${period}`;
+    t1.textContent = `${title} — ${period}`;
     const t2 = document.createElement('div');
     t2.style.cssText = 'font-size:12.5px;color:#64748b;margin-top:2px;';
     t2.textContent = filterDesc || 'كل المحافظات والمندوبين والايتمات';
@@ -338,7 +350,7 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
       if (!blob) throw new Error('تعذّر إنشاء الصورة');
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `كميات المندوبين - ${fileBase.replace(/^لكوديشن كل المحافظات - /, '')}.png`;
+      a.download = `كميات المندوبين - ${fileBase.replace(/^لكوديشن (كل|مسوقي) المحافظات - /, '')}.png`;
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 5000);
     } catch (e: any) { alert(e?.message || 'تعذّر حفظ الصورة'); }
@@ -366,7 +378,7 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
       <div onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 10, width: 'min(1500px, 100%)', height: '92vh', display: 'flex', flexDirection: 'column', boxShadow: '0 20px 50px rgba(0,0,0,.25)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 16px 8px', flexWrap: 'wrap' }}>
           <div style={{ fontSize: 16, fontWeight: 800, color: INK }}
-            title="كل مندوب: مبيعاته المؤكدة + ميركاتو وملف اللكوديشن باسمه، بلا تكرار">لكوديشن كل المحافظات</div>
+            title={marketers ? 'كل مسوّق: ملف المسوقين + لكوديشن التطبيق + ترانزيت صيدلياته — نفس رقمه في الجدول' : 'كل مندوب: مبيعاته المؤكدة + ميركاتو وملف اللكوديشن باسمه، بلا تكرار'}>{title}</div>
           <span style={{ flex: 1 }} />
           {!loading && !err && (
             <span style={{ fontSize: 12, color: MUTED, fontWeight: 600 }}>
