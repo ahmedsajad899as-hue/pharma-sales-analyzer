@@ -57,7 +57,7 @@ export default function PharmacyNetLoader() {
 
   return (
     <div className="pnl-wrap" role="status" aria-live="polite" aria-label="جاري تحميل الصيدليات">
-      <style>{CSS}{TUBES_CSS}</style>
+      <style>{LOADER_CSS}{TUBES_CSS}</style>
 
       <div className="pnl-switch" title="شكل شاشة الانتظار">
         <button type="button" className={style === 'tubes' ? 'on' : ''} onClick={() => pick('tubes')}>⚪ أنابيب</button>
@@ -76,7 +76,7 @@ export default function PharmacyNetLoader() {
   );
 }
 
-function MapScene() {
+export function MapScene() {
   const [stage, setStage] = useState(0);
 
   useEffect(() => {
@@ -159,7 +159,7 @@ function MapScene() {
   );
 }
 
-const CSS = `
+export const LOADER_CSS = `
 .pnl-wrap{position:relative;max-width:580px;margin:26px auto;padding:18px 18px 14px;background:#fff;border:1px solid var(--c-border,#e5e9f2);
   border-radius:16px;box-shadow:0 8px 28px rgba(30,58,138,.08);display:flex;flex-direction:column;gap:12px;animation:pnl-in .35s ease-out}
 .pnl-map{width:100%;height:auto;display:block}

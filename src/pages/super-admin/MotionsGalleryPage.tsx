@@ -1,0 +1,168 @@
+import { useEffect, useState, type ReactNode } from 'react';
+import PharmacyNetLoader, { MapScene, LOADER_CSS } from '../../components/PharmacyNetLoader';
+import PharmacyNetTubes, { TUBES_CSS } from '../../components/PharmacyNetTubes';
+import LoadingTrack, { type LoadStep } from '../../components/LoadingTrack';
+import { UI } from './OfficesPage';
+import { Toggle, ghost } from './saKit';
+
+// «معرض الحركات» (للماستر أدمن): كل شاشات الانتظار والحركات المصنوعة في التطبيق
+// تعمل هنا حيّة باستمرار. كل بطاقة تستورد المكوّن الحقيقي نفسه، فأي تعديل عليه
+// يظهر هنا تلقائياً بعد النشر — لا نسخ ولا لقطات.
+// ⚠️ كل حركة جديدة تُصنع في التطبيق تُسجَّل في MOTIONS أدناه.
+
+interface Motion {
+  id: string;
+  title: string;
+  where: string;          // أين تظهر للمستخدم
+  file: string;           // ملف الكود
+  render: () => ReactNode;
+  loops?: boolean;        // تتكرر وحدها؟ وإلا تُعاد تلقائياً كل autoMs
+  autoMs?: number;
+  wide?: boolean;
+}
+
+const MOTIONS: Motion[] = [
+  {
+    id: 'pn-loader', title: 'انتظار Pharmacy Net — كاملة',
+    where: 'تحليل الصيدليات والمبيعات: أول تحميل لتبويب الصيدليات والايتمات والتنبيهات (مع زر تبديل الشكل والتلميحات)',
+    file: 'src/components/PharmacyNetLoader.tsx', render: () => <PharmacyNetLoader />, loops: true, wide: true,
+  },
+  {
+    id: 'pn-tubes', title: 'الأنابيب والكرات',
+    where: 'Pharmacy Net — الشكل الافتراضي للانتظار',
+    file: 'src/components/PharmacyNetTubes.tsx',
+    render: () => <><style>{TUBES_CSS}</style><PharmacyNetTubes /></>, loops: true,
+  },
+  {
+    id: 'pn-map', title: 'خريطة شبكة الصيدليات',
+    where: 'Pharmacy Net — الشكل الثاني (من زر «خريطة»)',
+    file: 'src/components/PharmacyNetLoader.tsx',
+    render: () => <div className="pnl-wrap" style={{ margin: 0, boxShadow: 'none' }}><style>{LOADER_CSS}</style><MapScene /></div>,
+    loops: false, autoMs: 9000,
+  },
+  {
+    id: 'loading-track', title: 'شريط «من نقطة إلى نقطة»',
+    where: 'خريطة مندوبي العراق — يتقدّم مع كل طلب يكتمل فعلاً',
+    file: 'src/components/LoadingTrack.tsx', render: () => <LoadingTrackDemo />, loops: true,
+  },
+  {
+    id: 'splash', title: 'شاشة الافتتاح ثلاثية الأبعاد',
+    where: 'أول فتح للتطبيق (قبل تحميل الجافاسكربت) — تُقرأ من index.html المنشور نفسه',
+    file: 'index.html (#splash)', render: () => <SplashPreview />, loops: false, autoMs: 6000,
+  },
+];
+
+export default function MotionsGalleryPage() {
+  const [auto, setAuto] = useState(true);
+  const [only, setOnly] = useState<string | null>(null);
+  const list = only ? MOTIONS.filter(m => m.id === only) : MOTIONS;
+
+  return (
+    <div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 6 }}>
+        <h2 style={{ margin: 0, fontSize: 18, fontWeight: 800, color: UI.ink }}>🎬 معرض الحركات</h2>
+        <span style={{ fontSize: 12, color: UI.muted }}>{MOTIONS.length} حركة · تعمل حيّة من نفس كود التطبيق</span>
+        <div style={{ marginInlineStart: 'auto', display: 'flex', gap: 8, alignItems: 'center' }}>
+          <Toggle on={auto} label="إعادة تلقائية" title="إعادة تشغيل الحركات التي لا تتكرر وحدها" onToggle={() => setAuto(v => !v)} />
+          {only && <button type="button" style={ghost()} onClick={() => setOnly(null)}>عرض الكل</button>}
+        </div>
+      </div>
+      <p style={{ margin: '0 0 14px', fontSize: 12.5, color: UI.muted }}>
+        أي تعديل على هذه الحركات يظهر هنا تلقائياً بعد النشر، وكل حركة جديدة تُضاف للمعرض.
+      </p>
+
+      <div style={{ display: 'grid', gridTemplateColumns: only ? '1fr' : 'repeat(auto-fill, minmax(min(100%, 460px), 1fr))', gap: 14 }}>
+        {list.map(m => (
+          <MotionCard key={m.id} m={m} auto={auto} focused={only === m.id} onFocus={() => setOnly(only === m.id ? null : m.id)} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function MotionCard({ m, auto, focused, onFocus }: { m: Motion; auto: boolean; focused: boolean; onFocus: () => void }) {
+  const [run, setRun] = useState(0);
+
+  useEffect(() => {
+    if (!auto || m.loops || !m.autoMs) return;
+    const t = setInterval(() => setRun(v => v + 1), m.autoMs);
+    return () => clearInterval(t);
+  }, [auto, m.loops, m.autoMs]);
+
+  return (
+    <div style={{
+      gridColumn: m.wide && !focused ? '1 / -1' : undefined,
+      border: `1px solid ${UI.line}`, borderRadius: 14, background: '#fff', overflow: 'hidden', display: 'flex', flexDirection: 'column',
+    }}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '10px 12px', borderBottom: `1px solid ${UI.line}`, background: '#fafbfd' }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: 14, fontWeight: 800, color: UI.ink, display: 'flex', alignItems: 'center', gap: 6 }}>
+            {m.title}
+            <span style={{ fontSize: 10, fontWeight: 700, padding: '1px 7px', borderRadius: 99, background: m.loops ? '#ecfdf5' : '#eff6ff', color: m.loops ? '#047857' : '#1d4ed8' }}>
+              {m.loops ? '∞ متكررة' : `⟳ كل ${Math.round((m.autoMs || 0) / 1000)}ث`}
+            </span>
+          </div>
+          <div style={{ fontSize: 11.5, color: UI.muted, marginTop: 2 }}>📍 {m.where}</div>
+          <div style={{ fontSize: 10.5, color: UI.faint, marginTop: 2, direction: 'ltr', textAlign: 'right', fontFamily: 'Consolas, monospace' }}>{m.file}</div>
+        </div>
+        <button type="button" style={ghost()} title="إعادة التشغيل من البداية" onClick={() => setRun(v => v + 1)}>⟳</button>
+        <button type="button" style={ghost()} title={focused ? 'رجوع للمعرض' : 'تكبير'} onClick={onFocus}>{focused ? '✕' : '⤢'}</button>
+      </div>
+      <div style={{ padding: 14, background: '#f4f6fb', flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 220 }}>
+        <div key={run} style={{ width: '100%', maxWidth: focused ? 760 : undefined }}>{m.render()}</div>
+      </div>
+    </div>
+  );
+}
+
+// LoadingTrack يحتاج «طلبات» حقيقية؛ هنا نحاكي ثلاث طلبات تنتهي واحدة بعد الأخرى ثم نعيد.
+function LoadingTrackDemo() {
+  const LABELS = ['المندوبين', 'المحافظات', 'المبيعات'];
+  const [doneN, setDoneN] = useState(-1); // -1 = خامل، 0..3 = عدد ما انتهى
+  useEffect(() => {
+    const seq = [0, 1, 2, 3, -1];
+    const gaps = [400, 1400, 1100, 1600, 2200];
+    let i = 0, t: ReturnType<typeof setTimeout>;
+    const step = () => { setDoneN(seq[i]); t = setTimeout(() => { i = (i + 1) % seq.length; step(); }, gaps[i]); };
+    t = setTimeout(step, 300);
+    return () => clearTimeout(t);
+  }, []);
+  const steps: LoadStep[] = LABELS.map((label, k) => ({ key: String(k), label, loading: doneN >= 0 && k >= doneN }));
+  return (
+    <div style={{ display: 'flex', justifyContent: 'center', minHeight: 40, alignItems: 'center' }}>
+      <LoadingTrack steps={steps} width={260} />
+    </div>
+  );
+}
+
+// شاشة الافتتاح تعيش في index.html (CSS فقط، قبل React). نقرأ index.html المنشور
+// ونعرضه في إطار بعد حذف سكربتات التطبيق وسكربت الإخفاء، فيبقى المشهد ظاهراً
+// ويعكس أي تعديل على index.html تلقائياً.
+function SplashPreview() {
+  const [doc, setDoc] = useState<string | null>(null);
+  const [err, setErr] = useState('');
+  useEffect(() => {
+    let alive = true;
+    fetch('/index.html', { cache: 'no-store' })
+      .then(r => r.text())
+      .then(html => {
+        if (!alive) return;
+        const cleaned = html
+          .replace(/<script\b[^>]*type="module"[^>]*>[\s\S]*?<\/script>/gi, '')
+          .replace(/<link\b[^>]*rel="modulepreload"[^>]*>/gi, '')
+          .replace(/<script>(?:(?!<\/script>)[\s\S])*?hideSplash[\s\S]*?<\/script>/gi, '')
+          .replace(/<script>(?:(?!<\/script>)[\s\S])*?sp-handoff[\s\S]*?<\/script>/gi, '');
+        setDoc(cleaned.replace(/<head>/i, '<head><base href="/">'));
+      })
+      .catch(e => alive && setErr(String(e?.message || e)));
+    return () => { alive = false; };
+  }, []);
+  if (err) return <div style={{ color: '#b91c1c', fontSize: 12 }}>تعذّر تحميل index.html: {err}</div>;
+  if (!doc) return <div style={{ color: UI.muted, fontSize: 12 }}>…</div>;
+  return (
+    <div style={{ display: 'flex', justifyContent: 'center' }}>
+      <iframe title="شاشة الافتتاح" srcDoc={doc} sandbox="allow-scripts allow-same-origin"
+        style={{ width: 270, height: 480, border: '8px solid #111827', borderRadius: 28, background: '#8B1A1A', boxShadow: '0 10px 30px rgba(0,0,0,.18)' }} />
+    </div>
+  );
+}

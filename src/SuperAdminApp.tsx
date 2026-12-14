@@ -68,8 +68,9 @@ import DofiedPage from './pages/super-admin/DofiedPage';
 import WarehouseRegistrySaPage from './pages/super-admin/WarehouseRegistrySaPage';
 import RepExternalLinksPage from './pages/super-admin/RepExternalLinksPage';
 import OrderLearningPage from './pages/super-admin/OrderLearningPage';
+import MotionsGalleryPage from './pages/super-admin/MotionsGalleryPage';
 
-type Page = 'offices' | 'companies' | 'items' | 'areas' | 'users' | 'super-admins' | 'visits' | 'surveys' | 'doctor-changes' | 'area-changes' | 'telegram-links' | 'viber-links' | 'whatsapp-links' | 'wa-chats' | 'wa-campaigns' | 'wa-groups' | 'warehouses-bot' | 'warehouse-registry' | 'dofied' | 'rep-external-links' | 'ai-usage' | 'order-learning';
+type Page = 'offices' | 'companies' | 'items' | 'areas' | 'users' | 'super-admins' | 'visits' | 'surveys' | 'doctor-changes' | 'area-changes' | 'telegram-links' | 'viber-links' | 'whatsapp-links' | 'wa-chats' | 'wa-campaigns' | 'wa-groups' | 'warehouses-bot' | 'warehouse-registry' | 'dofied' | 'rep-external-links' | 'ai-usage' | 'order-learning' | 'motions';
 
 // لون تمييز واحد فقط للحالة النشطة (بدل لون مختلف لكل عنصر) — يهدّئ الشريط الجانبي
 // ويجعل العين تتبع "أين أنا" بدل التوهان بين تدرّجات ملوّنة متعددة.
@@ -96,6 +97,7 @@ const NAV: { id: Page; label: string; icon: string; masterOnly?: boolean }[] = [
   { id: 'rep-external-links', label: 'ربط دوفايد وميركاتو', icon: '🪪', masterOnly: true },
   { id: 'ai-usage',     label: 'استهلاك الذكاء', icon: '📈', masterOnly: true },
   { id: 'order-learning', label: 'ذاكرة التصحيحات', icon: '🧠', masterOnly: true },
+  { id: 'motions',      label: 'معرض الحركات',  icon: '🎬', masterOnly: true },
 ];
 const ACCENT = '#4f46e5';
 
@@ -407,6 +409,7 @@ function SuperAdminShell() {
         {page === 'dofied' && <DofiedPage />}
         {page === 'rep-external-links' && <RepExternalLinksPage />}
         {page === 'order-learning' && <OrderLearningPage />}
+        {page === 'motions' && <MotionsGalleryPage />}
             {page === 'ai-usage' && <AiUsagePage />}
           </div>
         </main>
