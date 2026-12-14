@@ -49,7 +49,7 @@ import { useAuth } from '../context/AuthContext';
 interface RepRow { id: number; name: string; netValue: number; netQty?: number; netCond?: number }
 // leader: تيم ليدر مسوقي المحافظة — غير قائد العلميين في ProvinceTeam
 // unownedTransit: ترانزيت «فارمسي» بلا صاحب معروف بين مسوقي المحافظة — داخل totalValue، لا لمسوق.
-interface RepProvinceRow { provinceName: string; totalValue: number; reps: RepRow[]; leader?: { id: number; name: string } | null; unownedTransit?: { value: number; count: number } }
+interface RepProvinceRow { provinceName: string; totalValue: number; reps: RepRow[]; leader?: { id: number; name: string } | null; unownedTransit?: { value: number; count: number }; firstDate?: string; lastDate?: string }
 
 interface Props {
   reps: { id: number; company?: string | null; sharedCompanies?: string | null }[];
@@ -118,7 +118,7 @@ const FULL_DIR = new Map<string, { teams: any[]; t: number }>();
 // v7: تُسقط ردوداً فارغة خُزّنت من 502 أثناء إعادة تشغيل السيرفر
 // v8: province-map أعاد [] للمسوقين دقائق (12-03، خطأ groupBy) وخُزّن — الصفحة الباقية بالذاكرة لا تعيد الجلب
 // v9: عرض المسوقين لغير مديرهم — أرقام الفرق كانت تمحو أرقام المسوقين
-const LS_PREFIX = 'iqmap:v9:';
+const LS_PREFIX = 'iqmap:v10:';
 const LS_MAX = 24;
 const FRESH_MS = 3 * 60 * 1000;
 // 502/503/504 أو انقطاع (إعادة تشغيل السيرفر عند النشر): يُعاد الطلب بدل اعتبار الرد «لا بيانات».
@@ -350,25 +350,22 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     if (ownTeamId) p.set('teamManagerId', String(ownTeamId));
     return p;
   };
-  // «المبيع من 1-12 إلى 10-12»: أول وآخر يوم مرفوع في الملفات المفعّلة ضمن الفترة
-  const [dateRange, setDateRange] = useState<{ first: string | null; last: string | null; bySource: Record<string, { first: string; last: string }> } | null>(null);
-  useEffect(() => {
-    if (!token || fileIds.length === 0) { setDateRange(null); return; }
-    const ac = new AbortController();
-    const p = paramsFor(monthKey ?? '');
-    p.delete('teamManagerId');
-    fetch(`/api/sales/date-range?${p}`, { headers: { Authorization: `Bearer ${token}` }, signal: ac.signal })
-      .then(r => r.json()).then(j => { if (j?.success) setDateRange(j.data); })
-      .catch(() => { /* اختياري */ });
-    return () => ac.abort();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, fileKey, monthKey, fromDate, toDate, conditionRev]);
+  // «المبيع لغاية»: أول وآخر يوم من نفس صفوف الجدول (province-map: مبيع المندوبين/المسوقين
+  // المحسوب في كل محافظة، بلا بغداد) — لا من كل الملفات (لكوديشن بغداد كان يقدّم التاريخ).
+  const dateRange = useMemo(() => {
+    let first = '', last = '';
+    const per: string[] = [];
+    for (const p of repData) {
+      if (!p.lastDate || (scopedSet && !scopedSet.has(norm(p.provinceName)))) continue;
+      if (!first || (p.firstDate && p.firstDate < first)) first = p.firstDate || first;
+      if (!last || p.lastDate > last) last = p.lastDate;
+      per.push(`${p.provinceName}: ${p.lastDate}`);
+    }
+    return last ? { first: first || last, last, tip: per.sort().join('\n') } : null;
+  }, [repData, scopedSet]);
   const dm = (d: string) => { const [, m, dd] = d.split('-'); return `${+dd}-${+m}`; };
-  const rangeTxt = dateRange?.first && dateRange?.last
-    ? (dateRange.first === dateRange.last ? dm(dateRange.last) : `${dm(dateRange.first)} ← ${dm(dateRange.last)}`)
-    : '';
-  const SRC_AR: Record<string, string> = { office: 'المكتب', mercato: 'ميركاتو', condition: 'اللكوديشن' };
-  const rangeTip = dateRange ? Object.entries(dateRange.bySource).map(([k, v]) => `${SRC_AR[k] ?? k}: من ${v.first} إلى ${v.last}`).join('\n') : '';
+  const rangeTxt = dateRange ? (dateRange.first === dateRange.last ? dm(dateRange.last) : `${dm(dateRange.first)} ← ${dm(dateRange.last)}`) : '';
+  const rangeTip = dateRange ? `آخر يوم مبيع لكل محافظة:\n${dateRange.tip}` : '';
   const prefetchMonths = () => [...monthsRef.current].filter(m => /^\d{4}-\d{2}$/.test(m) && m !== monthKey).sort().reverse().slice(0, 3);
 
   // ── مبيع المحافظات (لا ينتظر قائمة المندوبين) ──────────────────────────────

@@ -3079,6 +3079,16 @@ export async function getGroupRawSalesForExport(repIds, query = {}, viewerId = n
 }
 
 /** صافي صفوف تقرير اللكوديشن لكل محافظة — الخريطة الجانبية تقرأه بدل توزيع byArea. */
+// أول/آخر يوم مبيع في خلية محافظة — «المبيع لغاية» في «مندوبين المحافظات» من نفس صفوف الجدول
+function spanDate(cell, s) {
+  if (s.recordType === 'return' || !s.saleDate) return;
+  const d = new Date(s.saleDate);
+  if (!(d.getUTCFullYear() > 2000)) return;
+  const k = d.toISOString().slice(0, 10);
+  if (!cell.first || k < cell.first) cell.first = k;
+  if (!cell.last || k > cell.last) cell.last = k;
+}
+
 function liquidationByProvince(rows) {
   const out = new Map();
   for (const s of rows) {
@@ -3086,6 +3096,7 @@ function liquidationByProvince(rows) {
     const cell = out.get(s.liqProvince) ?? { province: s.liqProvince, totalQuantity: 0, totalValue: 0 };
     cell.totalQuantity += s.quantity;
     cell.totalValue += saleValueUSD(s);
+    spanDate(cell, s);
     out.set(s.liqProvince, cell);
   }
   return [...out.values()];
@@ -3140,6 +3151,7 @@ async function rowProvinceTotals(rows) {
     cell.totalQuantity += s.quantity;
     cell.totalValue += v;
     if (!s.transit && String(s.uploadedFile?.mergeGroup ?? '').endsWith(`|${CONDITION_VARIANT}`)) cell.condValue += v;
+    spanDate(cell, s);
     out.set(prov, cell);
   }
   return [...out.values()];
@@ -3614,20 +3626,28 @@ export async function getProvinceMapForReps(requestedRepIds, query = {}, viewerI
     }
     return m.get(rep.scientificRep.id);
   };
+  const provSpan = new Map(); // محافظة → { first, last } من الصفوف المحسوبة فقط
+  const spanProv = (prov, p) => {
+    if (!p.last) return;
+    const c = provSpan.get(prov) ?? {};
+    if (!c.first || p.first < c.first) c.first = p.first;
+    if (!c.last || p.last > c.last) c.last = p.last;
+    provSpan.set(prov, c);
+  };
   for (const r of ok) {
     for (const a of r.assignedAreas ?? []) touch(provinceOfArea.get(a.id), r);
     for (const pn of assignedProvinces.get(r.scientificRep.id) ?? []) touch(pn, r);
     if (r.byLiqProvince) {
       for (const p of r.byLiqProvince) {
         const row = touch(p.province, r);
-        if (row) { row.netValue += p.totalValue; row.netQty += p.totalQuantity; }
+        if (row) { row.netValue += p.totalValue; row.netQty += p.totalQuantity; spanProv(p.province, p); }
       }
       continue;
     }
     if (r.byRowProvince && marketerIds.has(r.scientificRep.id)) {
       for (const p of r.byRowProvince) {
         const row = touch(p.province, r);
-        if (row) { row.netValue += p.totalValue; row.netQty += p.totalQuantity; row.netCond += p.condValue; }
+        if (row) { row.netValue += p.totalValue; row.netQty += p.totalQuantity; row.netCond += p.condValue; spanProv(p.province, p); }
       }
       continue;
     }
@@ -3651,6 +3671,7 @@ export async function getProvinceMapForReps(requestedRepIds, query = {}, viewerI
     const total = reps.reduce((s, x) => s + x.netValue, 0) + (extra?.value ?? 0);
     return {
       provinceName, totalValue: +total.toFixed(2), reps, leader: marketerLeaders.get(provinceName) ?? null,
+      ...(provSpan.get(provinceName) ? { firstDate: provSpan.get(provinceName).first, lastDate: provSpan.get(provinceName).last } : {}),
       ...(extra ? { unownedTransit: { value: +extra.value.toFixed(2), count: extra.count } } : {}),
     };
   }).sort((a, b) => b.totalValue - a.totalValue);
