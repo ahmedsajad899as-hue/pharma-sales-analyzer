@@ -2895,6 +2895,13 @@ export async function loadFileRepIndex(fileId) {
   return index;
 }
 
+/** هل الاسمان لشخصين مسجّلين مختلفين (مندوب علمي/مسوّق/حساب)؟ يحتاج فهرس loadFileRepIndex. */
+export function areDifferentRegisteredPeople(a, b, index) {
+  const key = (n) => normalizeItemKey(repCoreName(String(n ?? '')) || String(n ?? ''));
+  const ka = key(a), kb = key(b);
+  return !!ka && !!kb && ka !== kb && !!index?._registered?.has(ka) && index._registered.has(kb);
+}
+
 /** الاسم المطابق في الملف إن وُجد مرشّح واحد بلا لبس، وإلا الاسم كما هو. */
 export function alignRepToFile(name, index) {
   const core = repCoreName(String(name ?? '')) || String(name ?? '').trim();

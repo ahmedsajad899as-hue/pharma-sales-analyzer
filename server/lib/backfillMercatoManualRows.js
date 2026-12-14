@@ -1,6 +1,6 @@
 import prisma from './prisma.js';
 import { repCoreName } from './repNameMatch.js';
-import { resolveMercatoHeaders, MERCATO_READY_STATUS, cleanPharmacyName, isManualInvoiceSource, loadFileRepIndex, alignRepToFile } from '../modules/sales/sales.service.js';
+import { resolveMercatoHeaders, MERCATO_READY_STATUS, cleanPharmacyName, isManualInvoiceSource, loadFileRepIndex, alignRepToFile, areDifferentRegisteredPeople } from '../modules/sales/sales.service.js';
 import { findRepByName } from '../modules/sales/sales.repository.js';
 
 const normalizeAr = s => String(s ?? '')
@@ -126,5 +126,49 @@ export async function backfillMercatoManualRows() {
       console.error('[backfillMercatoManualRows] align sale', s.id, e.message);
     }
   }
-  return fixed + aligned;
+  const realigned = await repairCrossPersonAlignment();
+  return fixed + aligned + realigned;
+}
+
+/**
+ * 2026-12-15: قبل حارس [1211c] كان alignRepToFile يمدّ اسم المندوب المختار إلى اسم أطول في
+ * ملف ميركاتو يخصّ شخصاً مسجّلاً آخر — «حسين علي» (ذي قار) صار «حسين علي عبدالله» (الرصافة)،
+ * فظهرت طلبيات ذي قار في لكوديشن الرصافة. الصف يحفظ المختار الأصلي في rawData.scientificRep:
+ * يُعاد إليه (بالمطابقة الحالية المحروسة) متى كان الاسم الحالي لشخص مسجّل آخر. idempotent.
+ */
+async function repairCrossPersonAlignment() {
+  const rows = await prisma.sale.findMany({
+    where: { OR: MANUAL_SOURCE_FILTERS, rawData: { contains: '"scientificRep":"' } },
+    select: { id: true, userId: true, uploadedFileId: true, rawData: true, representative: { select: { name: true } } },
+  });
+  const indexByFile = new Map(), headersByFile = new Map();
+  let n = 0;
+  for (const s of rows) {
+    try {
+      let raw; try { raw = JSON.parse(s.rawData); } catch { continue; }
+      const picked = String(raw.scientificRep ?? '').trim();
+      const current = s.representative?.name ?? '';
+      if (!picked || !current || normalizeAr(picked) === normalizeAr(current)) continue;
+      if (!indexByFile.has(s.uploadedFileId)) indexByFile.set(s.uploadedFileId, await loadFileRepIndex(s.uploadedFileId).catch(() => null));
+      const index = indexByFile.get(s.uploadedFileId);
+      if (!areDifferentRegisteredPeople(picked, current, index)) continue;
+      const target = alignRepToFile(picked, index) || picked;
+      if (areDifferentRegisteredPeople(picked, target, index) || normalizeAr(target) === normalizeAr(current)) continue;
+      if (!headersByFile.has(s.uploadedFileId)) headersByFile.set(s.uploadedFileId, await resolveMercatoHeaders({ fileId: s.uploadedFileId }, s.userId).catch(() => null));
+      const h = headersByFile.get(s.uploadedFileId);
+      const name = normalizeAr(target);
+      const rep = (await findRepByName(name, s.userId))
+        ?? (await prisma.medicalRepresentative.create({ data: { name, userId: s.userId } }));
+      await prisma.sale.update({
+        where: { id: s.id },
+        data: { representativeId: rep.id, rawData: JSON.stringify({ ...raw, ...(h ? { [h.repName]: target } : null) }) },
+      });
+      console.log(`[repair-rep-align] sale ${s.id}: «${current}» → «${target}» (المختار «${picked}»)`);
+      n++;
+    } catch (e) {
+      console.error('[repair-rep-align] sale', s.id, e.message);
+    }
+  }
+  if (n) console.log(`[repair-rep-align] أُعيد ${n} صف لمندوبه المختار`);
+  return n;
 }
