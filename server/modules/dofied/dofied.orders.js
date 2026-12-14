@@ -42,7 +42,19 @@ export function monthWindow(ym, today) {
 }
 
 /** رقم الطلبية كما يُخزَّن (invoiceNumber) — نص بلا مسافات/فواصل عشرية من إكسل. */
-const orderKey = (v) => String(v ?? '').trim().replace(/\.0+$/, '');
+export const orderKey = (v) => String(v ?? '').trim().replace(/\.0+$/, '');
+
+/**
+ * ملف مرفوع يدوياً (لا سحب دوفايد): نفس تعليم savedBefore. بدونه أُعيد حفظ طلبيات
+ * محفوظة سابقاً (2026-12-14) — والبصمة لم تُسقطها لأن السعر اختلف (سعر الكتالوج في
+ * النسخة الأولى، وسعر الملف في orders_export) فظهرت الطلبية مرتين بسعرين.
+ */
+export async function markSavedBefore(rows) {
+  const dates = rows.map(r => String(r.date ?? '').slice(0, 10)).filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
+  if (!dates.length) return rows;
+  const saved = await savedOrderIds(new Set(rows.map(r => orderKey(r.invoiceNumber))), dates[0], dates[dates.length - 1]);
+  return saved.size ? rows.map(r => (saved.has(orderKey(r.invoiceNumber)) ? { ...r, savedBefore: true } : r)) : rows;
+}
 
 /** أرقام الطلبيات المحفوظة سابقاً في أي ملف لكوديشن ضمن مدى التاريخ (± يومان). */
 async function savedOrderIds(ids, from, to) {

@@ -527,6 +527,11 @@ export async function parseWarehouseGapUpload(req, res, next) {
   try {
     if (!req.file) throw new AppError('لم يتم إرفاق ملف.', 400, 'NO_FILE');
     const data = await parseWarehouseGapFile(req.file.buffer, req.user?.id ?? null);
+    // ملف طلبيات (دوفايد/المسوقين): طلبية محفوظة سابقاً في اللكوديشن تُعلَّم «مكررة» كما في السحب.
+    if (data.format === 'tasks' && data.rows?.length) {
+      const { markSavedBefore } = await import('../dofied/dofied.orders.js');
+      data.rows = await markSavedBefore(data.rows);
+    }
     return res.json({ success: true, data });
   } catch (err) {
     next(err);
