@@ -370,7 +370,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
 
   // ── مبيع المحافظات (لا ينتظر قائمة المندوبين) ──────────────────────────────
   useEffect(() => {
-    if (marketersOnly) return; // مبيع محافظته = مجموع مسوقيه، لا مبيع المكتب
+    // المسوقون أيضاً (طلب 2026-12-14): مبيع المحافظة = مبيع المكتب الكلي لها، كعرض العلميين.
     let dead = false;
     const ac = new AbortController();
     const cacheable = monthKey !== 'custom';
@@ -715,6 +715,29 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     return note ? <span style={{ fontSize: 11.5, color: '#64748b' }}>{note}</span> : null;
   };
 
+  // ── تغطية أسماء ملف المسوقين (طلب 2026-12-14): أسماء الملف بلا مسوّق + من لم يُربط باسم ──
+  const [coverage, setCoverage] = useState<{ unmatched: { name: string; key: string; rows: number; value: number; province: string | null }[]; linked: Set<number> } | null>(null);
+  useEffect(() => {
+    if (!marketers || !ready || !fileIds.length || view !== 'names') { setCoverage(null); return; }
+    let dead = false;
+    const ac = new AbortController();
+    fetchRetry(`/api/scientific-reps/marketer-file-coverage?${paramsFor(monthKey)}`, { headers: { Authorization: `Bearer ${token}` }, signal: ac.signal })
+      .then(r => (r.ok ? r.json() : null))
+      .then(j => { if (!dead && j?.data) setCoverage({ unmatched: j.data.unmatched ?? [], linked: new Set<number>(j.data.linkedRepIds ?? []) }); })
+      .catch(() => { /* تكميلي */ });
+    return () => { dead = true; ac.abort(); };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [marketers, ready, fileKey, monthKey, tok, conditionRev, linkRev, view]);
+  const unmatchedByProv = useMemo(() => {
+    const m = new Map<string, { name: string; key: string; rows: number; value: number; province: string | null }[]>();
+    for (const u of coverage?.unmatched ?? []) {
+      const k = u.province ? norm(u.province) : '';
+      if (!m.has(k)) m.set(k, []);
+      m.get(k)!.push(u);
+    }
+    return m;
+  }, [coverage]);
+
   // ── دمج: محافظة ← شركات (مبيع + مندوبون) ─────────────────────────────────
   const cells = useMemo(() => {
     const out = new Map<string, ProvinceCell>();
@@ -732,7 +755,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     // كل محافظة مسنَدة تظهر صفاً حتى بلا مسوقين أو مبيع
     for (const name of scopedProvinces ?? []) { if (isProv(name)) cell(name); }
     // المسوقون: مبيع المكتب المباشر للمحافظة ليس لهم — المحافظة = مجموع province-map (أدناه).
-    if (!marketers) for (const v of salesRows.prov.values()) { if (isProv(v.name)) cell(v.name).total = v.value; }
+    for (const v of salesRows.prov.values()) { if (isProv(v.name) && (!scopedSet || scopedSet.has(norm(v.name)))) cell(v.name).total = v.value; }
     for (const r of marketers ? [] : salesRows.pc) {
       if (!isProv(r.p) || norm(r.c) === UNASSIGNED) continue;
       company(cell(r.p), r.c).value += r.v;
@@ -762,7 +785,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
         else company(pc, companyOf.get(rep.id) || NO_COMPANY).reps.push(rep);
       }
       // عرض العلميين: totalValue هنا لكوديشن لا مبيع — المبيع يبقى فارغاً حتى يُرفع ملف مبيع المحافظات
-      if (!liqMode && (marketers || !salesRows.prov.has(norm(pr.provinceName)))) pc.total = pr.totalValue;
+      if (!liqMode && !marketers && !salesRows.prov.has(norm(pr.provinceName))) pc.total = pr.totalValue;
     }
     for (const pc of out.values()) pc.companies.sort((a, b) => b.value - a.value);
     return out;
@@ -1305,6 +1328,20 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
             { key: 'repSales', label: 'مبيعات المندوبين', loading: loadingRepSales },
           ]} />
         </div>
+        {marketers && (() => {
+          const shown = new Set(nameList.map(c => norm(c.name)));
+          const orphans = [...unmatchedByProv].filter(([k]) => !shown.has(k)).flatMap(([, v]) => v);
+          const all = coverage?.unmatched ?? [];
+          if (!all.length) return null;
+          const sum = all.reduce((a, u) => a + u.value, 0);
+          return (
+            <div style={{ margin: '0 0 8px', padding: '7px 10px', borderRadius: 10, background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: 12.5, lineHeight: 1.7 }}>
+              ⚠️ {all.length} اسم في ملف المسوقين لا يطابق أي مسوّق في التطبيق — {fmtVal(sum)} {currencyLabel} لا تُحسب لأحد
+              (لذلك لكوديشن الصفحة أقل من الملف). تظهر بالأحمر تحت محافظتها؛ اربطها من زر «غير مربوط» أو 🔗 بجانب المسوّق الصحيح.
+              {orphans.length > 0 && <div style={{ marginTop: 3 }}>بلا محافظة معروفة: {orphans.map(u => `${u.name} (${fmtVal(u.value)} · ${u.rows} صف)`).join('، ')}</div>}
+            </div>
+          );
+        })()}
         {nameList.length === 0 ? (
           <div style={{ color: '#94a3b8', fontSize: 13, padding: 12 }}>{loading || loadingTeams ? 'جاري تحميل بيانات المحافظات…' : 'لا توجد مبيعات ولا فرق محافظات في الفترة المختارة.'}</div>
         ) : (
@@ -1362,7 +1399,16 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                         return (
                           <tr key={r.key} onClick={act ? () => act() : undefined} style={{ cursor: act ? 'pointer' : 'default' }}>
                             <td style={{ ...cell, textAlign: 'left' }}>{noteCell(r.key)}</td>
-                            <td style={cell}>{nameBtn(r.id, r.name, c.name, { active: r.active, u: r.u })}</td>
+                            <td style={cell}>
+                              {nameBtn(r.id, r.name, c.name, { active: r.active, u: r.u })}
+                              {marketers && coverage && r.id != null && !coverage.linked.has(r.id) && (
+                                <button type="button" title={`${r.name} غير مربوط بأي اسم في ملفات المسوقين المرفوعة — اضغط للربط`}
+                                  onClick={e => { e.stopPropagation(); setLinkRep({ id: r.id!, name: r.name, province: c.name }); }}
+                                  style={{ marginInlineStart: 6, border: 'none', borderRadius: 999, background: '#dc2626', color: '#fff', fontSize: 10, fontWeight: 800, padding: '1px 7px', cursor: 'pointer', verticalAlign: 'middle' }}>
+                                  غير مربوط
+                                </button>
+                              )}
+                            </td>
                             {/* الشركات أفقياً في سطر واحد ومحاذاة واحدة لكل المندوبين */}
                             {showCompany && <td style={{ ...cell, whiteSpace: 'nowrap', fontSize: isMobile ? 14 : 12, fontWeight: isMobile ? 700 : 600, color: '#475569' }}>{r.company || dash}</td>}
                             <td style={{ ...num, ...sep, paddingTop: 4, paddingBottom: 4, color: valColor(r.sales) ?? (isMobile ? '#0f172a' : '#334155') }}>{r.sales ? fmtVal(r.sales) : dash}</td>
@@ -1370,6 +1416,16 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                           </tr>
                         );
                       })}
+                      {marketers && (unmatchedByProv.get(k) ?? []).map(u => (
+                        <tr key={`um-${u.key}`} title="اسم مندوب في ملف المسوقين المرفوع لا يطابق أي مسوّق في التطبيق — صفوفه لا تُحسب لأحد. اربطه من زر 🔗 / «غير مربوط» بجانب المسوّق الصحيح">
+                          <td style={td} />
+                          <td colSpan={showCompany ? 2 : 1} style={{ ...td, color: '#b91c1c', fontWeight: 700 }}>
+                            ⚠️ {u.name} <span style={{ fontWeight: 500, fontSize: 11.5 }}>· غير مطابق لأي مسوّق · {u.rows} صف</span>
+                          </td>
+                          <td style={num}>{dash}</td>
+                          {hasCond && <td style={{ ...num, color: '#b91c1c' }}>{fmtVal(u.value)}</td>}
+                        </tr>
+                      ))}
                       {/* ترانزيت صيدلية لم يُعرف مسوقها (أكثر من مسوق بمنطقتها ولم يبع لها أحدهم) — في مجموع المحافظة فقط */}
                       {marketers && c.unowned && c.unowned.value !== 0 && (
                         <tr title="ترانزيت من المكتب لصيدلية فارمسي في المحافظة، ولم يُعرف صاحبها بين المسوقين (لم يبع لها أحدهم في ملف المسوقين أو اللكوديشن) — يُحسب في مجموع المحافظة فقط">

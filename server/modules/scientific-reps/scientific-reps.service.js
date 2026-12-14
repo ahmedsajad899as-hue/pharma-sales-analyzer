@@ -1630,6 +1630,68 @@ export async function getMarketerFileNames(id, query = {}) {
 }
 
 /**
+ * تغطية أسماء ملف المسوقين (طلب 2026-12-14): لكوديشن الصفحة أقل من الملف المرفوع لأن صفوفاً
+ * باسم مندوب لا يُطابق أي مسوّق في التطبيق لا تُنسب لأحد. يُرجع:
+ *   unmatched — أسماء الملف (صفوف مسوقي المحافظات فقط) بلا مسوّق، بمحافظتها وقيمتها (دولار) في الفترة؛
+ *   linkedRepIds — المسوقون الذين يُنسب لهم اسم واحد على الأقل من الملف (أي فترة).
+ * @param {{fileIds?:number[], startDate?:string, endDate?:string}} query
+ */
+export async function getMarketerFileCoverage(query = {}) {
+  const fileIds = query.fileIds ?? [];
+  const condFiles = fileIds.length
+    ? await prisma.uploadedFile.findMany({
+        where: { id: { in: fileIds }, mergeGroup: { endsWith: `|${CONDITION_VARIANT}` } },
+        select: { id: true, detectedCurrency: true, exchangeRate: true },
+      })
+    : [];
+  if (!condFiles.length) return { unmatched: [], linkedRepIds: [], files: 0 };
+  const fileOf = new Map(condFiles.map(f => [f.id, f]));
+  const { isProvinceUploadRow } = await import('../../lib/provinceConditionPurge.js');
+  const range = dateRangeWhere({ startDate: query.startDate, endDate: query.endDate });
+  const rangeLo = range.saleDate?.gte ?? null, rangeHi = range.saleDate?.lte ?? range.saleDate?.lt ?? null;
+  const byKey = new Map(); // key → { name, rows, value, provs: Map }
+  let cursor = 0;
+  for (;;) {
+    const rows = await prisma.sale.findMany({
+      where: { uploadedFileId: { in: condFiles.map(f => f.id) }, isHidden: false, recordType: 'sale', id: { gt: cursor }, rawData: { contains: '"source":"warehouse-gap-template"' } },
+      orderBy: { id: 'asc' }, take: 5000,
+      select: { id: true, totalValue: true, saleDate: true, rawData: true, uploadedFileId: true, representative: { select: { name: true } } },
+    });
+    if (!rows.length) break;
+    cursor = rows[rows.length - 1].id;
+    for (const s of rows) {
+      const name = s.representative?.name ?? '';
+      const key = normalizeRepName(name);
+      if (!key) continue;
+      let raw = {};
+      try { raw = JSON.parse(s.rawData || '{}') || {}; } catch { /* */ }
+      if (!isProvinceUploadRow(raw, name)) continue;
+      const cur = byKey.get(key) ?? { name, key, rows: 0, value: 0, provs: new Map() };
+      byKey.set(key, cur);
+      const d = s.saleDate ? new Date(s.saleDate) : null;
+      if ((rangeLo && (!d || d < rangeLo)) || (rangeHi && (!d || d > rangeHi))) continue; // اسم يُحسب للربط، لا للقيمة
+      cur.rows += 1;
+      cur.value += saleValueUSD({ totalValue: s.totalValue ?? 0, uploadedFile: fileOf.get(s.uploadedFileId) });
+      const p = String(raw.province ?? '').trim();
+      if (p) cur.provs.set(p, (cur.provs.get(p) || 0) + 1);
+    }
+  }
+  const { out: holders } = await fileNameHolders([...byKey.keys()]);
+  const linked = new Set();
+  for (const h of holders.values()) for (const x of h) linked.add(x.id);
+  const lookup = buildProvinceLookup(await prisma.province.findMany({ select: { id: true, name: true, aliases: true } }));
+  const unmatched = [...byKey.values()]
+    .filter(n => !(holders.get(n.key) ?? []).length && n.rows > 0)
+    .map(n => {
+      const top = [...n.provs].sort((a, b) => b[1] - a[1])[0]?.[0];
+      const province = (top && matchProvinceName(top, lookup)?.name) || provinceFromText(n.name, lookup)?.name || null;
+      return { name: n.name, key: n.key, rows: n.rows, value: +n.value.toFixed(2), province };
+    })
+    .sort((a, b) => b.value - a.value);
+  return { unmatched, linkedRepIds: [...linked], files: condFiles.length };
+}
+
+/**
  * يحفظ اختيار المستخدم: names تُربط بالمسوّق (وتُفكّ عن أي مسوّق آخر — اسم الملف لمسوّق
  * واحد)، وremove تُفكّ روابطه المحفوظة. الاسم الكامل نفسه لا يُفكّ.
  */

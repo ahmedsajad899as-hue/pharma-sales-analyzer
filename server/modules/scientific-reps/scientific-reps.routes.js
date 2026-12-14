@@ -53,6 +53,7 @@ router.delete('/blocked-customer-info-items/:blockId', ctrl.removeBlockedCustome
 
 // ملخص صافي المبيع + طلبيات المكتب/المذخر لكل المندوبين العلميين دفعة واحدة — قبل /:id
 router.get('/warehouse-summary', ctrl.getWarehouseSummaryAll); // ?repIds=1,2,3
+router.get('/marketer-file-coverage', ctrl.getMarketerFileCoverage); // أسماء ملف المسوقين بلا مسوّق — قبل /:id
 router.get('/province-map', ctrl.getProvinceMap); // ?repIds=1,2,3 — must be before /:id
 
 router.get('/customer-info-values', ctrl.listCustomerInfoValues); // ?fileIds=1,2 — before /:id

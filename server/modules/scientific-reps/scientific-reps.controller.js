@@ -600,6 +600,14 @@ export async function getMarketerFileNames(req, res, next) {
   } catch (err) { next(err); }
 }
 
+/** GET /api/scientific-reps/marketer-file-coverage?fileIds=&month= — أسماء الملف بلا مسوّق + المسوقون المربوطون */
+export async function getMarketerFileCoverage(req, res, next) {
+  try {
+    const query = applyMonth({ fileIds: parseFileIds(req.query.fileIds), startDate: req.query.startDate || undefined, endDate: req.query.endDate || undefined }, req.query.month);
+    res.json({ success: true, data: await svc.getMarketerFileCoverage(query) });
+  } catch (err) { next(err); }
+}
+
 export async function saveMarketerFileNames(req, res, next) {
   try {
     if (!(await canResolveRepNames(req.user ?? null))) return res.status(403).json({ error: REP_NAMES_FORBIDDEN });
