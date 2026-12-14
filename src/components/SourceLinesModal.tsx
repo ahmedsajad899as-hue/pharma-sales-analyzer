@@ -22,6 +22,11 @@ const fmtCell = (v: unknown) => {
   // تواريخ ISO من الإكسل ← يوم فقط
   return /^\d{4}-\d{2}-\d{2}T/.test(s) ? s.slice(0, 10) : s;
 };
+/** مفتاح عمود موحّد: رفعات مختلفة تكتب الرأس نفسه بمسافة زائدة أو حرف خفي أو همزة مختلفة. */
+const colKey = (k: string) => k
+  .replace(/[\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF\u0640]/g, '')
+  .replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي')
+  .replace(/[^\p{L}\p{N}]/gu, '').toLowerCase();
 const norm = (s: string) => s.toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
 
 export default function SourceLinesModal({ url, title, headers, onClose }: {
@@ -52,21 +57,35 @@ export default function SourceLinesModal({ url, title, headers, onClose }: {
   }, [onClose]);
 
   // أعمدة الملف الأصلية بترتيب ظهورها؛ السطور بلا rawData (مدخلة من التطبيق) تُعرض بالأعمدة المحلَّلة.
-  const { cols, useRaw } = useMemo(() => {
-    const seen: string[] = []; const set = new Set<string>();
-    for (const r of rows ?? []) for (const k of Object.keys(r.raw ?? {})) {
-      if (k.startsWith('_') || k === 'source' || set.has(k)) continue;
-      set.add(k); seen.push(k);
+  // كل سطر يُعاد بناؤه على المفاتيح الموحّدة؛ العمود يُعرض باسمه كما ورد أول مرة.
+  const { cols, labels, useRaw, rawOf } = useMemo(() => {
+    const seen: string[] = []; const label = new Map<string, string>();
+    const rawOf = new Map<Line, Record<string, unknown>>();
+    for (const r of rows ?? []) {
+      if (!r.raw) continue;
+      const m: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(r.raw)) {
+        if (k.startsWith('_') || k === 'source') continue;
+        const ck = colKey(k);
+        if (!ck || /^empty\d*$/.test(ck)) continue;
+        if (!label.has(ck)) { label.set(ck, k.trim()); seen.push(ck); }
+        if (m[ck] == null || m[ck] === '') m[ck] = v;
+      }
+      rawOf.set(r, m);
     }
-    return { cols: seen, useRaw: seen.length > 0 };
+    return { cols: seen, labels: seen.map(c => label.get(c)!), useRaw: seen.length > 0, rawOf };
   }, [rows]);
 
   const parsedCols: [string, (l: Line) => unknown][] = [
     ['التاريخ', l => l.date], ['النوع', l => (l.type === 'return' ? 'إرجاع' : 'مبيع')], ['الصيدلية', l => l.pharmacy],
     ['المنطقة', l => l.area], ['الايتم', l => l.item], ['الكمية', l => l.quantity], ['القيمة', l => l.value], ['المندوب', l => l.rep],
   ];
-  const cellsOf = (l: Line): unknown[] => (useRaw && l.raw ? cols.map(c => l.raw![c]) : useRaw ? cols.map(() => '') : parsedCols.map(([, f]) => f(l)));
-  const heads = useRaw ? cols : parsedCols.map(([h]) => h);
+  const cellsOf = (l: Line): unknown[] => {
+    if (!useRaw) return parsedCols.map(([, f]) => f(l));
+    const m = rawOf.get(l);
+    return m ? cols.map(c => m[c]) : cols.map(() => '');
+  };
+  const heads = useRaw ? labels : parsedCols.map(([h]) => h);
 
   const filtered = useMemo(() => {
     if (!rows) return [];
