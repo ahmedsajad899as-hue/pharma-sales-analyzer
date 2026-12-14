@@ -53,7 +53,7 @@ function RepSelect({ reps, value, onChange, withNone, placeholder, linkedBy }: {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const [pos, setPos] = useState<{ top: number; left: number; width: number; up: boolean }>({ top: 0, left: 0, width: 0, up: false });
-  const btnRef = useRef<HTMLButtonElement>(null);
+  const btnRef = useRef<HTMLInputElement>(null);
   const boxRef = useRef<HTMLDivElement>(null);
 
   const selected = value && value !== 'none' ? reps.find(r => String(r.id) === value) : null;
@@ -78,8 +78,8 @@ function RepSelect({ reps, value, onChange, withNone, placeholder, linkedBy }: {
     };
   }, [open]);
 
-  const toggle = () => {
-    if (open) { setOpen(false); return; }
+  const openList = () => {
+    if (open) return;
     const r = btnRef.current?.getBoundingClientRect();
     if (r) {
       const below = window.innerHeight - r.bottom;
@@ -90,7 +90,7 @@ function RepSelect({ reps, value, onChange, withNone, placeholder, linkedBy }: {
     setQ('');
     setOpen(true);
   };
-  const pick = (v: string) => { onChange(v); setOpen(false); };
+  const pick = (v: string) => { onChange(v); setOpen(false); btnRef.current?.blur(); };
 
   /** أقسام ← مجموعات ← حسابات، بترتيب الخادم. البحث يُبقي رأس القسم/المجموعة لما تبقّى. */
   const groups = useMemo(() => {
@@ -117,19 +117,28 @@ function RepSelect({ reps, value, onChange, withNone, placeholder, linkedBy }: {
 
   return (
     <>
-      <button ref={btnRef} type="button" onClick={toggle}
-        style={{ flex: 1, minWidth: 160, padding: '5px 8px', borderRadius: 6, border: `1px solid ${open ? '#6366f1' : '#cbd5e1'}`, fontSize: 12.5, fontFamily: 'inherit', background: '#fff', textAlign: 'start', cursor: 'pointer', display: 'flex', alignItems: 'center', gap: 6, color: selected || value === 'none' ? '#0f172a' : '#64748b' }}>
-        <span style={{ flex: 1, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{shown}</span>
-        <span style={{ fontSize: 10, color: '#94a3b8' }}>▾</span>
-      </button>
+      {/* الحقل نفسه للكتابة: اكتب جزءاً من الاسم فتظهر القائمة مفلترة؛ Enter يختار أول نتيجة */}
+      <div style={{ flex: 1, minWidth: 160, position: 'relative', display: 'flex' }}>
+        <input ref={btnRef} type="text"
+          value={open ? q : (selected || value === 'none' ? shown : '')}
+          placeholder={open ? '🔍 اكتب الاسم أو الشركة…' : placeholder}
+          onFocus={openList}
+          onClick={openList}
+          onChange={ev => { if (!open) openList(); setQ(ev.target.value); }}
+          onKeyDown={ev => {
+            if (ev.key === 'Enter') {
+              ev.preventDefault();
+              const first = groups[0]?.groups[0]?.list[0];
+              if (first && q.trim()) pick(String(first.id));
+            } else if (ev.key === 'Escape') { setOpen(false); btnRef.current?.blur(); }
+          }}
+          style={{ flex: 1, width: '100%', padding: '5px 8px', paddingInlineEnd: 22, borderRadius: 6, border: `1px solid ${open ? '#6366f1' : '#cbd5e1'}`, fontSize: 12.5, fontFamily: 'inherit', background: '#fff', outline: 'none', cursor: 'text', boxSizing: 'border-box', color: '#0f172a', textOverflow: 'ellipsis' }} />
+        <span style={{ position: 'absolute', insetInlineEnd: 8, top: '50%', transform: 'translateY(-50%)', fontSize: 10, color: '#94a3b8', pointerEvents: 'none' }}>▾</span>
+      </div>
       {open && (
         <div ref={boxRef} dir="rtl"
           style={{ position: 'fixed', zIndex: 10100, left: pos.left, width: pos.width, ...(pos.up ? { bottom: window.innerHeight - pos.top } : { top: pos.top }),
             background: '#fff', border: '1px solid #c7d2fe', borderRadius: 10, boxShadow: '0 12px 32px rgba(15,23,42,0.25)', display: 'flex', flexDirection: 'column', maxHeight: 'min(72vh, 620px)' }}>
-          <div style={{ padding: 6, borderBottom: '1px solid #e2e8f0' }}>
-            <input autoFocus value={q} onChange={ev => setQ(ev.target.value)} placeholder="🔍 ابحث بالاسم أو الشركة أو الدور…"
-              style={{ width: '100%', boxSizing: 'border-box', padding: '6px 9px', borderRadius: 7, border: '1px solid #cbd5e1', fontSize: 12.5, fontFamily: 'inherit', outline: 'none' }} />
-          </div>
           <div style={{ overflowY: 'auto', paddingBottom: 4 }}>
             <div style={{ ...rowSt, color: '#64748b' }} onClick={() => pick('')}>{placeholder}</div>
             {withNone && <div style={{ ...rowSt, color: '#b45309' }} onClick={() => pick('none')}>🚫 ليس أحد المندوبين — تجاهله</div>}
