@@ -349,14 +349,19 @@ const TASK_COLS = {
   pharmacy:      ['client', 'client_name', 'pharmacy'],
   warehouse:     ['associated_client', 'warehouse'],
   status:        ['status'],
-  date:          ['date', 'task_date', 'order_date', 'created_at', 'completed_at', 'delivered_at'],
+  // orders_export (دوفايد 2026-12): created + scheduled_date — كانا غير معروفين فصار كل الملف «بلا تاريخ».
+  date:          ['date', 'task_date', 'order_date', 'created', 'created_at', 'scheduled_date', 'schedule', 'completed_at', 'delivered_at'],
+  area:          ['client_address', 'area'],
+  city:          ['client_city'],
   // اختياري: ملف «الصفوف بلا محافظة» المُنزَّل من النافذة بعد ملء محافظاته.
   province:      ['province', 'governorate', 'المحافظة', 'محافظة', 'المحافظه', 'محافظه'],
 };
-// تاريخ إكسل الرقمي (عدد الأيام) ← YYYY-MM-DD، والنص يبقى كما هو.
+// تاريخ إكسل الرقمي (عدد الأيام) ← YYYY-MM-DD؛ «2026-12-14 14:51:47» ← يومه فقط.
 const taskDate = v => {
   if (typeof v === 'number' && v > 20000 && v < 80000) return new Date(Math.round((v - 25569) * 86400000)).toISOString().slice(0, 10);
   const s = String(v ?? '').trim();
+  const m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
   return s || undefined;
 };
 const taskKey = h => String(h ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_');
@@ -463,7 +468,12 @@ function parseTaskOrdersExport(raw) {
 function parseTaskExport(raw) {
   const head = (raw[0] || []).map(taskKey);
   const idx = {};
-  for (const [field, names] of Object.entries(TASK_COLS)) idx[field] = head.findIndex(h => names.includes(h));
+  // الأولوية لترتيب الأسماء لا لترتيب الأعمدة: في orders_export عمود «company» (= المكتب)
+  // يسبق «brand» (= الشركة الحقيقية)، فكان يُقرأ المكتب كشركة.
+  for (const [field, names] of Object.entries(TASK_COLS)) {
+    idx[field] = -1;
+    for (const n of names) { const i = head.indexOf(n); if (i !== -1) { idx[field] = i; break; } }
+  }
   if (idx.item === -1 || idx.quantity === -1 || idx.repName === -1 || !head.includes('product_name')) return null;
 
   const warnings = [];
@@ -494,7 +504,8 @@ function parseTaskExport(raw) {
       warehouse:     text(r, 'warehouse') || undefined,
       invoiceNumber: text(r, 'invoiceNumber') || undefined,
       date:          taskDate(cell(r, 'date')),
-      province:      text(r, 'province') || undefined,
+      area:          text(r, 'area') || undefined,
+      province:      text(r, 'province') || provinceFromCity(text(r, 'city')) || undefined,
     });
   }
   for (const [st, n] of skippedStatus) warnings.push(`تم تجاهل ${n} صف حالته «${st}» (المكتملة فقط تُحتسب مبيعاً).`);
