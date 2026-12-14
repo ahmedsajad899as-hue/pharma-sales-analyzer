@@ -7,7 +7,7 @@ import { Router } from 'express';
 import multer from 'multer';
 import { uploadSales, previewUploadSales, autoUploadSales, extractInvoice, addManualSales, checkNames, checkDuplicates, conditionMatch, moveConditionToShared,
   downloadWarehouseGapTemplate, parseWarehouseGapUpload, getWarehouseGapScopeJson,
-  saveActiveFiles, getSalesMonths } from './sales.controller.js';
+  saveActiveFiles, getSalesMonths, getSalesDateRange } from './sales.controller.js';
 import {
   getFileRows, saveFileRows, restoreFileRows,
   getColumnFilters, setColumnFilter, clearColumnFilters,
@@ -113,6 +113,7 @@ router.post('/sales/check-duplicates', checkDuplicates);
  * الأشهر الموجودة داخل الملفات المفعّلة — لشرائح اختيار الشهر في شاشات التحليل.
  */
 router.get('/sales/months', getSalesMonths);
+router.get('/sales/date-range', getSalesDateRange); // ?fileIds=&month= — أول/آخر يوم مرفوع
 
 /**
  * GET /api/sales/warehouse-gap-scope

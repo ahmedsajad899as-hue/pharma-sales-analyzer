@@ -350,6 +350,25 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     if (ownTeamId) p.set('teamManagerId', String(ownTeamId));
     return p;
   };
+  // «المبيع من 1-12 إلى 10-12»: أول وآخر يوم مرفوع في الملفات المفعّلة ضمن الفترة
+  const [dateRange, setDateRange] = useState<{ first: string | null; last: string | null; bySource: Record<string, { first: string; last: string }> } | null>(null);
+  useEffect(() => {
+    if (!token || fileIds.length === 0) { setDateRange(null); return; }
+    const ac = new AbortController();
+    const p = paramsFor(monthKey ?? '');
+    p.delete('teamManagerId');
+    fetch(`/api/sales/date-range?${p}`, { headers: { Authorization: `Bearer ${token}` }, signal: ac.signal })
+      .then(r => r.json()).then(j => { if (j?.success) setDateRange(j.data); })
+      .catch(() => { /* اختياري */ });
+    return () => ac.abort();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token, fileKey, monthKey, fromDate, toDate, conditionRev]);
+  const dm = (d: string) => { const [, m, dd] = d.split('-'); return `${+dd}-${+m}`; };
+  const rangeTxt = dateRange?.first && dateRange?.last
+    ? (dateRange.first === dateRange.last ? dm(dateRange.last) : `${dm(dateRange.first)} ← ${dm(dateRange.last)}`)
+    : '';
+  const SRC_AR: Record<string, string> = { office: 'المكتب', mercato: 'ميركاتو', condition: 'اللكوديشن' };
+  const rangeTip = dateRange ? Object.entries(dateRange.bySource).map(([k, v]) => `${SRC_AR[k] ?? k}: من ${v.first} إلى ${v.last}`).join('\n') : '';
   const prefetchMonths = () => [...monthsRef.current].filter(m => /^\d{4}-\d{2}$/.test(m) && m !== monthKey).sort().reverse().slice(0, 3);
 
   // ── مبيع المحافظات (لا ينتظر قائمة المندوبين) ──────────────────────────────
@@ -1478,10 +1497,11 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
             ['المبيع الكلي', totals.value !== 0 ? fmtVal(totals.value) : '—', totals.value !== 0 ? currencyLabel : ''],
             ...(hasCond ? [['اللكوديشن', fmtVal(totals.cond), currencyLabel, totals.value > 0 ? pctTxt(pctOf(totals.cond, totals.value)) : undefined]] : []),
             [marketers ? 'المسوقون' : 'المندوبون', String(teams.length ? namesRepCount : totals.reps), ''],
+            ...(rangeTxt ? [['المبيع لغاية', dm(dateRange!.last!), rangeTxt.includes('←') ? `من ${dm(dateRange!.first!)}` : '']] : []),
           ] as [string, string, string, string?][]).map(([l, v, unit, pct]) => (
             <React.Fragment key={l}>
-              <span style={{ fontSize: 10.5, color: '#64748b', fontWeight: 600 }}>{l}</span>
-              <span dir="ltr" style={{ fontSize: 11.5, color: '#334155', fontWeight: 700, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{v}</span>
+              <span style={{ fontSize: 10.5, color: '#64748b', fontWeight: 600 }} title={l === 'المبيع لغاية' ? rangeTip : undefined}>{l}</span>
+              <span title={l === 'المبيع لغاية' ? rangeTip : undefined} dir="ltr" style={{ fontSize: 11.5, color: '#334155', fontWeight: 700, textAlign: 'right', fontVariantNumeric: 'tabular-nums' }}>{v}</span>
               <span style={{ fontSize: 10, color: '#64748b', fontWeight: 600 }}>
                 {unit}{pct && <> · <bdi dir="ltr">{pct}</bdi></>}
               </span>

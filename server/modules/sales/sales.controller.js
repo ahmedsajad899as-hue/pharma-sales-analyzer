@@ -13,7 +13,7 @@ import { matchConditionNames } from '../../lib/conditionNameMatch.js';
 import { scheduleYazenMatchForFiles, scheduleYazenMatchForUser } from '../../lib/yazenOfficeMatch.js';
 import { AppError } from '../../middleware/errorHandler.js';
 import prisma from '../../lib/prisma.js';
-import { listSalesMonths } from '../../lib/salesMonths.js';
+import { listSalesMonths, monthToRange, UNDATED_CUTOFF } from '../../lib/salesMonths.js';
 import { resolveFileScope } from '../../lib/fileScope.js';
 import { checkManualDuplicates } from '../../lib/manualDuplicateCheck.js';
 import { parseSupersedeKinds } from '../../lib/cumulativeSupersede.js';
@@ -555,5 +555,48 @@ export async function getSalesMonths(req, res, next) {
       ? req.query.recordType : null;
     const data = await listSalesMonths(prisma, allowed, recordType);
     return res.json({ success: true, data });
+  } catch (err) { next(err); }
+}
+
+/**
+ * GET /api/sales/date-range?fileIds=1,2&month=2026-12  (أو startDate/endDate)
+ * أول وآخر يوم فيه مبيع مرفوع داخل الملفات المفعّلة ضمن الفترة — «المبيع من 1-12 إلى 10-12»
+ * في «مندوبين المحافظات». bySource: أول/آخر يوم لكل مصدر (المكتب / ميركاتو / اللكوديشن).
+ */
+export async function getSalesDateRange(req, res, next) {
+  try {
+    const ids = String(req.query.fileIds || '').split(',').map(Number).filter(Boolean);
+    const empty = { first: null, last: null, bySource: {} };
+    if (ids.length === 0) return res.json({ success: true, data: empty });
+    const scope = await resolveFileScope(req.user?.id ?? null, ids.join(','));
+    const allowed = (scope?.uploadedFileId?.in ?? (scope?.uploadedFileId ? [scope.uploadedFileId] : [])).map(Number).filter(Number.isInteger);
+    if (allowed.length === 0) return res.json({ success: true, data: empty });
+    let range = req.query.month ? monthToRange(String(req.query.month)) : null;
+    const sd = req.query.startDate ? new Date(String(req.query.startDate)) : null;
+    const ed = req.query.endDate ? new Date(String(req.query.endDate)) : null;
+    if (!range && sd && !isNaN(sd) && ed && !isNaN(ed)) range = { startDate: sd, endDate: new Date(ed.getTime() + 86400000 - 1) };
+    const from = range && range.startDate > UNDATED_CUTOFF ? range.startDate : UNDATED_CUTOFF;
+    const params = [from];
+    let to = '';
+    if (range) { params.push(range.endDate); to = 'AND s."saleDate" <= $2'; }
+    const rows = await prisma.$queryRawUnsafe(
+      `SELECT CASE WHEN f."mergeGroup" LIKE '%|condition' THEN 'condition'
+                   WHEN f."sourceSystem" = 'mercato' THEN 'mercato' ELSE 'office' END AS src,
+              to_char(MIN(s."saleDate" AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS first,
+              to_char(MAX(s."saleDate" AT TIME ZONE 'UTC'), 'YYYY-MM-DD') AS last
+         FROM sales s
+         JOIN uploaded_files f ON f.id = s."uploadedFileId"
+        WHERE s."uploadedFileId" IN (${allowed.join(',')})
+          AND s."isHidden" = false
+          AND s."saleDate" >= $1 ${to}
+        GROUP BY 1`, ...params);
+    const bySource = {};
+    let first = null, last = null;
+    for (const r of rows) {
+      bySource[r.src] = { first: r.first, last: r.last };
+      if (!first || r.first < first) first = r.first;
+      if (!last || r.last > last) last = r.last;
+    }
+    res.json({ success: true, data: { first, last, bySource } });
   } catch (err) { next(err); }
 }

@@ -137,6 +137,13 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
       .map(g => ({ ...g, reps: [...g.reps.values()].sort((a, b) => b.sum.usd - a.sum.usd) }));
   }, [shown]);
   const total = useMemo(() => { const s = newSum(); for (const r of shown) addTo(s, r); return s; }, [shown]);
+  // أول وآخر يوم في السطور المعروضة: «من 1-12 إلى 10-12»
+  const shownRange = useMemo(() => {
+    let lo = '', hi = '';
+    for (const r of shown) if (r.date) { if (!lo || r.date < lo) lo = r.date; if (!hi || r.date > hi) hi = r.date; }
+    const dm = (d: string) => { const [, m, dd] = d.split('-'); return `${+dd}-${+m}`; };
+    return !hi ? '' : lo === hi ? dm(hi) : `من ${dm(lo)} إلى ${dm(hi)}`;
+  }, [shown]);
 
   const toggle = (k: string) => setCollapsed(prev => { const n = new Set(prev); if (n.has(k)) n.delete(k); else n.add(k); return n; });
   const allKeys = groups.flatMap(g => [`p:${g.province}`]);
@@ -382,6 +389,7 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
           <span style={{ flex: 1 }} />
           {!loading && !err && (
             <span style={{ fontSize: 12, color: MUTED, fontWeight: 600 }}>
+              {shownRange && <>المبيع <bdi style={{ color: INK, fontWeight: 700 }}>{shownRange}</bdi> · </>}
               {nf(groups.length)} محافظة · {nf(total.orders.size)} طلبية · <bdi dir="ltr" style={{ color: INK, fontWeight: 700 }}>{fmtVal(total.usd)} {currencyLabel}</bdi>
             </span>
           )}
