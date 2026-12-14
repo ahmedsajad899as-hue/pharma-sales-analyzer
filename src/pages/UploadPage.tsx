@@ -66,7 +66,7 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
 
   // Pre-upload currency picker
   const [pendingFile, setPendingFile] = useState<File | null>(null);
-  const [preCurrency, setPreCurrency] = useState<'IQD' | 'USD'>('USD');
+  const [preCurrency, setPreCurrency] = useState<'IQD' | 'USD'>('IQD');
   // ── الملف التراكمي ─────────────────────────────────────────────────────────
   // الدمج هو الافتراضي: رفعة شهر 10 تنصهر داخل نفس الملف الذي يحمل شهر 9، وما
   // سبق إدخاله يُسقط بلا تكرار. standalone لرفعة يريدها المستخدم معزولة.
@@ -91,7 +91,7 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
   const [mergeLoading, setMergeLoading] = useState(false);
   const [mergingGroup, setMergingGroup] = useState<string | null>(null);
   const [mergeDoneMsg, setMergeDoneMsg] = useState('');
-  const [mergeInfo, setMergeInfo] = useState<{ added: number; skipped: number; monthsLabel: string; fileName: string; totalRows: number } | null>(null);
+  const [mergeInfo, setMergeInfo] = useState<{ added: number; skipped: number; monthsLabel: string; fileName: string; totalRows: number; superseded?: { count?: number; skipped?: boolean } | null } | null>(null);
   const [uploadResult, setUploadResult] = useState<{
     salesCount?: number;
     returnsCount?: number;
@@ -325,7 +325,7 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
     } finally { setCancellingAll(false); }
   }, [pendingOrders, token]);
 
-  const uploadFile = useCallback(async (file: File, sourceCurrency: 'IQD' | 'USD') => {
+  const uploadFile = useCallback(async (file: File, sourceCurrency: 'IQD' | 'USD', supersede?: { kinds: string[]; max: number }) => {
     if (!file.name.match(/\.(xlsx|xls|csv)$/i)) {
       setError(t.upload.invalidFile);
       return;
@@ -339,6 +339,12 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
     formData.append('fileType', fileType);
     formData.append('sourceCurrency', sourceCurrency);
     if (standalone) formData.append('standalone', '1');
+    // «استبدال الملف السابق»: صفوف الرفعات السابقة داخل فترة هذا الملف وغائبة عنه تُخفى
+    // (رفعة موقوفة «مُستبدَل بـ…» يمكن إعادتها) — server/lib/cumulativeSupersede.js
+    if (supersede && supersede.kinds.length) {
+      formData.append('supersede', supersede.kinds.join(','));
+      formData.append('supersedeMax', String(supersede.max));
+    }
     try {
       setProgress(50);
       const res  = await fetch(`${API}/api/upload-sales`, { method: 'POST', body: formData, headers: { Authorization: `Bearer ${token}` } });
@@ -491,12 +497,45 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
     finally { setMergingGroup(null); }
   }, [token, loadFiles, openMergeModal]);
 
+  /** تأكيد مودال العملة: يفحص أولاً هل يوجد ملف سابق لنفس الفترة ويسأل عن استبداله. */
+  const confirmPendingUpload = async () => {
+    const f = pendingFile; if (!f) return;
+    const cur = preCurrency;
+    setPendingFile(null);
+    if (standalone) { uploadFile(f, cur); return; }
+    let supersede: { kinds: string[]; max: number } | undefined;
+    setUploading(true); setProgress(10);
+    try {
+      const fd = new FormData();
+      fd.append('file', f);
+      fd.append('fileType', fileType);
+      fd.append('sourceCurrency', cur);
+      const res = await fetch(`${API}/api/upload-sales/preview`, { method: 'POST', body: fd, headers: { Authorization: `Bearer ${token}` } });
+      const j = await res.json().catch(() => ({}));
+      const sp = res.ok ? j.data?.supersede : null;
+      const n = sp ? (sp.changed?.count ?? 0) + (sp.vanished?.count ?? 0) : 0;
+      if (sp && n > 0) {
+        const fmt = (d: string) => (d || '').slice(0, 10);
+        const ok = window.confirm(
+          `يوجد ملف سابق مرفوع لنفس الفترة (${fmt(sp.range.first)} → ${fmt(sp.range.last)}).\n\n` +
+          `هل تريد استبداله واعتماد هذا الملف الجديد؟\n` +
+          `• ${n.toLocaleString('en')} سطر من الرفعات السابقة تعدّل أو أُلغي في الملف الجديد وسيُستبعَد.\n` +
+          `• الأشهر خارج فترة هذا الملف لا تُمسّ.\n\n` +
+          `موافق = استبدال القديم بالجديد\nإلغاء = إبقاء القديم ودمج الجديد معه بلا تكرار`,
+        );
+        if (ok) supersede = { kinds: ['changed', 'vanished'], max: n };
+      }
+    } catch { /* الفحص غير حرج — يُرفع الملف بالدمج العادي */ }
+    finally { setUploading(false); }
+    uploadFile(f, cur, supersede);
+  };
+
   const requestUpload = (file: File) => {
     if (!file.name.match(/\.(xlsx|xls|csv)$/i)) {
       setError(t.upload.invalidFile);
       return;
     }
-    setPreCurrency('USD');
+    setPreCurrency('IQD');
     setPendingFile(file);
   };
 
@@ -1566,6 +1605,9 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
             </span>
           )}
           {mergeInfo.monthsLabel && <span style={{ color: '#6b7280' }}>الأشهر: {mergeInfo.monthsLabel}</span>}
+          {(mergeInfo.superseded?.count ?? 0) > 0 && (
+            <span style={{ color: '#b45309', fontWeight: 700 }}>استُبدل الملف السابق — استُبعد {mergeInfo.superseded!.count!.toLocaleString('ar-IQ')} سطر قديم</span>
+          )}
           <span style={{ color: '#6b7280' }}>— إجمالي الملف الآن {mergeInfo.totalRows.toLocaleString('ar-IQ')} صف</span>
         </div>
       )}
@@ -2605,7 +2647,7 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
               </button>
               <button
                 style={{ padding: '8px 22px', background: 'var(--c-accent)', color: '#fff', border: 'none', borderRadius: 8, fontWeight: 700, cursor: 'pointer', fontSize: '0.9rem' }}
-                onClick={() => { const f = pendingFile; setPendingFile(null); uploadFile(f, preCurrency); }}
+                onClick={confirmPendingUpload}
               >
                 {t.upload.preCurrencyConfirm}
               </button>
