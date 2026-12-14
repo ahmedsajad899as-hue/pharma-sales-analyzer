@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import PharmacyNetTubes, { TUBES_CSS } from './PharmacyNetTubes';
 
 // شاشة انتظار تفاعلية لصفحة Pharmacy Net: خريطة شبكة صيدليات تتكوّن أمام
 // المستخدم (مركز بيانات → خطوط → صيدليات → حزم بيانات تتحرك) + مراحل العملية
@@ -31,22 +32,60 @@ const TIPS = [
 
 const CYCLE = 7; // ثوانٍ — دورة ظهور الشبكة كاملة
 
+type LoaderStyle = 'tubes' | 'map';
+const STYLE_KEY = 'pn-loader-style';
+
+// الغلاف: يختار شكل الانتظار (أنابيب / خريطة) ويحفظ الاختيار في المتصفح،
+// ويعرض أسفله تلميحاً متبدّلاً ورسالة «الملفات كبيرة» إذا طال الانتظار.
 export default function PharmacyNetLoader() {
-  const [stage, setStage] = useState(0);
+  const [style, setStyle] = useState<LoaderStyle>(() => {
+    try { return (localStorage.getItem(STYLE_KEY) as LoaderStyle) === 'map' ? 'map' : 'tubes'; } catch { return 'tubes'; }
+  });
   const [tip, setTip] = useState(() => Math.floor(Math.random() * TIPS.length));
   const [secs, setSecs] = useState(0);
 
   useEffect(() => {
-    const s = setInterval(() => setStage(v => Math.min(v + 1, STAGES.length - 1)), 1500);
     const t = setInterval(() => setTip(v => (v + 1) % TIPS.length), 4500);
     const c = setInterval(() => setSecs(v => v + 1), 1000);
-    return () => { clearInterval(s); clearInterval(t); clearInterval(c); };
+    return () => { clearInterval(t); clearInterval(c); };
   }, []);
+
+  const pick = (v: LoaderStyle) => {
+    setStyle(v);
+    try { localStorage.setItem(STYLE_KEY, v); } catch { /* ignore */ }
+  };
 
   return (
     <div className="pnl-wrap" role="status" aria-live="polite" aria-label="جاري تحميل الصيدليات">
-      <style>{CSS}</style>
+      <style>{CSS}{TUBES_CSS}</style>
 
+      <div className="pnl-switch" title="شكل شاشة الانتظار">
+        <button type="button" className={style === 'tubes' ? 'on' : ''} onClick={() => pick('tubes')}>⚪ أنابيب</button>
+        <button type="button" className={style === 'map' ? 'on' : ''} onClick={() => pick('map')}>🗺️ خريطة</button>
+      </div>
+
+      {style === 'tubes' ? <PharmacyNetTubes /> : <MapScene />}
+
+      <div className="pnl-tip" key={tip}>
+        <span className="pnl-tip-k">💡 تلميح</span> {TIPS[tip]}
+      </div>
+      {secs >= 6 && (
+        <div className="pnl-slow">الملفات كبيرة — نرتّب لك آلاف الصفوف ({secs} ث)…</div>
+      )}
+    </div>
+  );
+}
+
+function MapScene() {
+  const [stage, setStage] = useState(0);
+
+  useEffect(() => {
+    const s = setInterval(() => setStage(v => Math.min(v + 1, STAGES.length - 1)), 1500);
+    return () => clearInterval(s);
+  }, []);
+
+  return (
+    <>
       <svg className="pnl-map" viewBox="0 0 480 224" aria-hidden="true">
         <defs>
           <pattern id="pnl-grid" width="24" height="24" patternUnits="userSpaceOnUse">
@@ -116,20 +155,17 @@ export default function PharmacyNetLoader() {
 
       <div className="pnl-bar"><span /></div>
 
-      <div className="pnl-tip" key={tip}>
-        <span className="pnl-tip-k">💡 تلميح</span> {TIPS[tip]}
-      </div>
-      {secs >= 6 && (
-        <div className="pnl-slow">الملفات كبيرة — نرتّب لك آلاف الصفوف ({secs} ث)…</div>
-      )}
-    </div>
+    </>
   );
 }
 
 const CSS = `
-.pnl-wrap{max-width:560px;margin:26px auto;padding:18px 18px 14px;background:#fff;border:1px solid var(--c-border,#e5e9f2);
+.pnl-wrap{position:relative;max-width:580px;margin:26px auto;padding:18px 18px 14px;background:#fff;border:1px solid var(--c-border,#e5e9f2);
   border-radius:16px;box-shadow:0 8px 28px rgba(30,58,138,.08);display:flex;flex-direction:column;gap:12px;animation:pnl-in .35s ease-out}
 .pnl-map{width:100%;height:auto;display:block}
+.pnl-switch{align-self:flex-end;display:flex;gap:2px;padding:2px;border-radius:99px;background:rgba(255,255,255,.85);border:1px solid #e3e8f2;box-shadow:0 2px 6px rgba(0,0,0,.05)}
+.pnl-switch button{border:0;background:transparent;font:inherit;font-size:10.5px;padding:3px 9px;border-radius:99px;color:#64748b;cursor:pointer}
+.pnl-switch button.on{background:#4c1d95;color:#fff;font-weight:700}
 .pnl-river{fill:none;stroke:#cfe0fb;stroke-width:9;stroke-linecap:round;opacity:.7}
 .pnl-scan{fill:url(#pnl-glow);opacity:.0;animation:pnl-scan 3.2s linear infinite}
 .pnl-link{stroke-width:1.4;stroke-dasharray:260;stroke-dashoffset:260;opacity:.55;animation:pnl-draw ${CYCLE}s ease-out infinite}
