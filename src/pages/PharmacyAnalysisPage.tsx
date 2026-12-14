@@ -6,6 +6,7 @@ import { Icon } from '../config/icons';
 import { usePageActive } from '../context/PageActiveContext';
 import { sendEngagementPing } from '../lib/engagementPing';
 import { useIsMobile } from '../hooks/useIsMobile';
+import PharmacyNetLoader from '../components/PharmacyNetLoader';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -1174,7 +1175,7 @@ export default function PharmacyAnalysisPage() {
             </span>
           </div>
 
-          {pharmaLoading && pharmaView.length === 0 ? <Loader /> : isMobile ? (
+          {pharmaLoading && pharmaView.length === 0 ? <PharmacyNetLoader /> : isMobile ? (
             <div style={{ opacity: pharmaLoading && pharmaSearchNow === pharmaResultSearch ? 0.55 : 1, transition: 'opacity .15s' }}>
               {/* ترتيب — بديل رؤوس الأعمدة على الهاتف */}
               <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 6 }}>
@@ -1589,7 +1590,7 @@ export default function PharmacyAnalysisPage() {
             <button onClick={() => loadItems()} style={{ padding: '7px 14px', border: '1px solid var(--c-border)', borderRadius: 6, background: '#fff', cursor: 'pointer', fontSize: 12, display: 'inline-flex', alignItems: 'center', gap: 4 }}><Icon name="refresh" size={13} /> تحديث</button>
             <span style={{ fontSize: 12, color: 'var(--c-text-secondary)' }}>{items.length} ايتم</span>
           </div>
-          {itemsLoading ? <Loader /> : (
+          {itemsLoading ? <PharmacyNetLoader /> : (
             <div className="m-xscroll" style={{ background: '#fff', border: '1px solid var(--c-border)', borderRadius: 8, overflow: 'hidden' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                 <thead>
@@ -1872,7 +1873,7 @@ export default function PharmacyAnalysisPage() {
             </div>
           )}
 
-          {alertsLoading ? <Loader /> : (
+          {alertsLoading ? <PharmacyNetLoader /> : (
             <div className="m-xscroll" style={{ background: '#fff', border: '1px solid var(--c-border)', borderRadius: 8, overflow: 'hidden' }}>
               <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 12 }}>
                 <thead>
