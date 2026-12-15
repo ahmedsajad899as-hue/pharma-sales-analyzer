@@ -42,8 +42,8 @@
 .rs-msg__items { display: grid; grid-template-columns: auto auto; justify-content: start; align-items: center; gap: 3px 10px; font-size: 13.5px; line-height: 1.5; }
 .rs-msg__item { display: contents; }
 .rs-msg__item bdi { overflow-wrap: anywhere; }
-.rs-msg__item b { justify-self: start; padding: 0 7px; border-radius: 6px; background: #075e54; color: #fff; font-size: 13px; }
-.rs-msg__item i { font-style: normal; font-weight: 600; color: #a7f3d0; }
+.rs-msg__item b { justify-self: start; font-weight: 600; color: #075e54; }
+.rs-msg__item i { font-style: normal; font-weight: 400; color: #667781; }
 .rs-peers { display: flex; flex-direction: column; gap: 6px; max-width: 760px; }
 .rs-peer { background: var(--c-surface); border: 1px solid var(--c-border-light); border-radius: 10px; overflow: hidden; }
 .rs-peer.is-me { border-color: var(--c-accent); }
