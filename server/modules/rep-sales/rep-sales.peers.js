@@ -1,19 +1,20 @@
 // ════════════════════════════════════════════════════════════════════════════
-// rep-sales.peers.js — «مبيعات الزملاء» (طلب المستخدم 2026-12-15): المندوب يرى مجموع مبيعات
+// rep-sales.peers.js — «مبيع الفريق» (طلب المستخدم 2026-12-15): المندوب يرى مجموع مبيعات
 // زملائه عند مدير الشركة نفسه وفي محافظته نفسها، للتحفيز، بشكل محادثة كروب (feed) وترتيب (peers). مشاهدة فقط، وبلا صيدليات ولا فواتير.
+// المدير يرى فريقه كله بكل المحافظات، بنفس نطاق بقية الصفحة.
 // العلمي يرى العلميين والمسوق يرى المسوقين. مندوب بين شركتين يظهر منه ما يخص المدير المشترك.
 // ════════════════════════════════════════════════════════════════════════════
 
 import prisma from '../../lib/prisma.js';
-import { AppError } from '../../middleware/errorHandler.js';
 import { companyManagersAbove } from '../../lib/mainItems.js';
 import { isPharmacyRep } from '../../lib/pharmacyRep.js';
 import { loadSharedRepScopes, visibleSharedLines } from '../../lib/provinceSeats.js';
 import { loadRepLocations } from '../../lib/repLocation.js';
+import { loadItemShortener } from '../../lib/shortItemName.js';
 import { isFieldRole } from '../../lib/surveyDoctors.js';
-import { loadViewer } from '../rep-orders/rep-orders.service.js';
+import { loadViewer, orderScopeWhere, sharedRepRowsForViewer, teamUserIds } from '../rep-orders/rep-orders.service.js';
 
-export const canSeePeers = (role) => isFieldRole(role) || role === 'team_leader';
+const isRepRole = (role) => isFieldRole(role) || role === 'team_leader';
 
 const provincesOf = (loc) => String(loc?.province ?? '').split('،').map(p => p.trim()).filter(Boolean);
 
@@ -28,7 +29,7 @@ async function repIdsUnder(managerId) {
     });
     level = [];
     for (const { user: u } of links) {
-      if (ids.has(u.id) || !canSeePeers(u.role)) continue;
+      if (ids.has(u.id) || !isRepRole(u.role)) continue;
       ids.add(u.id);
       if (u.role === 'team_leader') level.push(u.id);
     }
@@ -50,7 +51,7 @@ export function summarizePeers(people, sales) {
     row.count++; row.qty += qty;
     for (const l of s.lines) {
       row.value += l.quantity * (l.unitPrice ?? 0);
-      const key = l.itemId ?? `n:${l.itemName}`;
+      const key = l.itemName; // الاسم المختصر يجمع نسخ الكتالوج للايتم الواحد
       const item = row.items.get(key) ?? { name: l.itemName, qty: 0 };
       item.qty += l.quantity;
       row.items.set(key, item);
@@ -63,45 +64,75 @@ export function summarizePeers(people, sales) {
 
 const FEED_CAP = 300;
 
-/** كل طلبية رسالة في محادثة الزملاء، الأقدم أولاً. بلا صيدلية ولا منطقة ولا فاتورة ولا ملاحظات. */
+/** كل طلبية رسالة في المحادثة، الأقدم أولاً. بلا صيدلية ولا منطقة ولا مبلغ ولا فاتورة ولا ملاحظات. */
 export function feedOf(sales) {
   return sales.filter(s => s.lines.length)
     .sort((a, b) => a.createdAt - b.createdAt || a.id - b.id)
     .slice(-FEED_CAP)
     .map(s => ({
       id: s.id, userId: s.createdById, at: s.createdAt, saleDate: s.saleDate, status: s.status, saleType: s.saleType,
-      value: s.lines.reduce((t, l) => t + l.quantity * (l.unitPrice ?? 0), 0),
       lines: s.lines.map(l => ({ name: l.itemName, qty: l.quantity, bonus: l.bonusQty })),
     }));
 }
 
+const SALE_SELECT = {
+  id: true, createdById: true, createdAt: true, saleDate: true, status: true, saleType: true,
+  lines: { select: { id: true, itemId: true, itemName: true, quantity: true, bonusQty: true, unitPrice: true }, orderBy: { id: 'asc' } },
+};
+const USER_SELECT = { id: true, displayName: true, username: true, linkedRep: { select: { repKind: true } } };
+
 /** @param {{from?:string, to?:string}} q */
 export async function listPeers(reqUser, q = {}) {
   const viewer = await loadViewer(reqUser);
-  if (!canSeePeers(viewer.role)) throw new AppError('هذا العرض للمندوبين', 403);
+  const saleDate = {
+    ...(q.from ? { gte: new Date(`${String(q.from).slice(0, 10)}T00:00:00Z`) } : {}),
+    ...(q.to ? { lte: new Date(`${String(q.to).slice(0, 10)}T23:59:59Z`) } : {}),
+  };
+  const where = { status: { in: ['confirmed', 'pending'] }, ...(Object.keys(saleDate).length ? { saleDate } : {}) };
+  const [{ provinces, people, sales }, shorten] = await Promise.all([
+    isRepRole(viewer.role) ? colleaguesOf(viewer, where) : teamOf(viewer, where),
+    loadItemShortener(),
+  ]);
+  const named = sales.map(s => ({ ...s, lines: s.lines.map(l => ({ ...l, itemName: shorten(l.itemName) })) }));
+  return { province: provinces?.join('، ') || null, isManager: !provinces, peers: summarizePeers(people, named), feed: feedOf(named) };
+}
+
+const personOf = (viewer, locations) => (u) => ({
+  id: u.id, name: u.displayName || u.username, province: locations.get(u.id)?.province ?? null, side: locations.get(u.id)?.side ?? null, me: u.id === viewer.id,
+});
+
+/** المدير: فريقه كله ومن تحت تيم ليدراته، ومن سجّل ضمن نطاقه. هو نفسه يظهر فقط إن سجّل. */
+async function teamOf(viewer, where) {
+  // قائمة الفريق لا تضم المربوط بالتيم ليدر وحده، وزملاؤه يرونه هنا فلا يغيب عن مديره
+  const under = [...await repIdsUnder(viewer.id)];
+  const fetched = await prisma.repSale.findMany({
+    where: { AND: [where, { OR: [await orderScopeWhere(viewer), { createdById: { in: under } }] }] }, select: SALE_SELECT,
+  });
+  const sales = await sharedRepRowsForViewer(viewer, fetched);
+  const team = (await teamUserIds(viewer)).filter(id => id !== viewer.id);
+  const ids = [...new Set([...team, ...under, ...sales.map(s => s.createdById)])];
+  const [locations, users] = await Promise.all([loadRepLocations(ids), prisma.user.findMany({ where: { id: { in: ids } }, select: USER_SELECT })]);
+  return { provinces: null, people: users.map(personOf(viewer, locations)), sales };
+}
+
+/** المندوب والتيم ليدر: زملاؤه عند مدرائه وفي محافظته. */
+async function colleaguesOf(viewer, where) {
   const managers = await companyManagersAbove(viewer);
   const teams = await Promise.all(managers.map(async m => ({ ids: await repIdsUnder(m.id), shared: (await loadSharedRepScopes(m.id)).byUser })));
 
   const candidates = [...new Set([viewer.id, ...teams.flatMap(t => [...t.ids])])];
   const [locations, users] = await Promise.all([
     loadRepLocations(candidates),
-    prisma.user.findMany({ where: { id: { in: candidates } }, select: { id: true, displayName: true, username: true, linkedRep: { select: { repKind: true } } } }),
+    prisma.user.findMany({ where: { id: { in: candidates } }, select: USER_SELECT }),
   ]);
   const home = new Set(provincesOf(locations.get(viewer.id)));
   const marketer = isPharmacyRep(users.find(u => u.id === viewer.id)?.linkedRep);
   const people = users
     .filter(u => u.id === viewer.id || (isPharmacyRep(u.linkedRep) === marketer && provincesOf(locations.get(u.id)).some(p => home.has(p))))
-    .map(u => ({ id: u.id, name: u.displayName || u.username, side: locations.get(u.id)?.side ?? null, me: u.id === viewer.id }));
+    .map(personOf(viewer, locations));
 
-  const saleDate = {
-    ...(q.from ? { gte: new Date(`${String(q.from).slice(0, 10)}T00:00:00Z`) } : {}),
-    ...(q.to ? { lte: new Date(`${String(q.to).slice(0, 10)}T23:59:59Z`) } : {}),
-  };
-  const sales = await prisma.repSale.findMany({
-    where: { createdById: { in: people.map(p => p.id) }, status: { in: ['confirmed', 'pending'] }, ...(Object.keys(saleDate).length ? { saleDate } : {}) },
-    select: { id: true, createdById: true, createdAt: true, saleDate: true, status: true, saleType: true, lines: { select: { id: true, itemId: true, itemName: true, quantity: true, bonusQty: true, unitPrice: true }, orderBy: { id: 'asc' } } },
-  });
-  const visible = sales.map((s) => {
+  const fetched = await prisma.repSale.findMany({ where: { ...where, createdById: { in: people.map(p => p.id) } }, select: SALE_SELECT });
+  const sales = fetched.map((s) => {
     if (s.createdById === viewer.id) return s;
     const ids = new Set();
     for (const t of teams) {
@@ -111,5 +142,5 @@ export async function listPeers(reqUser, q = {}) {
     }
     return { ...s, lines: s.lines.filter(l => ids.has(l.id)) };
   });
-  return { province: [...home].join('، ') || null, peers: summarizePeers(people, visible), feed: feedOf(visible) };
+  return { provinces: [...home], people, sales };
 }

@@ -6,8 +6,8 @@
 // • المصدر: /api/rep-sales (server/modules/rep-sales) — سجلّ مستقل لا يدخل التقارير.
 // ════════════════════════════════════════════════════════════════════════════
 
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Trash2, Check, CheckCheck, MessageCircle, Trophy, Users, RotateCcw, Pencil, X, Ban, ChevronDown, ChevronRight, Camera, Search, ReceiptText, Building2, Warehouse, Store, Smartphone, type LucideIcon } from 'lucide-react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Plus, Trash2, Check, CheckCheck, MessageCircle, Trophy, RotateCcw, Pencil, X, Ban, ChevronDown, ChevronRight, Camera, Search, ReceiptText, Building2, Warehouse, Store, Smartphone, ArrowRight, type LucideIcon } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { usePageReshow } from '../hooks/usePageReshow';
 import { ItemPicker, itemCompany, normSearch, type CatalogItem } from '../components/OrderItemPicker';
@@ -32,12 +32,12 @@ interface Sale {
 }
 type RepGroup = 'managers' | 'karkh' | 'rusafa' | 'provinces' | 'other';
 interface RepInfo { id: number; name: string; province: string | null; side: string | null; group: RepGroup; kind: 'manager' | 'leader' | 'rep' }
-interface ListResponse { sales: Sale[]; reps: RepInfo[]; truncated: boolean; serverNow: number; viewer: { id: number; isManager: boolean; peers: boolean } }
+interface ListResponse { sales: Sale[]; reps: RepInfo[]; truncated: boolean; serverNow: number; viewer: { id: number; isManager: boolean } }
 type Api = <T = any>(path: string, init?: RequestInit) => Promise<T>;
 
 type Period = 'today' | 'yesterday' | 'week' | 'month' | 'lastMonth' | 'all' | 'custom';
 type StatusView = 'all' | Status;
-type Tab = 'list' | 'reps' | 'items' | 'peers';
+type Tab = 'list' | 'reps' | 'items';
 
 const PERIOD_LABEL: Record<Period, string> = { today: 'اليوم', yesterday: 'أمس', week: 'آخر 7 أيام', month: 'هذا الشهر', lastMonth: 'الشهر السابق', all: 'كل التواريخ', custom: 'تاريخ محدد' };
 const STATUS_LABEL: Record<Status, string> = { confirmed: 'مؤكد', pending: 'غير مؤكد', cancelled: 'لم تتم' };
@@ -141,6 +141,7 @@ export default function RepSalesPage() {
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [openId, setOpenId] = useState<number | null>(null);
+  const [teamOpen, setTeamOpen] = useState(false);
   const [editing, setEditing] = useState<Sale | 'new' | null>(null);
   const [confirming, setConfirming] = useState<Sale | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
@@ -192,12 +193,13 @@ export default function RepSalesPage() {
       if (preview)         { ce.preventDefault(); setPreview(null); return; }
       if (confirming)      { ce.preventDefault(); setConfirming(null); return; }
       if (editing)         { ce.preventDefault(); setEditing(null); return; }
+      if (teamOpen)        { ce.preventDefault(); setTeamOpen(false); return; }
       if (openId != null)  { ce.preventDefault(); setOpenId(null); return; }
       if (repFilter && activeTab !== 'reps') { ce.preventDefault(); showAllReps(); }
     };
     window.addEventListener('before-navigate-back', onBack);
     return () => window.removeEventListener('before-navigate-back', onBack);
-  }, [preview, confirming, editing, openId, repFilter, activeTab, showAllReps]);
+  }, [preview, confirming, editing, teamOpen, openId, repFilter, activeTab, showAllReps]);
 
   // فلتر المندوب والبحث والنوع يحددون كل الأرقام؛ شرائح الحالة تفلتر القائمة فقط لأنها العدّاد نفسه
   const anyType = useMemo(() => {
@@ -287,19 +289,25 @@ export default function RepSalesPage() {
   });
   const openRep = (id: number) => { setRepFilter(String(id)); setTab('list'); setView('all'); };
 
+  const periodPicker = (
+    <>
+      <select className="form-input ro-select" aria-label="الفترة" value={period} onChange={e => setPeriod(e.target.value as Period)}>
+        {(Object.keys(PERIOD_LABEL) as Period[]).map(p => <option key={p} value={p}>{PERIOD_LABEL[p]}</option>)}
+      </select>
+      {period === 'custom' && (
+        <span className="ro-dates">
+          <input className="form-input" type="date" aria-label="من" value={customFrom} onChange={e => setCustomFrom(e.target.value)} />
+          <input className="form-input" type="date" aria-label="إلى" value={customTo} onChange={e => setCustomTo(e.target.value)} />
+        </span>
+      )}
+    </>
+  );
+
   return (
     <div className="rs-page" ref={pageRef}>
       <div className="ro-bar">
         <button className="btn btn--primary btn--sm" onClick={() => setEditing('new')}><Plus size={15} /> تسجيل مبيع</button>
-        <select className="form-input ro-select" aria-label="الفترة" value={period} onChange={e => setPeriod(e.target.value as Period)}>
-          {(Object.keys(PERIOD_LABEL) as Period[]).map(p => <option key={p} value={p}>{PERIOD_LABEL[p]}</option>)}
-        </select>
-        {period === 'custom' && (
-          <span className="ro-dates">
-            <input className="form-input" type="date" aria-label="من" value={customFrom} onChange={e => setCustomFrom(e.target.value)} />
-            <input className="form-input" type="date" aria-label="إلى" value={customTo} onChange={e => setCustomTo(e.target.value)} />
-          </span>
-        )}
+        {periodPicker}
         {isManager && (
           <select className="form-input ro-select" aria-label="المندوب" value={repFilter} onChange={e => setRepFilter(e.target.value)}>
             <option value="">كل المندوبين</option>
@@ -313,31 +321,31 @@ export default function RepSalesPage() {
             })}
           </select>
         )}
-        {activeTab !== 'peers' && <span className="rs-search">
+        <span className="rs-search">
           <Search size={14} />
           <input className="form-input" type="search" placeholder="صيدلية، منطقة، ايتم…" aria-label="بحث" value={query} onChange={e => setQuery(e.target.value)} />
-        </span>}
+        </span>
       </div>
 
       {err && <div className="ro-note ro-note--warn">⚠️ {err}</div>}
       {data?.truncated && <div className="ro-note ro-note--warn">⚠️ النتائج أكثر من الحد المعروض والمجاميع ناقصة — اختر فترة أقصر.</div>}
 
-      {activeTab !== 'peers' && <div className="rs-filter" role="group" aria-label="نوع الطلبية">
+      <div className="rs-filter" role="group" aria-label="نوع الطلبية">
         <button className={`ro-chip ${!typeFilter ? 'is-active' : ''}`} onClick={() => setTypeFilter(null)}>الكل <b>{anyType.length}</b></button>
         {SALE_TYPES.map(t => (
           <button key={t.key} className={`ro-chip ${typeFilter === t.key ? 'is-active' : ''}`} onClick={() => setTypeFilter(f => (f === t.key ? null : t.key))}><t.icon size={13} /> {t.label} <b>{typeCounts[t.key]}</b></button>
         ))}
         {(typeCounts.none > 0 || typeFilter === 'none') && <button className={`ro-chip ${typeFilter === 'none' ? 'is-active' : ''}`} onClick={() => setTypeFilter(f => (f === 'none' ? null : 'none'))}>بلا نوع <b>{typeCounts.none}</b></button>}
-      </div>}
+      </div>
 
       <div className="rs-tabs" role="tablist">
         <button role="tab" aria-selected={activeTab === 'list'} className={activeTab === 'list' ? 'is-active' : ''} onClick={() => pickTab('list')}>المبيعات</button>
         {isManager && <button role="tab" aria-selected={activeTab === 'reps'} className={activeTab === 'reps' ? 'is-active' : ''} onClick={() => pickTab('reps')}>حسب المندوب</button>}
         <button role="tab" aria-selected={activeTab === 'items'} className={activeTab === 'items' ? 'is-active' : ''} onClick={() => pickTab('items')}>حسب الايتم</button>
-        {data?.viewer.peers && <button role="tab" aria-selected={activeTab === 'peers'} className={activeTab === 'peers' ? 'is-active' : ''} onClick={() => pickTab('peers')}>مبيعات الزملاء</button>}
+        <button role="tab" aria-selected={false} onClick={() => setTeamOpen(true)}>مبيع الفريق</button>
       </div>
 
-      {repFilter && activeTab !== 'reps' && activeTab !== 'peers' && (
+      {repFilter && activeTab !== 'reps' && (
         <div className="rs-back">
           <button type="button" className="rs-back__btn" onClick={showAllReps}><ChevronRight size={15} /> كل المندوبين</button>
           <span className="ro-strong">{repById.get(Number(repFilter))?.name}</span>
@@ -384,8 +392,6 @@ export default function RepSalesPage() {
         </div>
       )}
 
-      {activeTab === 'peers' && <PeersView api={api} from={from} to={to} />}
-
       {activeTab === 'list' && (
         <>
           <div className="rs-filter" role="group" aria-label="الحالة">
@@ -422,6 +428,7 @@ export default function RepSalesPage() {
         </>
       )}
 
+      {teamOpen && <TeamChat api={api} from={from} to={to} periodPicker={periodPicker} onClose={() => setTeamOpen(false)} />}
       {editing && <SaleForm api={api} token={token} sale={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); load(); }} />}
       {confirming && <ConfirmDialog api={api} sale={confirming} wait={waitLeft(confirming, now)} onClose={() => setConfirming(null)} onDone={() => { setConfirming(null); load(); }} />}
       {preview && (
@@ -433,20 +440,20 @@ export default function RepSalesPage() {
   );
 }
 
-// ─── مبيعات الزملاء (server/modules/rep-sales/rep-sales.peers.js) ──────────────
+// ─── مبيع الفريق (server/modules/rep-sales/rep-sales.peers.js) ──────────────
 
-interface Peer { id: number; name: string; side: string | null; me: boolean; count: number; qty: number; value: number; pendingCount: number; pendingQty: number; items: { name: string; qty: number }[] }
+interface Peer { id: number; name: string; province: string | null; side: string | null; me: boolean; count: number; qty: number; value: number; pendingCount: number; pendingQty: number; items: { name: string; qty: number }[] }
 
-interface PeerMessage { id: number; userId: number; at: string; saleDate: string; status: Status; saleType: SaleType | null; value: number; lines: { name: string; qty: number; bonus: number }[] }
-interface PeersResponse { province: string | null; peers: Peer[]; feed: PeerMessage[] }
+interface PeerMessage { id: number; userId: number; at: string; saleDate: string; status: Status; saleType: SaleType | null; lines: { name: string; qty: number; bonus: number }[] }
+interface PeersResponse { province: string | null; isManager: boolean; peers: Peer[]; feed: PeerMessage[] }
 
 const CHAT_COLORS = ['#c2410c', '#0f766e', '#7c3aed', '#be185d', '#1d4ed8', '#4d7c0f', '#b45309', '#0e7490'];
 const chatColor = (id: number) => CHAT_COLORS[id % CHAT_COLORS.length];
 const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('ar-IQ-u-nu-latn', { hour: 'numeric', minute: '2-digit' });
 const CHAT_REFRESH_MS = 45000;
 
-/** محادثة كروب: كل طلبية رسالة من صاحبها، للمشاهدة فقط. */
-function PeersView({ api, from, to }: { api: Api; from: string; to: string }) {
+/** محادثة كروب تملأ الشاشة: كل طلبية رسالة من صاحبها، للمشاهدة فقط. */
+function TeamChat({ api, from, to, periodPicker, onClose }: { api: Api; from: string; to: string; periodPicker: ReactNode; onClose: () => void }) {
   const [data, setData] = useState<PeersResponse | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [ranking, setRanking] = useState(false);
@@ -463,7 +470,7 @@ function PeersView({ api, from, to }: { api: Api; from: string; to: string }) {
       .catch((e) => { if (!dead) setErr(e.message); });
     load();
     // رسائل جديدة والمحادثة مفتوحة؛ الصفحة المخفية لا تطلب شيئاً
-    const t = setInterval(() => { if (document.visibilityState === 'visible' && rootRef.current?.offsetParent) load(); }, CHAT_REFRESH_MS);
+    const t = setInterval(() => { if (document.visibilityState === 'visible' && rootRef.current?.getClientRects().length) load(); }, CHAT_REFRESH_MS);
     return () => { dead = true; clearInterval(t); };
   }, [api, from, to]);
 
@@ -474,48 +481,54 @@ function PeersView({ api, from, to }: { api: Api; from: string; to: string }) {
   }, [data, ranking]);
 
   const byId = useMemo(() => new Map((data?.peers ?? []).map(p => [p.id, p])), [data]);
-  if (!data) return err ? <div className="ro-note ro-note--warn">⚠️ {err}</div> : <div className="ro-empty">جارٍ التحميل…</div>;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
+
   return (
-    <div className="rs-chat" ref={rootRef}>
+    <div className="rs-chat" ref={rootRef} role="dialog" aria-modal="true" aria-label="مبيع الفريق">
       <div className="rs-chat__head">
-        <span className="rs-chat__avatar"><Users size={18} /></span>
-        <span className="rs-chat__title"><b>{data.province ? `مندوبو ${data.province}` : 'الزملاء'}</b><span>{data.peers.length} عضو</span></span>
+        <button type="button" className="rs-chat__back" aria-label="رجوع" onClick={onClose}><ArrowRight size={20} /></button>
+        <span className="rs-chat__title"><b>مبيع الفريق</b>{data && <span>{[data.province, `${data.peers.length} عضو`].filter(Boolean).join(' · ')}</span>}</span>
+        {periodPicker}
         <button type="button" className="rs-chat__rank" aria-pressed={ranking} onClick={() => setRanking(r => !r)}>{ranking ? <><MessageCircle size={14} /> المحادثة</> : <><Trophy size={14} /> الترتيب</>}</button>
       </div>
       {err && <div className="ro-note ro-note--warn">⚠️ {err}</div>}
-      {ranking ? <div className="rs-chat__body"><PeersRanking peers={data.peers} /></div> : (
-        <div className="rs-chat__body" ref={feedRef} onScroll={(e) => { const el = e.currentTarget; atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; }}>
-          {!data.province && <div className="rs-chat__day">محافظتك غير محددة في حسابك، فلا يظهر زملاؤك</div>}
-          {!data.feed.length && <div className="rs-chat__day">لا طلبيات في هذه الفترة بعد</div>}
-          {data.feed.map((m, i) => {
-            const prev = data.feed[i - 1];
-            const day = dayStr(new Date(m.at));
-            const newDay = !prev || dayStr(new Date(prev.at)) !== day;
-            const first = newDay || prev.userId !== m.userId;
-            const who = byId.get(m.userId);
-            const type = typeOf(m.saleType);
-            return (
-              <Fragment key={m.id}>
-                {newDay && <div className="rs-chat__day">{dayTitle(day)}</div>}
-                <div className={`rs-msg ${who?.me ? 'is-me' : ''} ${first ? 'is-first' : ''}`}>
-                  {!who?.me && <span className="rs-msg__avatar" style={{ background: chatColor(m.userId), visibility: first ? undefined : 'hidden' }}>{who?.name.trim().charAt(0)}</span>}
-                  <div className="rs-msg__bubble">
-                    {first && !who?.me && <b className="rs-msg__name" style={{ color: chatColor(m.userId) }}>{who?.name}</b>}
-                    {type && <span className="rs-msg__type"><type.icon size={12} /> طلبية {type.label}</span>}
-                    {m.lines.map((l, k) => <span key={k} className="rs-msg__line"><bdi>{l.name}</bdi> <b>× {l.qty}{l.bonus ? ` + ${l.bonus}` : ''}</b></span>)}
-                    <span className="rs-msg__foot">
-                      {m.value > 0 && <b>{fmtMoney(m.value)}</b>}
+      <div className="rs-chat__body" ref={feedRef} onScroll={(e) => { const el = e.currentTarget; atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; }}>
+        {!data ? !err && <div className="rs-chat__day">جارٍ التحميل…</div> : ranking ? <PeersRanking peers={data.peers} /> : (
+          <>
+            {!data.isManager && !data.province && <div className="rs-chat__day">محافظتك غير محددة في حسابك، فلا يظهر زملاؤك</div>}
+            {!data.feed.length && <div className="rs-chat__day">لا طلبيات في هذه الفترة بعد</div>}
+            {data.feed.map((m, i) => {
+              const prev = data.feed[i - 1];
+              const day = dayStr(new Date(m.at));
+              const newDay = !prev || dayStr(new Date(prev.at)) !== day;
+              const first = newDay || prev.userId !== m.userId;
+              const who = byId.get(m.userId);
+              const type = typeOf(m.saleType);
+              return (
+                <Fragment key={m.id}>
+                  {newDay && <div className="rs-chat__day">{dayTitle(day)}</div>}
+                  <div className={`rs-msg ${who?.me ? 'is-me' : ''} ${first ? 'is-first' : ''}`}>
+                    <div className="rs-msg__head">
+                      {first && !who?.me && <b className="rs-msg__name" style={{ color: chatColor(m.userId) }}>{who?.name}</b>}
+                      {first && data.isManager && who?.province && <span>{who.province}</span>}
+                      {type && <span className="rs-msg__type"><type.icon size={11} /> {type.label}</span>}
                       <span className="rs-msg__time">{fmtDay(m.saleDate) !== day && `بتاريخ ${fmtDay(m.saleDate)} · `}{fmtTime(m.at)}</span>
-                      {m.status === 'confirmed' ? <CheckCheck size={15} className="rs-msg__read" aria-label="مؤكدة" /> : <Check size={14} aria-label="غير مؤكدة" />}
-                    </span>
+                      {m.status === 'confirmed' ? <CheckCheck size={14} className="rs-msg__read" aria-label="مؤكدة" /> : <Check size={13} aria-label="غير مؤكدة" />}
+                    </div>
+                    <div className="rs-msg__items">
+                      {m.lines.map((l, k) => <span key={k} className="rs-msg__item"><bdi>{l.name}</bdi><b dir="ltr">{l.qty}{l.bonus ? <i>+{l.bonus}</i> : null}</b></span>)}
+                    </div>
                   </div>
-                </div>
-              </Fragment>
-            );
-          })}
-        </div>
-      )}
-      {!ranking && <div className="rs-chat__legend"><CheckCheck size={14} className="rs-msg__read" /> مؤكدة <Check size={13} /> غير مؤكدة</div>}
+                </Fragment>
+              );
+            })}
+          </>
+        )}
+      </div>
     </div>
   );
 }
@@ -530,7 +543,7 @@ function PeersRanking({ peers }: { peers: Peer[] }) {
           <button type="button" className="rs-peer__head" aria-expanded={open === p.id} disabled={!p.items.length} onClick={() => setOpen(o => (o === p.id ? null : p.id))}>
             <b className="rs-peer__rank">{p.count ? i + 1 : '—'}</b>
             <span className="rs-peer__name"><span className="ro-strong">{p.name}</span>{p.me && <span className="rs-badge rs-badge--type">أنت</span>}
-              <span className="rs-cell-sub">{[p.side, `${p.count} مبيع`, `${p.qty} قطعة`, p.pendingCount ? `${p.pendingCount} غير مؤكد` : null].filter(Boolean).join(' · ')}</span>
+              <span className="rs-cell-sub">{[p.side ?? p.province, `${p.count} مبيع`, `${p.qty} قطعة`, p.pendingCount ? `${p.pendingCount} غير مؤكد` : null].filter(Boolean).join(' · ')}</span>
             </span>
             <b className="rs-peer__value">{fmtMoney(p.value)}</b>
             <ChevronDown size={14} className={`rs-chevron ${open === p.id ? 'is-open' : ''}`} style={p.items.length ? undefined : { visibility: 'hidden' }} />

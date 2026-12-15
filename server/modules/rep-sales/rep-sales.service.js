@@ -28,7 +28,6 @@ import {
   buildLines, cleanText, createOrder, deleteOrder, loadViewer, orderScopeWhere, parseDay, recordPreparation,
   setStatus as setOrderStatus, sharedRepRowsForViewer, teamUserIds, updateOrder,
 } from '../rep-orders/rep-orders.service.js';
-import { canSeePeers } from './rep-sales.peers.js';
 import { createFromRepOrder } from '../warehouse-dispatch/dispatch.core.js';
 import { parseSaleType } from '../../lib/repSaleTypes.js';
 import { CONFIRM_WAIT_HOURS, CONFIRM_WAIT_MS } from '../../lib/repSaleReconcile.js';
@@ -152,7 +151,7 @@ export async function listSales(reqUser, q = {}) {
   const locations = isManager ? await loadRepLocations([...filterIds]) : new Map();
 
   return {
-    viewer: { id: viewer.id, name: userName(viewer), isManager, peers: canSeePeers(viewer.role) },
+    viewer: { id: viewer.id, name: userName(viewer), isManager },
     reps: [...filterIds]
       .map(id => ({ id, name: nameById.get(id) ?? '—', ...(locations.get(id) ?? { province: null, side: null, group: 'other', kind: 'rep' }) }))
       .sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.name.localeCompare(b.name, 'ar')),
