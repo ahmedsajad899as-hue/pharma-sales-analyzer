@@ -97,7 +97,7 @@ function assertWaitOver(viewer, sale) {
   const at = confirmOpensAt(viewer, sale);
   if (!at || at.getTime() <= Date.now()) return;
   const hours = Math.ceil((at.getTime() - Date.now()) / 3600000);
-  throw new AppError(`يتاح التأكيد بعد مرور 24 ساعة على الطلبية (باقي ${hours} ساعة) — أو الآن بإرفاق صورة الفاتورة`, 403);
+  throw new AppError(`يتاح التأكيد بعد مرور 24 ساعة على الطلبية (باقي ${hours} ساعة)${confirmsByInvoice(sale) ? ' — أو الآن بإرفاق صورة الفاتورة' : ''}`, 403);
 }
 
 async function buildSaleData(body) {
@@ -334,6 +334,9 @@ async function createWarehouseSale(reqUser, body) {
   return prisma.repSale.findUnique({ where: { repOrderId: order.id }, include: { lines: { orderBy: { id: 'asc' } } } });
 }
 
+/** المكتب وميركاتو: بالتأكيد اليدوي بعد 24 ساعة أو بظهورها في ملفها، لا بصورة (قرار المستخدم 2026-12-15). */
+const confirmsByInvoice = (sale) => !['office', 'mercato'].includes(sale.saleType);
+const noInvoiceConfirm = () => new AppError('هذه الطلبية تُؤكَّد بلا صورة: من المندوب بعد 24 ساعة، أو تلقائياً حين تظهر في الملف', 400);
 const needsInvoice = () => new AppError('طلبية اللكوديشن تحتاج صورة الفاتورة', 400, 'INVOICE_REQUIRED');
 
 const orderLineKey = (l) => (l.itemId ? `i${l.itemId}` : `n${String(l.itemName ?? '').trim().toLowerCase()}`);
@@ -359,18 +362,16 @@ export const createSale = (reqUser, rawData, file) => withUpload(file, async () 
   const viewer = await loadViewer(reqUser);
   const body = parseJsonField(rawData, {});
   const saleType = parseSaleType(body.saleType);
+  if (!saleType) throw new AppError('اختر نوع الطلبية', 400);
   const { head, lines } = await buildSaleData(body);
+  // كل الأنواع تبدأ غير مؤكدة، للمندوب والمدير؛ اللكوديشن وحدها تمّت، وفاتورتها شرط إنشائها
+  const confirmed = saleType === 'condition';
+  if (confirmed && !file) throw needsInvoice();
+  if (file && !confirmed) throw new AppError('الطلبية تُنشأ غير مؤكدة وبلا صورة فاتورة', 400);
   if (saleType === 'warehouse') {
-    if (file) throw new AppError('طلبية المذخر تُرفق فاتورتها بعد التجهيز', 400);
     return createWarehouseSale(reqUser, body);
   }
-  if (saleType === 'condition' && !file) throw needsInvoice();
   if (saleType === 'office') head.warehouseName = null;
-  // الفاتورة دليل التأكيد، فمبيع مرفق بصورتها لا يبقى معلّقاً. بدونها يؤكد المدير فقط:
-  // المندوب ينتظر 24 ساعة، والتسجيل مؤكداً مباشرةً كان سيتجاوز ذلك.
-  const wantsConfirmed = body.status === 'confirmed';
-  if (wantsConfirmed && !file && isFieldRole(viewer.role)) throw new AppError('لتسجيل المبيع مؤكداً أرفق صورة الفاتورة', 403);
-  const confirmed = wantsConfirmed || !!file;
   const sale = await prisma.repSale.create({
     data: {
       ...head,
@@ -445,6 +446,7 @@ export const confirmSale = (reqUser, id, rawLines, file) => withUpload(file, asy
   const sale = await getVisibleSale(viewer, id);
   assertCanEdit(viewer, sale);
   if (sale.status !== 'pending') throw new AppError('يُؤكَّد المبيع غير المؤكد فقط', 400);
+  if (file && !confirmsByInvoice(sale)) throw noInvoiceConfirm();
   if (sale.saleType === 'condition') { if (!file && !sale.invoiceImage) throw needsInvoice(); } else if (!file) assertWaitOver(viewer, sale);
 
   const toInt = (v) => Math.max(0, Math.floor(Number(v) || 0));
@@ -502,6 +504,7 @@ export const attachImage = (reqUser, id, file) => withUpload(file, async () => {
   if (!file) throw new AppError('لا توجد صورة', 400);
   const viewer = await loadViewer(reqUser);
   const sale = await getVisibleSale(viewer, id);
+  if (sale.status === 'pending' && !confirmsByInvoice(sale)) throw noInvoiceConfirm();
   if (sale.status === 'cancelled') throw new AppError('أرجع الطلبية غير مؤكدة أولاً', 400);
   if (sale.invoiceImage || sale.status === 'pending') assertCanEdit(viewer, sale);
   const url = imageUrl(file);
