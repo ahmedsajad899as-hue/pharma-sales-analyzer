@@ -19,10 +19,9 @@ import { applyItemTiersToRows, TIER_SECONDARY } from '../../lib/itemTiers.js';
 import { normalizeAreaName } from '../../lib/itemResolver.js';
 import { loadRepLocations, provinceByAreaName } from '../../lib/repLocation.js';
 import { dedupCrossFile } from '../../lib/crossFileDedup.js';
-import { dateRangeWhere, dropBlockedLines, dropConditionRowsFoundInMercato, dropLinesFoundInMercato, assignProvince, isInDateRange, isLiquidationRow, isPureMercatoRow, repSaleToRows, widenDateRange } from '../../lib/repLiquidation.js';
+import { dateRangeWhere, dropConditionRowsFoundInMercato, assignProvince, isInDateRange, isLiquidationRow, isPureMercatoRow, widenDateRange } from '../../lib/repLiquidation.js';
 import { loadMarketersManagerScope } from '../../lib/marketersManagerScope.js';
 import { ensureYazenMatches, matchedOfficeSaleIds } from '../../lib/yazenOfficeMatch.js';
-import { LIQUIDATION_SALE_WHERE } from '../../lib/repSaleTypes.js';
 import { loadRepPeriod, clampQueryStart, historyNameWindows, nameForRange, periodJson } from '../../lib/repPeriods.js';
 import { versionMemo, idsKey } from '../../lib/versionMemo.js';
 
@@ -1834,8 +1833,7 @@ async function loadProvinceMarketerIndex() {
     const coreCount = new Map();
     for (const r of reps) coreCount.set(repCoreKey(r.name), (coreCount.get(repCoreKey(r.name)) || 0) + 1);
     for (const r of reps) { const k = repCoreKey(r.name); if (k && coreCount.get(k) === 1 && !nameKeyToRep.has(k)) nameKeyToRep.set(k, r.id); }
-    const userToRep = new Map(users.map(u => [u.id, u.linkedRepId]));
-    return { list, repIds: new Set(repIds), nameKeyToRep, userToRep };
+    return { list, repIds: new Set(repIds), nameKeyToRep };
   })();
   provinceMarketersCache = { at: Date.now(), promise };
   promise.catch(() => { if (provinceMarketersCache?.promise === promise) provinceMarketersCache = null; });
@@ -1843,14 +1841,14 @@ async function loadProvinceMarketerIndex() {
 }
 
 /** أصحاب الصيدليات بين مسوقي المحافظات + الفهرس نفسه. */
-// يُطلب لكل مسوّق في خريطة المحافظات، وفحص بصمة loadPharmacyOwners (عدّ صفوف ملفات اللكوديشن
-// وطلبيات المندوبين) وحده ثقيل — مرة لكل نسخة بيانات (أي كتابة تغيّر النسخة فيُعاد).
+// يُطلب لكل مسوّق في خريطة المحافظات، وفحص بصمة loadPharmacyOwners (عدّ صفوف ملفات اللكوديشن)
+// وحده ثقيل — مرة لكل نسخة بيانات (أي كتابة تغيّر النسخة فيُعاد).
 function loadProvinceTransitContext() {
   return versionMemo('provinceTransitCtx', loadProvinceTransitContextRaw);
 }
 async function loadProvinceTransitContextRaw() {
   const index = await loadProvinceMarketerIndex();
-  const owners = await loadPharmacyOwners({ nameKeyToRep: index.nameKeyToRep, userToRep: index.userToRep, normalizeName: normalizeRepName, coreName: repCoreKey });
+  const owners = await loadPharmacyOwners({ nameKeyToRep: index.nameKeyToRep, normalizeName: normalizeRepName, coreName: repCoreKey });
   return { index, owners };
 }
 
@@ -2721,14 +2719,13 @@ async function loadLiquidationBlocksRaw(fileIds, viewerId) {
 }
 
 /**
- * يحسم محافظة كل مبيع (assignProvince).
- * @param {Array} sales مبيعات المندوبين
- * @param {Array} rows صفوف ميركاتو
+ * يحسم محافظة كل صف (assignProvince).
+ * @param {Array} rows صفوف ميركاتو واللكوديشن
  * @param {(row:object)=>number} ownerOf حساب صاحب صف ميركاتو
  * @param {{extraUserIds?:number[], locations?:Map}} [opts] locations: محمَّلة مسبقاً عند الحساب لعدة مندوبين
  */
-export async function liquidationProvinces(sales, rows, ownerOf, { extraUserIds = [], locations: known = null } = {}) {
-  const userIds = [...new Set([...sales.map(s => s.createdById), ...rows.map(ownerOf), ...extraUserIds].filter(Boolean))];
+export async function liquidationProvinces(rows, ownerOf, { extraUserIds = [], locations: known = null } = {}) {
+  const userIds = [...new Set([...rows.map(ownerOf), ...extraUserIds].filter(Boolean))];
   const missing = userIds.filter(id => !known?.has(id));
   const [areaIndex, loaded] = await Promise.all([provinceByAreaName(), loadRepLocations(missing)]);
   const homes = (userId) => {
@@ -2738,16 +2735,13 @@ export async function liquidationProvinces(sales, rows, ownerOf, { extraUserIds 
   const ofArea = (name) => (name ? areaIndex.get(normalizeAreaName(name))?.province ?? null : null);
   const areaOfRow = (row) => row.area?.province?.name ?? ofArea(row.area?.name);
   return {
-    ofSale: (s) => assignProvince(ofArea(s.areaName), homes(s.createdById)),
     ofRow: (row, userId = ownerOf(row)) => assignProvince(areaOfRow(row), homes(userId)),
-    // المسوق: منطقة المبيع أولاً، ومحافظته ملاذ حين لا تُعرف.
-    ofMarketerSale: (s) => ofArea(s.areaName) ?? homes(s.createdById)[0] ?? null,
   };
 }
 
 /**
- * صفوف تقرير المندوب: ميركاتو واللكوديشن باسمه (نفس نسبة resolveSciRepSales) + مبيعاته المؤكدة
- * التي ليست فيهما، وكل صف موسوم بمحافظته (liqProvince). query.province يحصرها بمحافظة واحدة.
+ * صفوف تقرير المندوب: ميركاتو واللكوديشن باسمه (نفس نسبة resolveSciRepSales)، والمكرر بينهما
+ * مرة واحدة، وكل صف موسوم بمحافظته (liqProvince). query.province يحصرها بمحافظة واحدة.
  * الصفوف تُجلب بنافذة أوسع للمطابقة فقط، ولا يُعرض منها إلا المدى المطلوب.
  */
 async function resolveLiquidationSales(id, query, select, viewerId) {
@@ -2769,40 +2763,23 @@ async function resolveLiquidationSales(id, query, select, viewerId) {
     customer: select.customer ?? { select: { name: true } },
   }, viewerId);
   lap('fileRows');
-  // صفوف اليزن لا تُحسب، لكنها تُسقط ما يطابقها من لكوديشن وأسطر مندوب (الطلبية نفسها).
+  // صفوف اليزن لا تُحسب، لكنها تُسقط ما يطابقها من لكوديشن (الطلبية نفسها).
   const yazenAbsorbers = resolved.yazenIgnoredRows ?? [];
   const { rows: fileRows, dropped: droppedConditionRows } = dropConditionRowsFoundInMercato(resolved.rawSales.filter(isLiquidationRow), new Set(), yazenAbsorbers);
   const shownFileRows = fileRows.filter(s => isInDateRange(s.saleDate, range));
 
   const userIds = await liquidationUserIds(id);
-  const repSales = wantsSales && userIds.length
-    ? await prisma.repSale.findMany({
-        where: { createdById: { in: userIds }, ...LIQUIDATION_SALE_WHERE, ...dateRangeWhere({ ...range, ...wide }, 'saleDate') },
-        select: REP_SALE_SELECT,
-      })
-    : [];
-  const { sales: unique, droppedLines } = wantsSales
-    ? dropLinesFoundInMercato(dropBlockedLines(repSales, await loadLiquidationBlocks(query.fileIds, viewerId)), [...fileRows, ...yazenAbsorbers])
-    : { sales: [], droppedLines: [] };
-  const shownRepSales = repSales.filter(s => isInDateRange(s.saleDate, range));
-  const shownSales = unique.filter(s => isInDateRange(s.saleDate, range));
-  lap('repSales+dedup');
-
-  const province = await liquidationProvinces(shownRepSales, shownFileRows, () => userIds[0], { locations: query.repLocations });
+  const province = await liquidationProvinces(shownFileRows, () => userIds[0], { locations: query.repLocations });
   lap('provinces');
   const inProvince = (name) => !query.province || normalizeArabic(name ?? '') === normalizeArabic(query.province);
-  const fileRowsInProvince = shownFileRows.map(s => ({ ...s, liqProvince: province.ofRow(s) })).filter(s => inProvince(s.liqProvince));
-  const repRows = await repSalesAsRows(shownSales.filter(s => inProvince(province.ofSale(s))), Number(query.iqdRate) > 0 ? Number(query.iqdRate) : 1470, province.ofSale);
-  const shownLineIds = new Set(shownRepSales.filter(s => inProvince(province.ofSale(s))).flatMap(s => s.lines.map(l => l.id)));
-  const rows = [...fileRowsInProvince, ...repRows];
+  const rows = shownFileRows.map(s => ({ ...s, liqProvince: province.ofRow(s) })).filter(s => inProvince(s.liqProvince));
   const shownConditionDuplicates = droppedConditionRows.filter(s => isInDateRange(s.saleDate, range) && inProvince(province.ofRow(s))).length;
-  lap('asRows');
   const split = query.withoutSplit ? rows : await applySeatSplits(rows, userIds, query, select, viewerId);
   lap('seatSplits');
   return {
     ...resolved,
     rawSales: split,
-    repSaleDuplicates: droppedLines.filter(lineId => shownLineIds.has(lineId)).length + shownConditionDuplicates,
+    repSaleDuplicates: shownConditionDuplicates,
   };
 }
 
@@ -2866,76 +2843,26 @@ async function provinceSenderRepIds(repIds) {
 
 /**
  * مبيع المندوبين في مدى واحد بلا تكرار، للشاشات التي تجمعه لعدة مندوبين (عمود اللكوديشن، نافذة
- * الفرق). المبيع الذي لا حساب مندوب علمي لصاحبه يبقى كما هو: لا صفوف ميركاتو تقابله.
- * @param {{fileIds:number[], range:object, repSaleWhere:object, userWhere:object, viewerId:number}} p
- * @returns {Promise<{sales:Array, mercatoRows:Array, users:Array, ownerOfRow:(row:object)=>number}>}
+ * الفرق): صفوف ملفات ميركاتو واللكوديشن بأسمائهم.
+ * @param {{fileIds:number[], range:object, userWhere:object, viewerId:number}} p
+ * @returns {Promise<{mercatoRows:Array, users:Array, ownerOfRow:(row:object)=>number}>}
  */
-export async function loadLiquidationData({ fileIds, range, repSaleWhere, userWhere, viewerId }) {
-  const wide = { ...range, ...widenDateRange(range) };
-  const [wideSales, mercato] = await Promise.all([
-    prisma.repSale.findMany({
-      where: { AND: [repSaleWhere, LIQUIDATION_SALE_WHERE, dateRangeWhere(wide, 'saleDate')] },
-      select: REP_SALE_SELECT,
-    }),
-    loadLiquidationMercatoRows({ fileIds, range: wide, userWhere, viewerId }),
-  ]);
-  // كل حساب يُقارَن بصفوف اسمه هو. الحسابان بالاسم نفسه يتشاركان used فلا يُسقط صف سطرين.
-  const repIdByUser = new Map(mercato.users.map(u => [u.id, u.linkedRepId]));
-  const scientific = dropBlockedLines(wideSales.filter(s => repIdByUser.has(s.createdById)), mercato.blocks);
-  const others = wideSales.filter(s => !repIdByUser.has(s.createdById));
-  const used = new Set();
-  const unique = [];
-  // صفوف اليزن (absorbers) تُسقط سطر المندوب للطلبية نفسها ولا تُحسب هي.
-  const matchPool = [...mercato.rows, ...(mercato.absorbers ?? [])];
-  for (const repId of new Set(scientific.map(s => repIdByUser.get(s.createdById)))) {
-    const own = scientific.filter(s => repIdByUser.get(s.createdById) === repId);
-    unique.push(...dropLinesFoundInMercato(own, matchPool.filter(r => r.repIds.includes(repId)), used).sales);
-  }
-  const userByRep = new Map(mercato.users.map(u => [u.linkedRepId, u.id]));
+export async function loadLiquidationData({ fileIds, range, userWhere, viewerId }) {
+  // نافذة أوسع للمطابقة فقط: الطلبية نفسها قد تقع في الملفين على طرفي الشهر
+  const { rows, users } = await loadLiquidationMercatoRows({ fileIds, range: { ...range, ...widenDateRange(range) }, userWhere, viewerId });
+  const userByRep = new Map(users.map(u => [u.linkedRepId, u.id]));
   return {
-    sales: [...unique, ...others].filter(s => isInDateRange(s.saleDate, range)),
-    mercatoRows: mercato.rows.filter(r => isInDateRange(r.saleDate, range)),
-    users: mercato.users,
+    mercatoRows: rows.filter(r => isInDateRange(r.saleDate, range)),
+    users,
     ownerOfRow: (row) => userByRep.get(row.repIds[0]),
   };
-}
-
-export const REP_SALE_SELECT = {
-  id: true, createdById: true, saleDate: true, pharmacyName: true, areaName: true, warehouseName: true, invoiceNumber: true,
-  lines: { select: { id: true, itemId: true, itemName: true, companyName: true, quantity: true, bonusQty: true, unitPrice: true } },
-};
-
-/** صفوف بشكل Sale لمبيعات مؤكدة: المنطقة والايتم من الكتالوج، ومنطقة/ايتم حر يبقى باسمه. */
-async function repSalesAsRows(sales, iqdRate, provinceOf) {
-  if (!sales.length) return [];
-  const itemIds = [...new Set(sales.flatMap(s => s.lines.map(l => l.itemId)).filter(Boolean))];
-  const [areas, items, users] = await Promise.all([
-    versionMemo('ref:areasWithProvince', () => prisma.area.findMany({ select: { id: true, name: true, province: { select: { name: true } } }, orderBy: { id: 'asc' } })),
-    prisma.item.findMany({ where: { id: { in: itemIds } }, select: { id: true, name: true, company: { select: { name: true } }, scientificCompany: { select: { name: true } } } }),
-    prisma.user.findMany({ where: { id: { in: [...new Set(sales.map(s => s.createdById))] } }, select: { id: true, displayName: true, username: true } }),
-  ]);
-  // الاسم نفسه قد يتكرر بصفوف Area: الأولى التي لها محافظة تغلب.
-  const areaByName = new Map();
-  for (const a of areas) {
-    const k = normalizeAreaName(a.name);
-    const cur = areaByName.get(k);
-    if (!cur || (!cur.province && a.province)) areaByName.set(k, a);
-  }
-  const itemById = new Map(items.map(i => [i.id, i]));
-  const nameByUser = new Map(users.map(u => [u.id, u.displayName || u.username]));
-  return sales.flatMap(sale => repSaleToRows(sale, {
-    repName: nameByUser.get(sale.createdById) ?? '—',
-    iqdRate,
-    areaOf: (name) => areaByName.get(normalizeAreaName(name ?? '')) ?? { id: `free:${name ?? ''}`, name: name || 'غير محدد', province: null },
-    itemOf: (line) => itemById.get(line.itemId) ?? { id: `free:${line.itemName}`, name: line.itemName },
-  }).map(row => ({ ...row, liqProvince: provinceOf(sale) })));
 }
 
 /**
  * صفوف ميركاتو واللكوديشن لعمود اللكوديشن: كل صف باسم مندوب علمي ضمن userWhere، وبايتم من ايتماته —
  * نفس نسبة التقرير دون تحميله لكل مندوب، فالتحميل لكل مندوب يكلّف أكثر من نصف ثانية لكلٍّ منهم.
  * @param {{fileIds:number[], range:object, userWhere:object, viewerId:number}} p
- * @returns {Promise<{rows:Array, users:Array, blocks:object}>} rows[i].repIds = مندوبو الصف
+ * @returns {Promise<{rows:Array, users:Array}>} rows[i].repIds = مندوبو الصف
  */
 async function loadLiquidationMercatoRows({ fileIds, range, userWhere, viewerId }) {
   const blocks = await loadLiquidationBlocks(fileIds, viewerId);
@@ -2947,7 +2874,7 @@ async function loadLiquidationMercatoRows({ fileIds, range, userWhere, viewerId 
     }),
   ]);
   const users = candidates.filter(u => u.linkedRep && u.linkedRep.repKind !== PHARMACY_KIND);
-  if (!files.length || !users.length) return { rows: [], users, blocks };
+  if (!files.length || !users.length) return { rows: [], users };
 
   const repIds = [...new Set(users.map(u => u.linkedRepId))];
   const links = await prisma.sciRepNameLink.findMany({ where: { scientificRepId: { in: repIds } }, select: { fromKey: true, scientificRepId: true } });
@@ -3016,7 +2943,7 @@ async function loadLiquidationMercatoRows({ fileIds, range, userWhere, viewerId 
       .filter(repId => !itemsByRep.get(repId) || itemsByRep.get(repId).has(s.itemId));
     if (owners.length) rows.push({ ...s, repIds: owners });
   }
-  // صف اللكوديشن يُقارَن بصفوف ميركاتو مندوبه فقط، كسطر المندوب في loadLiquidationData.
+  // صف اللكوديشن يُقارَن بصفوف ميركاتو مندوبه فقط، لا بصفوف غيره.
   // صفوف اليزن هنا صفوف ميركاتو عادية فتُسقط ما يطابقها، ثم تُعزل فلا تُحسب (IGNORE_YAZEN_FOR_SCIENTIFIC).
   const duplicates = new Set();
   const used = new Set();
@@ -3026,7 +2953,7 @@ async function loadLiquidationMercatoRows({ fileIds, range, userWhere, viewerId 
   }
   const isIgnoredYazen = r => IGNORE_YAZEN_FOR_SCIENTIFIC && isPureMercatoRow(r) && isOfficeWarehouseRow(r.rawData);
   const kept = rows.filter(r => !duplicates.has(r));
-  return { rows: kept.filter(r => !isIgnoredYazen(r)), absorbers: kept.filter(isIgnoredYazen), users, blocks };
+  return { rows: kept.filter(r => !isIgnoredYazen(r)), users };
 }
 
 // ── «بدون الفارمسي» / «بدون التجاري» ─────────────────────────────────────────
@@ -3258,7 +3185,7 @@ const ML_COMPANY_RE = /^(ال)?صنف$|^company$/i;
 const ML_BONUS_RE = /بونص|bonus/i;
 const ML_SOURCE_LABEL = {
   'telegram-order': 'بوت تلكرام', 'viber-order': 'بوت فايبر', 'whatsapp-order': 'بوت واتساب',
-  'warehouse-gap-template': 'ملف المسوقين', 'manual-invoice': 'فاتورة يدوية', 'rep-sale': 'مبيعات المندوب',
+  'warehouse-gap-template': 'ملف المسوقين', 'manual-invoice': 'فاتورة يدوية',
 };
 const mlCol = (raw, re, notRe = null) => {
   const k = Object.keys(raw).find(x => re.test(x.trim()) && !(notRe && notRe.test(x)) && String(raw[x] ?? '').trim() !== '');

@@ -9,6 +9,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Trash2, Send, Share2, Check, RotateCcw, Pencil, X, Warehouse, Ban, ChevronDown, Camera, Search, ClipboardList, LayoutList, Sparkles, Clock, CircleCheck, MapPin, CalendarDays, UserRound, Hash, CircleDot, Pill, ZoomIn, ZoomOut, Minus, ChevronLeft, ChevronRight, ClipboardPaste, Copy, Image as ImageIcon, FileSpreadsheet, SlidersHorizontal } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { usePageReshow } from '../hooks/usePageReshow';
 import { ItemPicker, itemCompany, normSearch, type CatalogItem } from '../components/OrderItemPicker';
 import { compressImage, readDataUrl, loadImg } from '../lib/localImage';
 import ViberImportPanel, { ViberFeedbackButtons, ViberInvoicesButton } from '../components/rep-orders/ViberImportPanel';
@@ -546,6 +547,8 @@ export default function RepOrdersPage() {
   }, [token, api, from, to]);
 
   useEffect(() => { load(); }, [load]);
+  const pageRef = useRef<HTMLDivElement>(null);
+  usePageReshow(pageRef, load); // طلبية كُتبت من «مبيعات المندوبين»
   useEffect(() => { loadWarehouses(); }, [loadWarehouses]);
 
   // صور أو نص وصلت عبر «مشاركة ← Ordine» (sw.js خزّنها في كاش ordine-share):
@@ -825,7 +828,7 @@ export default function RepOrdersPage() {
   };
 
   const remove = async (o: Order) => {
-    if (!window.confirm(`حذف طلبية ${o.pharmacyName} نهائياً؟`)) return;
+    if (!window.confirm(`حذف طلبية ${o.pharmacyName} نهائياً؟ تُحذف من «مبيعات المندوبين» أيضاً.`)) return;
     try { await api(`/${o.id}`, { method: 'DELETE' }); load(); } catch (e: any) { alert(e.message); }
   };
 
@@ -856,7 +859,7 @@ export default function RepOrdersPage() {
   const toolsActive = period !== 'all' || !!groupFilter;
 
   return (
-    <div className="ro-page">
+    <div className="ro-page" ref={pageRef}>
       {!focused && <>
       <header className="ro-hero">
         <div className="ro-hero__title">

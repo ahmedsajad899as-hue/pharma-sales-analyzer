@@ -18,9 +18,8 @@
 //     repKind='pharmacy' (المسوقون): بلا شركة رئيسية، فيُعرضون قائمةً واحدة لكل محافظة.
 //   • الكوديشن: /api/reports/overall على ملفات الكوديشن المرئية (مفعّلة أم لا) — نفس
 //     قواعد المحافظة/التيم/العملة التي يُحسب بها مبيع المحافظة، فالمقارنة متكافئة.
-//   • مبيع المندوب العلمي = اللكوديشن = المؤكد في «مبيعات المندوبين» + ميركاتو وملف اللكوديشن
-//     باسمه بلا تكرار، في العمود والخريطة الجانبية ونافذة الفرق والتقرير (server/lib/repLiquidation.js).
-//     عرض المسوقين: ملفات الكوديشن + المؤكد. الأسعار بالدينار من الكتالوج.
+//   • مبيع المندوب العلمي = اللكوديشن = صفوف ميركاتو وملف اللكوديشن باسمه بلا تكرار، في العمود والخريطة الجانبية ونافذة الفرق والتقرير (server/lib/repLiquidation.js).
+//     عرض المسوقين: ملفات الكوديشن. صفحة «مبيعات المندوبين» لا تدخل هنا.
 //   • عرض «أسماء المندوبين»: لكل محافظة سطر للتيم ليدر بمبيعها ولكوديشنها الكليين، وتحته سطر لكل
 //     مندوب برقميه: مبيع ايتماته في المحافظة (net، رقم الشركة كما في نافذة الفرق) ولكوديشنه
 //     (personalNet). يدمج province-map مع /api/province-teams/directory. الضغط على اسم يفتح
@@ -71,7 +70,6 @@ interface Props {
   /** يُزاد بعد حفظ كوديشن جديد → تُجلب المقارنة من جديد بلا انتظار المخبأ. */
   conditionRev?: number;
   /** دنانير الوحدة الواحدة من قيم التقارير: سعر الصرف حين تكون بالدولار، و1 حين تكون بالدينار. */
-  iqdPerValueUnit?: number;
   /** زر «إدخال كوديشن (إكسل)» — يظهر فقط إن مُرِّر. */
   onAddCondition?: () => void;
   /** عرض الأسماء: الضغط على اسم يفتح تقرير المندوب أسفل الجدول. */
@@ -89,9 +87,9 @@ type TeamLite = { p: string; leader: string | null; lr: number | null; reps: { u
 // null = الرقم غير معروف: المندوب ظهر من province-map فقط (خارج فريق المحافظة)
 interface NameRep { key: string; id: number | null; u?: number | null; name: string; company: string; sales: number | null; cond: number | null; active: boolean }
 interface NameRow { leader: { id: number | null; name: string } | null; reps: NameRep[] }
-// مبيع المندوب لكل محافظة — value: المؤكد من «مبيعات المندوبين» بالدينار، usd: ميركاتو بعملة التقارير.
+// مبيع العلميين لكل محافظة من ملفات ميركاتو واللكوديشن، بعملة التقارير.
 // company=null: ايتم بلا مدير شركة
-type RepSaleRow = { province: string; company: string | null; kind: string; value: number; usd?: number };
+type RepSaleRow = { province: string; company: string | null; usd?: number };
 
 const norm = (s: string) => String(s || '').trim().replace(/[أإآ]/g, 'ا').replace(/ى/g, 'ي').replace(/ة/g, 'ه').replace(/\s+/g, ' ');
 const BAGHDAD = norm('بغداد');
@@ -288,7 +286,7 @@ function PlexusBackground() {
   return <canvas ref={ref} aria-hidden style={{ position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none' }} />;
 }
 
-export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months = [], ready = true, monthKey, fromDate, toDate, fmtVal, currencyLabel, repKind, scopedProvinces, conditionRev = 0, iqdPerValueUnit = 1, onAddCondition, onOpenRep, selectedRepId, selectedProvince }: Props) {
+export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months = [], ready = true, monthKey, fromDate, toDate, fmtVal, currencyLabel, repKind, scopedProvinces, conditionRev = 0, onAddCondition, onOpenRep, selectedRepId, selectedProvince }: Props) {
   const scopedKey = scopedProvinces?.join('|');
   const scopedSet = useMemo(() => (scopedProvinces ? new Set(scopedProvinces.map(norm)) : null), [scopedKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const marketersOnly = !!scopedSet;
@@ -303,7 +301,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
   const [openProv, setOpenProv] = useState<string | null>(null);
   const marketers = repKind === 'pharmacy';
   const isMobile = useIsMobile();
-  // عرض العلميين: اللكوديشن = «مبيعات المندوبين» المؤكدة + ميركاتو وملف اللكوديشن النشطان بأسمائهم.
+  // عرض العلميين: اللكوديشن = ميركاتو وملف اللكوديشن النشطان بأسمائهم.
   const liqMode = !marketers && !marketersOnly;
   const repWord = marketers ? 'مسوّق' : 'مندوب علمي';
   const { user } = useAuth();
@@ -490,7 +488,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     let lastStale = false;
     const fetchReps = async (p: URLSearchParams, fresh = false): Promise<RepProvinceRow[]> => {
       p.set('repIds', repIdsKey);
-      if (liqMode) { p.set('liquidation', '1'); p.set('iqdRate', String(iqdPerValueUnit)); }
+      if (liqMode) { p.set('liquidation', '1'); }
       const r = await fetchRetry(`/api/scientific-reps/province-map?${p}`, { headers: fresh ? { ...H, 'X-Heavy-Fresh': '1' } : H, signal: ac.signal });
       lastStale = r.headers.get('X-Heavy-Cache') === 'stale';
       if (!r.ok) return [];
@@ -528,7 +526,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     })();
     return () => { dead = true; ac.abort(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repIdsKey, fileKey, monthKey, tok, ready, liqMode, iqdPerValueUnit, conditionRev, linkRev]);
+  }, [repIdsKey, fileKey, monthKey, tok, ready, liqMode, conditionRev, linkRev]);
 
   // ── الكوديشن: ملفاته المرئية (مملوكة أو مُشارَكة، مفعّلة أم لا) ثم مبيعها بالمحافظة ──
   const [condFiles, setCondFiles] = useState<number[] | null>(null);
@@ -618,8 +616,8 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [condKey, condFiles === null, monthKey, tok, ready, ownTeamId, conditionRev, liqMode, marketers, marketersOnly]);
 
-  // ── مبيع المندوب: المؤكد من «مبيعات المندوبين»، + ميركاتو بلا تكرار في عرض العلميين ──
-  // الصفحة تبقى محمَّلة مخفية عند التنقل، فيُعاد الجلب حين تظهر: مبيع أُكّد للتو يظهر بلا تحديث.
+  // ── مبيع العلميين: ميركاتو وملف اللكوديشن بلا تكرار ──
+  // الصفحة تبقى محمَّلة مخفية عند التنقل، فيُعاد الجلب حين تظهر: ما رُفع للتو يظهر بلا تحديث.
   const [repSales, setRepSales] = useState<RepSaleRow[]>([]);
   const [repSalesTick, setRepSalesTick] = useState(0);
   const repSalesAt = useRef(0);
@@ -634,16 +632,16 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
   }, []);
   useEffect(() => {
     if (!ready) return;
-    const ac = new AbortController();
     repSalesAt.current = Date.now();
-    const key = `rs|${tok}|${liqMode ? fileKey : ''}|${monthKey}`;
+    if (!liqMode) { setRepSales([]); setLoadingRepSales(false); return; }
+    const ac = new AbortController();
+    const key = `rs|${tok}|${fileKey}|${monthKey}`;
     const cacheable = monthKey !== 'custom';
     const hit = cacheable ? cacheGet(key) : undefined;
     if (hit) setRepSales(hit.v);
     let dead = false;
     setLoadingRepSales(!hit);
     const p = paramsFor(monthKey);
-    if (!liqMode) p.delete('fileIds');
     p.delete('teamManagerId');
     fetchRetry(`/api/rep-sales/province-summary?${p}`, { headers: { Authorization: `Bearer ${token}` }, signal: ac.signal })
       .then(r => (r.ok ? r.json() : null))
@@ -658,13 +656,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     return () => { dead = true; ac.abort(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [monthKey, tok, ready, repSalesTick, liqMode, fileKey]);
-  const repSalesShown = useMemo(
-    () => (liqMode ? repSales.filter(r => r.kind !== 'pharmacy')
-      : repKind ? repSales.filter(r => (r.kind === 'pharmacy') === (repKind === 'pharmacy')) : repSales),
-    [repSales, repKind, liqMode],
-  );
-
-  const hasCond = liqMode || (condFiles?.length ?? 0) > 0 || repSalesShown.length > 0;
+  const hasCond = liqMode || (condFiles?.length ?? 0) > 0;
 
   // ── فرق المحافظات لعرض الأسماء — تحسب التغطية فلا تُجلب إلا حين يظهر الجدول ──
   // تُعاد مع repSalesTick (عودة الصفحة للظهور) كمجموع المحافظة: طلبية حُفظت في اللكوديشن ثم
@@ -780,9 +772,9 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
       if (!isProv(r.p) || norm(r.c) === UNASSIGNED) continue;
       company(cell(r.p), r.c).cond += r.v;
     }
-    for (const r of repSalesShown) {
+    for (const r of repSales) {
       if (!isProv(r.province) || (scopedSet && !scopedSet.has(norm(r.province)))) continue;
-      const v = r.value / iqdPerValueUnit + (r.usd ?? 0);
+      const v = r.usd ?? 0;
       const pc = cell(r.province);
       pc.cond += v;
       if (r.company) company(pc, r.company).cond += v;
@@ -804,7 +796,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     }
     for (const pc of out.values()) pc.companies.sort((a, b) => b.value - a.value);
     return out;
-  }, [salesRows, repData, companyOf, cond, marketers, scopedSet, repSalesShown, iqdPerValueUnit, liqMode]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [salesRows, repData, companyOf, cond, marketers, scopedSet, repSales, liqMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const list = useMemo(() => [...cells.values()].sort((a, b) => b.total - a.total), [cells]);
   const maxVal = Math.max(1, ...list.map(c => c.total));
@@ -1087,7 +1079,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
   const tableTd: React.CSSProperties = { padding: '6px 10px', fontSize: 12.5, color: '#111827', borderBottom: '1px solid #e2e8f0', whiteSpace: 'nowrap' };
   const tableNum: React.CSSProperties = { ...tableTd, textAlign: 'left', direction: 'ltr', fontVariantNumeric: 'tabular-nums' };
   const condTotalNote = liqMode
-    ? 'اللكوديشن = مبيعات المندوبين المؤكدة + ميركاتو وملف اللكوديشن بأسمائهم، والمكرر بينها يُحسب مرة واحدة.'
+    ? 'اللكوديشن = ميركاتو وملف اللكوديشن بأسماء المندوبين، والمكرر بينهما يُحسب مرة واحدة.'
     : 'مبيع المحافظة الكلي من ملفات المكتب النشطة وحدها — ميركاتو وملف اللكوديشن لا يدخلان ضمنه.';
   const condPctCell = (p: number, show: boolean) => (
     <td style={tableNum}>
@@ -1340,7 +1332,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
             { key: 'reps', label: 'المندوبون', loading: loadingReps },
             { key: 'teams', label: 'فرق المحافظات', loading: loadingTeams },
             { key: 'cond', label: 'اللكوديشن', loading: loadingCond },
-            { key: 'repSales', label: 'مبيعات المندوبين', loading: loadingRepSales },
+            { key: 'repSales', label: 'مبيع المندوبين', loading: loadingRepSales },
           ]} />
         </div>
         {marketers && (() => {

@@ -917,7 +917,7 @@ interface SciReport {
   // فئات ايتمات المسوّق (رئيسي/ثانوي) — server/lib/itemTiers.js. modes: وضع الثانوية لكل
   // عضو بفئات (count | separate | hide). null = لا فئات لهذا التقرير.
   byItemTier?: { modes: string[]; main: TierCell; secondary: TierCell } | null;
-  // تقرير المحافظات: أسطر مكررة بين مبيعات المندوبين وميركاتو واللكوديشن فلم تُحسب مرتين.
+  // تقرير المحافظات: أسطر مكررة بين ميركاتو واللكوديشن فلم تُحسب مرتين.
   repSaleDuplicates?: number;
   // بداية احتساب المندوب + أسماء أصحاب الحساب السابقين (server/lib/repPeriods.js)
   period?: (RepPeriod & { formerNames?: string[] }) | null;
@@ -1145,7 +1145,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
   const [provRepProvince, setProvRepProvince] = useState<string | null>(null);
   const provReportRef = useRef<HTMLDivElement>(null);
   const provReportOpen = mode === 'provinces' && provRepOpen;
-  // عرض علميي المحافظات: مبيع المندوب = «مبيعات المندوبين» المؤكدة + ميركاتو واللكوديشن باسمه (lib/repLiquidation.js).
+  // عرض علميي المحافظات: مبيع المندوب = ميركاتو واللكوديشن باسمه (lib/repLiquidation.js).
   const provLiquidation = !isMarketersManager && !(canToggleRepKind && provKind === 'pharmacy');
   const provLiqReport = provReportOpen && provLiquidation;
   // وضع التقرير الفعلي: تقرير مندوب المحافظة يتصرّف كتقرير «مندوبين بغداد» (معاينة، عرض، تصدير).
@@ -1729,10 +1729,8 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
     applyMonth(params);
     return params;
   };
-  // iqdRate: أسعار «مبيعات المندوبين» بالدينار، والتقرير يوحّدها بالدولار بسعر صرف الشاشة نفسه.
   const setLiquidationParams = (params: URLSearchParams, province: string | null) => {
     params.set('liquidation', '1');
-    params.set('iqdRate', String(fileExchangeRate));
     if (province) params.set('province', province);
   };
   const commReportReq = (id: string) => {
@@ -4968,7 +4966,6 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
             repKind={canToggleRepKind ? provKind : undefined}
             scopedProvinces={isMarketersManager ? marketersScope?.provinces : undefined}
             conditionRev={provCondRev}
-            iqdPerValueUnit={fileSourceCurrency === 'USD' ? fileExchangeRate : 1}
             onAddCondition={canProvCondition && !provLiquidation ? () => { setProvCondMsg(''); setShowProvCondition(true); } : undefined}
             onOpenRep={openProvRep}
             selectedRepId={provRepOpen ? sciRepId : null}
@@ -6230,9 +6227,9 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
               <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b' }}>Mercato</span>
               <span style={{ fontSize: 12.5, fontWeight: 800, color: mercatoColor, whiteSpace: 'nowrap' }}>{mercatoValStr} <span style={{ fontSize: 14, fontWeight: 800, color: '#1d4ed8' }}>· {fmt(mercatoCount)}🧾</span></span>
               {liq && (<>
-                {srcArrow('condition', provLiqReport ? 'مبيعات المندوب' : 'Liquidation')}
+                {srcArrow('condition', 'Liquidation')}
                 <Icon name="uploadSales" size={13} style={{ color: '#64748b' }} />
-                <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b' }} title={provLiqReport ? 'المبيع المؤكد في صفحة «مبيعات المندوبين»، عدا الموجود منه في Mercato' : 'ملف اللكوديشن (طلبيات البوت والفواتير) + طلبيات الترانزيت من ملف المكتب — مفصول عن Mercato وOffice'}>{provLiqReport ? 'مبيعات المندوب' : 'Liquidation'}</span>
+                <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b' }} title={provLiqReport ? 'ملف اللكوديشن باسم المندوب، عدا الموجود منه في Mercato' : 'ملف اللكوديشن (طلبيات البوت والفواتير) + طلبيات الترانزيت من ملف المكتب — مفصول عن Mercato وOffice'}>Liquidation</span>
                 <span style={{ fontSize: 12.5, fontWeight: 800, color: liq.color, whiteSpace: 'nowrap' }}>{liq.valStr} <span style={{ fontSize: 14, fontWeight: 800, color: '#1d4ed8' }}>· {fmt(liq.count)}🧾</span></span>
               </>)}
               {provLiqReport && (sciReport.repSaleDuplicates ?? 0) > 0 && (

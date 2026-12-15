@@ -442,7 +442,6 @@ export async function getRepReport(req, res, next) {
       excludePharmacy: req.query.excludePharmacy === '1', // «بدون الفارمسي»
       excludeCommercial: req.query.excludeCommercial === '1', // «بدون التجاري»
       liquidation: req.query.liquidation === '1', // تقرير «مندوبين المحافظات»: مبيعات مؤكدة + ميركاتو واللكوديشن باسمه
-      iqdRate: req.query.iqdRate,
       province: req.query.province || undefined,
       sourceLines: ['office', 'mercato', 'condition'].includes(req.query.sourceLines) ? req.query.sourceLines : undefined,
     };
@@ -463,7 +462,6 @@ export async function getMarketerLines(req, res, next) {
       startDate: req.query.startDate || undefined,
       endDate:   req.query.endDate   || undefined,
       fileIds:   parseFileIds(req.query.fileIds || req.query.fileId),
-      iqdRate:   req.query.iqdRate,
       province:  req.query.province || undefined,
     };
     const data = await svc.getMarketerLines(id, applyMonth(query, req.query.month), req.user?.id ?? null);
@@ -478,7 +476,7 @@ export async function getMarketerAllLines(req, res, next) {
   try {
     const repIds = [...new Set(String(req.query.repIds || '').split(',').map(Number).filter(n => Number.isInteger(n) && n > 0))].slice(0, 500);
     const day = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.day ?? '')) ? String(req.query.day) : null;
-    const base = { fileIds: parseFileIds(req.query.fileIds || req.query.fileId), iqdRate: req.query.iqdRate };
+    const base = { fileIds: parseFileIds(req.query.fileIds || req.query.fileId) };
     const query = day ? applyMonth(base, day.slice(0, 7)) : applyMonth({ ...base, startDate: req.query.startDate || undefined, endDate: req.query.endDate || undefined }, req.query.month);
     const reps = repIds.length ? await prisma.scientificRepresentative.findMany({
       where: { id: { in: repIds } }, select: { id: true, name: true, user: { select: { displayName: true, username: true } } },
@@ -541,7 +539,6 @@ export async function getProvinceMap(req, res, next) {
       endDate:   req.query.endDate   || undefined,
       fileIds:   parseFileIds(req.query.fileIds || req.query.fileId),
       liquidation: req.query.liquidation === '1', // عرض العلميين: مبيع كل مندوب بمحافظته بقاعدة اللكوديشن
-      iqdRate: req.query.iqdRate,
     };
     const data = await svc.getProvinceMapForReps(repIds, applyMonth(query, req.query.month), req.user?.id ?? null);
     res.json({ success: true, data });

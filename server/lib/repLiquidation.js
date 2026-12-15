@@ -1,12 +1,10 @@
 // ════════════════════════════════════════════════════════════════════════════
 // repLiquidation.js — مبيعات المندوب العلمي (اللكوديشن) في «مندوبين المحافظات».
 //
-// قاعدة المستخدم (2026-11-07): مبيع المندوب = ما أكّده في «مبيعات المندوبين» + صفوف ملفات
-// ميركاتو باسمه + صفوف ملف اللكوديشن باسمه، لا غيرها — لا ملف المكتب ولا الترانزيت.
-// طلبيات نوع «مكتب» في «مبيعات المندوبين» خارجها للسبب نفسه (LIQUIDATION_SALE_WHERE).
+// مبيع المندوب = صفوف ملفات ميركاتو باسمه + صفوف ملف اللكوديشن باسمه، لا غيرها: لا ملف المكتب ولا
+// الترانزيت. وصفحة «مبيعات المندوبين» أرشيف منفصل لا يدخل أي تقرير (قرار المستخدم 2026-12-15).
 //
-// الطلبية الواحدة قد تصل من أكثر من مصدر، فتُحسب مرة واحدة: ميركاتو يغلب اللكوديشن، وكلاهما
-// يغلب سطر المندوب، لأن سطره بسعر الكتالوج وقت التسجيل لا القيمة الفعلية.
+// الطلبية الواحدة قد تصل من الملفين، فتُحسب مرة واحدة من ميركاتو.
 // ════════════════════════════════════════════════════════════════════════════
 
 import { normalizeArabic, normalizeItemKey } from './itemResolver.js';
@@ -96,8 +94,8 @@ function matchGap(s, l, m, windowDays) {
 
 /**
  * يقابل أسطر مبيعات المندوب بصفوف ميركاتو الممرَّرة. كل صف ميركاتو يقابل سطراً واحداً: نفس
- * الكمية أولاً كي لا «يسرق» سطرٌ بكمية مختلفة مطابقةَ السطر الصحيح. يستعملها منع التكرار هنا
- * والتأكيد التلقائي (repSaleReconcile.js): ما أكّده الملف يجب أن يُسقطه التقرير، وإلا حُسب مرتين.
+ * الكمية أولاً كي لا «يسرق» سطرٌ بكمية مختلفة مطابقةَ السطر الصحيح. يستعملها منع التكرار
+ * بين الملفين هنا، والتأكيد التلقائي لطلبيات «مبيعات المندوبين» (repSaleReconcile.js).
  *
  * @param {Array} sales مبيعات بأسطرها
  * @param {Array} mercatoRows صفوف Sale من ميركاتو لنفس المندوب؛ الإرجاع يُتجاهل
@@ -219,62 +217,3 @@ export function dateRangeWhere({ startDate, endDate } = {}, field = 'saleDate') 
   return Object.keys(cond).length ? { [field]: cond } : {};
 }
 
-/** قوائم الحجب على مبيعات المندوب كما تُطبَّق على التقارير: منطقة أو صيدلية تحجب المبيع، وايتم يحجب سطره. */
-export function dropBlockedLines(sales, blocks) {
-  return sales
-    .filter(s => !blocks.areas.has(normalizeArabic(s.areaName ?? '')) && !blocks.pharmacies.has(normalizeArabic(s.pharmacyName ?? '')))
-    .map(s => ({ ...s, lines: s.lines.filter(l => !blocks.items.has(normalizeArabic(l.itemName ?? ''))) }))
-    .filter(s => s.lines.length > 0);
-}
-
-/**
- * يحوّل أسطر مبيع مؤكد إلى صفوف بشكل Sale ليعمل عليها التجميع والتصدير كما هما. mergeGroup
- * بلاحقة الكوديشن يضعها في سطر اللكوديشن (bySource) وشيته. السعر بالدينار، فالعملة IQD.
- *
- * @param {object} sale مبيع بأسطره
- * @param {object} ctx
- * @param {string} ctx.repName
- * @param {number} ctx.iqdRate
- * @param {(name:string|null)=>{id:any,name:string,province?:{name:string}|null}} ctx.areaOf
- * @param {(line:object)=>{id:any,name:string}} ctx.itemOf
- */
-export function repSaleToRows(sale, { repName, iqdRate, areaOf, itemOf }) {
-  const orderNo = sale.invoiceNumber || `RS-${sale.id}`;
-  const day = new Date(sale.saleDate).toISOString().slice(0, 10);
-  const area = areaOf(sale.areaName);
-  return sale.lines.map((line) => {
-    const totalValue = (Number(line.quantity) || 0) * (Number(line.unitPrice) || 0);
-    return {
-      quantity: line.quantity,
-      totalValue,
-      recordType: 'sale',
-      saleDate: sale.saleDate,
-      areaId: typeof area.id === 'number' ? area.id : null,
-      itemId: line.itemId ?? null,
-      customerId: null,
-      uploadedFileId: null,
-      customerInfoNorm: null,
-      area,
-      item: itemOf(line),
-      representative: { id: -sale.createdById, name: repName },
-      customer: { name: sale.pharmacyName },
-      uploadedFile: { detectedCurrency: 'IQD', exchangeRate: iqdRate, sourceSystem: 'mercato', mergeGroup: `rep-sales|${CONDITION_VARIANT}` },
-      // بترويسات ميركاتو كصفوف الإدخال اليدوي (insertManualSales)، فتتوحد أعمدة التصدير.
-      rawData: JSON.stringify({
-        'رقم طلبية المذخر': orderNo,
-        'أنشات بتاريخ': day,
-        'اسم الشركة': sale.pharmacyName,
-        'المنطقة': sale.areaName ?? '',
-        'اسم المندوب': repName,
-        'الصنف': line.companyName ?? '',
-        'اسم المادة بالمكتب': line.itemName,
-        'الكمية': line.quantity,
-        'كمية البونص': line.bonusQty ?? 0,
-        'السعر': line.unitPrice ?? '',
-        'المجموع الكلي': totalValue,
-        'اسم المذخر': sale.warehouseName ?? '',
-        source: 'rep-sale',
-      }),
-    };
-  });
-}

@@ -1,60 +1,28 @@
 // ════════════════════════════════════════════════════════════════════════════
-// repSalesProvince.js — توزيع المبيع المؤكد في «مبيعات المندوبين» على المحافظات.
-//
-// هذا ما يظهر في حقل اللكوديشن بتبويب «مندوبين المحافظات». المتصل يحسم المحافظة: للعلمي
-// محافظته المعيّنة (assignProvince)، وللمسوق منطقة المبيع ثم محافظته.
+// repSalesProvince.js — توزيع مبيع المندوبين من ملفات ميركاتو واللكوديشن على المحافظات.
+// هذا ما يظهر في حقل اللكوديشن بتبويب «مندوبين المحافظات».
 // ════════════════════════════════════════════════════════════════════════════
 
 /**
- * @param {Array<{createdById:number, lines:Array<{itemId:number|null, quantity:number, unitPrice:number|null}>}>} sales
- * @param {object} ctx
- * @param {(sale:object)=>string|null} ctx.provinceOf
- * @param {(userId:number)=>'scientific'|'pharmacy'} ctx.kindOf
- * @param {(itemId:number|null)=>string|null} ctx.teamOfItem  null = ايتم بلا مدير: يدخل المحافظة لا الشركات
- * @param {(itemId:number|null)=>boolean} [ctx.allowItem]     نطاق المدير؛ بلا قيمة = كل الايتمات
- * @returns {{province:string, company:string|null, kind:string, value:number}[]}
- */
-export function aggregateProvinceSales(sales, { provinceOf, kindOf, teamOfItem, allowItem = () => true }) {
-  const out = new Map();
-  for (const sale of sales) {
-    const province = provinceOf(sale);
-    if (!province) continue;
-    const kind = kindOf(sale.createdById);
-    for (const line of sale.lines) {
-      const value = line.quantity * (line.unitPrice ?? 0);
-      if (!value || !allowItem(line.itemId)) continue;
-      const company = teamOfItem(line.itemId);
-      const key = `${province}|${company ?? ''}|${kind}`;
-      const row = out.get(key) ?? { province, company, kind, value: 0 };
-      row.value += value;
-      out.set(key, row);
-    }
-  }
-  return [...out.values()];
-}
-
-/**
- * صافي صفوف ميركاتو لكل محافظة وشركة، بعمود usd مستقل عن value: قيمها بعملة ملفها فتُوحَّد
- * بالدولار كبقية التقارير، بينما value بالدينار من أسعار الكتالوج. الإرجاع يُطرح.
+ * الصافي لكل محافظة وشركة بالدولار. الإرجاع يُطرح.
  *
  * @param {Array<{itemId:number|null, recordType?:string}>} rows
  * @param {object} ctx
  * @param {(row:object)=>string|null} ctx.provinceOf
  * @param {(row:object)=>number} ctx.usdOf
- * @param {(itemId:number|null)=>string|null} ctx.teamOfItem
- * @param {(itemId:number|null)=>boolean} [ctx.allowItem]
- * @param {Array<{province:string, company:string|null, kind:string, value:number}>} [base] صفوف مبيعات المندوبين تُضاف إليها
- * @returns {{province:string, company:string|null, kind:string, value:number, usd:number}[]}
+ * @param {(itemId:number|null)=>string|null} ctx.teamOfItem  null = ايتم بلا مدير: يدخل المحافظة لا الشركات
+ * @param {(itemId:number|null)=>boolean} [ctx.allowItem]     نطاق المدير؛ بلا قيمة = كل الايتمات
+ * @returns {{province:string, company:string|null, kind:string, usd:number}[]}
  */
-export function addMercatoToProvinces(rows, { provinceOf, usdOf, teamOfItem, allowItem = () => true }, base = []) {
-  const out = new Map(base.map(r => [`${r.province}|${r.company ?? ''}|${r.kind}`, { ...r, usd: 0 }]));
+export function aggregateFileRowsByProvince(rows, { provinceOf, usdOf, teamOfItem, allowItem = () => true }) {
+  const out = new Map();
   for (const row of rows) {
     if (!allowItem(row.itemId)) continue;
     const province = provinceOf(row);
     if (!province) continue;
     const company = teamOfItem(row.itemId);
-    const key = `${province}|${company ?? ''}|scientific`;
-    const cell = out.get(key) ?? { province, company, kind: 'scientific', value: 0, usd: 0 };
+    const key = `${province}|${company ?? ''}`;
+    const cell = out.get(key) ?? { province, company, kind: 'scientific', usd: 0 };
     const sign = String(row.recordType ?? '').trim().toLowerCase() === 'return' ? -1 : 1;
     cell.usd += sign * usdOf(row);
     out.set(key, cell);

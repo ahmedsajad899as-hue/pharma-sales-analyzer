@@ -1,14 +1,14 @@
 // ════════════════════════════════════════════════════════════════════════════
 // rep-sales.service.js — «مبيعات المندوبين».
 //
-// لكل طلبية نوع (lib/repSaleTypes.js): مكتب، مذخر، لكوديشن، ميركاتو. نوع المذخر هو نفسه طلبية في
-// «طلبيات المذاخر» (repOrderId)، والتأكيد التلقائي من الملفات والمذاخر في lib/repSaleReconcile.js.
+// لكل طلبية نوع (lib/repSaleTypes.js): مكتب، مذخر، لكوديشن، ميركاتو. طلبيات المذخر هي نفسها
+// «طلبيات المذاخر» كلها، أياً كانت الصفحة التي كُتبت منها (repOrderId)، والتأكيد التلقائي من الملفات والمذاخر في lib/repSaleReconcile.js.
 //
 // المندوب يسجّل مبيعه اليومي من الصفحة أو من البوت بكلمة «مبيعي» (rep-sales.bot.js): مؤكد مباشرةً، أو طلبية غير مؤكدة تبقى معلّقة حتى يؤكدها
 // بالأرقام نفسها أو بصورة الفاتورة. مديره يرى ما سُجّل بنفس نطاق «طلبيات المذاخر».
 //
-// **لا يُكتب في Sale** — ملفات الإكسل تحتسب المبيع نفسه لاحقاً. يُقرأ منه المؤكد فقط لمبيع المندوب
-// في «مندوبين المحافظات»: عمود اللكوديشن (provinceSummary) وتقرير المندوب (lib/repLiquidation.js).
+// **أرشيف مستقل (قرار المستخدم 2026-12-15)**: لا يُكتب في Sale ولا يدخل أي تقرير، والملفات المرفوعة
+// تؤكّد طلبياته فقط. provinceSummary وdailyLiquidation هنا لتقارير الملفات، ولا يقرآن RepSale.
 // ════════════════════════════════════════════════════════════════════════════
 
 import fs from 'fs';
@@ -20,17 +20,16 @@ import { isFieldRole } from '../../lib/surveyDoctors.js';
 import { loadRepLocations } from '../../lib/repLocation.js';
 import { resolveEffectiveItemIds } from '../../lib/itemScope.js';
 import { loadManagerSeat, loadSeatManagers, loadSharedRepScopes } from '../../lib/provinceSeats.js';
-import { aggregateProvinceSales, addMercatoToProvinces } from '../../lib/repSalesProvince.js';
-import { dateRangeWhere } from '../../lib/repLiquidation.js';
+import { aggregateFileRowsByProvince } from '../../lib/repSalesProvince.js';
 import { monthToRange } from '../../lib/salesMonths.js';
 import { saleValueUSD } from '../sales/sales.repository.js';
-import { liquidationProvinces, loadLiquidationData, REP_SALE_SELECT } from '../scientific-reps/scientific-reps.service.js';
+import { liquidationProvinces, loadLiquidationData } from '../scientific-reps/scientific-reps.service.js';
 import {
   buildLines, cleanText, createOrder, deleteOrder, loadViewer, orderScopeWhere, parseDay, recordPreparation,
   setStatus as setOrderStatus, sharedRepRowsForViewer, teamUserIds, updateOrder,
 } from '../rep-orders/rep-orders.service.js';
 import { createFromRepOrder } from '../warehouse-dispatch/dispatch.core.js';
-import { LIQUIDATION_SALE_WHERE, parseSaleType } from '../../lib/repSaleTypes.js';
+import { parseSaleType } from '../../lib/repSaleTypes.js';
 import { CONFIRM_WAIT_MS } from '../../lib/repSaleReconcile.js';
 import { scheduleRepSaleReconcile } from '../../lib/repSaleReconcileTrigger.js';
 
@@ -179,7 +178,7 @@ export async function listSales(reqUser, q = {}) {
       createdAt: r.createdAt,
       lines: r.lines.map(l => ({ id: l.id, itemId: l.itemId, itemName: l.itemName, companyName: l.companyName, quantity: l.quantity, bonusQty: l.bonusQty, unitPrice: l.unitPrice, fileQty: l.fileQty, fileBonus: l.fileBonus })),
       canEdit: !r.partialForViewer && canEditSale(viewer, r),
-      confirmOpensAt: r.status === 'pending' ? confirmOpensAt(viewer, r) : null,
+      confirmOpensAt: r.status === 'pending' && r.saleType !== 'condition' ? confirmOpensAt(viewer, r) : null,
     })),
   };
 }
@@ -216,9 +215,8 @@ function userScopeWhere(scope, seat) {
 }
 
 /**
- * حقل اللكوديشن في «مندوبين المحافظات» لكل محافظة وشركة ونوع مندوب.
- * بملفات نشطة (عرض العلميين): المؤكد + صفوف ميركاتو واللكوديشن بأسماء العلميين، والمكرر بينها لا
- * يُحسب مرتين. بلا ملفات (عرض المسوقين): المؤكد وحده.
+ * حقل اللكوديشن في «مندوبين المحافظات» لكل محافظة وشركة: صفوف ميركاتو واللكوديشن من الملفات النشطة
+ * بأسماء العلميين، والمكرر بينها مرة واحدة.
  * مدير الشركة: كل مبيع مكتبه على ايتماته، أياً كان البائع، كما يُحسب مبيع المحافظة الذي يُقارَن به
  * (مندوبو الفرق والمسوقون كثيراً لا يتبعونه في UserManagerAssignment).
  * @param {{month?:string, startDate?:string, endDate?:string, fileIds?:string}} q
@@ -226,21 +224,8 @@ function userScopeWhere(scope, seat) {
 export async function provinceSummary(reqUser, q = {}) {
   const ctx = await loadScopedLiquidation(reqUser, q);
   if (!ctx) return { rows: [] };
-  const { sales, mercatoRows, provinces, kindByUser, teamOfItem, allowItem } = ctx;
-  const repSaleRows = aggregateProvinceSales(sales, {
-    provinceOf: (sale) => (kindByUser.get(sale.createdById) === 'pharmacy' ? provinces.ofMarketerSale(sale) : provinces.ofSale(sale)),
-    kindOf: (id) => kindByUser.get(id) ?? 'scientific',
-    teamOfItem,
-    allowItem,
-  });
-  return {
-    rows: addMercatoToProvinces(mercatoRows, {
-      provinceOf: provinces.ofRow,
-      usdOf: saleValueUSD,
-      teamOfItem,
-      allowItem,
-    }, repSaleRows),
-  };
+  const { mercatoRows, provinces, teamOfItem, allowItem } = ctx;
+  return { rows: aggregateFileRowsByProvince(mercatoRows, { provinceOf: provinces.ofRow, usdOf: saleValueUSD, teamOfItem, allowItem }) };
 }
 
 const dayKey = (d) => (d ? new Date(d).toISOString().slice(0, 10) : null);
@@ -255,11 +240,11 @@ const isReturnRow = (row) => String(row.recordType ?? '').trim().toLowerCase() =
 export async function dailyLiquidation(reqUser, q = {}) {
   const ctx = await loadScopedLiquidation(reqUser, q);
   if (!ctx) return { days: [] };
-  const { sales, mercatoRows, ownerOfRow, provinces, kindByUser, allowItem = () => true } = ctx;
+  const { mercatoRows, ownerOfRow, provinces, allowItem = () => true } = ctx;
 
   const ownerIds = mercatoRows.map(r => ownerOfRow(r)).filter(Boolean);
   const users = await prisma.user.findMany({
-    where: { id: { in: [...new Set([...sales.map(s => s.createdById), ...ownerIds])] } },
+    where: { id: { in: [...new Set(ownerIds)] } },
     select: { id: true, displayName: true, username: true },
   });
   const nameById = new Map(users.map(u => [u.id, userName(u)]));
@@ -278,15 +263,6 @@ export async function dailyLiquidation(reqUser, q = {}) {
     items.set(item, (items.get(item) ?? 0) + qty);
   };
 
-  for (const sale of sales) {
-    if (kindByUser.get(sale.createdById) === 'pharmacy') continue; // اللكوديشن = العلميون (كعرض liqMode)
-    const province = provinces.ofSale(sale);
-    const rep = nameById.get(sale.createdById) ?? '—';
-    for (const line of sale.lines) {
-      if (!allowItem(line.itemId)) continue;
-      add(dayKey(sale.saleDate), province, rep, line.itemName || '—', Number(line.quantity) || 0);
-    }
-  }
   for (const row of mercatoRows) {
     if (!allowItem(row.itemId)) continue;
     const owner = ownerOfRow(row);
@@ -311,39 +287,27 @@ export async function dailyLiquidation(reqUser, q = {}) {
 }
 
 /**
- * القسم المشترك بين provinceSummary وdailyLiquidation: مبيعات المندوبين المؤكدة + صفوف ميركاتو
- * واللكوديشن ضمن نطاق المُشاهِد، بعد إسقاط المكرر وتطبيق ملكية المندوب المشترك. null = لا شيء.
+ * القسم المشترك بين provinceSummary وdailyLiquidation: صفوف ميركاتو واللكوديشن ضمن نطاق المُشاهِد،
+ * بعد إسقاط المكرر وتطبيق ملكية المندوب المشترك. null = لا شيء.
  */
 async function loadScopedLiquidation(reqUser, q) {
+  const fileIds = String(q.fileIds ?? '').split(',').map(Number).filter(n => n > 0);
+  if (!fileIds.length) return null;
   const viewer = await loadViewer(reqUser);
   const seat = viewer.role === 'company_manager' ? await loadManagerSeat(viewer.id) : null;
   const scope = await orderScopeWhere(viewer);
-  const fileIds = String(q.fileIds ?? '').split(',').map(Number).filter(n => n > 0);
   const range = monthToRange(q.month) ?? { startDate: q.startDate, endDate: q.endDate };
-  const repSaleWhere = seat ? { OR: [scope, { officeId: seat.officeId }] } : scope;
-  let { sales, mercatoRows, ownerOfRow } = fileIds.length
-    ? await loadLiquidationData({ fileIds, range, repSaleWhere, userWhere: userScopeWhere(scope, seat), viewerId: viewer.id })
-    : {
-        sales: await prisma.repSale.findMany({
-          where: { AND: [repSaleWhere, LIQUIDATION_SALE_WHERE, dateRangeWhere(range, 'saleDate')] },
-          select: REP_SALE_SELECT,
-        }),
-        mercatoRows: [],
-        ownerOfRow: () => null,
-      };
-  if (!sales.length && !mercatoRows.length) return null;
+  let { mercatoRows, ownerOfRow } = await loadLiquidationData({ fileIds, range, userWhere: userScopeWhere(scope, seat), viewerId: viewer.id });
+  if (!mercatoRows.length) return null;
 
   // المندوب المشترك: ايتم مسند لمديريه معاً يُحسب عند مالكه فقط.
   const sharedScopes = seat ? await loadSharedRepScopes(viewer.id) : null;
   const ownedByViewer = (scope, itemId) => !scope || scope.has(itemId);
-  sales = sales.map(s => ({ ...s, lines: s.lines.filter(l => ownedByViewer(sharedScopes?.byUser.get(s.createdById), l.itemId)) }));
   mercatoRows = mercatoRows.filter(r => (r.repIds ?? []).every(id => ownedByViewer(sharedScopes?.byRep.get(id), r.itemId)));
 
-  const repIds = [...new Set(sales.map(s => s.createdById))];
-  const itemIds = [...new Set([...sales.flatMap(s => s.lines.map(l => l.itemId)), ...mercatoRows.map(r => r.itemId)].filter(Boolean))];
-  const [provinces, users, items, seats, ownItems] = await Promise.all([
-    liquidationProvinces(sales, mercatoRows, ownerOfRow),
-    prisma.user.findMany({ where: { id: { in: repIds } }, select: { id: true, linkedRep: { select: { repKind: true } } } }),
+  const itemIds = [...new Set(mercatoRows.map(r => r.itemId).filter(Boolean))];
+  const [provinces, items, seats, ownItems] = await Promise.all([
+    liquidationProvinces(mercatoRows, ownerOfRow),
     prisma.item.findMany({ where: { id: { in: itemIds } }, select: { id: true, scientificCompanyId: true } }),
     loadSeatManagers(viewer.officeId ? [viewer.officeId] : null),
     seat ? resolveEffectiveItemIds(seat.userId) : null,
@@ -354,33 +318,23 @@ async function loadScopedLiquidation(reqUser, q) {
   const teamByItem = new Map();
   for (const s of seats) for (const i of s.items) if (!teamByItem.has(i.id)) teamByItem.set(i.id, s.companyName);
   const wholeCompanySeats = new Map(seats.filter(s => !s.items.length).map(s => [s.companyId, s.companyName]));
-  const kindByUser = new Map(users.map(u => [u.id, u.linkedRep?.repKind === 'pharmacy' ? 'pharmacy' : 'scientific']));
   const ownSet = ownItems ? new Set(ownItems) : null;
   const teamOfItem = (id) => (id ? teamByItem.get(id) ?? wholeCompanySeats.get(companyOfItem.get(id)) ?? null : null);
   const allowItem = seat
     ? (id) => (ownSet ? ownSet.has(id) : companyOfItem.get(id) === seat.companyId)
     : undefined;
-  return { sales, mercatoRows, ownerOfRow, provinces, kindByUser, teamOfItem, allowItem };
+  return { mercatoRows, ownerOfRow, provinces, teamOfItem, allowItem };
 }
 
 // ─── الكتابة ──────────────────────────────────────────────────────────────────
 
-/** طلبية مذخر: تُنشأ في «طلبيات المذاخر» أولاً، وإرسالها للمذخر من هناك. */
-async function createWarehouseSale(reqUser, viewer, body, head, lines) {
+/** طلبية مذخر: تُنشأ في «طلبيات المذاخر» ومعها سجلّها هنا (createOrder)، وإرسالها للمذخر من هناك. */
+async function createWarehouseSale(reqUser, body) {
   const order = await createOrder(reqUser, { ...body, orderDate: body.saleDate, repUserId: null });
-  try {
-    return await prisma.repSale.create({
-      data: {
-        ...head, warehouseName: order.warehouseName, officeId: viewer.officeId ?? null, createdById: viewer.id,
-        saleType: 'warehouse', repOrderId: order.id, status: 'pending', lines: { create: lines },
-      },
-      include: { lines: { orderBy: { id: 'asc' } } },
-    });
-  } catch (e) {
-    await prisma.repOrder.delete({ where: { id: order.id } }).catch(() => {});
-    throw e;
-  }
+  return prisma.repSale.findUnique({ where: { repOrderId: order.id }, include: { lines: { orderBy: { id: 'asc' } } } });
 }
+
+const needsInvoice = () => new AppError('طلبية اللكوديشن تحتاج صورة الفاتورة', 400, 'INVOICE_REQUIRED');
 
 const orderLineKey = (l) => (l.itemId ? `i${l.itemId}` : `n${String(l.itemName ?? '').trim().toLowerCase()}`);
 
@@ -408,15 +362,14 @@ export const createSale = (reqUser, rawData, file) => withUpload(file, async () 
   const { head, lines } = await buildSaleData(body);
   if (saleType === 'warehouse') {
     if (file) throw new AppError('طلبية المذخر تُرفق فاتورتها بعد التجهيز', 400);
-    return createWarehouseSale(reqUser, viewer, body, head, lines);
+    return createWarehouseSale(reqUser, body);
   }
+  if (saleType === 'condition' && !file) throw needsInvoice();
   if (saleType === 'office') head.warehouseName = null;
   // الفاتورة دليل التأكيد، فمبيع مرفق بصورتها لا يبقى معلّقاً. بدونها يؤكد المدير فقط:
   // المندوب ينتظر 24 ساعة، والتسجيل مؤكداً مباشرةً كان سيتجاوز ذلك.
-  // اللكوديشن طلبية تمّت بين الصيدلية والمذخر، فلا تجهيز يُنتظر ولا مهلة.
-  const done = saleType === 'condition';
-  const wantsConfirmed = done || body.status === 'confirmed';
-  if (wantsConfirmed && !done && !file && isFieldRole(viewer.role)) throw new AppError('لتسجيل المبيع مؤكداً أرفق صورة الفاتورة', 403);
+  const wantsConfirmed = body.status === 'confirmed';
+  if (wantsConfirmed && !file && isFieldRole(viewer.role)) throw new AppError('لتسجيل المبيع مؤكداً أرفق صورة الفاتورة', 403);
   const confirmed = wantsConfirmed || !!file;
   const sale = await prisma.repSale.create({
     data: {
@@ -446,13 +399,15 @@ function editedType(sale, raw) {
   return next;
 }
 
-export async function updateSale(reqUser, id, body) {
+export const updateSale = (reqUser, id, rawData, file) => withUpload(file, async () => {
+  const body = parseJsonField(rawData, {});
   const viewer = await loadViewer(reqUser);
   const sale = await getVisibleSale(viewer, id);
   assertCanEdit(viewer, sale);
   await assertSeesAllLines(viewer, sale);
   const { head, lines } = await buildSaleData(body);
   const saleType = editedType(sale, body?.saleType);
+  if (saleType === 'condition' && sale.saleType !== 'condition' && !file && !sale.invoiceImage) throw needsInvoice();
   if (saleType === 'office') head.warehouseName = null;
   if (sale.repOrder && sale.status !== 'confirmed') {
     const order = await updateOrder(reqUser, sale.repOrderId, {
@@ -470,14 +425,16 @@ export async function updateSale(reqUser, id, body) {
         ...head, saleType, lines: { create: lines },
         // أرقام عدّلها إنسان لا تعود المطابقة لتغييرها، والمعلّقة تُطابَق من جديد
         autoConfirmed: false, autoHold: false, fileNote: null,
+        ...(file ? { invoiceImage: imageUrl(file) } : {}),
         ...(becameDone ? { status: 'confirmed', confirmedAt: new Date(), confirmedById: viewer.id } : {}),
       },
       include: { lines: { orderBy: { id: 'asc' } } },
     });
   });
+  if (file) removeImageFile(sale.invoiceImage);
   scheduleRepSaleReconcile();
   return updated;
-}
+});
 
 /**
  * تأكيد طلبية معلّقة بالأرقام نفسها، أو بالفاتورة، أو بما جُهّز فعلاً حين يختلف.
@@ -488,7 +445,7 @@ export const confirmSale = (reqUser, id, rawLines, file) => withUpload(file, asy
   const sale = await getVisibleSale(viewer, id);
   assertCanEdit(viewer, sale);
   if (sale.status !== 'pending') throw new AppError('يُؤكَّد المبيع غير المؤكد فقط', 400);
-  if (!file) assertWaitOver(viewer, sale);
+  if (sale.saleType === 'condition') { if (!file && !sale.invoiceImage) throw needsInvoice(); } else if (!file) assertWaitOver(viewer, sale);
 
   const toInt = (v) => Math.max(0, Math.floor(Number(v) || 0));
   const given = new Map((parseJsonField(rawLines, null) ?? []).map(l => [Number(l.id), l]));
@@ -564,6 +521,7 @@ export async function removeImage(reqUser, id) {
   const viewer = await loadViewer(reqUser);
   const sale = await getVisibleSale(viewer, id);
   assertCanEdit(viewer, sale);
+  if (sale.saleType === 'condition' && sale.status === 'confirmed') throw new AppError('فاتورة اللكوديشن تُستبدل ولا تُحذف', 400);
   await prisma.repSale.update({ where: { id: sale.id }, data: { invoiceImage: null } });
   removeImageFile(sale.invoiceImage);
 }
@@ -572,9 +530,8 @@ export async function deleteSale(reqUser, id) {
   const viewer = await loadViewer(reqUser);
   const sale = await getVisibleSale(viewer, id);
   assertCanEdit(viewer, sale);
-  // طلبية مذخر لم تُرسل تُحذف من الصفحتين. المُرسلة أو المجهّزة تبقى سجلاً في «طلبيات المذاخر».
-  const dropOrder = sale.repOrder && !sale.repOrder.sentAt && sale.repOrder.status !== 'prepared';
-  if (dropOrder) await deleteOrder(reqUser, sale.repOrderId); // يحذف المبيع المعلّق المرتبط أيضاً
+  // طلبية المذخر واحدة في الصفحتين فتُحذف منهما، بصلاحية الحذف في «طلبيات المذاخر»
+  if (sale.repOrderId) return deleteOrder(reqUser, sale.repOrderId);
   await prisma.repSale.deleteMany({ where: { id: sale.id } });
   removeImageFile(sale.invoiceImage);
 }

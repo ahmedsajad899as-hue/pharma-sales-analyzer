@@ -1,7 +1,6 @@
-// مبيعات المندوب = المؤكد في «مبيعات المندوبين» + ميركاتو واللكوديشن باسمه بلا تكرار — npm run test:rep-liquidation
+// مبيعات المندوب = ميركاتو واللكوديشن باسمه بلا تكرار — npm run test:rep-liquidation
 import assert from 'node:assert/strict';
-import { assignProvince, dropConditionRowsFoundInMercato, dropLinesFoundInMercato, isLiquidationRow, isPureMercatoRow, widenDateRange, isInDateRange, repSaleToRows } from '../server/lib/repLiquidation.js';
-import { countDistinctOrders } from '../server/lib/orderKey.js';
+import { assignProvince, dropConditionRowsFoundInMercato, dropLinesFoundInMercato, isLiquidationRow, isPureMercatoRow, widenDateRange, isInDateRange } from '../server/lib/repLiquidation.js';
 
 let nextLine = 1;
 const line = (itemId, itemName, quantity, extra = {}) => ({ id: nextLine++, itemId, itemName, quantity, bonusQty: 0, unitPrice: 1000, ...extra });
@@ -120,15 +119,6 @@ assert.deepEqual(widenDateRange({}), {}, '«الكل» بلا مدى');
 assert.equal(isInDateRange(new Date('2026-10-31T12:00:00Z'), { startDate: '2026-10-01', endDate: '2026-10-31' }), true, 'آخر يوم كاملاً');
 assert.equal(isInDateRange(new Date('2026-11-01T00:00:00Z'), oct), false);
 assert.equal(isInDateRange(new Date('2026-11-01T00:00:00Z'), {}), true);
-
-// ── صفوف التقرير ──
-const rows = repSaleToRows(sale('2026-10-10', [line(5, 'A', 2, { unitPrice: 1500 }), line(null, 'B', 3, { unitPrice: null })]), {
-  repName: 'سجاد', iqdRate: 1500, areaOf: (name) => ({ id: 1, name }), itemOf: (l) => ({ id: l.itemId ?? `free:${l.itemName}`, name: l.itemName }),
-});
-assert.equal(rows[0].totalValue, 3000, 'الكمية × السعر');
-assert.equal(rows[1].totalValue, 0, 'صنف حر بلا سعر');
-assert.equal(countDistinctOrders(rows), 1, 'أسطر المبيع الواحد طلبية واحدة');
-assert.equal(rows[0].uploadedFile.mergeGroup.endsWith('|condition'), true, 'تُعدّ ضمن اللكوديشن');
 
 // ── رسالة البوت ──
 const { groupBotRows, botSaleHash } = await import('../server/modules/rep-sales/rep-sales.bot.js');

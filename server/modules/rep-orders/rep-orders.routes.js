@@ -40,6 +40,10 @@ router.post('/warehouses', ctrl.createWarehouse);
 router.put('/warehouses/:id', ctrl.updateWarehouse);
 router.delete('/warehouses/:id', ctrl.deleteWarehouse);
 
+// الايتمات الأساسية في نافذة اختيار الايتمات (مدير الشركة يرتّبها لمندوبيه) — قبل PUT /:id
+router.get('/main-items', ctrl.listMainItems);
+router.put('/main-items', ctrl.saveMainItems);
+
 router.get('/suggestions', ctrl.suggestions);
 router.post('/invoice/read', readUpload.single('image'), ctrl.readInvoice);
 router.post('/status', ctrl.setStatus);

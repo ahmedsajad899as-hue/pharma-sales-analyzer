@@ -22,7 +22,7 @@ router.get('/province-summary', ctrl.provinceSummary);
 router.get('/daily-liquidation', ctrl.dailyLiquidation);
 router.get('/', ctrl.listSales);
 router.post('/', invoiceUpload.single('image'), ctrl.createSale);
-router.put('/:id', ctrl.updateSale);
+router.put('/:id', invoiceUpload.single('image'), ctrl.updateSale);
 router.delete('/:id', ctrl.deleteSale);
 router.post('/:id/confirm', invoiceUpload.single('image'), ctrl.confirmSale);
 router.post('/:id/status', ctrl.setStatus);

@@ -45,14 +45,13 @@ export async function months(req, res, next) {
 async function loadTeamLiquidation(repUserIds, files, month, viewerId, onLine = null) {
   const out = new Map();
   if (!repUserIds.length) return out;
-  const { sales, mercatoRows, users, ownerOfRow } = await loadLiquidationData({
+  const { mercatoRows, users, ownerOfRow } = await loadLiquidationData({
     fileIds: files.mercatoFileIds,
     range: monthToRange(month) ?? {},
-    repSaleWhere: { createdById: { in: repUserIds } },
     userWhere: { id: { in: repUserIds } },
     viewerId,
   });
-  const province = await liquidationProvinces(sales, mercatoRows, ownerOfRow, { extraUserIds: users.map(u => u.id) });
+  const province = await liquidationProvinces(mercatoRows, ownerOfRow, { extraUserIds: users.map(u => u.id) });
   const plans = await loadSplitPlansForReps(repUserIds);
   // مقعد مقسَّم بغير المرسل: السطر يُحسب لحامله، وما لا يطابقه أحد يبقى لمرسله.
   const receiverOf = (provinceName, senderId, itemId, area, customer) => {
@@ -68,20 +67,6 @@ async function loadTeamLiquidation(repUserIds, files, month, viewerId, onLine = 
     if (pharmacy) cell.pharmacies.add(pharmacy);
     out.get(k).set(key, cell);
   };
-  const rate = files.rate || 1470;
-  for (const s of sales) {
-    const provinceName = province.ofSale(s);
-    for (const l of s.lines) {
-      const receiver = receiverOf(provinceName, s.createdById, l.itemId, s.areaName, s.pharmacyName);
-      const usd = l.quantity * (l.unitPrice ?? 0) / rate;
-      add(provinceName, receiver, l.itemId, l.itemName, l.quantity, usd, s.pharmacyName);
-      onLine?.(provinceName, receiver, {
-        date: dayOf(s.saleDate), invoice: s.invoiceNumber ?? '', pharmacy: s.pharmacyName ?? '', area: s.areaName ?? '',
-        warehouse: s.warehouseName ?? '', itemId: l.itemId ?? null, item: l.itemName ?? '', company: l.companyName ?? '',
-        quantity: l.quantity, bonus: l.bonusQty ?? 0, usd, source: 'مبيعات المندوب',
-      });
-    }
-  }
   for (const r of mercatoRows) {
     const sign = String(r.recordType ?? '').trim().toLowerCase() === 'return' ? -1 : 1;
     // حسابان بالاسم نفسه: يُحسب الصف لكلٍّ منهما كما في تقريره، وايتماتهما هي الفاصل.

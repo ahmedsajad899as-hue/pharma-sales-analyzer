@@ -1,8 +1,7 @@
 // ════════════════════════════════════════════════════════════════════════════
 // RepSalesPage — «مبيعات المندوبين».
-// المندوب يسجّل مبيعه اليومي (الصيدلية، المنطقة، الايتمات والأعداد، صورة الفاتورة
-// اختيارية): مؤكد مباشرةً، أو طلبية غير مؤكدة حتى يؤكدها بالأرقام نفسها أو بالفاتورة.
-// لكل طلبية نوع: مكتب، مذخر (تُنشأ معها طلبية في «طلبيات المذاخر»)، لكوديشن، ميركاتو.
+// أرشيف كل طلبيات المندوب: مكتب، مذخر (هي نفسها في «طلبيات المذاخر»)، لكوديشن (بفاتورتها)،
+// ميركاتو. غير مؤكدة حتى تظهر في ملفها أو يجهّزها المذخر، أو تُؤكَّد يدوياً أو بالفاتورة.
 // المدير يرى ما سجّله فريقه ومجموع كل مندوب وكل ايتم.
 // • المصدر: /api/rep-sales (server/modules/rep-sales) — سجلّ مستقل لا يدخل التقارير.
 // ════════════════════════════════════════════════════════════════════════════
@@ -10,6 +9,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Plus, Trash2, Check, RotateCcw, Pencil, X, Ban, ChevronDown, ChevronRight, Camera, Search, ReceiptText, Building2, Warehouse, Store, Smartphone, type LucideIcon } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { usePageReshow } from '../hooks/usePageReshow';
 import { ItemPicker, itemCompany, normSearch, type CatalogItem } from '../components/OrderItemPicker';
 import { compressImage } from '../lib/localImage';
 import './RepOrdersPage.css';
@@ -43,8 +43,8 @@ const PERIOD_LABEL: Record<Period, string> = { today: 'اليوم', yesterday: '
 const STATUS_LABEL: Record<Status, string> = { confirmed: 'مؤكد', pending: 'غير مؤكد', cancelled: 'لم تتم' };
 const SALE_TYPES: { key: SaleType; label: string; icon: LucideIcon; about: string; hint: string }[] = [
   { key: 'office', label: 'مكتب', icon: Building2, about: 'يجهّزها المكتب للصيدلية مباشرةً', hint: 'تُؤكَّد تلقائياً حين تظهر في ملف مبيعات المكتب.' },
-  { key: 'warehouse', label: 'مذخر', icon: Warehouse, about: 'تُرسل لمذخر خارج ميركاتو', hint: 'تُنشأ أيضاً في «طلبيات المذاخر»، ومن هناك تُرسل للمذخر. تُؤكَّد هنا حين يجهّزها.' },
-  { key: 'condition', label: 'لكوديشن', icon: Store, about: 'الصيدلية سحبت من المذخر مباشرةً', hint: 'طلبية تمّت، فتُحفظ مؤكدة وتُحتسب مباشرةً. صورة الفاتورة اختيارية.' },
+  { key: 'warehouse', label: 'مذخر', icon: Warehouse, about: 'تُرسل لمذخر خارج ميركاتو', hint: 'تظهر أيضاً في «طلبيات المذاخر»، ومن هناك تُرسل للمذخر. تُؤكَّد حين يجهّزها.' },
+  { key: 'condition', label: 'لكوديشن', icon: Store, about: 'الصيدلية سحبت من المذخر مباشرةً', hint: 'طلبية تمّت، فتُحفظ مؤكدة. صورة الفاتورة إلزامية.' },
   { key: 'mercato', label: 'ميركاتو', icon: Smartphone, about: 'أرسلتها من تطبيق ميركاتو', hint: 'تُؤكَّد تلقائياً حين تظهر مجهّزة في ملف ميركاتو.' },
 ];
 const typeOf = (t: SaleType | null) => SALE_TYPES.find(x => x.key === t);
@@ -167,6 +167,8 @@ export default function RepSalesPage() {
     } catch (e: any) { setErr(e.message); } finally { setLoading(false); }
   }, [token, api, from, to]);
   useEffect(() => { load(); }, [load]);
+  const pageRef = useRef<HTMLDivElement>(null);
+  usePageReshow(pageRef, load); // طلبية كُتبت أو جُهّزت في «طلبيات المذاخر»
 
   const isManager = !!data?.viewer.isManager;
   const activeTab: Tab = tab ?? (isManager ? 'reps' : 'list');
@@ -272,7 +274,7 @@ export default function RepSalesPage() {
   const removeText = (s: Sale) => {
     const base = `حذف مبيع «${s.pharmacyName}»؟`;
     if (!s.order) return base;
-    return `${base}\n${s.order.sentAt || s.order.status === 'prepared' ? 'طلبيته تبقى في «طلبيات المذاخر».' : 'تُحذف طلبيته من «طلبيات المذاخر» أيضاً.'}`;
+    return `${base}\nتُحذف من «طلبيات المذاخر» أيضاً.`;
   };
   const remove = (s: Sale) => { if (window.confirm(removeText(s))) act(() => api(`/${s.id}`, { method: 'DELETE' })); };
   const removeImage = (s: Sale) => { if (window.confirm('حذف صورة الفاتورة؟')) act(() => api(`/${s.id}/image`, { method: 'DELETE' })); };
@@ -284,7 +286,7 @@ export default function RepSalesPage() {
   const openRep = (id: number) => { setRepFilter(String(id)); setTab('list'); setView('all'); };
 
   return (
-    <div className="rs-page">
+    <div className="rs-page" ref={pageRef}>
       <div className="ro-bar">
         <button className="btn btn--primary btn--sm" onClick={() => setEditing('new')}><Plus size={15} /> تسجيل مبيع</button>
         <select className="form-input ro-select" aria-label="الفترة" value={period} onChange={e => setPeriod(e.target.value as Period)}>
@@ -511,7 +513,7 @@ function SaleCard({ sale: s, open, showRep, wait, onToggle, onConfirm, onEdit, o
           {s.invoiceImage && (
             <div className="rs-thumb">
               <img src={`${API}${s.invoiceImage}`} alt="صورة الفاتورة" onClick={() => onPreview(s.invoiceImage!)} />
-              {s.canEdit && <button className="ro-link" onClick={onRemoveImage}><X size={13} /> حذف الصورة</button>}
+              {s.canEdit && s.saleType !== 'condition' && <button className="ro-link" onClick={onRemoveImage}><X size={13} /> حذف الصورة</button>}
             </div>
           )}
 
@@ -550,7 +552,8 @@ function ConfirmDialog({ api, sale, wait, onClose, onDone }: { api: Api; sale: S
 
   const changed = rows.some((r, i) => Number(r.quantity) !== sale.lines[i].quantity || (Number(r.bonusQty) || 0) !== sale.lines[i].bonusQty);
   // قبل مرور 24 ساعة لا يؤكد المندوب إلا بالفاتورة
-  const locked = !file && !!wait;
+  const needsInvoice = sale.saleType === 'condition' && !sale.invoiceImage;
+  const locked = !file && (!!wait || needsInvoice);
   const label = file ? 'تأكيد بالفاتورة' : locked ? 'أرفق الفاتورة للتأكيد' : changed ? 'تأكيد بالأرقام المعدّلة' : 'تأكيد بالأرقام نفسها';
   const setRow = (id: number, patch: Partial<(typeof rows)[number]>) => setRows(rs => rs.map(r => (r.id === id ? { ...r, ...patch } : r)));
 
@@ -598,11 +601,11 @@ function ConfirmDialog({ api, sale, wait, onClose, onDone }: { api: Api; sale: S
   );
 }
 
-function InvoiceInput({ file, url, onChange }: { file: File | null; url: string | null; onChange: (f: File | null) => void }) {
+function InvoiceInput({ file, url, required = false, onChange }: { file: File | null; url: string | null; required?: boolean; onChange: (f: File | null) => void }) {
   return (
     <div className="rs-invoice">
       <label className="btn btn--secondary btn--sm">
-        <Camera size={14} /> {file ? 'تغيير صورة الفاتورة' : 'إرفاق صورة الفاتورة'}
+        <Camera size={14} /> {file ? 'تغيير صورة الفاتورة' : 'إرفاق صورة الفاتورة'}{required && ' *'}
         <input type="file" accept="image/*" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onChange(f); }} />
       </label>
       {url && (
@@ -690,6 +693,8 @@ function SaleForm({ api, token, isManager, sale, onClose, onSaved }: { api: Api;
 
   const type = typeOf(saleType);
   const isOrder = saleType === 'warehouse';
+  // تحويل طلبية محفوظة إلى لكوديشن يطلب فاتورتها هنا، ما لم تكن مرفقة
+  const invoiceRequired = saleType === 'condition' && (!sale || (sale.saleType !== 'condition' && !sale.invoiceImage));
   const linked = !!sale?.order; // طلبية مذخر قائمة: نوعها ثابت
   const knownWarehouse = directory.find(w => w.name === head.warehouseName.trim());
   const pickType = (t: SaleType) => {
@@ -705,6 +710,7 @@ function SaleForm({ api, token, isManager, sale, onClose, onSaved }: { api: Api;
     if (!head.pharmacyName.trim()) return setErr('اسم الصيدلية مطلوب');
     if (!head.areaName.trim()) return setErr('المنطقة مطلوبة');
     if (!valid.length) return setErr('أضف ايتماً واحداً على الأقل مع كميته');
+    if (invoiceRequired && !file) return setErr('أرفق صورة الفاتورة — إلزامية لطلبية اللكوديشن');
     setSaving(true);
     try {
       const data = {
@@ -714,14 +720,10 @@ function SaleForm({ api, token, isManager, sale, onClose, onSaved }: { api: Api;
         ...(isOrder && knownWarehouse ? { warehouseId: knownWarehouse.id } : {}),
         lines: valid.map(l => ({ itemId: l.itemId, itemName: l.text.trim(), companyName: l.companyName || null, quantity: Number(l.quantity), bonusQty: Number(l.bonusQty) || 0 })),
       };
-      if (sale) {
-        await api(`/${sale.id}`, { method: 'PUT', body: JSON.stringify(data) });
-      } else {
-        const fd = new FormData();
-        fd.append('data', JSON.stringify(data));
-        if (file) fd.append('image', await compressImage(file), 'invoice.jpg');
-        await api('', { method: 'POST', body: fd });
-      }
+      const fd = new FormData();
+      fd.append('data', JSON.stringify(data));
+      if (file && (!sale || invoiceRequired)) fd.append('image', await compressImage(file), 'invoice.jpg');
+      await api(sale ? `/${sale.id}` : '', { method: sale ? 'PUT' : 'POST', body: fd });
       onSaved();
     } catch (e: any) { setErr(e.message); setSaving(false); }
   };
@@ -810,7 +812,7 @@ function SaleForm({ api, token, isManager, sale, onClose, onSaved }: { api: Api;
           <label className="ro-field">ملاحظات
             <input ref={notesRef} className="form-input" value={head.notes} onChange={e => setHead(h => ({ ...h, notes: e.target.value }))} />
           </label>
-          {!sale && !isOrder && <InvoiceInput file={file} url={url} onChange={pickFile} />}
+          {(invoiceRequired || (!sale && !isOrder)) && <InvoiceInput file={file} url={url} required={invoiceRequired} onChange={pickFile} />}
           {!sale && file && saleType !== 'condition' && <div className="rs-hint">مع صورة الفاتورة يُحفظ المبيع مؤكداً.</div>}
 
           {err && <div className="ro-note ro-note--warn">⚠️ {err}</div>}

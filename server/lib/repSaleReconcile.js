@@ -2,7 +2,7 @@
 // repSaleReconcile.js — تأكيد طلبيات «مبيعات المندوبين» تلقائياً من مصدرها.
 //
 //   mercato    صفوف ملف ميركاتو باسم المندوب نفسه، وحالتها مجهّزة (mercatoStatus.js). المطابقة
-//              هي نفسها التي تمنع التكرار في اللكوديشن (matchLinesToMercato).
+//              هي نفسها التي تمنع التكرار بين الملفين (matchLinesToMercato).
 //   office     صفوف ملف المكتب: الايتم والصيدلية والكمية خلال أيام (matchYazenToOffice). الملف
 //              لا يحمل اسم المندوب العلمي، فالكمية المختلفة تُعرض ولا تؤكِّد.
 //   warehouse  الطلبية المقابلة في «طلبيات المذاخر»: تتبعها محتوىً وحالةً حتى تُؤكَّد.
@@ -19,6 +19,7 @@ import { CONDITION_VARIANT } from './saleFingerprint.js';
 import { matchHelpers } from './manualDuplicateCheck.js';
 import { mercatoRowState } from './mercatoStatus.js';
 import { isPureMercatoRow, matchLinesToMercato, SAME_QTY_WINDOW_DAYS } from './repLiquidation.js';
+import { saleOfOrder } from './repSaleTypes.js';
 import { loadIdentityContext, matchYazenToOffice, prepareOfficeRow, prepareYazenRow } from './yazenOfficeMatch.js';
 
 const DAY = 86400000;
@@ -306,12 +307,40 @@ async function reconcileOffice() {
 
 // ─── المذاخر ──────────────────────────────────────────────────────────────────
 
+const BACKFILL_BATCH = 500;
+
+/** طلبيات «طلبيات المذاخر» المكتوبة قبل أن تُنشأ الطلبية في الصفحتين معاً. يعيد معرّفات سجلّاتها الجديدة. */
+async function mirrorMissingOrders() {
+  const created = [];
+  for (let after = 0; ;) {
+    const orders = await prisma.repOrder.findMany({
+      where: { id: { gt: after }, repSale: { is: null } },
+      include: { lines: { orderBy: { id: 'asc' } } }, orderBy: { id: 'asc' }, take: BACKFILL_BATCH,
+    });
+    for (const o of orders) {
+      const sale = await prisma.repSale.create({
+        data: { ...saleOfOrder(o), repOrderId: o.id, createdAt: o.createdAt, lines: { create: o.lines.map(l => ({ ...pickLine(l), quantity: l.quantity, bonusQty: l.bonusQty })) } },
+        select: { id: true },
+      }).catch((e) => { if (['P2002', 'P2003', 'P2025'].includes(e.code)) return null; throw e; }); // أُنشئ أو حُذفت الطلبية للتو
+      if (sale) created.push(sale.id);
+    }
+    if (orders.length < BACKFILL_BATCH) break;
+    after = orders[orders.length - 1].id;
+    await tick();
+  }
+  if (created.length) console.log(`[rep-sale-reconcile] ${created.length} طلبية مذخر أُضيفت إلى «مبيعات المندوبين»`);
+  return created;
+}
+
 async function reconcileWarehouse() {
+  const mirrored = await mirrorMissingOrders();
   const sales = await prisma.repSale.findMany({
     where: {
       saleType: 'warehouse', repOrderId: { not: null },
-      OR: [{ status: { not: 'confirmed' } }, { autoConfirmed: true }],
-      createdAt: { gte: new Date(Date.now() - 120 * DAY) },
+      AND: [
+        { OR: [{ status: { not: 'confirmed' } }, { autoConfirmed: true }] },
+        { OR: [{ createdAt: { gte: new Date(Date.now() - 120 * DAY) } }, { id: { in: mirrored } }] },
+      ],
     },
     include: { lines: { orderBy: { id: 'asc' } }, repOrder: { include: { lines: { orderBy: { id: 'asc' } } } } },
   });
@@ -331,8 +360,7 @@ async function reconcileWarehouse() {
     const plan = planWarehouseSale(sale, order, { preparedByField: fieldIds.has(order.preparedById), warehouseReplied: replied.has(order.id) });
     if (!plan) continue;
     const head = {
-      saleDate: order.orderDate, pharmacyName: order.pharmacyName, areaName: order.areaName, warehouseName: order.warehouseName,
-      notes: order.notes, createdById: order.createdById, officeId: order.officeId,
+      ...saleOfOrder(order),
       invoiceNumber: order.invoiceNumber ?? sale.invoiceNumber,
       // صورة أرفقها المندوب بنفسه في هذه الصفحة تبقى
       invoiceImage: plan.invoiceImage ?? (String(sale.invoiceImage ?? '').startsWith('/uploads/rep-orders/') ? null : sale.invoiceImage),

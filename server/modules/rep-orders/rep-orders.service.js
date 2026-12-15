@@ -5,8 +5,8 @@
 // فاتورة اختيارية)، ثم يرسل الطلبية لرقم واتساب المذخر (wa.me من الواجهة).
 // المدير يرى طلبيات فريقه، والأدوار المكتبية ترى طلبيات مكتبها كله.
 //
-// **لا يُكتب في Sale ولا يدخل أي حسبة** — سجلّ تجهيز فقط. طلبية كُتبت من «مبيعات المندوبين»
-// (RepSale.repOrderId) يُؤكَّد مبيعها هناك بتجهيزها هنا — lib/repSaleReconcile.js.
+// **لا يُكتب في Sale ولا يدخل أي حسبة** — سجلّ تجهيز فقط. كل طلبية هنا هي نفسها في «مبيعات
+// المندوبين» (RepSale.repOrderId): تُنشأ وتُحذف معها، وتتبعها في lib/repSaleReconcile.js.
 // ════════════════════════════════════════════════════════════════════════════
 
 import fs from 'fs';
@@ -25,6 +25,7 @@ import { buildProvinceLookup, matchProvinceName, provinceFromText } from '../../
 import { provinceIdsForUser, resolveEffectiveAreaIds, userHasAllAreas } from '../../lib/areaScope.js';
 import { isPharmacyRep } from '../../lib/pharmacyRep.js';
 import { scheduleRepSaleReconcile } from '../../lib/repSaleReconcileTrigger.js';
+import { saleOfOrder } from '../../lib/repSaleTypes.js';
 
 export const STATUSES = ['pending', 'prepared', 'cancelled'];
 const MAX_LINES = 80;
@@ -518,8 +519,13 @@ export async function createOrder(reqUser, body) {
   const viewer = await loadViewer(reqUser);
   const { head, lines } = await buildOrderData(viewer, body);
   const owner = (await resolveOwner(viewer, body?.repUserId)) ?? { createdById: viewer.id, assignedById: null };
+  const officeId = viewer.officeId ?? null;
   return prisma.repOrder.create({
-    data: { ...head, ...importSourceData(body), officeId: viewer.officeId ?? null, ...owner, lines: { create: lines } },
+    data: {
+      ...head, ...importSourceData(body), officeId, ...owner, lines: { create: lines },
+      // الطلبية نفسها في «مبيعات المندوبين»
+      repSale: { create: { ...saleOfOrder({ ...head, officeId, createdById: owner.createdById }), lines: { create: lines } } },
+    },
     include: { lines: true },
   });
 }
@@ -720,12 +726,14 @@ export async function deleteOrder(reqUser, id) {
   const order = await getVisibleOrder(viewer, id);
   await assertCanEdit(viewer, order, 'لا يمكنك حذف هذه الطلبية');
   const sends = await prisma.repOrderSend.findMany({ where: { orderId: order.id }, select: { image: true } });
-  // المبيع المرتبط («مبيعات المندوبين»): غير المؤكد هو الطلبية نفسها فيُحذف، والمؤكد يبقى بلا صورتها
+  // هي نفسها في «مبيعات المندوبين» فتُحذف من الصفحتين
+  const sale = await prisma.repSale.findUnique({ where: { repOrderId: order.id }, select: { invoiceImage: true, status: true } });
+  if (sale?.status === 'confirmed' && isFieldRole(viewer.role)) throw new AppError('الطلبية مؤكدة في «مبيعات المندوبين» — حذفها من صلاحية المدير فقط', 403);
   await prisma.$transaction([
-    prisma.repSale.deleteMany({ where: { repOrderId: order.id, status: { not: 'confirmed' } } }),
-    prisma.repSale.updateMany({ where: { repOrderId: order.id, invoiceImage: { startsWith: '/uploads/rep-orders/' } }, data: { invoiceImage: null } }),
+    prisma.repSale.deleteMany({ where: { repOrderId: order.id } }),
     prisma.repOrder.delete({ where: { id: order.id } }),
   ]);
+  if (sale?.invoiceImage?.startsWith('/uploads/rep-sales/')) fs.promises.unlink(path.join(INVOICE_DIR, '..', 'rep-sales', path.basename(sale.invoiceImage))).catch(() => {});
   removeImageFile(order.invoiceImage);
   for (const img of new Set([order.preparedImage, ...sends.map(s => s.image)])) removeImageFile(img);
 }

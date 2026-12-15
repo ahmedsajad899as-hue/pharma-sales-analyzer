@@ -6,6 +6,7 @@
 import * as svc from './rep-orders.service.js';
 import * as invoice from './rep-orders.invoice.js';
 import * as viberImport from './rep-orders.import.js';
+import * as mainItems from '../../lib/mainItems.js';
 import { createFromRepOrder } from '../warehouse-dispatch/dispatch.core.js';
 
 const wrap = (fn) => async (req, res, next) => {
@@ -35,6 +36,9 @@ export const listWarehouses  = wrap(async (req, res) => res.json({ success: true
 export const createWarehouse = wrap(async (req, res) => res.json({ success: true, warehouse: await svc.createWarehouse(req.user, req.body) }));
 export const updateWarehouse = wrap(async (req, res) => res.json({ success: true, warehouse: await svc.updateWarehouse(req.user, req.params.id, req.body) }));
 export const deleteWarehouse = wrap(async (req, res) => { await svc.deleteWarehouse(req.user, req.params.id); res.json({ success: true }); });
+
+export const listMainItems   = wrap(async (req, res) => res.json({ success: true, ...(await mainItems.listMainItems(req.user)) }));
+export const saveMainItems   = wrap(async (req, res) => res.json({ success: true, ...(await mainItems.saveMainItems(req.user, req.body?.itemIds)) }));
 
 export const readInvoice     = wrap(async (req, res) => res.json({ success: true, ...(await invoice.readInvoice(req.user, req.file)) }));
 export const applyInvoice    = wrap(async (req, res) => res.json({ success: true, ...(await invoice.applyInvoice(req.user, req.params.id, req.body)) }));

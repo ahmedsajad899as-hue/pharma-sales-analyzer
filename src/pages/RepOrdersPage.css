@@ -247,6 +247,16 @@
 .ro-ipick__row.is-on { background: var(--c-accent-light); }
 .ro-ipick__row.is-done { opacity: 0.55; cursor: default; }
 .ro-ipick__empty { padding: 14px; text-align: center; }
+button.ro-ipick__row { width: 100%; border: 0; border-top: 1px solid var(--c-border-light); background: none; font-family: inherit; color: inherit; text-align: start; }
+.ro-ipick--short { max-height: 32vh; }
+.ro-ipick__more { position: sticky; bottom: 0; display: flex; align-items: center; justify-content: center; gap: 5px; padding: 10px; border: 0; border-top: 1px solid var(--c-border-light); background: var(--c-surface); color: var(--c-accent); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; }
+.ro-ipick__more svg { transition: transform 0.15s; }
+.ro-ipick__more svg.is-open { transform: rotate(180deg); }
+.ro-main { list-style: none; margin: 0; padding: 0; border: 1px solid var(--c-border-light); border-radius: 10px; }
+.ro-main__row { display: flex; align-items: center; gap: 6px; padding: 7px 10px; font-size: 13px; }
+.ro-main__row + .ro-main__row { border-top: 1px solid var(--c-border-light); }
+.ro-main__row b { min-width: 16px; color: var(--c-accent); }
+.ro-main__row .ro-strong { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 
 /* ── السعر: خفيف لا يزاحم الكميات ── */
 .ro-price { color: var(--c-text-muted); font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
