@@ -62,13 +62,12 @@ export function summarizePeers(people, sales) {
     .sort((a, b) => b.value - a.value || b.qty - a.qty || b.pendingQty - a.pendingQty || a.name.localeCompare(b.name, 'ar'));
 }
 
-const FEED_CAP = 300;
+const FEED_PAGE = 60;
 
 /** كل طلبية رسالة في المحادثة، الأقدم أولاً. بلا صيدلية ولا منطقة ولا مبلغ ولا فاتورة ولا ملاحظات. */
 export function feedOf(sales) {
   return sales.filter(s => s.lines.length)
     .sort((a, b) => a.createdAt - b.createdAt || a.id - b.id)
-    .slice(-FEED_CAP)
     .map(s => ({
       id: s.id, userId: s.createdById, at: s.createdAt, saleDate: s.saleDate, status: s.status, saleType: s.saleType,
       lines: s.lines.map(l => ({ name: l.itemName, qty: l.quantity, bonus: l.bonusQty })),
@@ -81,20 +80,47 @@ const SALE_SELECT = {
 };
 const USER_SELECT = { id: true, displayName: true, username: true, linkedRep: { select: { repKind: true } } };
 
-/** @param {{from?:string, to?:string}} q */
+/**
+ * feed=1: صفحة من المحادثة بلا فترة، الأحدث أو ما قبل المؤشر before (older من الرد السابق).
+ * بدونها: ترتيب الفترة from/to.
+ * @param {{from?:string, to?:string, feed?:string, before?:string}} q
+ */
 export async function listPeers(reqUser, q = {}) {
   const viewer = await loadViewer(reqUser);
+  return q.feed ? feedPage(viewer, q.before) : ranking(viewer, q);
+}
+
+const ACTIVE = { status: { in: ['confirmed', 'pending'] } };
+
+async function load(viewer, where, page = {}) {
+  const [{ provinces, people, fetched, sales }, shorten] = await Promise.all([
+    isRepRole(viewer.role) ? colleaguesOf(viewer, where, page) : teamOf(viewer, where, page),
+    loadItemShortener(),
+  ]);
+  return {
+    head: { province: provinces?.join('، ') || null, isManager: !provinces },
+    people, fetched,
+    sales: sales.map(s => ({ ...s, lines: s.lines.map(l => ({ ...l, itemName: shorten(l.itemName) })) })),
+  };
+}
+
+async function feedPage(viewer, before) {
+  const [ms, id] = String(before ?? '').split('_').map(Number);
+  const at = new Date(ms);
+  const older = before && id && !Number.isNaN(+at) ? { OR: [{ createdAt: { lt: at } }, { createdAt: at, id: { lt: id } }] } : {};
+  const { head, people, fetched, sales } = await load(viewer, { AND: [ACTIVE, older] }, { orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], take: FEED_PAGE });
+  // المؤشر من الصفوف قبل حجب أسطر الشركات الأخرى، وإلا توقّف التمرير عند صفحة محجوبة كلها
+  const last = fetched.length === FEED_PAGE ? fetched[fetched.length - 1] : null;
+  return { ...head, peers: people, feed: feedOf(sales), older: last && `${+last.createdAt}_${last.id}` };
+}
+
+async function ranking(viewer, q) {
   const saleDate = {
     ...(q.from ? { gte: new Date(`${String(q.from).slice(0, 10)}T00:00:00Z`) } : {}),
     ...(q.to ? { lte: new Date(`${String(q.to).slice(0, 10)}T23:59:59Z`) } : {}),
   };
-  const where = { status: { in: ['confirmed', 'pending'] }, ...(Object.keys(saleDate).length ? { saleDate } : {}) };
-  const [{ provinces, people, sales }, shorten] = await Promise.all([
-    isRepRole(viewer.role) ? colleaguesOf(viewer, where) : teamOf(viewer, where),
-    loadItemShortener(),
-  ]);
-  const named = sales.map(s => ({ ...s, lines: s.lines.map(l => ({ ...l, itemName: shorten(l.itemName) })) }));
-  return { province: provinces?.join('، ') || null, isManager: !provinces, peers: summarizePeers(people, named), feed: feedOf(named) };
+  const { head, people, sales } = await load(viewer, { ...ACTIVE, ...(Object.keys(saleDate).length ? { saleDate } : {}) });
+  return { ...head, peers: summarizePeers(people, sales) };
 }
 
 const personOf = (viewer, locations) => (u) => ({
@@ -102,21 +128,21 @@ const personOf = (viewer, locations) => (u) => ({
 });
 
 /** المدير: فريقه كله ومن تحت تيم ليدراته، ومن سجّل ضمن نطاقه. هو نفسه يظهر فقط إن سجّل. */
-async function teamOf(viewer, where) {
+async function teamOf(viewer, where, page) {
   // قائمة الفريق لا تضم المربوط بالتيم ليدر وحده، وزملاؤه يرونه هنا فلا يغيب عن مديره
   const under = [...await repIdsUnder(viewer.id)];
   const fetched = await prisma.repSale.findMany({
-    where: { AND: [where, { OR: [await orderScopeWhere(viewer), { createdById: { in: under } }] }] }, select: SALE_SELECT,
+    where: { AND: [where, { OR: [await orderScopeWhere(viewer), { createdById: { in: under } }] }] }, select: SALE_SELECT, ...page,
   });
   const sales = await sharedRepRowsForViewer(viewer, fetched);
   const team = (await teamUserIds(viewer)).filter(id => id !== viewer.id);
   const ids = [...new Set([...team, ...under, ...sales.map(s => s.createdById)])];
   const [locations, users] = await Promise.all([loadRepLocations(ids), prisma.user.findMany({ where: { id: { in: ids } }, select: USER_SELECT })]);
-  return { provinces: null, people: users.map(personOf(viewer, locations)), sales };
+  return { provinces: null, people: users.map(personOf(viewer, locations)), fetched, sales };
 }
 
 /** المندوب والتيم ليدر: زملاؤه عند مدرائه وفي محافظته. */
-async function colleaguesOf(viewer, where) {
+async function colleaguesOf(viewer, where, page) {
   const managers = await companyManagersAbove(viewer);
   const teams = await Promise.all(managers.map(async m => ({ ids: await repIdsUnder(m.id), shared: (await loadSharedRepScopes(m.id)).byUser })));
 
@@ -131,7 +157,7 @@ async function colleaguesOf(viewer, where) {
     .filter(u => u.id === viewer.id || (isPharmacyRep(u.linkedRep) === marketer && provincesOf(locations.get(u.id)).some(p => home.has(p))))
     .map(personOf(viewer, locations));
 
-  const fetched = await prisma.repSale.findMany({ where: { ...where, createdById: { in: people.map(p => p.id) } }, select: SALE_SELECT });
+  const fetched = await prisma.repSale.findMany({ where: { ...where, createdById: { in: people.map(p => p.id) } }, select: SALE_SELECT, ...page });
   const sales = fetched.map((s) => {
     if (s.createdById === viewer.id) return s;
     const ids = new Set();
@@ -142,5 +168,5 @@ async function colleaguesOf(viewer, where) {
     }
     return { ...s, lines: s.lines.filter(l => ids.has(l.id)) };
   });
-  return { provinces: [...home], people, sales };
+  return { provinces: [...home], people, fetched, sales };
 }

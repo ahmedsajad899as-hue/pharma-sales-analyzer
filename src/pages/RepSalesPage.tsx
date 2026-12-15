@@ -445,40 +445,83 @@ export default function RepSalesPage() {
 interface Peer { id: number; name: string; province: string | null; side: string | null; me: boolean; count: number; qty: number; value: number; pendingCount: number; pendingQty: number; items: { name: string; qty: number }[] }
 
 interface PeerMessage { id: number; userId: number; at: string; saleDate: string; status: Status; saleType: SaleType | null; lines: { name: string; qty: number; bonus: number }[] }
-interface PeersResponse { province: string | null; isManager: boolean; peers: Peer[]; feed: PeerMessage[] }
+type Member = Pick<Peer, 'id' | 'name' | 'province' | 'me'>;
+interface FeedResponse { province: string | null; isManager: boolean; peers: Member[]; feed: PeerMessage[]; older: string | null }
 
 const CHAT_COLORS = ['#c2410c', '#0f766e', '#7c3aed', '#be185d', '#1d4ed8', '#4d7c0f', '#b45309', '#0e7490'];
 const chatColor = (id: number) => CHAT_COLORS[id % CHAT_COLORS.length];
 const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('ar-IQ-u-nu-latn', { hour: 'numeric', minute: '2-digit' });
 const CHAT_REFRESH_MS = 45000;
 
-/** محادثة كروب تملأ الشاشة: كل طلبية رسالة من صاحبها، للمشاهدة فقط. */
+/** محادثة كروب تملأ الشاشة: كل طلبية رسالة من صاحبها، للمشاهدة فقط. الصعود يجلب الأقدم بلا حدّ فترة. */
 function TeamChat({ api, from, to, periodPicker, onClose }: { api: Api; from: string; to: string; periodPicker: ReactNode; onClose: () => void }) {
-  const [data, setData] = useState<PeersResponse | null>(null);
+  const [data, setData] = useState<FeedResponse | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [ranking, setRanking] = useState(false);
+  const [away, setAway] = useState(false); // بعيد عن آخر رسالة
   const rootRef = useRef<HTMLDivElement>(null);
   const feedRef = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
+  const fromBottom = useRef<number | null>(null); // موضع القراءة قبل إضافة الأقدم فوقه
+  const loadingOlder = useRef(false);
 
   useEffect(() => {
     let dead = false;
-    atBottom.current = true;
-    const q = new URLSearchParams({ ...(from ? { from } : {}), ...(to ? { to } : {}) });
-    const load = () => api<PeersResponse>(`/peers?${q}`)
-      .then((r) => { if (!dead) { setData(r); setErr(null); } })
+    const load = () => api<FeedResponse>('/peers?feed=1')
+      .then((r) => {
+        if (dead) return;
+        setErr(null);
+        setData((cur) => {
+          if (!cur || !r.older) return r;
+          // آخر صفحة تحلّ محل مثيلتها (حالة تغيّرت أو طلبية حُذفت)، وما حُمّل قبلها يبقى
+          const start = Number(r.older.split('_')[0]);
+          const ids = new Set(r.feed.map(m => m.id));
+          const kept = cur.feed.filter(m => +new Date(m.at) <= start && !ids.has(m.id));
+          if (!kept.length) return r;
+          return { ...r, peers: mergeMembers(cur.peers, r.peers), feed: [...kept, ...r.feed], older: cur.older };
+        });
+      })
       .catch((e) => { if (!dead) setErr(e.message); });
     load();
     // رسائل جديدة والمحادثة مفتوحة؛ الصفحة المخفية لا تطلب شيئاً
     const t = setInterval(() => { if (document.visibilityState === 'visible' && rootRef.current?.getClientRects().length) load(); }, CHAT_REFRESH_MS);
     return () => { dead = true; clearInterval(t); };
-  }, [api, from, to]);
+  }, [api]);
 
-  // تبدأ من آخر رسالة، ومن صعد ليقرأ القديم لا تسحبه رسالة جديدة
+  const older = data?.older ?? null;
+  const loadOlder = useCallback(async () => {
+    if (!older || loadingOlder.current) return;
+    loadingOlder.current = true;
+    try {
+      const r = await api<FeedResponse>(`/peers?feed=1&before=${older}`);
+      const el = feedRef.current;
+      if (el && !atBottom.current) fromBottom.current = el.scrollHeight - el.scrollTop;
+      setData((cur) => {
+        if (!cur) return cur;
+        const ids = new Set(cur.feed.map(m => m.id));
+        return { ...cur, peers: mergeMembers(cur.peers, r.peers), feed: [...r.feed.filter(m => !ids.has(m.id)), ...cur.feed], older: r.older };
+      });
+    } catch (e: any) { setErr(e.message); } finally { loadingOlder.current = false; }
+  }, [api, older]);
+
+  // تبدأ من آخر رسالة، ومن صعد ليقرأ القديم يبقى موضعه عند إضافة الأقدم أو الأحدث
   useLayoutEffect(() => {
     const el = feedRef.current;
-    if (el && atBottom.current) el.scrollTop = el.scrollHeight;
-  }, [data, ranking]);
+    if (!el || ranking) return;
+    if (atBottom.current) el.scrollTop = el.scrollHeight;
+    else if (fromBottom.current != null) el.scrollTop = el.scrollHeight - fromBottom.current;
+    fromBottom.current = null;
+    if (el.scrollHeight <= el.clientHeight + 50) loadOlder(); // لم تمتلئ الشاشة بعد
+  }, [data, ranking, loadOlder]);
+
+  const onScroll = () => {
+    const el = feedRef.current;
+    if (!el) return;
+    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+    setAway(!atBottom.current);
+    if (el.scrollTop < 300) loadOlder();
+  };
+  const toLatest = () => feedRef.current?.scrollTo({ top: feedRef.current.scrollHeight, behavior: 'smooth' });
 
   const byId = useMemo(() => new Map((data?.peers ?? []).map(p => [p.id, p])), [data]);
   useEffect(() => {
@@ -492,15 +535,16 @@ function TeamChat({ api, from, to, periodPicker, onClose }: { api: Api; from: st
       <div className="rs-chat__head">
         <button type="button" className="rs-chat__back" aria-label="رجوع" onClick={onClose}><ArrowRight size={20} /></button>
         <span className="rs-chat__title"><b>مبيع الفريق</b>{data && <span>{[data.province, `${data.peers.length} عضو`].filter(Boolean).join(' · ')}</span>}</span>
-        {periodPicker}
+        {ranking && periodPicker}
         <button type="button" className="rs-chat__rank" aria-pressed={ranking} onClick={() => setRanking(r => !r)}>{ranking ? <><MessageCircle size={14} /> المحادثة</> : <><Trophy size={14} /> الترتيب</>}</button>
       </div>
       {err && <div className="ro-note ro-note--warn">⚠️ {err}</div>}
-      <div className="rs-chat__body" ref={feedRef} onScroll={(e) => { const el = e.currentTarget; atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; }}>
-        {!data ? !err && <div className="rs-chat__day">جارٍ التحميل…</div> : ranking ? <PeersRanking peers={data.peers} /> : (
+      {ranking ? <div className="rs-chat__body"><TeamRanking api={api} from={from} to={to} /></div> : <div className="rs-chat__body" ref={feedRef} onScroll={onScroll}>
+        {!data ? !err && <div className="rs-chat__day">جارٍ التحميل…</div> : (
           <>
             {!data.isManager && !data.province && <div className="rs-chat__day">محافظتك غير محددة في حسابك، فلا يظهر زملاؤك</div>}
-            {!data.feed.length && <div className="rs-chat__day">لا طلبيات في هذه الفترة بعد</div>}
+            {!data.feed.length && <div className="rs-chat__day">لا طلبيات بعد</div>}
+            {data.older && <div className="rs-chat__day">جارٍ تحميل الأقدم…</div>}
             {data.feed.map((m, i) => {
               const prev = data.feed[i - 1];
               const day = dayStr(new Date(m.at));
@@ -528,13 +572,26 @@ function TeamChat({ api, from, to, periodPicker, onClose }: { api: Api; from: st
             })}
           </>
         )}
-      </div>
+      </div>}
+      {!ranking && away && <button type="button" className="rs-chat__latest" aria-label="آخر المبيعات" onClick={toLatest}><ChevronDown size={22} /></button>}
     </div>
   );
 }
 
-function PeersRanking({ peers }: { peers: Peer[] }) {
+const mergeMembers = (a: Member[], b: Member[]) => [...new Map([...a, ...b].map(p => [p.id, p])).values()];
+
+function TeamRanking({ api, from, to }: { api: Api; from: string; to: string }) {
+  const [peers, setPeers] = useState<Peer[] | null>(null);
+  const [err, setErr] = useState<string | null>(null);
   const [open, setOpen] = useState<number | null>(null);
+  useEffect(() => {
+    let dead = false;
+    setPeers(null); setErr(null);
+    const q = new URLSearchParams({ ...(from ? { from } : {}), ...(to ? { to } : {}) });
+    api<{ peers: Peer[] }>(`/peers?${q}`).then((r) => { if (!dead) setPeers(r.peers); }).catch((e) => { if (!dead) setErr(e.message); });
+    return () => { dead = true; };
+  }, [api, from, to]);
+  if (!peers) return err ? <div className="ro-note ro-note--warn">⚠️ {err}</div> : <div className="rs-chat__day">جارٍ التحميل…</div>;
   const top = Math.max(1, ...peers.map(p => p.value));
   return (
     <div className="rs-peers">
