@@ -1,6 +1,6 @@
 // ════════════════════════════════════════════════════════════════════════════
 // rep-sales.peers.js — «مبيع الفريق» (طلب المستخدم 2026-12-15): المندوب يرى مجموع مبيعات
-// زملائه عند مدير الشركة نفسه وفي محافظته نفسها، للتحفيز، بشكل محادثة كروب (feed) وترتيب (peers). مشاهدة فقط، وبلا صيدليات ولا فواتير.
+// زملائه عند مدير الشركة نفسه وفي محافظته نفسها، للتحفيز، بشكل محادثة كروب (feed) وترتيب (peers). مشاهدة فقط، وبلا مبالغ ولا فواتير في المحادثة.
 // المدير يرى فريقه كله بكل المحافظات، بنفس نطاق بقية الصفحة.
 // العلمي يرى العلميين والمسوق يرى المسوقين. مندوب بين شركتين يظهر منه ما يخص المدير المشترك.
 // ════════════════════════════════════════════════════════════════════════════
@@ -64,18 +64,19 @@ export function summarizePeers(people, sales) {
 
 const FEED_PAGE = 60;
 
-/** كل طلبية رسالة في المحادثة، الأقدم أولاً. بلا صيدلية ولا منطقة ولا مبلغ ولا فاتورة ولا ملاحظات. */
+/** كل طلبية رسالة في المحادثة، الأقدم أولاً. بلا مبلغ ولا فاتورة ولا ملاحظات. */
 export function feedOf(sales) {
   return sales.filter(s => s.lines.length)
     .sort((a, b) => a.createdAt - b.createdAt || a.id - b.id)
     .map(s => ({
       id: s.id, userId: s.createdById, at: s.createdAt, saleDate: s.saleDate, status: s.status, saleType: s.saleType,
+      pharmacy: s.pharmacyName, area: s.areaName,
       lines: s.lines.map(l => ({ name: l.itemName, qty: l.quantity, bonus: l.bonusQty })),
     }));
 }
 
 const SALE_SELECT = {
-  id: true, createdById: true, createdAt: true, saleDate: true, status: true, saleType: true,
+  id: true, createdById: true, createdAt: true, saleDate: true, status: true, saleType: true, pharmacyName: true, areaName: true,
   lines: { select: { id: true, itemId: true, itemName: true, quantity: true, bonusQty: true, unitPrice: true }, orderBy: { id: 'asc' } },
 };
 const USER_SELECT = { id: true, displayName: true, username: true, linkedRep: { select: { repKind: true } } };

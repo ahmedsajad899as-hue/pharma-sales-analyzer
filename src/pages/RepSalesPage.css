@@ -38,6 +38,7 @@
 .rs-msg__time { margin-inline-start: auto; padding-inline-start: 8px; }
 .rs-msg__read { color: #53bdeb; }
 .rs-msg__head svg { flex: none; }
+.rs-msg__place { font-size: 11.5px; line-height: 1.5; color: #667781; overflow-wrap: anywhere; }
 .rs-msg__items { display: grid; grid-template-columns: auto auto; justify-content: start; align-items: center; gap: 3px 10px; font-size: 13.5px; line-height: 1.5; }
 .rs-msg__item { display: contents; }
 .rs-msg__item bdi { overflow-wrap: anywhere; }

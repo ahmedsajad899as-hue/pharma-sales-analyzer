@@ -444,7 +444,7 @@ export default function RepSalesPage() {
 
 interface Peer { id: number; name: string; province: string | null; side: string | null; me: boolean; count: number; qty: number; value: number; pendingCount: number; pendingQty: number; items: { name: string; qty: number }[] }
 
-interface PeerMessage { id: number; userId: number; at: string; saleDate: string; status: Status; saleType: SaleType | null; lines: { name: string; qty: number; bonus: number }[] }
+interface PeerMessage { id: number; userId: number; at: string; saleDate: string; status: Status; saleType: SaleType | null; pharmacy: string; area: string | null; lines: { name: string; qty: number; bonus: number }[] }
 type Member = Pick<Peer, 'id' | 'name' | 'province' | 'me'>;
 interface FeedResponse { province: string | null; isManager: boolean; peers: Member[]; feed: PeerMessage[]; older: string | null }
 
@@ -558,11 +558,12 @@ function TeamChat({ api, from, to, periodPicker, onClose }: { api: Api; from: st
                   <div className={`rs-msg ${who?.me ? 'is-me' : ''} ${first ? 'is-first' : ''}`}>
                     <div className="rs-msg__head">
                       {first && !who?.me && <b className="rs-msg__name" style={{ color: chatColor(m.userId) }}>{who?.name}</b>}
-                      {first && data.isManager && who?.province && <span>{who.province}</span>}
+                      {first && data.isManager && who?.province && who.province !== 'بغداد' && <span>{who.province}</span>}
                       {type && <span className="rs-msg__type"><type.icon size={11} /> {type.label}</span>}
                       <span className="rs-msg__time">{fmtDay(m.saleDate) !== day && `بتاريخ ${fmtDay(m.saleDate)} · `}{fmtTime(m.at)}</span>
                       {m.status === 'confirmed' ? <CheckCheck size={14} className="rs-msg__read" aria-label="مؤكدة" /> : <Check size={13} aria-label="غير مؤكدة" />}
                     </div>
+                    <div className="rs-msg__place">{[m.pharmacy, m.area].filter(Boolean).join(' / ')}</div>
                     <div className="rs-msg__items">
                       {m.lines.map((l, k) => <span key={k} className="rs-msg__item"><bdi>{l.name}</bdi><b dir="ltr">{l.qty}{l.bonus ? <i>+{l.bonus}</i> : null}</b></span>)}
                     </div>
