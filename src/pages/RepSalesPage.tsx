@@ -6,8 +6,8 @@
 // • المصدر: /api/rep-sales (server/modules/rep-sales) — سجلّ مستقل لا يدخل التقارير.
 // ════════════════════════════════════════════════════════════════════════════
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Trash2, Check, RotateCcw, Pencil, X, Ban, ChevronDown, ChevronRight, Camera, Search, ReceiptText, Building2, Warehouse, Store, Smartphone, type LucideIcon } from 'lucide-react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { Plus, Trash2, Check, CheckCheck, MessageCircle, Trophy, Users, RotateCcw, Pencil, X, Ban, ChevronDown, ChevronRight, Camera, Search, ReceiptText, Building2, Warehouse, Store, Smartphone, type LucideIcon } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { usePageReshow } from '../hooks/usePageReshow';
 import { ItemPicker, itemCompany, normSearch, type CatalogItem } from '../components/OrderItemPicker';
@@ -433,31 +433,99 @@ export default function RepSalesPage() {
   );
 }
 
-// ─── مبيعات الزملاء: مجموع كل مندوب في محافظته، للمشاهدة فقط ────────────────────
+// ─── مبيعات الزملاء (server/modules/rep-sales/rep-sales.peers.js) ──────────────
 
 interface Peer { id: number; name: string; side: string | null; me: boolean; count: number; qty: number; value: number; pendingCount: number; pendingQty: number; items: { name: string; qty: number }[] }
 
+interface PeerMessage { id: number; userId: number; at: string; saleDate: string; status: Status; saleType: SaleType | null; value: number; lines: { name: string; qty: number; bonus: number }[] }
+interface PeersResponse { province: string | null; peers: Peer[]; feed: PeerMessage[] }
+
+const CHAT_COLORS = ['#c2410c', '#0f766e', '#7c3aed', '#be185d', '#1d4ed8', '#4d7c0f', '#b45309', '#0e7490'];
+const chatColor = (id: number) => CHAT_COLORS[id % CHAT_COLORS.length];
+const fmtTime = (iso: string) => new Date(iso).toLocaleTimeString('ar-IQ-u-nu-latn', { hour: 'numeric', minute: '2-digit' });
+const CHAT_REFRESH_MS = 45000;
+
+/** محادثة كروب: كل طلبية رسالة من صاحبها، للمشاهدة فقط. */
 function PeersView({ api, from, to }: { api: Api; from: string; to: string }) {
-  const [data, setData] = useState<{ province: string | null; peers: Peer[] } | null>(null);
+  const [data, setData] = useState<PeersResponse | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [open, setOpen] = useState<number | null>(null);
+  const [ranking, setRanking] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const feedRef = useRef<HTMLDivElement>(null);
+  const atBottom = useRef(true);
+
   useEffect(() => {
     let dead = false;
-    setErr(null);
+    atBottom.current = true;
     const q = new URLSearchParams({ ...(from ? { from } : {}), ...(to ? { to } : {}) });
-    api<{ province: string | null; peers: Peer[] }>(`/peers?${q}`)
-      .then((r) => { if (!dead) setData(r); })
+    const load = () => api<PeersResponse>(`/peers?${q}`)
+      .then((r) => { if (!dead) { setData(r); setErr(null); } })
       .catch((e) => { if (!dead) setErr(e.message); });
-    return () => { dead = true; };
+    load();
+    // رسائل جديدة والمحادثة مفتوحة؛ الصفحة المخفية لا تطلب شيئاً
+    const t = setInterval(() => { if (document.visibilityState === 'visible' && rootRef.current?.offsetParent) load(); }, CHAT_REFRESH_MS);
+    return () => { dead = true; clearInterval(t); };
   }, [api, from, to]);
 
-  if (err) return <div className="ro-note ro-note--warn">⚠️ {err}</div>;
-  if (!data) return <div className="ro-empty">جارٍ التحميل…</div>;
-  const top = Math.max(1, ...data.peers.map(p => p.value));
+  // تبدأ من آخر رسالة، ومن صعد ليقرأ القديم لا تسحبه رسالة جديدة
+  useLayoutEffect(() => {
+    const el = feedRef.current;
+    if (el && atBottom.current) el.scrollTop = el.scrollHeight;
+  }, [data, ranking]);
+
+  const byId = useMemo(() => new Map((data?.peers ?? []).map(p => [p.id, p])), [data]);
+  if (!data) return err ? <div className="ro-note ro-note--warn">⚠️ {err}</div> : <div className="ro-empty">جارٍ التحميل…</div>;
+  return (
+    <div className="rs-chat" ref={rootRef}>
+      <div className="rs-chat__head">
+        <span className="rs-chat__avatar"><Users size={18} /></span>
+        <span className="rs-chat__title"><b>{data.province ? `مندوبو ${data.province}` : 'الزملاء'}</b><span>{data.peers.length} عضو</span></span>
+        <button type="button" className="rs-chat__rank" aria-pressed={ranking} onClick={() => setRanking(r => !r)}>{ranking ? <><MessageCircle size={14} /> المحادثة</> : <><Trophy size={14} /> الترتيب</>}</button>
+      </div>
+      {err && <div className="ro-note ro-note--warn">⚠️ {err}</div>}
+      {ranking ? <div className="rs-chat__body"><PeersRanking peers={data.peers} /></div> : (
+        <div className="rs-chat__body" ref={feedRef} onScroll={(e) => { const el = e.currentTarget; atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 60; }}>
+          {!data.province && <div className="rs-chat__day">محافظتك غير محددة في حسابك، فلا يظهر زملاؤك</div>}
+          {!data.feed.length && <div className="rs-chat__day">لا طلبيات في هذه الفترة بعد</div>}
+          {data.feed.map((m, i) => {
+            const prev = data.feed[i - 1];
+            const day = dayStr(new Date(m.at));
+            const newDay = !prev || dayStr(new Date(prev.at)) !== day;
+            const first = newDay || prev.userId !== m.userId;
+            const who = byId.get(m.userId);
+            const type = typeOf(m.saleType);
+            return (
+              <Fragment key={m.id}>
+                {newDay && <div className="rs-chat__day">{dayTitle(day)}</div>}
+                <div className={`rs-msg ${who?.me ? 'is-me' : ''} ${first ? 'is-first' : ''}`}>
+                  {!who?.me && <span className="rs-msg__avatar" style={{ background: chatColor(m.userId), visibility: first ? undefined : 'hidden' }}>{who?.name.trim().charAt(0)}</span>}
+                  <div className="rs-msg__bubble">
+                    {first && !who?.me && <b className="rs-msg__name" style={{ color: chatColor(m.userId) }}>{who?.name}</b>}
+                    {type && <span className="rs-msg__type"><type.icon size={12} /> طلبية {type.label}</span>}
+                    {m.lines.map((l, k) => <span key={k} className="rs-msg__line"><bdi>{l.name}</bdi> <b>× {l.qty}{l.bonus ? ` + ${l.bonus}` : ''}</b></span>)}
+                    <span className="rs-msg__foot">
+                      {m.value > 0 && <b>{fmtMoney(m.value)}</b>}
+                      <span className="rs-msg__time">{fmtDay(m.saleDate) !== day && `بتاريخ ${fmtDay(m.saleDate)} · `}{fmtTime(m.at)}</span>
+                      {m.status === 'confirmed' ? <CheckCheck size={15} className="rs-msg__read" aria-label="مؤكدة" /> : <Check size={14} aria-label="غير مؤكدة" />}
+                    </span>
+                  </div>
+                </div>
+              </Fragment>
+            );
+          })}
+        </div>
+      )}
+      {!ranking && <div className="rs-chat__legend"><CheckCheck size={14} className="rs-msg__read" /> مؤكدة <Check size={13} /> غير مؤكدة</div>}
+    </div>
+  );
+}
+
+function PeersRanking({ peers }: { peers: Peer[] }) {
+  const [open, setOpen] = useState<number | null>(null);
+  const top = Math.max(1, ...peers.map(p => p.value));
   return (
     <div className="rs-peers">
-      <div className="rs-cell-sub">{!data.province ? 'محافظتك غير محددة في حسابك، فلا يظهر زملاؤك.' : data.peers.length > 1 ? `${data.province} · المبيع المؤكد` : `لا زملاء لك في ${data.province} عند مدير الشركة نفسه.`}</div>
-      {data.peers.map((p, i) => (
+      {peers.map((p, i) => (
         <div key={p.id} className={`rs-peer ${p.me ? 'is-me' : ''}`}>
           <button type="button" className="rs-peer__head" aria-expanded={open === p.id} disabled={!p.items.length} onClick={() => setOpen(o => (o === p.id ? null : p.id))}>
             <b className="rs-peer__rank">{p.count ? i + 1 : '—'}</b>

@@ -1,6 +1,6 @@
 // ════════════════════════════════════════════════════════════════════════════
 // rep-sales.peers.js — «مبيعات الزملاء» (طلب المستخدم 2026-12-15): المندوب يرى مجموع مبيعات
-// زملائه عند مدير الشركة نفسه وفي محافظته نفسها، للتحفيز. مشاهدة فقط، وبلا صيدليات ولا فواتير.
+// زملائه عند مدير الشركة نفسه وفي محافظته نفسها، للتحفيز، بشكل محادثة كروب (feed) وترتيب (peers). مشاهدة فقط، وبلا صيدليات ولا فواتير.
 // العلمي يرى العلميين والمسوق يرى المسوقين. مندوب بين شركتين يظهر منه ما يخص المدير المشترك.
 // ════════════════════════════════════════════════════════════════════════════
 
@@ -61,6 +61,20 @@ export function summarizePeers(people, sales) {
     .sort((a, b) => b.value - a.value || b.qty - a.qty || b.pendingQty - a.pendingQty || a.name.localeCompare(b.name, 'ar'));
 }
 
+const FEED_CAP = 300;
+
+/** كل طلبية رسالة في محادثة الزملاء، الأقدم أولاً. بلا صيدلية ولا منطقة ولا فاتورة ولا ملاحظات. */
+export function feedOf(sales) {
+  return sales.filter(s => s.lines.length)
+    .sort((a, b) => a.createdAt - b.createdAt || a.id - b.id)
+    .slice(-FEED_CAP)
+    .map(s => ({
+      id: s.id, userId: s.createdById, at: s.createdAt, saleDate: s.saleDate, status: s.status, saleType: s.saleType,
+      value: s.lines.reduce((t, l) => t + l.quantity * (l.unitPrice ?? 0), 0),
+      lines: s.lines.map(l => ({ name: l.itemName, qty: l.quantity, bonus: l.bonusQty })),
+    }));
+}
+
 /** @param {{from?:string, to?:string}} q */
 export async function listPeers(reqUser, q = {}) {
   const viewer = await loadViewer(reqUser);
@@ -85,7 +99,7 @@ export async function listPeers(reqUser, q = {}) {
   };
   const sales = await prisma.repSale.findMany({
     where: { createdById: { in: people.map(p => p.id) }, status: { in: ['confirmed', 'pending'] }, ...(Object.keys(saleDate).length ? { saleDate } : {}) },
-    select: { createdById: true, status: true, lines: { select: { id: true, itemId: true, itemName: true, quantity: true, unitPrice: true } } },
+    select: { id: true, createdById: true, createdAt: true, saleDate: true, status: true, saleType: true, lines: { select: { id: true, itemId: true, itemName: true, quantity: true, bonusQty: true, unitPrice: true }, orderBy: { id: 'asc' } } },
   });
   const visible = sales.map((s) => {
     if (s.createdById === viewer.id) return s;
@@ -97,5 +111,5 @@ export async function listPeers(reqUser, q = {}) {
     }
     return { ...s, lines: s.lines.filter(l => ids.has(l.id)) };
   });
-  return { province: [...home].join('، ') || null, peers: summarizePeers(people, visible) };
+  return { province: [...home].join('، ') || null, peers: summarizePeers(people, visible), feed: feedOf(visible) };
 }
