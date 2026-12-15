@@ -18,6 +18,7 @@ const invoiceUpload = multer({
 const router = Router();
 
 router.get('/suggestions', ctrl.suggestions);
+router.get('/peers', ctrl.listPeers);
 router.get('/province-summary', ctrl.provinceSummary);
 router.get('/daily-liquidation', ctrl.dailyLiquidation);
 router.get('/', ctrl.listSales);

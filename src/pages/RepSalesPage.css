@@ -12,14 +12,24 @@
 .rs-search svg { position: absolute; inset-inline-start: 9px; color: var(--c-text-muted); pointer-events: none; }
 .rs-search .form-input { width: 100%; padding-block: 6px; padding-inline-start: 28px; font-size: 13px; }
 
-/* ── المجاميع ─────────────────────────────────────────────────────────────── */
-.rs-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
-.rs-tile { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; background: var(--c-surface); border: 1px solid var(--c-border-light); border-radius: 12px; min-width: 0; }
-.rs-tile--confirmed { border-inline-start: 3px solid var(--c-success); }
-.rs-tile--pending { border-inline-start: 3px solid #f59e0b; }
-.rs-tile__label { font-size: 12px; font-weight: 600; color: var(--c-text-secondary); }
-.rs-tile__value { font-size: 20px; font-weight: 700; color: var(--c-text-primary); overflow-wrap: anywhere; }
-.rs-tile__sub { font-size: 11.5px; color: var(--c-text-muted); }
+/* ── الفلاتر: كلها بسطر واحد وبعرض متساوٍ ── */
+.rs-filter { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; max-width: 760px; }
+.rs-filter .ro-chip { justify-content: center; white-space: nowrap; overflow: hidden; min-width: 0; }
+
+/* ── مبيعات الزملاء ── */
+.rs-peers { display: flex; flex-direction: column; gap: 6px; max-width: 760px; }
+.rs-peer { background: var(--c-surface); border: 1px solid var(--c-border-light); border-radius: 10px; overflow: hidden; }
+.rs-peer.is-me { border-color: var(--c-accent); }
+.rs-peer__head { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: none; padding: 8px 10px; font: inherit; color: inherit; text-align: start; cursor: pointer; }
+.rs-peer__head:disabled { cursor: default; opacity: 1; }
+.rs-peer__rank { min-width: 20px; text-align: center; font-size: 14px; color: var(--c-accent); }
+.rs-peer__name { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 6px; font-size: 13px; }
+.rs-peer__name .rs-cell-sub { flex-basis: 100%; }
+.rs-peer__value { font-size: 14px; font-variant-numeric: tabular-nums; }
+.rs-peer__bar { height: 3px; background: var(--c-border-light); }
+.rs-peer__bar i { display: block; height: 100%; background: var(--c-success); }
+.rs-peer__items { list-style: none; margin: 0; padding: 4px 12px 8px; font-size: 12.5px; }
+.rs-peer__items li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; }
 
 /* ── التبويبات ────────────────────────────────────────────────────────────── */
 .rs-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--c-border-light); }
@@ -73,7 +83,6 @@
 .rs-types { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .rs-types button { display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 10px 8px; font: inherit; text-align: center; cursor: pointer; background: var(--c-surface); color: var(--c-text-secondary); border: 1.5px solid var(--c-border-light); border-radius: 10px; }
 .rs-types b { font-size: 13.5px; color: var(--c-text-primary); }
-.rs-types span { font-size: 11px; line-height: 1.4; }
 .rs-types button:disabled { opacity: 0.45; cursor: default; }
 .rs-types .is-active { border-color: var(--c-accent); box-shadow: inset 0 0 0 1px var(--c-accent); color: var(--c-accent); }
 .rs-types .is-active b { color: var(--c-accent); }
@@ -91,10 +100,12 @@
 
 @media (max-width: 720px) {
   .rs-search { flex-basis: 100%; order: 10; }
-  .rs-tiles { gap: 6px; }
-  .rs-types { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
-  .rs-tile { padding: 8px; }
-  .rs-tile__value { font-size: 15px; }
-  .rs-tile__sub { font-size: 10.5px; }
+  .rs-types { gap: 6px; }
+  .rs-types button { padding: 8px 2px; }
+  .rs-types b { font-size: 12px; }
+  .rs-filter .ro-chip { padding: 6px 2px; gap: 4px; font-size: 11.5px; }
+  .rs-filter .ro-chip svg { display: none; }
+  .rs-filter .ro-chip b { min-width: 0; font-size: 11.5px; }
+  .rs-tabs button { padding: 8px 10px; }
   .rs-table th, .rs-table td { padding: 7px 6px; font-size: 12px; }
 }

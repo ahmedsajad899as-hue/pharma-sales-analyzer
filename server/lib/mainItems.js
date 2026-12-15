@@ -14,8 +14,8 @@ export const MAX_MAIN_ITEMS = 5;
 const MANAGER_ROLE = 'company_manager';
 const REP_ROLES = new Set(['team_leader', 'commercial_team_leader', 'commercial_supervisor']);
 
-/** مدراء الشركات فوق المندوب: المباشرون أو عبر التيم ليدر. بلا أيٍّ منهم: مدراء مكتبه. */
-async function companyManagersAbove(user) {
+/** مدراء الشركات فوق المندوب: المباشرون أو عبر التيم ليدر. */
+export async function companyManagersAbove(user) {
   const seen = new Set([user.id]);
   const managers = new Map();
   let level = [user.id];
@@ -32,7 +32,13 @@ async function companyManagersAbove(user) {
       if (m.role === MANAGER_ROLE) { if (m.isActive) managers.set(m.id, m); } else level.push(m.id);
     }
   }
-  if (managers.size || !user.officeId) return [...managers.values()];
+  return [...managers.values()];
+}
+
+/** بلا مدير مباشر: مدراء مكتبه. */
+async function managersForItems(user) {
+  const above = await companyManagersAbove(user);
+  if (above.length || !user.officeId) return above;
   return prisma.user.findMany({
     where: { role: MANAGER_ROLE, officeId: user.officeId, isActive: true },
     select: { id: true, mainItemIds: true }, orderBy: { id: 'asc' },
@@ -52,7 +58,7 @@ export async function listMainItems(reqUser) {
   const canEdit = user?.role === MANAGER_ROLE;
   const ids = !user ? []
     : canEdit ? user.mainItemIds
-      : isFieldRole(user.role) || REP_ROLES.has(user.role) ? interleave((await companyManagersAbove(user)).map(m => m.mainItemIds)) : [];
+      : isFieldRole(user.role) || REP_ROLES.has(user.role) ? interleave((await managersForItems(user)).map(m => m.mainItemIds)) : [];
   const rows = ids.length ? await prisma.item.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }) : [];
   const byId = new Map(rows.map(r => [r.id, r]));
   return { items: ids.map(id => byId.get(id)).filter(Boolean), canEdit, max: MAX_MAIN_ITEMS };

@@ -3,12 +3,14 @@
 // ════════════════════════════════════════════════════════════════════════════
 
 import * as svc from './rep-sales.service.js';
+import { listPeers as loadPeers } from './rep-sales.peers.js';
 
 const wrap = (fn) => async (req, res, next) => {
   try { await fn(req, res); } catch (e) { next(e); }
 };
 
 export const listSales   = wrap(async (req, res) => res.json({ success: true, ...(await svc.listSales(req.user, req.query)) }));
+export const listPeers   = wrap(async (req, res) => res.json({ success: true, ...(await loadPeers(req.user, req.query)) }));
 export const suggestions = wrap(async (req, res) => res.json({ success: true, ...(await svc.suggestions(req.user)) }));
 export const provinceSummary = wrap(async (req, res) => res.json({ success: true, ...(await svc.provinceSummary(req.user, req.query)) }));
 export const dailyLiquidation = wrap(async (req, res) => res.json({ success: true, ...(await svc.dailyLiquidation(req.user, req.query)) }));

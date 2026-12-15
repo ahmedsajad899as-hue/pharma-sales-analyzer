@@ -19,7 +19,7 @@ export function scheduleRepSaleReconcile(delayMs = 1500) {
   timer.unref?.();
 }
 
-/** دوري: ينهي مهلة الـ24 ساعة، ويلتقط الملفات التي تغيّرت بغير مسار الرفع (دمج، تفعيل رفعة). */
+/** دوري: ينهي مهلة التأكيد، ويلتقط الملفات التي تغيّرت بغير مسار الرفع (دمج، تفعيل رفعة). */
 export function startRepSaleReconcile() {
   scheduleRepSaleReconcile(90_000);
   setInterval(() => scheduleRepSaleReconcile(0), 30 * 60_000).unref?.();

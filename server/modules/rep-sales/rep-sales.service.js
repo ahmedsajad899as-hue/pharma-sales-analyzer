@@ -28,9 +28,10 @@ import {
   buildLines, cleanText, createOrder, deleteOrder, loadViewer, orderScopeWhere, parseDay, recordPreparation,
   setStatus as setOrderStatus, sharedRepRowsForViewer, teamUserIds, updateOrder,
 } from '../rep-orders/rep-orders.service.js';
+import { canSeePeers } from './rep-sales.peers.js';
 import { createFromRepOrder } from '../warehouse-dispatch/dispatch.core.js';
 import { parseSaleType } from '../../lib/repSaleTypes.js';
-import { CONFIRM_WAIT_MS } from '../../lib/repSaleReconcile.js';
+import { CONFIRM_WAIT_HOURS, CONFIRM_WAIT_MS } from '../../lib/repSaleReconcile.js';
 import { scheduleRepSaleReconcile } from '../../lib/repSaleReconcileTrigger.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -88,7 +89,7 @@ async function assertSeesAllLines(viewer, sale) {
 
 /**
  * متى يستطيع هذا المُشاهِد تأكيد الطلبية بلا فاتورة: المندوب يكتبها قبل أن يعرف هل ستتجهز،
- * فينتظر 24 ساعة من كتابتها. null = بلا انتظار (المدير يؤكد أي وقت).
+ * فينتظر المهلة من كتابتها. null = بلا انتظار (المدير يؤكد أي وقت).
  */
 const confirmOpensAt = (viewer, sale) =>
   (isFieldRole(viewer.role) ? new Date(new Date(sale.createdAt).getTime() + CONFIRM_WAIT_MS) : null);
@@ -97,7 +98,7 @@ function assertWaitOver(viewer, sale) {
   const at = confirmOpensAt(viewer, sale);
   if (!at || at.getTime() <= Date.now()) return;
   const hours = Math.ceil((at.getTime() - Date.now()) / 3600000);
-  throw new AppError(`يتاح التأكيد بعد مرور 24 ساعة على الطلبية (باقي ${hours} ساعة)${confirmsByInvoice(sale) ? ' — أو الآن بإرفاق صورة الفاتورة' : ''}`, 403);
+  throw new AppError(`يتاح التأكيد بعد مرور ${CONFIRM_WAIT_HOURS} ساعة على الطلبية (باقي ${hours} ساعة)${confirmsByInvoice(sale) ? ' — أو الآن بإرفاق صورة الفاتورة' : ''}`, 403);
 }
 
 async function buildSaleData(body) {
@@ -151,7 +152,7 @@ export async function listSales(reqUser, q = {}) {
   const locations = isManager ? await loadRepLocations([...filterIds]) : new Map();
 
   return {
-    viewer: { id: viewer.id, name: userName(viewer), isManager },
+    viewer: { id: viewer.id, name: userName(viewer), isManager, peers: canSeePeers(viewer.role) },
     reps: [...filterIds]
       .map(id => ({ id, name: nameById.get(id) ?? '—', ...(locations.get(id) ?? { province: null, side: null, group: 'other', kind: 'rep' }) }))
       .sort((a, b) => KIND_ORDER[a.kind] - KIND_ORDER[b.kind] || a.name.localeCompare(b.name, 'ar')),
@@ -334,9 +335,9 @@ async function createWarehouseSale(reqUser, body) {
   return prisma.repSale.findUnique({ where: { repOrderId: order.id }, include: { lines: { orderBy: { id: 'asc' } } } });
 }
 
-/** المكتب وميركاتو: بالتأكيد اليدوي بعد 24 ساعة أو بظهورها في ملفها، لا بصورة (قرار المستخدم 2026-12-15). */
+/** المكتب وميركاتو: بالتأكيد اليدوي بعد المهلة أو بظهورها في ملفها، لا بصورة (قرار المستخدم 2026-12-15). */
 const confirmsByInvoice = (sale) => !['office', 'mercato'].includes(sale.saleType);
-const noInvoiceConfirm = () => new AppError('هذه الطلبية تُؤكَّد بلا صورة: من المندوب بعد 24 ساعة، أو تلقائياً حين تظهر في الملف', 400);
+const noInvoiceConfirm = () => new AppError(`هذه الطلبية تُؤكَّد بلا صورة: من المندوب بعد ${CONFIRM_WAIT_HOURS} ساعة، أو تلقائياً حين تظهر في الملف`, 400);
 const needsInvoice = () => new AppError('طلبية اللكوديشن تحتاج صورة الفاتورة', 400, 'INVOICE_REQUIRED');
 
 const orderLineKey = (l) => (l.itemId ? `i${l.itemId}` : `n${String(l.itemName ?? '').trim().toLowerCase()}`);

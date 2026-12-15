@@ -32,20 +32,20 @@ interface Sale {
 }
 type RepGroup = 'managers' | 'karkh' | 'rusafa' | 'provinces' | 'other';
 interface RepInfo { id: number; name: string; province: string | null; side: string | null; group: RepGroup; kind: 'manager' | 'leader' | 'rep' }
-interface ListResponse { sales: Sale[]; reps: RepInfo[]; truncated: boolean; serverNow: number; viewer: { id: number; isManager: boolean } }
+interface ListResponse { sales: Sale[]; reps: RepInfo[]; truncated: boolean; serverNow: number; viewer: { id: number; isManager: boolean; peers: boolean } }
 type Api = <T = any>(path: string, init?: RequestInit) => Promise<T>;
 
 type Period = 'today' | 'yesterday' | 'week' | 'month' | 'lastMonth' | 'all' | 'custom';
 type StatusView = 'all' | Status;
-type Tab = 'list' | 'reps' | 'items';
+type Tab = 'list' | 'reps' | 'items' | 'peers';
 
 const PERIOD_LABEL: Record<Period, string> = { today: 'اليوم', yesterday: 'أمس', week: 'آخر 7 أيام', month: 'هذا الشهر', lastMonth: 'الشهر السابق', all: 'كل التواريخ', custom: 'تاريخ محدد' };
 const STATUS_LABEL: Record<Status, string> = { confirmed: 'مؤكد', pending: 'غير مؤكد', cancelled: 'لم تتم' };
-const SALE_TYPES: { key: SaleType; label: string; icon: LucideIcon; about: string; hint: string }[] = [
-  { key: 'office', label: 'مكتب', icon: Building2, about: 'يجهّزها المكتب للصيدلية مباشرةً', hint: 'تُحفظ غير مؤكدة. يؤكدها المندوب بعد 24 ساعة، أو تُؤكَّد تلقائياً حين تظهر في ملف مبيعات المكتب.' },
-  { key: 'warehouse', label: 'مذخر', icon: Warehouse, about: 'تُرسل لمذخر خارج ميركاتو', hint: 'تظهر أيضاً في «طلبيات المذاخر»، ومن هناك تُرسل للمذخر. تُحفظ غير مؤكدة، وتُؤكَّد بتجهيزها هناك، أو بصورة الفاتورة، أو من المندوب بعد 24 ساعة.' },
-  { key: 'condition', label: 'لكوديشن', icon: Store, about: 'الصيدلية سحبت من المذخر مباشرةً', hint: 'طلبية تمّت، فتُحفظ مؤكدة. صورة الفاتورة إلزامية.' },
-  { key: 'mercato', label: 'ميركاتو', icon: Smartphone, about: 'أرسلتها من تطبيق ميركاتو', hint: 'تُحفظ غير مؤكدة. يؤكدها المندوب بعد 24 ساعة، أو تُؤكَّد تلقائياً حين تظهر مجهّزة في ملف ميركاتو.' },
+const SALE_TYPES: { key: SaleType; label: string; icon: LucideIcon; hint: string }[] = [
+  { key: 'office', label: 'مكتب', icon: Building2, hint: 'تُؤكَّد من ملف المكتب، أو منك بعد 12 ساعة.' },
+  { key: 'warehouse', label: 'مذخر', icon: Warehouse, hint: 'تُرسل من «طلبيات المذاخر». تُؤكَّد بتجهيزها أو بالفاتورة، أو منك بعد 12 ساعة.' },
+  { key: 'condition', label: 'لكوديشن', icon: Store, hint: 'صورة الفاتورة إلزامية.' },
+  { key: 'mercato', label: 'ميركاتو', icon: Smartphone, hint: 'تُؤكَّد من ملف ميركاتو، أو منك بعد 12 ساعة.' },
 ];
 // المكتب وميركاتو لا فاتورة لهما هنا: يؤكدهما المندوب أو الملف
 const usesInvoice = (s: Sale) => s.saleType !== 'office' && s.saleType !== 'mercato';
@@ -70,7 +70,7 @@ const fmtMoney = (n: number) => Math.round(n).toLocaleString('en-US');
 function waitLeft(s: Sale, now: number): string | null {
   const ms = s.confirmOpensAt ? new Date(s.confirmOpensAt).getTime() - now : 0;
   if (ms <= 0) return null;
-  return ms >= 3600000 ? `${Math.min(24, Math.ceil(ms / 3600000))} ساعة` : `${Math.ceil(ms / 60000)} دقيقة`;
+  return ms >= 3600000 ? `${Math.ceil(ms / 3600000)} ساعة` : `${Math.ceil(ms / 60000)} دقيقة`;
 }
 const dayTitle = (day: string) => (day === today() ? `اليوم ${day}` : day === shiftDay(-1) ? `أمس ${day}` : day);
 
@@ -215,13 +215,12 @@ export default function RepSalesPage() {
 
   const totals = useMemo(() => {
     const confirmed = emptyTally(); const pending = emptyTally();
-    let cancelled = 0; let noInvoice = 0;
+    let cancelled = 0;
     for (const s of filtered) {
       if (s.status === 'cancelled') { cancelled += 1; continue; }
       addTo(s.status === 'confirmed' ? confirmed : pending, s);
-      if (missingInvoice(s)) noInvoice += 1;
     }
-    return { confirmed, pending, cancelled, noInvoice };
+    return { confirmed, pending, cancelled };
   }, [filtered]);
 
   const visible = useMemo(() => filtered.filter(s => view === 'all' || s.status === view), [filtered, view]);
@@ -314,48 +313,31 @@ export default function RepSalesPage() {
             })}
           </select>
         )}
-        <span className="rs-search">
+        {activeTab !== 'peers' && <span className="rs-search">
           <Search size={14} />
           <input className="form-input" type="search" placeholder="صيدلية، منطقة، ايتم…" aria-label="بحث" value={query} onChange={e => setQuery(e.target.value)} />
-        </span>
+        </span>}
       </div>
 
       {err && <div className="ro-note ro-note--warn">⚠️ {err}</div>}
       {data?.truncated && <div className="ro-note ro-note--warn">⚠️ النتائج أكثر من الحد المعروض والمجاميع ناقصة — اختر فترة أقصر.</div>}
 
-      <div className="ro-chips" role="group" aria-label="نوع الطلبية">
-        <button className={`ro-chip ${!typeFilter ? 'is-active' : ''}`} onClick={() => setTypeFilter(null)}>كل الأنواع <b>{anyType.length}</b></button>
+      {activeTab !== 'peers' && <div className="rs-filter" role="group" aria-label="نوع الطلبية">
+        <button className={`ro-chip ${!typeFilter ? 'is-active' : ''}`} onClick={() => setTypeFilter(null)}>الكل <b>{anyType.length}</b></button>
         {SALE_TYPES.map(t => (
           <button key={t.key} className={`ro-chip ${typeFilter === t.key ? 'is-active' : ''}`} onClick={() => setTypeFilter(f => (f === t.key ? null : t.key))}><t.icon size={13} /> {t.label} <b>{typeCounts[t.key]}</b></button>
         ))}
         {(typeCounts.none > 0 || typeFilter === 'none') && <button className={`ro-chip ${typeFilter === 'none' ? 'is-active' : ''}`} onClick={() => setTypeFilter(f => (f === 'none' ? null : 'none'))}>بلا نوع <b>{typeCounts.none}</b></button>}
-      </div>
-
-      <div className="rs-tiles">
-        <div className="rs-tile rs-tile--confirmed">
-          <span className="rs-tile__label">مؤكد</span>
-          <strong className="rs-tile__value">{fmtMoney(totals.confirmed.value)}</strong>
-          <span className="rs-tile__sub">{totals.confirmed.count} مبيع · {totals.confirmed.qty} قطعة</span>
-        </div>
-        <div className="rs-tile rs-tile--pending">
-          <span className="rs-tile__label">غير مؤكد</span>
-          <strong className="rs-tile__value">{fmtMoney(totals.pending.value)}</strong>
-          <span className="rs-tile__sub">{totals.pending.count} طلبية · {totals.pending.qty} قطعة</span>
-        </div>
-        <div className="rs-tile">
-          <span className="rs-tile__label">مؤكد بلا فاتورة</span>
-          <strong className="rs-tile__value">{totals.noInvoice}</strong>
-          <span className="rs-tile__sub">بانتظار صورة الفاتورة</span>
-        </div>
-      </div>
+      </div>}
 
       <div className="rs-tabs" role="tablist">
         <button role="tab" aria-selected={activeTab === 'list'} className={activeTab === 'list' ? 'is-active' : ''} onClick={() => pickTab('list')}>المبيعات</button>
         {isManager && <button role="tab" aria-selected={activeTab === 'reps'} className={activeTab === 'reps' ? 'is-active' : ''} onClick={() => pickTab('reps')}>حسب المندوب</button>}
         <button role="tab" aria-selected={activeTab === 'items'} className={activeTab === 'items' ? 'is-active' : ''} onClick={() => pickTab('items')}>حسب الايتم</button>
+        {data?.viewer.peers && <button role="tab" aria-selected={activeTab === 'peers'} className={activeTab === 'peers' ? 'is-active' : ''} onClick={() => pickTab('peers')}>مبيعات الزملاء</button>}
       </div>
 
-      {repFilter && activeTab !== 'reps' && (
+      {repFilter && activeTab !== 'reps' && activeTab !== 'peers' && (
         <div className="rs-back">
           <button type="button" className="rs-back__btn" onClick={showAllReps}><ChevronRight size={15} /> كل المندوبين</button>
           <span className="ro-strong">{repById.get(Number(repFilter))?.name}</span>
@@ -402,9 +384,11 @@ export default function RepSalesPage() {
         </div>
       )}
 
+      {activeTab === 'peers' && <PeersView api={api} from={from} to={to} />}
+
       {activeTab === 'list' && (
         <>
-          <div className="ro-chips">
+          <div className="rs-filter" role="group" aria-label="الحالة">
             <button className={`ro-chip ${view === 'all' ? 'is-active' : ''}`} onClick={() => setView('all')}>الكل <b>{filtered.length}</b></button>
             <button className={`ro-chip ${view === 'confirmed' ? 'is-active' : ''}`} onClick={() => setView('confirmed')}>مؤكد <b>{totals.confirmed.count}</b></button>
             <button className={`ro-chip ${view === 'pending' ? 'is-active' : ''}`} onClick={() => setView('pending')}>غير مؤكد <b>{totals.pending.count}</b></button>
@@ -445,6 +429,48 @@ export default function RepSalesPage() {
           <img className="ro-preview" src={`${API}${preview}`} alt="صورة الفاتورة" />
         </div>
       )}
+    </div>
+  );
+}
+
+// ─── مبيعات الزملاء: مجموع كل مندوب في محافظته، للمشاهدة فقط ────────────────────
+
+interface Peer { id: number; name: string; side: string | null; me: boolean; count: number; qty: number; value: number; pendingCount: number; pendingQty: number; items: { name: string; qty: number }[] }
+
+function PeersView({ api, from, to }: { api: Api; from: string; to: string }) {
+  const [data, setData] = useState<{ province: string | null; peers: Peer[] } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  const [open, setOpen] = useState<number | null>(null);
+  useEffect(() => {
+    let dead = false;
+    setErr(null);
+    const q = new URLSearchParams({ ...(from ? { from } : {}), ...(to ? { to } : {}) });
+    api<{ province: string | null; peers: Peer[] }>(`/peers?${q}`)
+      .then((r) => { if (!dead) setData(r); })
+      .catch((e) => { if (!dead) setErr(e.message); });
+    return () => { dead = true; };
+  }, [api, from, to]);
+
+  if (err) return <div className="ro-note ro-note--warn">⚠️ {err}</div>;
+  if (!data) return <div className="ro-empty">جارٍ التحميل…</div>;
+  const top = Math.max(1, ...data.peers.map(p => p.value));
+  return (
+    <div className="rs-peers">
+      <div className="rs-cell-sub">{!data.province ? 'محافظتك غير محددة في حسابك، فلا يظهر زملاؤك.' : data.peers.length > 1 ? `${data.province} · المبيع المؤكد` : `لا زملاء لك في ${data.province} عند مدير الشركة نفسه.`}</div>
+      {data.peers.map((p, i) => (
+        <div key={p.id} className={`rs-peer ${p.me ? 'is-me' : ''}`}>
+          <button type="button" className="rs-peer__head" aria-expanded={open === p.id} disabled={!p.items.length} onClick={() => setOpen(o => (o === p.id ? null : p.id))}>
+            <b className="rs-peer__rank">{p.count ? i + 1 : '—'}</b>
+            <span className="rs-peer__name"><span className="ro-strong">{p.name}</span>{p.me && <span className="rs-badge rs-badge--type">أنت</span>}
+              <span className="rs-cell-sub">{[p.side, `${p.count} مبيع`, `${p.qty} قطعة`, p.pendingCount ? `${p.pendingCount} غير مؤكد` : null].filter(Boolean).join(' · ')}</span>
+            </span>
+            <b className="rs-peer__value">{fmtMoney(p.value)}</b>
+            <ChevronDown size={14} className={`rs-chevron ${open === p.id ? 'is-open' : ''}`} style={p.items.length ? undefined : { visibility: 'hidden' }} />
+          </button>
+          <div className="rs-peer__bar"><i style={{ width: `${(p.value / top) * 100}%` }} /></div>
+          {open === p.id && <ul className="rs-peer__items">{p.items.map(it => <li key={it.name}><span>{it.name}</span><b>{it.qty}</b></li>)}</ul>}
+        </div>
+      ))}
     </div>
   );
 }
@@ -554,7 +580,7 @@ function ConfirmDialog({ api, sale, wait, onClose, onDone }: { api: Api; sale: S
   const [err, setErr] = useState<string | null>(null);
 
   const changed = rows.some((r, i) => Number(r.quantity) !== sale.lines[i].quantity || (Number(r.bonusQty) || 0) !== sale.lines[i].bonusQty);
-  // قبل مرور 24 ساعة لا يؤكد المندوب إلا بالفاتورة
+  // قبل انتهاء المهلة لا يؤكد المندوب إلا بالفاتورة
   const needsInvoice = sale.saleType === 'condition' && !sale.invoiceImage;
   const locked = !file && (!!wait || needsInvoice);
   const label = file ? 'تأكيد بالفاتورة' : locked ? 'أرفق الفاتورة للتأكيد' : changed ? 'تأكيد بالأرقام المعدّلة' : 'تأكيد بالأرقام نفسها';
@@ -735,7 +761,7 @@ function SaleForm({ api, token, sale, onClose, onSaved }: { api: Api; token: str
                 key={t.key} type="button" role="radio" aria-checked={saleType === t.key} className={saleType === t.key ? 'is-active' : ''}
                 disabled={linked ? t.key !== 'warehouse' : !!sale && t.key === 'warehouse'} onClick={() => pickType(t.key)}
               >
-                <t.icon size={18} /><b>{t.label}</b><span>{t.about}</span>
+                <t.icon size={18} /><b>{t.label}</b>
               </button>
             ))}
           </div>

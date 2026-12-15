@@ -25,7 +25,8 @@ import { loadIdentityContext, matchYazenToOffice, prepareOfficeRow, prepareYazen
 const DAY = 86400000;
 /** أقدم طلبية تُنتظر: بعدها لا يُعاد قراءة الملفات من أجلها. */
 const LOOKBACK_DAYS = 60;
-export const CONFIRM_WAIT_MS = 24 * 60 * 60 * 1000;
+export const CONFIRM_WAIT_HOURS = 12;
+export const CONFIRM_WAIT_MS = CONFIRM_WAIT_HOURS * 60 * 60 * 1000;
 
 const int = (v) => Math.max(0, Math.round(Math.abs(Number(v) || 0)));
 const parseRaw = (s) => { try { return JSON.parse(s || '{}') || {}; } catch { return {}; } };
@@ -96,7 +97,7 @@ export function uniqueMercatoRows(rows) {
 
 /**
  * ما يجب أن تكون عليه طلبية مذخر من حال الطلبية المقابلة في «طلبيات المذاخر».
- * المندوب لا يؤكد بنفسه قبل 24 ساعة إلا بفاتورة، وتعليمه «تم التجهيز» هناك لا يتجاوز ذلك.
+ * المندوب لا يؤكد بنفسه قبل المهلة إلا بفاتورة، وتعليمه «تم التجهيز» هناك لا يتجاوز ذلك.
  * @returns {{status:string, lines:Array, invoiceImage:string|null, auto:boolean, note:string|null}|null} null = لا تتبعها
  */
 export function planWarehouseSale(sale, order, { preparedByField = false, warehouseReplied = false, now = Date.now() } = {}) {
@@ -114,7 +115,7 @@ export function planWarehouseSale(sale, order, { preparedByField = false, wareho
     return { status: 'confirmed', lines: actual.some(l => l.quantity > 0) ? actual : asOrdered, invoiceImage: order.preparedImage ?? null, auto: true, note: null };
   }
   const got = order.lines.filter(l => (l.preparedQty ?? 0) > 0);
-  const note = order.status === 'prepared' ? 'عُلّمت مجهّزة — تُؤكَّد بفاتورة المذخر أو بعد 24 ساعة'
+  const note = order.status === 'prepared' ? `عُلّمت مجهّزة — تُؤكَّد بفاتورة المذخر أو بعد ${CONFIRM_WAIT_HOURS} ساعة`
     : got.length ? `المذخر — تجهّز ${got.filter(l => l.preparedQty >= l.quantity).length} من ${order.lines.length} ايتم كاملاً` : null;
   return {
     status: 'pending', auto: false, note, invoiceImage: null,
