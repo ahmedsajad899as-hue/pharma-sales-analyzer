@@ -3883,6 +3883,7 @@ model RepOrder {
   warehouse OrderWarehouse? @relation(fields: [warehouseId], references: [id], onDelete: SetNull)
   lines     RepOrderLine[]
   sends     RepOrderSend[]
+  repSale   RepSale? // أُنشئت من «مبيعات المندوبين»
 
   @@index([sourceHash])
   @@index([createdById, orderDate])
@@ -3952,14 +3953,22 @@ model RepSale {
   confirmedAt   DateTime?
   confirmedById Int?
   sourceHash    String? // بصمة رسالة البوت — حارس إعادة الإرسال
+  // نوع الطلبية (lib/repSaleTypes.js): office | warehouse | condition | mercato؛ null = سُجّلت قبل الأنواع أو من البوت
+  saleType      String?
+  repOrderId    Int?      @unique // warehouse: الطلبية نفسها في «طلبيات المذاخر»
+  autoConfirmed Boolean   @default(false) // أكّدها التطبيق: ملف ميركاتو/المكتب أو تجهيز المذخر (lib/repSaleReconcile.js)
+  autoHold      Boolean   @default(false) // أُرجعت غير مؤكدة بعد تأكيد تلقائي — لا تُؤكَّد تلقائياً ثانيةً
+  fileNote      String? // ما وجدته المطابقة: «تجهّز 2 من 3»، حالة ميركاتو…
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
 
-  lines RepSaleLine[]
+  lines    RepSaleLine[]
+  repOrder RepOrder?     @relation(fields: [repOrderId], references: [id], onDelete: SetNull)
 
   @@index([createdById, saleDate])
   @@index([officeId, saleDate])
   @@index([sourceHash])
+  @@index([saleType, status, saleDate])
   @@map("rep_sales")
 }
 
@@ -3972,6 +3981,8 @@ model RepSaleLine {
   quantity    Int
   bonusQty    Int     @default(0)
   unitPrice   Float? // سعر الكتالوج وقت التسجيل — null لايتم خارج الكتالوج
+  fileQty     Int? // المجهّز حسب الملف/المذخر — null = لم يظهر بعد، 0 = اعتذر المذخر
+  fileBonus   Int?
 
   sale RepSale @relation(fields: [saleId], references: [id], onDelete: Cascade)
 

@@ -15,6 +15,7 @@
 // ════════════════════════════════════════════════════════════════════════════
 
 import prisma from './prisma.js';
+import { mercatoStatusFields, withStatusFields } from './mercatoStatus.js';
 import { fingerprintRows, mergeGroupKey, cumulativeFileName } from './saleFingerprint.js';
 import { UNDATED_SENTINEL, UNDATED_CUTOFF, monthLabel } from './salesMonths.js';
 import { ensureCumulativeKeysCurrent } from './cumulativeAudit.js';
@@ -172,6 +173,7 @@ export async function appendRowsToCumulative({ fileId, batchId, saleRows = [], r
     added += res.count;
     if (res.count < chunk.length) {
       added += await claimSkippedKeys({ fileId, batchId, keys: chunk.map(r => r.dedupKey), inactiveIds });
+      await refreshSkippedStatuses(fileId, chunk);
     }
   }
   return {
@@ -197,6 +199,35 @@ export async function appendRowsToCumulative({ fileId, batchId, saleRows = [], r
 // ⚠️ رفعات ما قبل هذا التحديث لم تُسجَّل بصماتها المكررة، فلا وريث لها: حذف
 // رفعة قديمة يُسقط صفوفها المشتركة مع رفعة قديمة أخرى (السلوك السابق نفسه).
 // ════════════════════════════════════════════════════════════════════════════
+
+/**
+ * حالة الطلبية في ميركاتو تتغيّر بعد أول رفعة («قيد التجهيز» ← «جاهزة للتسليم») وهي ليست من
+ * البصمة، فكان الصف المكرر يبقى بحالته القديمة. تُحدَّث أعمدة الحالة وحدها. آخر 60 يوماً فقط:
+ * ما قبلها حُسمت حالته، والتراكمي يحمل عشرات آلاف الصفوف.
+ */
+async function refreshSkippedStatuses(fileId, chunk) {
+  const since = Date.now() - 60 * 86400000;
+  const incoming = new Map();
+  for (const r of chunk) {
+    if (!r.rawData || !(new Date(r.saleDate).getTime() >= since)) continue;
+    const status = mercatoStatusFields(r.rawData);
+    if (Object.keys(status).length) incoming.set(r.dedupKey, status);
+  }
+  if (!incoming.size) return;
+  const rows = await prisma.sale.findMany({
+    where: { uploadedFileId: fileId, dedupKey: { in: [...incoming.keys()] } },
+    select: { id: true, dedupKey: true, rawData: true },
+  });
+  const changed = [];
+  for (const row of rows) {
+    const rawData = withStatusFields(row.rawData, incoming.get(row.dedupKey));
+    if (rawData) changed.push({ id: row.id, rawData });
+  }
+  for (let i = 0; i < changed.length; i += 100) {
+    await prisma.$transaction(changed.slice(i, i + 100).map(c => prisma.sale.update({ where: { id: c.id }, data: { rawData: c.rawData } })));
+  }
+  if (changed.length) console.log(`[cumulative] file #${fileId}: تحدّثت حالة ${changed.length} صف ميركاتو`);
+}
 
 async function inactiveBatchIds(fileId) {
   const rows = await prisma.fileMergeBatch.findMany({ where: { fileId, isActive: false }, select: { id: true } });

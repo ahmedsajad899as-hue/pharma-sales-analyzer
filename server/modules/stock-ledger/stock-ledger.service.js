@@ -12,6 +12,7 @@
 
 import * as XLSX from 'xlsx';
 import prisma from '../../lib/prisma.js';
+import { MERCATO_SALE_STATUSES, MERCATO_EXCLUDED_ITEM_STATUSES } from '../../lib/mercatoStatus.js';
 import {
   resolveColumns, detectHeaderRow, parseNumeric, parseExcelDate,
   detectMercatoFormat, mercatoColumnMap,
@@ -501,8 +502,7 @@ export async function saveStockCompanyNameLinks(userId, links) {
 // ملف ميركاتو (طلبيات مذاخر عامة) يحمل حالة الطلبية وحالة كل مادة فيها، ويُعاد
 // رفعه بمرور الوقت مع تحدّث الحالات. سطر (طلبية+صيدلية+مادة) يُحتسب مبيعاً مرة
 // واحدة فقط، نهائياً — راجع StockOrderLine (وجود السطر = احتُسب سلفاً).
-export const MERCATO_SALE_STATUSES = new Set(['جاهزة للتسليم', 'تم التوصيل']);
-export const MERCATO_EXCLUDED_ITEM_STATUSES = new Set(['نعتذر عن التجهيز', 'المادة غير متوفرة']);
+export { MERCATO_SALE_STATUSES, MERCATO_EXCLUDED_ITEM_STATUSES };
 // «تغيرت الكمية» ليست هنا عمداً — تُحتسب مبيعاً بالكمية كما وردت (قرار المستخدم).
 
 /**

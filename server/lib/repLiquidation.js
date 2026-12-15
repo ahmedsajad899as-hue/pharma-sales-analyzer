@@ -3,6 +3,7 @@
 //
 // قاعدة المستخدم (2026-11-07): مبيع المندوب = ما أكّده في «مبيعات المندوبين» + صفوف ملفات
 // ميركاتو باسمه + صفوف ملف اللكوديشن باسمه، لا غيرها — لا ملف المكتب ولا الترانزيت.
+// طلبيات نوع «مكتب» في «مبيعات المندوبين» خارجها للسبب نفسه (LIQUIDATION_SALE_WHERE).
 //
 // الطلبية الواحدة قد تصل من أكثر من مصدر، فتُحسب مرة واحدة: ميركاتو يغلب اللكوديشن، وكلاهما
 // يغلب سطر المندوب، لأن سطره بسعر الكتالوج وقت التسجيل لا القيمة الفعلية.
@@ -94,40 +95,49 @@ function matchGap(s, l, m, windowDays) {
 }
 
 /**
- * يُسقط من مبيعات المندوب كل سطر موجود في صفوف ميركاتو الممرَّرة. كل صف ميركاتو يقابل سطراً
- * واحداً: نفس الكمية أولاً كي لا «يسرق» سطرٌ بكمية مختلفة مطابقةَ السطر الصحيح.
+ * يقابل أسطر مبيعات المندوب بصفوف ميركاتو الممرَّرة. كل صف ميركاتو يقابل سطراً واحداً: نفس
+ * الكمية أولاً كي لا «يسرق» سطرٌ بكمية مختلفة مطابقةَ السطر الصحيح. يستعملها منع التكرار هنا
+ * والتأكيد التلقائي (repSaleReconcile.js): ما أكّده الملف يجب أن يُسقطه التقرير، وإلا حُسب مرتين.
  *
- * @param {Array} sales مبيعات مؤكدة بأسطرها
+ * @param {Array} sales مبيعات بأسطرها
  * @param {Array} mercatoRows صفوف Sale من ميركاتو لنفس المندوب؛ الإرجاع يُتجاهل
  * @param {Set} [used] صفوف ميركاتو المستعملة، يشاركها أكثر من حساب بالاسم نفسه
- * @returns {{sales: Array, droppedLines: number[]}} droppedLines = معرّفات الأسطر المُسقطة
+ * @returns {Map<object, object>} السطر ← صف ميركاتو المقابل له
  */
-export function dropLinesFoundInMercato(sales, mercatoRows, used = new Set()) {
+export function matchLinesToMercato(sales, mercatoRows, used = new Set()) {
   const pool = mercatoRows.filter(r => !isReturnRow(r)).map(prepareMercatoRow);
   const prepared = [...sales].sort((a, b) => new Date(a.saleDate) - new Date(b.saleDate)).map(prepareRepSale);
-  const dropped = new Set();
+  const matched = new Map();
 
   const runPass = (windowDays, accepts) => {
     for (const s of prepared) {
       for (const l of s.lines) {
-        if (dropped.has(l.line)) continue;
+        if (matched.has(l.line)) continue;
         let best = null;
         for (const m of pool) {
           if (used.has(m.row) || !accepts(l.line, m.qty)) continue;
           const gap = matchGap(s, l, m, windowDays);
           if (gap != null && (!best || gap < best.gap)) best = { m, gap };
         }
-        if (best) { used.add(best.m.row); dropped.add(l.line); }
+        if (best) { used.add(best.m.row); matched.set(l.line, best.m.row); }
       }
     }
   };
   runPass(SAME_QTY_WINDOW_DAYS, sameQuantity);
   runPass(ANY_QTY_WINDOW_DAYS, () => true);
+  return matched;
+}
 
+/**
+ * يُسقط من مبيعات المندوب كل سطر موجود في صفوف ميركاتو الممرَّرة (matchLinesToMercato).
+ * @returns {{sales: Array, droppedLines: number[]}} droppedLines = معرّفات الأسطر المُسقطة
+ */
+export function dropLinesFoundInMercato(sales, mercatoRows, used = new Set()) {
+  const dropped = matchLinesToMercato(sales, mercatoRows, used);
   const kept = sales
     .map(sale => ({ ...sale, lines: sale.lines.filter(l => !dropped.has(l)) }))
     .filter(sale => sale.lines.length > 0);
-  return { sales: kept, droppedLines: [...dropped].map(l => l.id) };
+  return { sales: kept, droppedLines: [...dropped.keys()].map(l => l.id) };
 }
 
 /** صف لكوديشن بشكل مبيع مندوب، كي يمرّ على مطابقة dropLinesFoundInMercato نفسها. */

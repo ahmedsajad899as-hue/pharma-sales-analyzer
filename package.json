@@ -37,6 +37,7 @@
     "test:rep-location": "node scripts/test-rep-location.mjs",
     "test:rep-sales-province": "node scripts/test-rep-sales-province.mjs",
     "test:rep-liquidation": "node scripts/test-rep-liquidation.mjs",
+    "test:rep-sale-types": "node scripts/test-rep-sale-types.mjs",
     "test:followup-query": "node scripts/test-followup-query.mjs",
     "test:fingerprint": "node scripts/test-sale-fingerprint.mjs",
     "test:invoice-match": "node scripts/test-invoice-customer-match.mjs",

@@ -347,7 +347,7 @@ async function loadMarketerNames() {
 }
 
 /** دمج الايتمات (ItemMergeRule) ودمج المناطق (AreaAlias) — الهوية التي قرّرها المستخدم. */
-async function loadIdentityContext() {
+export async function loadIdentityContext() {
   const [rules, aliases] = await Promise.all([
     prisma.itemMergeRule.findMany({ select: { fromKey: true, toItemId: true, toName: true } }),
     prisma.areaAlias.findMany({ select: { fromKey: true, area: { select: { name: true } } } }),

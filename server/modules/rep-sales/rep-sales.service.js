@@ -1,6 +1,9 @@
 // ════════════════════════════════════════════════════════════════════════════
 // rep-sales.service.js — «مبيعات المندوبين».
 //
+// لكل طلبية نوع (lib/repSaleTypes.js): مكتب، مذخر، لكوديشن، ميركاتو. نوع المذخر هو نفسه طلبية في
+// «طلبيات المذاخر» (repOrderId)، والتأكيد التلقائي من الملفات والمذاخر في lib/repSaleReconcile.js.
+//
 // المندوب يسجّل مبيعه اليومي من الصفحة أو من البوت بكلمة «مبيعي» (rep-sales.bot.js): مؤكد مباشرةً، أو طلبية غير مؤكدة تبقى معلّقة حتى يؤكدها
 // بالأرقام نفسها أو بصورة الفاتورة. مديره يرى ما سُجّل بنفس نطاق «طلبيات المذاخر».
 //
@@ -22,14 +25,20 @@ import { dateRangeWhere } from '../../lib/repLiquidation.js';
 import { monthToRange } from '../../lib/salesMonths.js';
 import { saleValueUSD } from '../sales/sales.repository.js';
 import { liquidationProvinces, loadLiquidationData, REP_SALE_SELECT } from '../scientific-reps/scientific-reps.service.js';
-import { buildLines, cleanText, loadViewer, orderScopeWhere, parseDay, sharedRepRowsForViewer, teamUserIds } from '../rep-orders/rep-orders.service.js';
+import {
+  buildLines, cleanText, createOrder, deleteOrder, loadViewer, orderScopeWhere, parseDay, recordPreparation,
+  setStatus as setOrderStatus, sharedRepRowsForViewer, teamUserIds, updateOrder,
+} from '../rep-orders/rep-orders.service.js';
+import { createFromRepOrder } from '../warehouse-dispatch/dispatch.core.js';
+import { LIQUIDATION_SALE_WHERE, parseSaleType } from '../../lib/repSaleTypes.js';
+import { CONFIRM_WAIT_MS } from '../../lib/repSaleReconcile.js';
+import { scheduleRepSaleReconcile } from '../../lib/repSaleReconcileTrigger.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // جذر المشروع/uploads — Nginx يخدم /uploads/ منه مباشرةً على الإنتاج (لا من server/uploads)
 export const SALE_IMAGE_DIR = path.join(__dirname, '..', '..', '..', 'uploads', 'rep-sales');
 
 const LIST_CAP = 5000;
-const CONFIRM_WAIT_MS = 24 * 60 * 60 * 1000;
 const KIND_ORDER = { manager: 0, leader: 1, rep: 2 };
 const userName = (u) => (u ? (u.displayName || u.username) : null);
 const imageUrl = (file) => `/uploads/rep-sales/${path.basename(file.path)}`;
@@ -57,7 +66,7 @@ function parseJsonField(raw, fallback) {
 async function getVisibleSale(viewer, id) {
   const sale = await prisma.repSale.findFirst({
     where: { AND: [{ id: Number(id) }, await orderScopeWhere(viewer)] },
-    include: { lines: { orderBy: { id: 'asc' } } },
+    include: { lines: { orderBy: { id: 'asc' } }, repOrder: { include: { lines: true } } },
   });
   if (!sale) throw new AppError('المبيع غير موجود', 404, 'NOT_FOUND');
   return sale;
@@ -126,7 +135,7 @@ export async function listSales(reqUser, q = {}) {
     where: { AND: and },
     orderBy: [{ saleDate: 'desc' }, { id: 'desc' }],
     take: LIST_CAP,
-    include: { lines: { orderBy: { id: 'asc' } } },
+    include: { lines: { orderBy: { id: 'asc' } }, repOrder: { select: { status: true, sentAt: true } } },
   });
   const rows = await sharedRepRowsForViewer(viewer, fetched);
 
@@ -160,11 +169,15 @@ export async function listSales(reqUser, q = {}) {
       invoiceNumber: r.invoiceNumber,
       notes: r.notes,
       status: r.status,
+      saleType: r.saleType,
+      order: r.repOrder ? { id: r.repOrderId, sentAt: r.repOrder.sentAt, status: r.repOrder.status } : null,
+      autoConfirmed: r.autoConfirmed,
+      fileNote: r.fileNote,
       invoiceImage: r.invoiceImage,
       confirmedAt: r.confirmedAt,
       confirmedBy: r.confirmedById ? (nameById.get(r.confirmedById) ?? null) : null,
       createdAt: r.createdAt,
-      lines: r.lines.map(l => ({ id: l.id, itemId: l.itemId, itemName: l.itemName, companyName: l.companyName, quantity: l.quantity, bonusQty: l.bonusQty, unitPrice: l.unitPrice })),
+      lines: r.lines.map(l => ({ id: l.id, itemId: l.itemId, itemName: l.itemName, companyName: l.companyName, quantity: l.quantity, bonusQty: l.bonusQty, unitPrice: l.unitPrice, fileQty: l.fileQty, fileBonus: l.fileBonus })),
       canEdit: !r.partialForViewer && canEditSale(viewer, r),
       confirmOpensAt: r.status === 'pending' ? confirmOpensAt(viewer, r) : null,
     })),
@@ -312,7 +325,7 @@ async function loadScopedLiquidation(reqUser, q) {
     ? await loadLiquidationData({ fileIds, range, repSaleWhere, userWhere: userScopeWhere(scope, seat), viewerId: viewer.id })
     : {
         sales: await prisma.repSale.findMany({
-          where: { AND: [repSaleWhere, { status: 'confirmed' }, dateRangeWhere(range, 'saleDate')] },
+          where: { AND: [repSaleWhere, LIQUIDATION_SALE_WHERE, dateRangeWhere(range, 'saleDate')] },
           select: REP_SALE_SELECT,
         }),
         mercatoRows: [],
@@ -352,18 +365,63 @@ async function loadScopedLiquidation(reqUser, q) {
 
 // ─── الكتابة ──────────────────────────────────────────────────────────────────
 
+/** طلبية مذخر: تُنشأ في «طلبيات المذاخر» أولاً، وإرسالها للمذخر من هناك. */
+async function createWarehouseSale(reqUser, viewer, body, head, lines) {
+  const order = await createOrder(reqUser, { ...body, orderDate: body.saleDate, repUserId: null });
+  try {
+    return await prisma.repSale.create({
+      data: {
+        ...head, warehouseName: order.warehouseName, officeId: viewer.officeId ?? null, createdById: viewer.id,
+        saleType: 'warehouse', repOrderId: order.id, status: 'pending', lines: { create: lines },
+      },
+      include: { lines: { orderBy: { id: 'asc' } } },
+    });
+  } catch (e) {
+    await prisma.repOrder.delete({ where: { id: order.id } }).catch(() => {});
+    throw e;
+  }
+}
+
+const orderLineKey = (l) => (l.itemId ? `i${l.itemId}` : `n${String(l.itemName ?? '').trim().toLowerCase()}`);
+
+/** تأكيد طلبية مذخر من هنا يسجَّل تجهيزاً في «طلبيات المذاخر» بالكميات نفسها. */
+async function pushPreparation(viewer, sale, lines) {
+  if (!sale.repOrder || sale.repOrder.status === 'prepared') return;
+  const left = new Map(lines.map(l => [orderLineKey(l), l]));
+  try {
+    await recordPreparation(viewer, sale.repOrderId, {
+      lines: sale.repOrder.lines.map((l) => {
+        const x = left.get(orderLineKey(l));
+        left.delete(orderLineKey(l));
+        return { lineId: l.id, qty: x?.quantity ?? 0, bonus: x?.bonusQty ?? 0 };
+      }),
+    });
+  } catch (e) {
+    console.error('[rep-sales] تسجيل تجهيز طلبية المذخر:', e.message);
+  }
+}
+
 export const createSale = (reqUser, rawData, file) => withUpload(file, async () => {
   const viewer = await loadViewer(reqUser);
   const body = parseJsonField(rawData, {});
+  const saleType = parseSaleType(body.saleType);
   const { head, lines } = await buildSaleData(body);
+  if (saleType === 'warehouse') {
+    if (file) throw new AppError('طلبية المذخر تُرفق فاتورتها بعد التجهيز', 400);
+    return createWarehouseSale(reqUser, viewer, body, head, lines);
+  }
+  if (saleType === 'office') head.warehouseName = null;
   // الفاتورة دليل التأكيد، فمبيع مرفق بصورتها لا يبقى معلّقاً. بدونها يؤكد المدير فقط:
   // المندوب ينتظر 24 ساعة، والتسجيل مؤكداً مباشرةً كان سيتجاوز ذلك.
-  const wantsConfirmed = body.status === 'confirmed';
-  if (wantsConfirmed && !file && isFieldRole(viewer.role)) throw new AppError('لتسجيل المبيع مؤكداً أرفق صورة الفاتورة', 403);
+  // اللكوديشن طلبية تمّت بين الصيدلية والمذخر، فلا تجهيز يُنتظر ولا مهلة.
+  const done = saleType === 'condition';
+  const wantsConfirmed = done || body.status === 'confirmed';
+  if (wantsConfirmed && !done && !file && isFieldRole(viewer.role)) throw new AppError('لتسجيل المبيع مؤكداً أرفق صورة الفاتورة', 403);
   const confirmed = wantsConfirmed || !!file;
-  return prisma.repSale.create({
+  const sale = await prisma.repSale.create({
     data: {
       ...head,
+      saleType,
       officeId: viewer.officeId ?? null,
       createdById: viewer.id,
       status: confirmed ? 'confirmed' : 'pending',
@@ -374,7 +432,19 @@ export const createSale = (reqUser, rawData, file) => withUpload(file, async () 
     },
     include: { lines: { orderBy: { id: 'asc' } } },
   });
+  // قد يكون ملفها مرفوعاً قبلها
+  if (!confirmed) scheduleRepSaleReconcile();
+  return sale;
 });
+
+/** النوع بعد التعديل. المذخر مرتبط بطلبية في صفحة أخرى، فلا يُحوَّل منه ولا إليه. */
+function editedType(sale, raw) {
+  const next = parseSaleType(raw) ?? sale.saleType;
+  if (next === sale.saleType) return next;
+  if (sale.saleType === 'warehouse') throw new AppError('طلبية المذخر لا يتغيّر نوعها — احذفها وسجّلها بالنوع الصحيح', 400);
+  if (next === 'warehouse') throw new AppError('لتحويلها إلى طلبية مذخر سجّلها طلبيةً جديدة', 400);
+  return next;
+}
 
 export async function updateSale(reqUser, id, body) {
   const viewer = await loadViewer(reqUser);
@@ -382,14 +452,31 @@ export async function updateSale(reqUser, id, body) {
   assertCanEdit(viewer, sale);
   await assertSeesAllLines(viewer, sale);
   const { head, lines } = await buildSaleData(body);
-  return prisma.$transaction(async (tx) => {
+  const saleType = editedType(sale, body?.saleType);
+  if (saleType === 'office') head.warehouseName = null;
+  if (sale.repOrder && sale.status !== 'confirmed') {
+    const order = await updateOrder(reqUser, sale.repOrderId, {
+      ...body, orderDate: body.saleDate, repUserId: null, backupWarehouseIds: sale.repOrder.backupWarehouseIds,
+    });
+    head.warehouseName = order.warehouseName;
+    await createFromRepOrder(order.id, { allowNew: false });
+  }
+  const becameDone = saleType === 'condition' && sale.saleType !== 'condition' && sale.status === 'pending';
+  const updated = await prisma.$transaction(async (tx) => {
     await tx.repSaleLine.deleteMany({ where: { saleId: sale.id } });
     return tx.repSale.update({
       where: { id: sale.id },
-      data: { ...head, lines: { create: lines } },
+      data: {
+        ...head, saleType, lines: { create: lines },
+        // أرقام عدّلها إنسان لا تعود المطابقة لتغييرها، والمعلّقة تُطابَق من جديد
+        autoConfirmed: false, autoHold: false, fileNote: null,
+        ...(becameDone ? { status: 'confirmed', confirmedAt: new Date(), confirmedById: viewer.id } : {}),
+      },
       include: { lines: { orderBy: { id: 'asc' } } },
     });
   });
+  scheduleRepSaleReconcile();
+  return updated;
 }
 
 /**
@@ -422,12 +509,15 @@ export const confirmSale = (reqUser, id, rawLines, file) => withUpload(file, asy
         status: 'confirmed',
         confirmedAt: new Date(),
         confirmedById: viewer.id,
+        autoConfirmed: false,
+        fileNote: null,
         ...(file ? { invoiceImage: imageUrl(file) } : {}),
       },
       include: { lines: { orderBy: { id: 'asc' } } },
     });
   });
   if (file) removeImageFile(sale.invoiceImage);
+  await pushPreparation(viewer, sale, updated.lines);
   return updated;
 });
 
@@ -437,7 +527,14 @@ export async function setStatus(reqUser, id, status) {
   const viewer = await loadViewer(reqUser);
   const sale = await getVisibleSale(viewer, id);
   assertCanEdit(viewer, sale);
-  return prisma.repSale.update({ where: { id: sale.id }, data: { status, confirmedAt: null, confirmedById: null } });
+  // طلبية المذخر حالتها واحدة في الصفحتين
+  if (sale.repOrder && sale.repOrder.status !== status) await setOrderStatus(reqUser, [sale.repOrderId], status);
+  const updated = await prisma.repSale.update({
+    where: { id: sale.id },
+    data: { status, confirmedAt: null, confirmedById: null, autoConfirmed: false, fileNote: null, autoHold: sale.autoConfirmed && !sale.repOrder },
+  });
+  scheduleRepSaleReconcile();
+  return updated;
 }
 
 /**
@@ -455,10 +552,11 @@ export const attachImage = (reqUser, id, file) => withUpload(file, async () => {
     where: { id: sale.id },
     data: {
       invoiceImage: url,
-      ...(sale.status === 'pending' ? { status: 'confirmed', confirmedAt: new Date(), confirmedById: viewer.id } : {}),
+      ...(sale.status === 'pending' ? { status: 'confirmed', confirmedAt: new Date(), confirmedById: viewer.id, autoConfirmed: false, fileNote: null } : {}),
     },
   });
   removeImageFile(sale.invoiceImage);
+  if (sale.status === 'pending') await pushPreparation(viewer, sale, sale.lines);
   return { invoiceImage: url };
 });
 
@@ -474,6 +572,9 @@ export async function deleteSale(reqUser, id) {
   const viewer = await loadViewer(reqUser);
   const sale = await getVisibleSale(viewer, id);
   assertCanEdit(viewer, sale);
-  await prisma.repSale.delete({ where: { id: sale.id } });
+  // طلبية مذخر لم تُرسل تُحذف من الصفحتين. المُرسلة أو المجهّزة تبقى سجلاً في «طلبيات المذاخر».
+  const dropOrder = sale.repOrder && !sale.repOrder.sentAt && sale.repOrder.status !== 'prepared';
+  if (dropOrder) await deleteOrder(reqUser, sale.repOrderId); // يحذف المبيع المعلّق المرتبط أيضاً
+  await prisma.repSale.deleteMany({ where: { id: sale.id } });
   removeImageFile(sale.invoiceImage);
 }

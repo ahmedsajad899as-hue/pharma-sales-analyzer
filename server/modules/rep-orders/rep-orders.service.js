@@ -5,7 +5,8 @@
 // فاتورة اختيارية)، ثم يرسل الطلبية لرقم واتساب المذخر (wa.me من الواجهة).
 // المدير يرى طلبيات فريقه، والأدوار المكتبية ترى طلبيات مكتبها كله.
 //
-// **لا يُكتب في Sale ولا يدخل أي حسبة** — سجلّ تجهيز فقط.
+// **لا يُكتب في Sale ولا يدخل أي حسبة** — سجلّ تجهيز فقط. طلبية كُتبت من «مبيعات المندوبين»
+// (RepSale.repOrderId) يُؤكَّد مبيعها هناك بتجهيزها هنا — lib/repSaleReconcile.js.
 // ════════════════════════════════════════════════════════════════════════════
 
 import fs from 'fs';
@@ -23,6 +24,7 @@ import { normalizeAreaName } from '../../lib/itemResolver.js';
 import { buildProvinceLookup, matchProvinceName, provinceFromText } from '../../lib/provinces.js';
 import { provinceIdsForUser, resolveEffectiveAreaIds, userHasAllAreas } from '../../lib/areaScope.js';
 import { isPharmacyRep } from '../../lib/pharmacyRep.js';
+import { scheduleRepSaleReconcile } from '../../lib/repSaleReconcileTrigger.js';
 
 export const STATUSES = ['pending', 'prepared', 'cancelled'];
 const MAX_LINES = 80;
@@ -549,7 +551,7 @@ export async function updateOrder(reqUser, id, body) {
       await syncPreparedTotals(tx, updated, sends);
     }
     return updated;
-  });
+  }).finally(() => scheduleRepSaleReconcile());
 }
 
 const lineKey = (l) => (l.itemId ? `i${l.itemId}` : `n${String(l.itemName ?? '').trim().toLowerCase()}`);
@@ -638,7 +640,7 @@ export async function recordPreparation(viewer, orderId, input = {}) {
       },
     });
     return { outcome, complete, sendId: send.id };
-  });
+  }).finally(() => scheduleRepSaleReconcile());
 }
 
 export async function prepareOrder(reqUser, id, body, file) {
@@ -669,6 +671,7 @@ export async function setStatus(reqUser, ids, status) {
       ? { status, preparedAt: new Date(), preparedById: viewer.id }
       : { status, preparedAt: null, preparedById: null },
   });
+  scheduleRepSaleReconcile(); // طلبيات كُتبت من «مبيعات المندوبين» تتبعها
   return { updated: r.count };
 }
 
@@ -717,7 +720,12 @@ export async function deleteOrder(reqUser, id) {
   const order = await getVisibleOrder(viewer, id);
   await assertCanEdit(viewer, order, 'لا يمكنك حذف هذه الطلبية');
   const sends = await prisma.repOrderSend.findMany({ where: { orderId: order.id }, select: { image: true } });
-  await prisma.repOrder.delete({ where: { id: order.id } });
+  // المبيع المرتبط («مبيعات المندوبين»): غير المؤكد هو الطلبية نفسها فيُحذف، والمؤكد يبقى بلا صورتها
+  await prisma.$transaction([
+    prisma.repSale.deleteMany({ where: { repOrderId: order.id, status: { not: 'confirmed' } } }),
+    prisma.repSale.updateMany({ where: { repOrderId: order.id, invoiceImage: { startsWith: '/uploads/rep-orders/' } }, data: { invoiceImage: null } }),
+    prisma.repOrder.delete({ where: { id: order.id } }),
+  ]);
   removeImageFile(order.invoiceImage);
   for (const img of new Set([order.preparedImage, ...sends.map(s => s.image)])) removeImageFile(img);
 }
@@ -745,6 +753,7 @@ export async function attachImage(reqUser, id, kind, file) {
   const data = { [field]: url };
   if (kind === 'prepared') Object.assign(data, { status: 'prepared', preparedAt: new Date(), preparedById: viewer.id });
   await prisma.repOrder.update({ where: { id: order.id }, data });
+  scheduleRepSaleReconcile();
   removeImageFile(order[field]);
   return { [field]: url };
 }

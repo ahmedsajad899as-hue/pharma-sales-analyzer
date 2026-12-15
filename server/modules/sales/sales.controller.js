@@ -11,6 +11,7 @@ import { processUploadedFile, extractInvoiceRows, filterRowsToAssignedItems, ins
   resolveSharedConditionOwner, moveConditionFileToShared } from './sales.service.js';
 import { matchConditionNames } from '../../lib/conditionNameMatch.js';
 import { scheduleYazenMatchForFiles, scheduleYazenMatchForUser } from '../../lib/yazenOfficeMatch.js';
+import { scheduleRepSaleReconcile } from '../../lib/repSaleReconcileTrigger.js';
 import { AppError } from '../../middleware/errorHandler.js';
 import prisma from '../../lib/prisma.js';
 import { listSalesMonths, monthToRange, UNDATED_CUTOFF } from '../../lib/salesMonths.js';
@@ -84,6 +85,7 @@ async function afterSalesUpload(user, result, fileType) {
   // مطابقة اليزن↔المكتب («بدون الفارمسي») تُعاد في الخلفية — lib/yazenOfficeMatch.js.
   if (result?.uploadedFile?.id) scheduleYazenMatchForFiles([result.uploadedFile.id]);
   else scheduleYazenMatchForUser(user?.id);
+  scheduleRepSaleReconcile(30_000); // طلبيات المندوبين «مكتب» و«ميركاتو» تُؤكَّد من الملف
 }
 
 /**

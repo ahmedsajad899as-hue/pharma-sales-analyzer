@@ -2,12 +2,13 @@
 // RepSalesPage — «مبيعات المندوبين».
 // المندوب يسجّل مبيعه اليومي (الصيدلية، المنطقة، الايتمات والأعداد، صورة الفاتورة
 // اختيارية): مؤكد مباشرةً، أو طلبية غير مؤكدة حتى يؤكدها بالأرقام نفسها أو بالفاتورة.
+// لكل طلبية نوع: مكتب، مذخر (تُنشأ معها طلبية في «طلبيات المذاخر»)، لكوديشن، ميركاتو.
 // المدير يرى ما سجّله فريقه ومجموع كل مندوب وكل ايتم.
 // • المصدر: /api/rep-sales (server/modules/rep-sales) — سجلّ مستقل لا يدخل التقارير.
 // ════════════════════════════════════════════════════════════════════════════
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Plus, Trash2, Check, RotateCcw, Pencil, X, Ban, ChevronDown, ChevronRight, Camera, Search, ReceiptText } from 'lucide-react';
+import { Plus, Trash2, Check, RotateCcw, Pencil, X, Ban, ChevronDown, ChevronRight, Camera, Search, ReceiptText, Building2, Warehouse, Store, Smartphone, type LucideIcon } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { ItemPicker, itemCompany, normSearch, type CatalogItem } from '../components/OrderItemPicker';
 import { compressImage } from '../lib/localImage';
@@ -17,12 +18,16 @@ import './RepSalesPage.css';
 const API = import.meta.env.VITE_API_URL || '';
 
 type Status = 'pending' | 'confirmed' | 'cancelled';
-interface SaleLine { id: number; itemId: number | null; itemName: string; companyName: string | null; quantity: number; bonusQty: number; unitPrice: number | null }
+type SaleType = 'office' | 'warehouse' | 'condition' | 'mercato';
+interface SaleLine { id: number; itemId: number | null; itemName: string; companyName: string | null; quantity: number; bonusQty: number; unitPrice: number | null; fileQty: number | null; fileBonus: number | null }
 interface Sale {
   id: number; saleDate: string; createdById: number; repName: string;
   pharmacyName: string; areaName: string | null; warehouseName: string | null;
   invoiceNumber: string | null; notes: string | null; status: Status; invoiceImage: string | null;
   confirmedAt: string | null; confirmedBy: string | null; createdAt: string; lines: SaleLine[]; canEdit: boolean;
+  saleType: SaleType | null; // null = سُجّلت قبل الأنواع أو من البوت
+  order: { id: number; sentAt: string | null; status: string } | null; // طلبية المذخر المقابلة
+  autoConfirmed: boolean; fileNote: string | null;
   confirmOpensAt: string | null; // متى يؤكد المندوب بلا فاتورة؛ null = بلا انتظار
 }
 type RepGroup = 'managers' | 'karkh' | 'rusafa' | 'provinces' | 'other';
@@ -36,6 +41,14 @@ type Tab = 'list' | 'reps' | 'items';
 
 const PERIOD_LABEL: Record<Period, string> = { today: 'اليوم', yesterday: 'أمس', week: 'آخر 7 أيام', month: 'هذا الشهر', lastMonth: 'الشهر السابق', all: 'كل التواريخ', custom: 'تاريخ محدد' };
 const STATUS_LABEL: Record<Status, string> = { confirmed: 'مؤكد', pending: 'غير مؤكد', cancelled: 'لم تتم' };
+const SALE_TYPES: { key: SaleType; label: string; icon: LucideIcon; about: string; hint: string }[] = [
+  { key: 'office', label: 'مكتب', icon: Building2, about: 'يجهّزها المكتب للصيدلية مباشرةً', hint: 'تُؤكَّد تلقائياً حين تظهر في ملف مبيعات المكتب.' },
+  { key: 'warehouse', label: 'مذخر', icon: Warehouse, about: 'تُرسل لمذخر خارج ميركاتو', hint: 'تُنشأ أيضاً في «طلبيات المذاخر»، ومن هناك تُرسل للمذخر. تُؤكَّد هنا حين يجهّزها.' },
+  { key: 'condition', label: 'لكوديشن', icon: Store, about: 'الصيدلية سحبت من المذخر مباشرةً', hint: 'طلبية تمّت، فتُحفظ مؤكدة وتُحتسب مباشرةً. صورة الفاتورة اختيارية.' },
+  { key: 'mercato', label: 'ميركاتو', icon: Smartphone, about: 'أرسلتها من تطبيق ميركاتو', hint: 'تُؤكَّد تلقائياً حين تظهر مجهّزة في ملف ميركاتو.' },
+];
+const typeOf = (t: SaleType | null) => SALE_TYPES.find(x => x.key === t);
+const AUTO_SOURCE: Partial<Record<SaleType, string>> = { office: 'تلقائياً من ملف المكتب', mercato: 'تلقائياً من ملف ميركاتو', warehouse: 'بتجهيز المذخر' };
 const REP_GROUPS: { key: RepGroup; label: string }[] = [
   { key: 'managers', label: 'المدراء' },
   { key: 'karkh', label: 'بغداد الكرخ' },
@@ -118,6 +131,7 @@ export default function RepSalesPage() {
   const [repFilter, setRepFilter] = useState('');
   const [query, setQuery] = useState('');
   const [view, setView] = useState<StatusView>('all');
+  const [typeFilter, setTypeFilter] = useState<SaleType | 'none' | null>(null);
   const [tab, setTab] = useState<Tab | null>(null); // null = الافتراضي حسب الدور بعد أول تحميل
 
   const [data, setData] = useState<ListResponse | null>(null);
@@ -180,13 +194,19 @@ export default function RepSalesPage() {
     return () => window.removeEventListener('before-navigate-back', onBack);
   }, [preview, confirming, editing, openId, repFilter, activeTab, showAllReps]);
 
-  // فلتر المندوب والبحث يحددان كل الأرقام؛ شرائح الحالة تفلتر القائمة فقط لأنها العدّاد نفسه
-  const filtered = useMemo(() => {
+  // فلتر المندوب والبحث والنوع يحددون كل الأرقام؛ شرائح الحالة تفلتر القائمة فقط لأنها العدّاد نفسه
+  const anyType = useMemo(() => {
     const terms = normSearch(query).split(/\s+/).filter(Boolean);
     return (data?.sales ?? []).filter(s =>
       (!repFilter || String(s.createdById) === repFilter) &&
       (!terms.length || terms.every(t => searchTextOf(s).includes(t))));
   }, [data, repFilter, query]);
+  const typeCounts = useMemo(() => {
+    const counts: Record<SaleType | 'none', number> = { office: 0, warehouse: 0, condition: 0, mercato: 0, none: 0 };
+    for (const s of anyType) counts[s.saleType ?? 'none'] += 1;
+    return counts;
+  }, [anyType]);
+  const filtered = useMemo(() => (typeFilter ? anyType.filter(s => (s.saleType ?? 'none') === typeFilter) : anyType), [anyType, typeFilter]);
 
   const totals = useMemo(() => {
     const confirmed = emptyTally(); const pending = emptyTally();
@@ -219,7 +239,7 @@ export default function RepSalesPage() {
       return rows.get(id)!;
     };
     // بلا بحث يظهر الفريق كله، فيُرى من لم يسجّل شيئاً بعد
-    if (!query.trim()) for (const r of data?.reps ?? []) if (!repFilter || String(r.id) === repFilter) row(r.id, r.name);
+    if (!query.trim() && !typeFilter) for (const r of data?.reps ?? []) if (!repFilter || String(r.id) === repFilter) row(r.id, r.name);
     for (const s of filtered) {
       if (s.status === 'cancelled') continue;
       const r = row(s.createdById, s.repName);
@@ -228,7 +248,7 @@ export default function RepSalesPage() {
     }
     const pin = (id: number) => (repById.get(id)?.kind === 'manager' ? 0 : 1); // المدير أول الجدول
     return [...rows.values()].sort((a, b) => pin(a.id) - pin(b.id) || b.confirmed.value - a.confirmed.value || b.pending.value - a.pending.value || a.name.localeCompare(b.name, 'ar'));
-  }, [data, filtered, query, repFilter, repById]);
+  }, [data, filtered, query, typeFilter, repFilter, repById]);
 
   const itemRows = useMemo<ItemRow[]>(() => {
     const rows = new Map<string, ItemRow>();
@@ -249,7 +269,12 @@ export default function RepSalesPage() {
     try { await fn(); await load(); } catch (e: any) { setErr(e.message); }
   };
   const setStatus = (s: Sale, status: Status) => act(() => api(`/${s.id}/status`, { method: 'POST', body: JSON.stringify({ status }) }));
-  const remove = (s: Sale) => { if (window.confirm(`حذف مبيع «${s.pharmacyName}»؟`)) act(() => api(`/${s.id}`, { method: 'DELETE' })); };
+  const removeText = (s: Sale) => {
+    const base = `حذف مبيع «${s.pharmacyName}»؟`;
+    if (!s.order) return base;
+    return `${base}\n${s.order.sentAt || s.order.status === 'prepared' ? 'طلبيته تبقى في «طلبيات المذاخر».' : 'تُحذف طلبيته من «طلبيات المذاخر» أيضاً.'}`;
+  };
+  const remove = (s: Sale) => { if (window.confirm(removeText(s))) act(() => api(`/${s.id}`, { method: 'DELETE' })); };
   const removeImage = (s: Sale) => { if (window.confirm('حذف صورة الفاتورة؟')) act(() => api(`/${s.id}/image`, { method: 'DELETE' })); };
   const attachImage = (s: Sale, file: File) => act(async () => {
     const fd = new FormData();
@@ -292,6 +317,14 @@ export default function RepSalesPage() {
 
       {err && <div className="ro-note ro-note--warn">⚠️ {err}</div>}
       {data?.truncated && <div className="ro-note ro-note--warn">⚠️ النتائج أكثر من الحد المعروض والمجاميع ناقصة — اختر فترة أقصر.</div>}
+
+      <div className="ro-chips" role="group" aria-label="نوع الطلبية">
+        <button className={`ro-chip ${!typeFilter ? 'is-active' : ''}`} onClick={() => setTypeFilter(null)}>كل الأنواع <b>{anyType.length}</b></button>
+        {SALE_TYPES.map(t => (
+          <button key={t.key} className={`ro-chip ${typeFilter === t.key ? 'is-active' : ''}`} onClick={() => setTypeFilter(f => (f === t.key ? null : t.key))}><t.icon size={13} /> {t.label} <b>{typeCounts[t.key]}</b></button>
+        ))}
+        {(typeCounts.none > 0 || typeFilter === 'none') && <button className={`ro-chip ${typeFilter === 'none' ? 'is-active' : ''}`} onClick={() => setTypeFilter(f => (f === 'none' ? null : 'none'))}>بلا نوع <b>{typeCounts.none}</b></button>}
+      </div>
 
       <div className="rs-tiles">
         <div className="rs-tile rs-tile--confirmed">
@@ -419,6 +452,7 @@ function SaleCard({ sale: s, open, showRep, wait, onToggle, onConfirm, onEdit, o
   onStatus: (st: Status) => void; onAttach: (f: File) => void; onRemoveImage: () => void; onPreview: (src: string) => void;
 }) {
   const value = saleValue(s);
+  const type = typeOf(s.saleType);
   const canAttach = s.status === 'confirmed' && (!s.invoiceImage || s.canEdit);
   return (
     <article className={`rs-card rs-card--${s.status}`}>
@@ -430,12 +464,15 @@ function SaleCard({ sale: s, open, showRep, wait, onToggle, onConfirm, onEdit, o
           </span>
           <span className="rs-card__meta">
             <span className={`rs-badge rs-badge--${s.status}`}>{STATUS_LABEL[s.status]}</span>
+            {type && <span className="rs-badge rs-badge--type"><type.icon size={11} /> {type.label}</span>}
+            {s.order && s.status === 'pending' && <span>{s.order.sentAt ? 'أُرسلت للمذخر' : 'لم تُرسل للمذخر'}</span>}
             {s.status === 'confirmed' && !s.invoiceImage && <span className="rs-badge">بلا فاتورة</span>}
             {s.status === 'pending' && s.canEdit && wait && <span>التأكيد بعد {wait}</span>}
             {showRep && <span>{s.repName}</span>}
             <b className="rs-card__value">{fmtMoney(value)}</b>
             <ChevronDown size={14} className={`rs-chevron ${open ? 'is-open' : ''}`} />
           </span>
+          {s.fileNote && s.status !== 'cancelled' && <span className="rs-card__note">{s.fileNote}</span>}
         </button>
         {s.status === 'pending' && s.canEdit && (
           <button className={`btn btn--sm rs-card__confirm ${wait ? 'btn--secondary' : 'btn--primary'}`} onClick={onConfirm}>
@@ -463,11 +500,12 @@ function SaleCard({ sale: s, open, showRep, wait, onToggle, onConfirm, onEdit, o
           </div>
 
           <dl className="ro-info">
+            {s.order && <><dt>طلبية المذخر</dt><dd>#{s.order.id} في «طلبيات المذاخر»</dd></>}
             {s.warehouseName && <><dt>المذخر</dt><dd>{s.warehouseName}</dd></>}
             {s.invoiceNumber && <><dt>رقم الفاتورة</dt><dd>{s.invoiceNumber}</dd></>}
             {s.notes && <><dt>ملاحظات</dt><dd>{s.notes}</dd></>}
             <dt>سجّله</dt><dd>{s.repName}</dd>
-            {s.confirmedAt && <><dt>التأكيد</dt><dd>{fmtDay(s.confirmedAt)}{s.confirmedBy ? ` — ${s.confirmedBy}` : ''}{s.invoiceImage ? ' (بالفاتورة)' : ' (بالأرقام)'}</dd></>}
+            {s.confirmedAt && <><dt>التأكيد</dt><dd>{fmtDay(s.confirmedAt)}{s.confirmedBy ? ` — ${s.confirmedBy}` : ''} ({s.autoConfirmed && s.saleType ? AUTO_SOURCE[s.saleType] : s.invoiceImage ? 'بالفاتورة' : 'بالأرقام'})</dd></>}
           </dl>
 
           {s.invoiceImage && (
@@ -499,7 +537,12 @@ function SaleCard({ sale: s, open, showRep, wait, onToggle, onConfirm, onEdit, o
 // ─── تأكيد طلبية معلّقة ───────────────────────────────────────────────────────
 
 function ConfirmDialog({ api, sale, wait, onClose, onDone }: { api: Api; sale: Sale; wait: string | null; onClose: () => void; onDone: () => void }) {
-  const [rows, setRows] = useState(() => sale.lines.map(l => ({ id: l.id, itemName: l.itemName, quantity: String(l.quantity), bonusQty: l.bonusQty ? String(l.bonusQty) : '' })));
+  // ما ظهر في الملف أو جهّزه المذخر يسبق ما كُتب؛ الايتم الذي لم يظهر بعد يبقى بكميته
+  const [rows, setRows] = useState(() => sale.lines.map((l) => {
+    const quantity = l.fileQty ?? l.quantity;
+    const bonusQty = l.fileQty != null ? l.fileBonus ?? 0 : l.bonusQty;
+    return { id: l.id, itemName: l.itemName, quantity: String(quantity), bonusQty: bonusQty ? String(bonusQty) : '' };
+  }));
   const [file, setFile] = useState<File | null>(null);
   const url = useObjectUrl(file);
   const [saving, setSaving] = useState(false);
@@ -540,6 +583,7 @@ function ConfirmDialog({ api, sale, wait, onClose, onDone }: { api: Api; sale: S
               </div>
             ))}
           </div>
+          {sale.fileNote && <div className="rs-wait-note">{sale.fileNote}</div>}
           {wait && <div className="rs-wait-note">يتاح التأكيد بالأرقام بعد {wait}، أو الآن بإرفاق الفاتورة.</div>}
           <div className="rs-hint">إن اختلف ما تجهّز عدّل الأرقام. الايتم الذي لم يتجهز اجعل كميته 0 فيُحذف من المبيع.</div>
           <InvoiceInput file={file} url={url} onChange={setFile} />
@@ -581,6 +625,8 @@ function SaleForm({ api, token, isManager, sale, onClose, onSaved }: { api: Api;
   const [areas, setAreas] = useState<string[]>([]);
   const [pharmacies, setPharmacies] = useState<{ name: string; areaName: string | null }[]>([]);
   const [warehouses, setWarehouses] = useState<string[]>([]);
+  const [directory, setDirectory] = useState<{ id: number; name: string }[]>([]); // دليل «طلبيات المذاخر»
+  const [saleType, setSaleType] = useState<SaleType | null>(sale?.saleType ?? null);
   const [head, setHead] = useState({
     saleDate: sale ? fmtDay(sale.saleDate) : today(),
     pharmacyName: sale?.pharmacyName ?? '',
@@ -606,8 +652,9 @@ function SaleForm({ api, token, isManager, sale, onClose, onSaved }: { api: Api;
     fetch(`${API}/api/areas`, { headers: h }).then(r => r.json()).then(j => setAreas((j?.data ?? []).map((a: any) => a.name).filter(Boolean))).catch(() => {});
     const own = api<{ pharmacies: { name: string; areaName: string | null }[]; warehouses: string[] }>('/suggestions');
     own.then(r => setPharmacies(r.pharmacies)).catch(() => {});
-    const directory = fetch(`${API}/api/rep-orders/warehouses`, { headers: h }).then(r => r.json()).then(j => (j?.warehouses ?? []).map((w: any) => w.name as string)).catch(() => [] as string[]);
-    Promise.all([own.catch(() => ({ warehouses: [] as string[] })), directory]).then(([o, d]) => setWarehouses([...new Set([...o.warehouses, ...d])]));
+    const listed = fetch(`${API}/api/rep-orders/warehouses`, { headers: h }).then(r => r.json()).then(j => (j?.warehouses ?? []).map((w: any) => ({ id: w.id as number, name: w.name as string }))).catch(() => [] as { id: number; name: string }[]);
+    listed.then(setDirectory);
+    Promise.all([own.catch(() => ({ warehouses: [] as string[] })), listed]).then(([o, d]) => setWarehouses([...new Set([...o.warehouses, ...d.map((w: { name: string }) => w.name)])]));
   }, [token, api]);
 
   const setLine = (key: number, patch: Partial<FormLine>) => setLines(ls => ls.map(l => (l.key === key ? { ...l, ...patch } : l)));
@@ -641,8 +688,19 @@ function SaleForm({ api, token, isManager, sale, onClose, onSaved }: { api: Api;
     else if (!isManager) setStatus('pending');
   };
 
+  const type = typeOf(saleType);
+  const isOrder = saleType === 'warehouse';
+  const linked = !!sale?.order; // طلبية مذخر قائمة: نوعها ثابت
+  const knownWarehouse = directory.find(w => w.name === head.warehouseName.trim());
+  const pickType = (t: SaleType) => {
+    setSaleType(t);
+    if (t === 'warehouse') { setFile(null); setStatus('pending'); }
+  };
+
   const submit = async () => {
     setErr(null);
+    if (!sale && !saleType) return setErr('اختر نوع الطلبية: مكتب أو مذخر أو لكوديشن أو ميركاتو');
+    if (isOrder && !head.warehouseName.trim()) return setErr('اختر المذخر');
     const valid = lines.filter(l => l.text.trim() && Number(l.quantity) > 0);
     if (!head.pharmacyName.trim()) return setErr('اسم الصيدلية مطلوب');
     if (!head.areaName.trim()) return setErr('المنطقة مطلوبة');
@@ -651,7 +709,9 @@ function SaleForm({ api, token, isManager, sale, onClose, onSaved }: { api: Api;
     try {
       const data = {
         ...head,
+        saleType,
         status,
+        ...(isOrder && knownWarehouse ? { warehouseId: knownWarehouse.id } : {}),
         lines: valid.map(l => ({ itemId: l.itemId, itemName: l.text.trim(), companyName: l.companyName || null, quantity: Number(l.quantity), bonusQty: Number(l.bonusQty) || 0 })),
       };
       if (sale) {
@@ -674,7 +734,19 @@ function SaleForm({ api, token, isManager, sale, onClose, onSaved }: { api: Api;
           <button className="ro-icon-btn" aria-label="إغلاق" onClick={onClose}><X size={16} /></button>
         </div>
         <div className="ro-dialog__body">
-          {!sale && (
+          <div className="rs-types" role="radiogroup" aria-label="نوع الطلبية">
+            {SALE_TYPES.map(t => (
+              <button
+                key={t.key} type="button" role="radio" aria-checked={saleType === t.key} className={saleType === t.key ? 'is-active' : ''}
+                disabled={linked ? t.key !== 'warehouse' : !!sale && t.key === 'warehouse'} onClick={() => pickType(t.key)}
+              >
+                <t.icon size={18} /><b>{t.label}</b><span>{t.about}</span>
+              </button>
+            ))}
+          </div>
+          {type && <div className="rs-hint">{type.hint}</div>}
+
+          {!sale && (saleType === 'office' || saleType === 'mercato') && (
             <div className="rs-kind" role="radiogroup" aria-label="حالة المبيع">
               <button type="button" role="radio" aria-checked={status === 'pending'} disabled={!!file} className={status === 'pending' ? 'is-active is-pending' : ''} onClick={() => setStatus('pending')}>
                 <b>طلبية غير مؤكدة</b><span>كتبتها وبعد لم أتأكد من تجهيزها</span>
@@ -704,14 +776,19 @@ function SaleForm({ api, token, isManager, sale, onClose, onSaved }: { api: Api;
               <input className="form-input" list="rs-areas" value={head.areaName} onChange={e => setHead(h => ({ ...h, areaName: e.target.value }))} />
               <datalist id="rs-areas">{areas.map(a => <option key={a} value={a} />)}</datalist>
             </label>
-            <label className="ro-field">المذخر
-              <input className="form-input" list="rs-warehouses" value={head.warehouseName} onChange={e => setHead(h => ({ ...h, warehouseName: e.target.value }))} />
-              <datalist id="rs-warehouses">{warehouses.map(w => <option key={w} value={w} />)}</datalist>
-            </label>
-            <label className="ro-field">رقم الفاتورة
-              <input className="form-input" value={head.invoiceNumber} onChange={e => setHead(h => ({ ...h, invoiceNumber: e.target.value }))} />
-            </label>
+            {saleType !== 'office' && (
+              <label className="ro-field">{isOrder ? 'المذخر *' : 'المذخر'}
+                <input className="form-input" list="rs-warehouses" value={head.warehouseName} onChange={e => setHead(h => ({ ...h, warehouseName: e.target.value }))} />
+                <datalist id="rs-warehouses">{(isOrder ? directory.map(w => w.name) : warehouses).map(w => <option key={w} value={w} />)}</datalist>
+              </label>
+            )}
+            {!isOrder && (
+              <label className="ro-field">رقم الفاتورة
+                <input className="form-input" value={head.invoiceNumber} onChange={e => setHead(h => ({ ...h, invoiceNumber: e.target.value }))} />
+              </label>
+            )}
           </div>
+          {isOrder && head.warehouseName.trim() && !knownWarehouse && <div className="rs-wait-note">هذا المذخر ليس في دليل المذاخر: تُحفظ الطلبية، ولا تُرسل حتى يُختار لها مذخر من الدليل في «طلبيات المذاخر».</div>}
 
           <div className="ro-form-lines" onKeyDown={onLinesKey}>
             {lines.length > 0 && <div className="ro-form-line ro-form-line--head"><span>الايتم</span><span>الشركة</span><span>الكمية</span><span>بونص</span><span /></div>}
@@ -733,8 +810,8 @@ function SaleForm({ api, token, isManager, sale, onClose, onSaved }: { api: Api;
           <label className="ro-field">ملاحظات
             <input ref={notesRef} className="form-input" value={head.notes} onChange={e => setHead(h => ({ ...h, notes: e.target.value }))} />
           </label>
-          {!sale && <InvoiceInput file={file} url={url} onChange={pickFile} />}
-          {!sale && file && <div className="rs-hint">مع صورة الفاتورة يُحفظ المبيع مؤكداً.</div>}
+          {!sale && !isOrder && <InvoiceInput file={file} url={url} onChange={pickFile} />}
+          {!sale && file && saleType !== 'condition' && <div className="rs-hint">مع صورة الفاتورة يُحفظ المبيع مؤكداً.</div>}
 
           {err && <div className="ro-note ro-note--warn">⚠️ {err}</div>}
         </div>

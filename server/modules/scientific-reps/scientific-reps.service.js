@@ -22,6 +22,7 @@ import { dedupCrossFile } from '../../lib/crossFileDedup.js';
 import { dateRangeWhere, dropBlockedLines, dropConditionRowsFoundInMercato, dropLinesFoundInMercato, assignProvince, isInDateRange, isLiquidationRow, isPureMercatoRow, repSaleToRows, widenDateRange } from '../../lib/repLiquidation.js';
 import { loadMarketersManagerScope } from '../../lib/marketersManagerScope.js';
 import { ensureYazenMatches, matchedOfficeSaleIds } from '../../lib/yazenOfficeMatch.js';
+import { LIQUIDATION_SALE_WHERE } from '../../lib/repSaleTypes.js';
 import { loadRepPeriod, clampQueryStart, historyNameWindows, nameForRange, periodJson } from '../../lib/repPeriods.js';
 import { versionMemo, idsKey } from '../../lib/versionMemo.js';
 
@@ -2776,7 +2777,7 @@ async function resolveLiquidationSales(id, query, select, viewerId) {
   const userIds = await liquidationUserIds(id);
   const repSales = wantsSales && userIds.length
     ? await prisma.repSale.findMany({
-        where: { createdById: { in: userIds }, status: 'confirmed', ...dateRangeWhere({ ...range, ...wide }, 'saleDate') },
+        where: { createdById: { in: userIds }, ...LIQUIDATION_SALE_WHERE, ...dateRangeWhere({ ...range, ...wide }, 'saleDate') },
         select: REP_SALE_SELECT,
       })
     : [];
@@ -2873,7 +2874,7 @@ export async function loadLiquidationData({ fileIds, range, repSaleWhere, userWh
   const wide = { ...range, ...widenDateRange(range) };
   const [wideSales, mercato] = await Promise.all([
     prisma.repSale.findMany({
-      where: { AND: [repSaleWhere, { status: 'confirmed' }, dateRangeWhere(wide, 'saleDate')] },
+      where: { AND: [repSaleWhere, LIQUIDATION_SALE_WHERE, dateRangeWhere(wide, 'saleDate')] },
       select: REP_SALE_SELECT,
     }),
     loadLiquidationMercatoRows({ fileIds, range: wide, userWhere, viewerId }),

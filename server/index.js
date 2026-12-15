@@ -124,6 +124,7 @@ import repExternalLinksSaRoutes from './modules/scientific-reps/externalLinks.sa
 import orderLearningSaRoutes from './modules/orders/order-learning.sa.routes.js';
 import { startDofiedScheduler } from './modules/dofied/dofied.sync.js';
 import { scheduleYazenMatchForFiles, scheduleYazenMatchForUser, startYazenMatchOnBoot } from './lib/yazenOfficeMatch.js';
+import { startRepSaleReconcile } from './lib/repSaleReconcileTrigger.js';
 import { internalRouter as waGroupsInternalRoutes, adminRouter as waGroupsAdminRoutes, saRouter as waGroupsSaRoutes } from './modules/wa-groups/wa-groups.routes.js';
 
 dotenv.config();
@@ -5341,6 +5342,7 @@ if (process.env.VERCEL) {
     startDofiedScheduler();
     // مطابقة اليزن↔المكتب («بدون الفارمسي»): كل نطاق تغيّرت بصمته يُعاد بعد دقيقة من الإقلاع.
     startYazenMatchOnBoot();
+    startRepSaleReconcile(); // تأكيد طلبيات المندوبين من الملفات والمذاخر
     backfillWarehouseWaIds();
     // رسائل كروبات المندوبين الصامتة قطعتها إعادة التشغيل أثناء قراءتها ← تُعاد
     resumeListenInbox()
