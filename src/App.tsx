@@ -52,6 +52,7 @@ const _importStockLedger     = () => import('./pages/StockLedgerPage');
 const _importStockFlow       = () => import('./pages/StockFlowPage');
 const _importOfficeStock     = () => import('./pages/OfficeStockPage');
 const _importWarehouseRegistry = () => import('./pages/WarehouseRegistryPage');
+const _importClientRegistry   = () => import('./pages/ClientRegistryPage');
 const _importDistributorSales = () => import('./pages/DistributorSalesPage');
 const _importFileFilter          = () => import('./pages/FileFilterPage');
 const _importPharmacyAnalysis    = () => import('./pages/PharmacyAnalysisPage');
@@ -94,6 +95,7 @@ const StockLedgerPage         = lazyWithRetry(_importStockLedger);
 const StockFlowPage           = lazyWithRetry(_importStockFlow);
 const OfficeStockPage         = lazyWithRetry(_importOfficeStock);
 const WarehouseRegistryPage   = lazyWithRetry(_importWarehouseRegistry);
+const ClientRegistryPage      = lazyWithRetry(_importClientRegistry);
 const DistributorSalesPage    = lazyWithRetry(_importDistributorSales);
 const FileFilterPage          = lazyWithRetry(_importFileFilter);
 const PharmacyAnalysisPage    = lazyWithRetry(_importPharmacyAnalysis);
@@ -158,6 +160,7 @@ export type PageId =
   | 'stock-flow'
   | 'office-stock'
   | 'warehouse-registry'
+  | 'client-registry'
   | 'distributor-sales'
   | 'file-filter'
   | 'pharmacy-analysis'
@@ -753,6 +756,7 @@ function AppInner() {
     { id: 'stock-flow',      node: <StockFlowPage /> },
     { id: 'office-stock',    node: <OfficeStockPage /> },
     { id: 'warehouse-registry', node: <WarehouseRegistryPage /> },
+    { id: 'client-registry',    node: <ClientRegistryPage /> },
     { id: 'distributor-sales', node: <DistributorSalesPage /> },
     { id: 'file-filter',        node: <FileFilterPage /> },
     { id: 'pharmacy-analysis',  node: <PharmacyAnalysisPage /> },

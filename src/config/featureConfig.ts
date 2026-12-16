@@ -41,6 +41,7 @@ export const NAV_ITEMS: NavItemDef[] = [
   { id: 'stock-ledger',      labelAr: 'رصيد المذاخر',             icon: '📉', roles: [] },
   { id: 'stock-flow',        labelAr: 'تحريك المذاخر',            icon: '🔀', roles: [] },
   { id: 'warehouse-registry', labelAr: 'قاعدة المذاخر',           icon: '🏪', roles: ['office_employee'] },
+  { id: 'client-registry',    labelAr: 'قاعدة الزبائن',           icon: '📇', roles: ['office_employee'] },
   { id: 'office-stock',      labelAr: 'ستوك المكتب',              icon: '🏢', roles: ['admin','manager','company_manager','product_manager','office_manager','office_hr','office_employee','user'] },
   { id: 'distributor-sales', labelAr: 'تحليل الموزعين',             icon: '📦', roles: [] },
   { id: 'file-filter',       labelAr: 'تنقية الملفات',              icon: '🗂️', roles: ['admin','manager','company_manager','product_manager','office_manager','commercial_supervisor','commercial_team_leader','user','office_employee','office_hr'] },
@@ -86,6 +87,7 @@ export const FEATURE_PAGE_MAP: Record<string, string> = {
   stock_flow:         'stock-flow',
   office_stock:       'office-stock',
   warehouse_registry: 'warehouse-registry',
+  client_registry:    'client-registry',
   file_filter:        'file-filter',
   bonus_sales:        'bonus-sales',
   doctors_page:       'doctors',
@@ -122,6 +124,7 @@ export const PAGE_DESCRIPTIONS: Record<string, string> = {
   'sales-data':        'صفحة تحليل ستوكات المخازن — رفع ملفات Excel وعرض الجداول والتحليل',
   'stock-ledger':      'صفحة رصيد المذاخر — متابعة ما تبقّى فعلاً في كل مذخر: الستوك الافتتاحي + التعزيزات − المبيع، مع تنبيه إعادة الطلبية',
   'warehouse-registry': 'قاعدة المذاخر — كل مذخر بمحافظته وأسمائه البديلة (العناية = العناية الطبية = العناية المتميزة) ومندوبه التجاري؛ تُستعمل لتوحيد اسم المذخر في ملفات ميركاتو واللكوديشن ومبيع المكتب والستوك وطلبيات الكروبات، مع اقتراح الأسماء غير المعروفة لربطها بضغطة',
+  'client-registry':   'قاعدة الزبائن — سجل واحد باسم ثابت لكل صيدلية (المنطقة والمحافظة والموقع والملاحظات) تُجمع تحته مبيعات وإرجاع المكتب وميركاتو واللكوديشن والزيارات والطلبيات، مع نسب التغطية حسب المحافظة والمنطقة، وخريطة، وربط الأسماء غير المعروفة، ودمج المكرر',
   'office-stock':      'صفحة ستوك المكتب — رفع جرد مخزن المكتب (كل ايتم ووجباته وكمياته وتواريخ انتهائها) وحساب الرصيد الحالي تلقائياً: يُطرح كل ما خرج في ملفات مبيع المكتب (مبيع + بونص/فري + تعويض) ويُضاف الإرجاع، مع تنبيه النافد والمنخفض وقريب الانتهاء وبحث حسب الايتم أو الشركة أو الوجبة',
   'stock-flow':        'صفحة تحريك المذاخر — دورة شهرية لكل مذخر: الستوك الافتتاحي + التعزيز − الثانوي = الكمية المتحركة، موزّعة بين مبيع التجاري والعلمي والمذخر نفسه',
   'distributor-sales': 'رفع وتحليل ملفات Excel بتنسيق امازون / فريق — شهر3 / شهر4 / اعادة الفوترة',
@@ -349,6 +352,8 @@ export const OPT_IN_FEATURES: ReadonlySet<string> = new Set([
   'office_stock',
   // قاعدة المذاخر (2026-12-12)
   'warehouse_registry',
+  // قاعدة الزبائن (2026-12-17)
+  'client_registry',
   'wa_order_form',
   'rep_orders_ai_read',
   'bot_invoice_rep_orders',

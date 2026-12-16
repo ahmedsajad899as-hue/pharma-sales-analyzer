@@ -3649,6 +3649,10 @@ model OrderWarehouse {
   // ── قاعدة أسماء المذاخر (صفحة «قاعدة المذاخر») ──
   aliases         String[] @default([]) // أسماء بديلة: «العناية» = «العناية الطبية» = «العناية المتميزة» — مطابقة كل الملفات
   commercialRepId Int? // المندوب التجاري الخاص بالمذخر (User.id، بلا FK — راجع MANUAL_REFS)
+  areaName        String? // المنطقة والعنوان والموقع — صفحة «قاعدة الزبائن»
+  address         String?
+  latitude        Float?
+  longitude       Float?
   // ── الإرسال الآلي عبر البوت (warehouse-dispatch) ──
   channel            String    @default("cloud") // cloud = رقم البوت الرسمي | group = كروب عبر رقم الكروبات | manual = لا إرسال آلي
   waId               String? // phone مطبَّعاً (9647…) — مطابقة ردود المذخر الواردة
@@ -4170,4 +4174,74 @@ model RepSurveyCampaign {
 
   @@index([isActive, startsAt])
   @@map("rep_survey_campaigns")
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// قاعدة الزبائن الموحدة — سجل ثابت لكل صيدلية في المكتب (lib/clientRegistry.js).
+// لا يُكتب شيء في المبيعات/الزيارات/السيرفي: الربط بالاسم + المنطقة وقت القراءة.
+// الموقع والهاتف والعنوان الفارغة هنا تُقرأ من السيرفيات المرتبطة (RegisteredClientRef)،
+// وما يُكتب هنا يغلبها. المذاخر ليست هنا — سجلها OrderWarehouse («قاعدة المذاخر»).
+// ════════════════════════════════════════════════════════════════════════════
+model RegisteredClient {
+  id           Int      @id @default(autoincrement())
+  officeId     Int
+  kind         String   @default("pharmacy") // pharmacy | hospital | other
+  name         String
+  areaName     String?
+  province     String? // فارغ = محافظة المنطقة
+  address      String?
+  phone        String?
+  ownerName    String?
+  notes        String?
+  latitude     Float?
+  longitude    Float?
+  status       String   @default("active") // active | closed
+  mergedIntoId Int? // دُمج في سجل آخر — الصف يبقى فيُفك الدمج بإفراغه
+  notSameIds   Int[]    @default([]) // «ليسا نفس الصيدلية» — لا يُقترح دمجهما ثانيةً
+  source       String   @default("manual") // survey | field | files | manual
+  createdById  Int?
+  updatedById  Int?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  refs  RegisteredClientRef[]
+  names RegisteredClientName[]
+
+  @@index([officeId])
+  @@index([mergedIntoId])
+  @@map("registered_clients")
+}
+
+// صف السيرفي الذي يخص هذا الزبون: survey = MasterSurveyPharmacy.id، field = RepFieldSurveyEntry.id
+model RegisteredClientRef {
+  id       Int    @id @default(autoincrement())
+  officeId Int
+  source   String // survey | field
+  refId    Int
+  clientId Int
+
+  client RegisteredClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@unique([officeId, source, refId])
+  @@index([clientId])
+  @@map("registered_client_refs")
+}
+
+// قرار مؤكَّد: هذا الاسم بهذه المنطقة (كما يرد في الملفات) = هذا الزبون. clientId فارغ = ليس صيدلية، لا يُسأل عنه.
+model RegisteredClientName {
+  id          Int      @id @default(autoincrement())
+  officeId    Int
+  nameKey     String // pharmacyKey(rawName)
+  areaKey     String   @default("")
+  rawName     String
+  areaName    String?
+  clientId    Int?
+  createdById Int?
+  createdAt   DateTime @default(now())
+
+  client RegisteredClient? @relation(fields: [clientId], references: [id], onDelete: Cascade)
+
+  @@unique([officeId, nameKey, areaKey])
+  @@index([clientId])
+  @@map("registered_client_names")
 }
