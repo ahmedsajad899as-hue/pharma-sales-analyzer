@@ -104,6 +104,30 @@ async function unassignedCompanyRepIds(manager) {
     .map(r => r.id));
 }
 
+/**
+ * من يراهم مدير الشركة في «المستخدمين» ويعدّلهم: تابعوه + مندوبو شركته بلا تيم ليدر.
+ * «مدير المسوقين» (company_manager بسجل repKind='pharmacy') يرى المسوقين وحدهم: لا مندوب
+ * علمي ولا تيم ليدر علمي، ولو كان مربوطاً به أو شركته الرئيسية من شركاته (طلب 2026-12-16).
+ */
+async function companyManagerMemberIds(manager) {
+  const [me, subs] = await Promise.all([
+    prisma.user.findUnique({ where: { id: manager.id }, select: { linkedRep: { select: { repKind: true } } } }),
+    hierarchySubordinateIds(manager.id),
+  ]);
+  if (me?.linkedRep?.repKind !== PHARMACY_KIND) {
+    const unassigned = await unassignedCompanyRepIds(manager);
+    return { ids: new Set([...subs, ...unassigned]), unassigned };
+  }
+  const rows = await prisma.user.findMany({
+    where: { id: { in: [...subs] } },
+    select: { id: true, role: true, linkedRep: { select: { repKind: true } } },
+  });
+  const ids = new Set(rows
+    .filter(u => !['scientific_rep', 'team_leader'].includes(u.role) || u.linkedRep?.repKind === PHARMACY_KIND)
+    .map(u => u.id));
+  return { ids, unassigned: new Set() };
+}
+
 async function canManage(manager, targetUserId) {
   if (!targetUserId || targetUserId === manager.id) return false;
   if (READ_ONLY_ROLES.has(manager.role)) return false;
@@ -112,8 +136,7 @@ async function canManage(manager, targetUserId) {
     if (!target || OFFICE_LEVEL_ROLES.has(target.role)) return false;
   }
   if (manager.role === 'company_manager') {
-    if ((await hierarchySubordinateIds(manager.id)).has(targetUserId)) return true;
-    return (await unassignedCompanyRepIds(manager)).has(targetUserId);
+    return (await companyManagerMemberIds(manager)).ids.has(targetUserId);
   }
   const companyIds = await getManagerCompanyIds(manager.id, manager.role);
   return verifyInSameCompany(companyIds, targetUserId, isOfficeWide(manager.role));
@@ -424,9 +447,9 @@ export async function listCompanyMembers(req, res, next) {
     if (req.user.role === 'company_manager') {
       // فقط من تحته في التسلسل الإداري
       // + المندوبون الجدد في شركته بلا تيم ليدر (يعيّن لهم تيم ليدر من هنا)
-      const [subSet, newReps] = await Promise.all([hierarchySubordinateIds(managerId), unassignedCompanyRepIds(req.user)]);
-      unassignedIds = newReps;
-      const subIds = [...new Set([...subSet, ...newReps])];
+      const visible = await companyManagerMemberIds(req.user);
+      unassignedIds = visible.unassigned;
+      const subIds = [...visible.ids];
       if (subIds.length === 0) return res.json({ success: true, data: [] });
       where = { id: { in: subIds } };
     } else {
