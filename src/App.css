@@ -3767,6 +3767,43 @@ select.comm-input { cursor: pointer; }
 .rfs-area-pick label.is-on { background: var(--c-accent-light); border-color: var(--c-accent); }
 .rfs-area-pick label > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .rfs-area-pick small { color: var(--c-text-muted); }
+/* أسماء المنطقة ومواقعها */
+.rfs-area-open { all: unset; cursor: pointer; text-decoration: underline dotted; text-underline-offset: 4px; }
+.rfs-area-open:hover { color: var(--c-accent); }
+.rfs-area-open:focus-visible, .rfs-place-main:focus-visible, .rfs-place-more:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; border-radius: 4px; }
+.rfs-modal.rfs-places-modal { max-width: 1200px; width: 96vw; height: calc(100vh - 40px); }
+.rfs-places-modal > .modal-body { display: flex; flex-direction: column; gap: 10px; }
+.rfs-places-modal h2 small { font-size: 13px; font-weight: 500; margin-inline-start: 6px; }
+.rfs-places-bar, .rfs-places-near, .rfs-places-compare, .rfs-places-merge, .rfs-places-foot, .rfs-places-kinds { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; }
+.rfs-places-bar .form-input { width: 220px; }
+.rfs-places-check { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.rfs-places-compare { gap: 8px 16px; padding: 8px 12px; border-radius: 8px; background: var(--c-bg); }
+.rfs-places-merge { margin-inline-start: auto; }
+.rfs-places-compare i, .rfs-places-group i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-inline-end: 6px; }
+.rfs-places { flex: 1; min-height: 320px; display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 12px; }
+.rfs-places-map-wrap { order: 2; display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.rfs-places-map { flex: 1; min-height: 240px; border: 1px solid var(--c-border-light); border-radius: 10px; z-index: 0; }
+.rfs-places-list { display: flex; flex-direction: column; gap: 8px; min-height: 0; }
+.rfs-places-rows { flex: 1; min-height: 0; overflow-y: auto; border: 1px solid var(--c-border-light); border-radius: 10px; }
+.rfs-places-group { position: sticky; top: 0; z-index: 1; padding: 8px 12px; font-size: 13px; font-weight: 700; background: #f3f6fb; }
+.rfs-place { display: flex; align-items: center; border-bottom: 1px solid var(--c-border-light); }
+.rfs-place.is-on { background: var(--c-accent-light); }
+.rfs-place-main { all: unset; flex: 1; min-width: 0; cursor: pointer; padding: 8px 12px; overflow-wrap: anywhere; font-size: 13.5px; }
+.rfs-place .rfs-place-main, .rfs-place .rfs-place-main:hover { box-shadow: none !important; background: none !important; transform: none !important; }
+.rfs-place-main small { display: block; color: var(--c-text-muted); font-size: 12px; }
+.rfs-place-main em { font-style: normal; color: #b45309; }
+.rfs-place-more { all: unset; cursor: pointer; padding: 8px 12px; font-size: 12px; color: var(--c-accent); }
+.rfs-place-label { font-size: 12px; padding: 2px 8px; pointer-events: none; }
+@media (max-width: 768px) {
+  .rfs-modal.rfs-places-modal { height: 92vh; }
+  .rfs-places { display: flex; flex-direction: column; flex: none; }
+  .rfs-places-map-wrap { order: 0; }
+  .rfs-places-map { flex: none; height: 42vh; }
+  .rfs-places-rows { overflow: visible; }
+  .rfs-places-merge { margin-inline-start: 0; }
+  .rfs-places-near { flex-wrap: nowrap; overflow-x: auto; flex-shrink: 0; }
+  .rfs-places-near > * { flex-shrink: 0; }
+}
 .rfs-list-controls { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .rfs-list-controls .section-title { margin: 0; }
 .rfs-filters { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
