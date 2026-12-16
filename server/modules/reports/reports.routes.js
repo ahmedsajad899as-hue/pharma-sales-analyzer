@@ -12,6 +12,8 @@ import { saleValueUSD } from '../sales/sales.repository.js';
 import prisma from '../../lib/prisma.js';
 import { resolveEffectiveAreaIds } from '../../lib/areaScope.js';
 import { buildItemScopeFilter } from '../../lib/itemScope.js';
+import { provinceMarketersItemIds } from '../../lib/marketersManagerScope.js';
+import { OFFICE_SCOPED_ROLES } from '../../lib/officeScope.js';
 import { extractCompanyFromCode, isPlaceholderCompanyValue } from '../../lib/companyResolver.js';
 import { normalizeItemKey } from '../../lib/itemResolver.js';
 import { PROVINCE_COLUMN_ALIASES, extractRawColumnValue, buildProvinceLookup, matchProvinceName } from '../../lib/provinces.js';
@@ -322,7 +324,12 @@ router.get('/overall', async (req, res) => {
     // اختيار شريحة شركة غيره)، فيُستثنى دوره من هذا التقييد في هذه الشاشة فقط —
     // teamCompanyFilter أدناه يبقى يعزل مبيع الشريحة المختارة عند الحاجة.
     const isCompanyManager = userRole === 'company_manager';
-    const effectiveItemScope = (rawApplied || isCompanyManager) ? {} : itemScopeFilter;
+    // marketersItems=1 («مسوقين المحافظات»): مبيع المكتب للمحافظات بكل ايتمات مدير المسوقين،
+    // ومنها ما لا مدير شركة له — جدول المحافظة أدناه كان يُسقطها (طلب 2026-12-16). إدارة المكتب
+    // ترى الرقم نفسه الذي يراه مدير المسوقين، بلا قائمة ايتماتها ولا مناطقها.
+    const marketersItemIds = String(req.query.marketersItems ?? '') === '1' ? await provinceMarketersItemIds(userId) : null;
+    const officeWideView = isCompanyManager || (!!marketersItemIds && OFFICE_SCOPED_ROLES.has(userRole));
+    const effectiveItemScope = (rawApplied || officeWideView) ? {} : itemScopeFilter;
     // «التحليل الشامل» مُستثنى عمداً من خاصية الحجب (BlockedArea/Item/
     // CommercialRep/Pharmacy) — بطلب صريح: الحجب يخصّ تقرير «علمي» فقط
     // (resolveSciRepSales في scientific-reps.service.js)، ولا يجوز أن يمسّ
@@ -336,7 +343,7 @@ router.get('/overall', async (req, res) => {
     // مدير الشركة مُستثنى من قيد المناطق أيضاً هنا (نفس استثناء نطاق الايتمات
     // أعلاه) — وإلا يبقى مقيَّداً بمناطقه الشخصية على ملف مُشارَك معه لا يملكه،
     // فيعرض رقماً أقل من مبيع شركته/تيمه الفعلي رغم اختيار شريحته هو تحديداً.
-    if (!rawApplied && !isCompanyManager && userId && parsedFileIds.length > 0) {
+    if (!rawApplied && !officeWideView && userId && parsedFileIds.length > 0) {
       const sharedFiles = await prisma.uploadedFile.count({
         where: { id: { in: parsedFileIds }, NOT: { userId }, fileShares: { some: { userId } } },
       });
@@ -456,6 +463,7 @@ router.get('/overall', async (req, res) => {
         ...(generalRepIds.length ? [{ representativeId: { in: generalRepIds } }] : []),
       ] });
     }
+    if (marketersItemIds) teamAnd.push({ itemId: { in: marketersItemIds } });
     const teamCompanyFilter = teamAnd.length ? { AND: teamAnd } : {};
     const baseWhere = {
       isHidden: false,
@@ -679,7 +687,7 @@ router.get('/overall', async (req, res) => {
         ? UNASSIGNED_COMPANY
         : (s.item?.id != null ? itemIdToTeamName.get(s.item.id) : null) ?? UNASSIGNED_COMPANY;
 
-      if (provinceName && teamName !== UNASSIGNED_COMPANY) {
+      if (provinceName && (marketersItemIds || teamName !== UNASSIGNED_COMPANY)) {
         if (!provinceMap.has(provinceName)) provinceMap.set(provinceName, { provinceName, totalQuantity: 0, totalValue: 0 });
         const pr = provinceMap.get(provinceName);
         pr.totalQuantity += qty;

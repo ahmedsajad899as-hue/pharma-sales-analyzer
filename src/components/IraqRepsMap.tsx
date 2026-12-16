@@ -307,6 +307,9 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
   const { user } = useAuth();
   // مدير الشركة: مبيع تيمه فقط — لا بقية شركات المكتب
   const ownTeamId = user?.role === 'company_manager' ? user.id : null;
+  // مدير شركة يفتح «المسوقين» يبقى على مبيع تيمه؛ مدير المسوقين وإدارة المكتب: ايتمات المسوقين كلها
+  const marketerItems = marketersOnly || (marketers && !ownTeamId);
+  const salesKind = useRef(marketerItems);
   const [repData, setRepData] = useState<RepProvinceRow[]>([]);
   // نافذة ربط المسوّق باسمه في ملف المسوقين (MarketerFileNameLinkModal) — linkRev يعيد جلب أرقامهم بعد الحفظ
   const [linkRep, setLinkRep] = useState<{ id: number; name: string; province: string } | null>(null);
@@ -388,9 +391,12 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     const ac = new AbortController();
     const cacheable = monthKey !== 'custom';
     // s2: مبيع المكتب وحده (officeOnly) — مخبأ s القديم كان يشمل ميركاتو واللكوديشن
-    const keyOf = (mk: string) => `s2|${tok}|${ownTeamId ?? ''}|${fileKey}|${mk}`;
+    // m = المسوقون: ايتمات مدير مسوقي المحافظات كلها (marketersItems)، لا ايتمات مدراء الشركات وحدها
+    const keyOf = (mk: string) => `s2|${marketerItems ? 'm' : ''}|${tok}|${ownTeamId ?? ''}|${fileKey}|${mk}`;
     const hit = cacheable ? cacheGet(keyOf(monthKey)) : undefined;
     if (hit) { setSalesRows(unpackSales(hit.v)); setLoadingSales(false); }
+    else if (salesKind.current !== marketerItems) setSalesRows(EMPTY_SALES); // لا يبقى رقم العرض الآخر
+    salesKind.current = marketerItems;
     // قبل حسم الشهر الافتراضي لا نجلب شيئاً — كان طلب «الكل» يُطلق ثم يُلغى ويهدر وقت السيرفر.
     if (!ready || !fileIds.length) {
       if (!fileIds.length) setSalesRows(EMPTY_SALES);
@@ -403,6 +409,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     const fetchSales = async (p: URLSearchParams, fresh = false): Promise<SalesRows> => {
       // مبيع المحافظة = ملفات المكتب فقط، كرقم المندوب نفسه (لا ميركاتو ولا ملف اللكوديشن)
       p.set('officeOnly', '1');
+      if (marketerItems) { p.set('marketersItems', '1'); p.delete('teamManagerId'); }
       const h = fresh ? { ...H, 'X-Heavy-Fresh': '1' } : H;
       const [saleRes, retRes] = await Promise.all([
         fetchRetry(`/api/reports/overall?${p}&recordType=sale`, { headers: h, signal: ac.signal }),
@@ -466,7 +473,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     })();
     return () => { dead = true; ac.abort(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fileKey, monthKey, tok, ready, ownTeamId]);
+  }, [fileKey, monthKey, tok, ready, ownTeamId, marketerItems]);
 
   // ── المندوبون العلميون بكل محافظة (بالتوازي مع المبيع) ─────────────────────
   useEffect(() => {

@@ -14,6 +14,7 @@ import bcrypt from 'bcryptjs';
 import prisma from './lib/prisma.js';
 import { ensurePrimaryCompanies } from './lib/ensurePrimaryCompanies.js';
 import { hasNonProvinceSubordinates } from './lib/provinceScope.js';
+import { detachScientificFromMarketerManagers } from './lib/companyManagerLink.js';
 import { autoEnrollAllReps, cleanForeignManagerLinks, detachMarketersFromTeams } from './modules/province-teams/province-teams.service.js';
 import { clearStaleMarketerKind } from './modules/admin-users/admin-users.controller.js';
 import { backfillSalesDataFileOfficeSync } from './lib/backfillSalesDataFileOfficeSync.js';
@@ -5303,6 +5304,8 @@ if (process.env.VERCEL) {
     // مسوقون سابقون صاروا موظفي مكتب وغيره: أزل علامة «فارمسي» عن سجل مندوبهم
     clearStaleMarketerKind()
       .catch(e => console.error('[clearStaleMarketerKind]', e.message));
+    detachScientificFromMarketerManagers()
+      .catch(e => console.error('[detachScientificFromMarketerManagers]', e.message));
     // المسوقون خارج فرق العلميين أولاً: مقاعدهم تُحرَّر قبل تسجيل العلميين (idempotent)
     detachMarketersFromTeams()
       .then(r => { if (r.assignments || r.leaders) console.log(`✓ أُخرج المسوقون من فرق المحافظات: ${r.assignments} تعيين، ${r.leaders} قائد، ${r.links} رابط`); })

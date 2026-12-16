@@ -38,6 +38,14 @@ export async function resolveEffectiveItemIds(userId) {
 const normalizedCatalog = () => versionMemo('ref:itemKeys', async () =>
   (await prisma.item.findMany({ select: { id: true, name: true } })).map(i => ({ id: i.id, key: normalizeItemKey(i.name || '') })));
 
+/** نفس الدواء بكل صفوف Item التي تحمل اسمه المطبَّع (كتالوج ومؤقت ولكل حساب). */
+export async function expandItemIdsByName(ids) {
+  const idSet = new Set(ids);
+  const catalog = await normalizedCatalog();
+  const keys = new Set(catalog.filter(i => idSet.has(i.id)).map(i => i.key).filter(Boolean));
+  return [...new Set([...idSet, ...catalog.filter(i => keys.has(i.key)).map(i => i.id)])];
+}
+
 async function resolveEffectiveItemIdsRaw(userId) {
 
   const assigned = await prisma.userItemAssignment.findMany({

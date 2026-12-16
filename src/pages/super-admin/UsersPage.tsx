@@ -1017,8 +1017,11 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
       const cas = u.companyAssignments ?? [];
       return (cas.find(a => a.isPrimary) ?? cas[0])?.company?.name ?? '';
     };
+    // مدير المسوقين: موظفوه مسوقون فقط — لا يُعرض عليه علمي (المحفوظ خطأً يبقى ظاهراً ليُلغى)
+    const savedSubIds = new Set((detail.subordinatesOfUser ?? []).map(a => a.userId));
+    const marketersOnly = detail.role === 'company_manager' && isMarketer(detail);
     const employeeCandidates = users
-      .filter(u => u.id !== detail.id)
+      .filter(u => u.id !== detail.id && (!marketersOnly || isMarketer(u) || savedSubIds.has(u.id)))
       .slice()
       .sort((a, b) => {
         const officeA = OFFICE_SCOPED_ROLES.has(a.role) ? 0 : 1;
@@ -2206,7 +2209,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
             const shown = candidates.filter(u => !q || (u.displayName || u.username).toLowerCase().includes(q));
             // تجميع حسب الدور بترتيب ROLES — المدراء الأعلى أولاً
             const roleOrder = (r: string) => { const i = ROLES.findIndex(x => x.value === r); return i < 0 ? 999 : i; };
-            const groups = Object.entries(shown.reduce<Record<string, UserRow[]>>((acc, u) => { (acc[u.role] ||= []).push(u); return acc; }, {}))
+            const groups = Object.entries(shown.reduce<Record<string, UserRow[]>>((acc, u) => { (acc[formRoleOf(u)] ||= []).push(u); return acc; }, {}))
               .sort(([a], [b]) => roleOrder(a) - roleOrder(b));
             return (
             <div>
@@ -2307,7 +2310,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
                       <ChipGrid min={190}>
                         {list.map(u => (
                           <Chip key={u.id} checked={draftSubIds.includes(u.id)} label={u.displayName || u.username}
-                            sub={ROLES.find(r => r.value === u.role)?.label || u.role}
+                            sub={roleLabelOf(u)}
                             onChange={on => setDraftSubIds(prev => on ? (prev.includes(u.id) ? prev : [...prev, u.id]) : prev.filter(x => x !== u.id))} />
                         ))}
                       </ChipGrid>
@@ -2442,7 +2445,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
                       </div>
                       <div style={{ minWidth: 0 }}>
                         <div style={{ fontSize: 13, fontWeight: 700, color: '#e0e8f4', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{detail.displayName || detail.username}</div>
-                        <div style={{ fontSize: 10.5, color: '#8fa0be' }}>{ROLES.find(r => r.value === detail.role)?.label || detail.role}</div>
+                        <div style={{ fontSize: 10.5, color: '#8fa0be' }}>{roleLabelOf(detail)}</div>
                       </div>
                     </div>
 

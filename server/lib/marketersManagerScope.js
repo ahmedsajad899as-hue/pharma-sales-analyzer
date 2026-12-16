@@ -7,6 +7,50 @@ import prisma from './prisma.js';
 import { normalizeAreaName } from './itemResolver.js';
 import { userHasAllAreas } from './areaScope.js';
 import { PHARMACY_KIND, marketersManagerCoverage } from './pharmacyRep.js';
+import { resolveEffectiveItemIds, expandItemIdsByName } from './itemScope.js';
+
+/**
+ * ايتمات «مسوقين المحافظات» (طلب 2026-12-16): المعيَّنة لمدير مسوقي المحافظات في مكتب المُشاهِد،
+ * سواء كان لها مدير شركة أم لا. بلا ايتمات محددة له = كل ايتمات شركاته (دلالة تبويب «الايتمات»).
+ * @param {number|null} viewerId
+ * @returns {Promise<number[]|null>} null = لا مدير مسوقي محافظات في المكتب
+ */
+export async function provinceMarketersItemIds(viewerId) {
+  if (!viewerId) return null;
+  const viewer = await prisma.user.findUnique({ where: { id: viewerId }, select: { officeId: true } });
+  const managers = await prisma.user.findMany({
+    where: {
+      role: 'company_manager',
+      linkedRep: { is: { repKind: PHARMACY_KIND } },
+      isActive: true,
+      OR: [{ id: viewerId }, ...(viewer?.officeId != null ? [{ officeId: viewer.officeId }] : [])],
+    },
+    select: { id: true, companyAssignments: { select: { companyId: true } } },
+  });
+  // مدير المسوقين نفسه يرى ايتماته هو، لا ايتمات زميل له في المكتب
+  let chosen = managers.filter(m => m.id === viewerId);
+  if (!chosen.length) {
+    // من يدير محافظات (بالتعيين أو بمناطقه)؛ ومن يديرها مع بغداد احتياط فقط
+    const scoped = [];
+    for (const m of managers) scoped.push({ m, scope: await loadMarketersManagerScope(m.id) });
+    const provincial = scoped.filter(x => x.scope?.provinces.length);
+    const only = provincial.filter(x => !x.scope.baghdad);
+    chosen = (only.length ? only : provincial).map(x => x.m);
+  }
+  if (!chosen.length) return null;
+  const out = new Set();
+  for (const m of chosen) {
+    let ids = await resolveEffectiveItemIds(m.id);
+    if (!ids) {
+      const items = await prisma.item.findMany({
+        where: { scientificCompanyId: { in: m.companyAssignments.map(c => c.companyId) } }, select: { id: true },
+      });
+      ids = await expandItemIdsByName(items.map(i => i.id));
+    }
+    for (const id of ids) out.add(id);
+  }
+  return [...out];
+}
 
 /**
  * @param {number|null} userId
