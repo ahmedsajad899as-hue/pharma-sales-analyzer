@@ -1391,12 +1391,6 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                           {n?.leader
                             ? <>{nameBtn(n.leader.id, n.leader.name, c.name, { leader: true })}<span style={{ fontSize: 12, fontWeight: 600, color: '#475569', marginInlineStart: 6 }}>{c.name}</span></>
                             : <span style={{ fontSize: 14, fontWeight: 800, color: '#334155' }}>{c.name}</span>}
-                          {/* المسوقون: مبيع المحافظة بجانب اسمها (طلب 2026-12-16)، إضافةً لعمود المبيع */}
-                          {marketers && c.total !== 0 && (
-                            <span title={`مبيع المكتب إلى ${c.name}`} style={{ marginInlineStart: 10, padding: '1px 8px', borderRadius: 999, background: '#dbe7fd', fontSize: 12.5, fontWeight: 800, color: valColor(c.total) ?? '#1f4fb4' }}>
-                              <bdi dir="ltr">{fmtVal(c.total)}</bdi> <span style={{ fontSize: 10, fontWeight: 600 }}>{currencyLabel}</span>
-                            </span>
-                          )}
                           {isMobile && !n?.reps.length && <span style={{ fontSize: 11.5, color: '#64748b', marginInlineStart: 8 }}>لا يوجد {repWord}</span>}
                         </td>
                         {!isMobile && (
@@ -1433,7 +1427,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                             </td>
                             {/* الشركات أفقياً في سطر واحد ومحاذاة واحدة لكل المندوبين */}
                             {showCompany && <td style={{ ...cell, whiteSpace: 'nowrap', fontSize: isMobile ? 14 : 12, fontWeight: isMobile ? 700 : 600, color: '#475569' }}>{r.company || dash}</td>}
-                            <td style={{ ...num, ...sep, paddingTop: 4, paddingBottom: 4, color: valColor(r.sales) ?? (isMobile ? '#0f172a' : '#334155') }}>{r.sales ? fmtVal(r.sales) : dash}</td>
+                            <td style={{ ...num, ...sep, paddingTop: 4, paddingBottom: 4, color: valColor(r.sales) ?? (isMobile ? '#0f172a' : '#334155') }}>{/* المسوق: رقمه في عمود اللكوديشن وحده (طلب 2026-12-16) */}{marketers && hasCond ? null : r.sales ? fmtVal(r.sales) : dash}</td>
                             {hasCond && <td style={{ ...num, ...sep, paddingTop: 4, paddingBottom: 4, color: valColor(r.cond) ?? (isMobile ? '#0f172a' : '#334155') }}>{r.cond ? fmtVal(r.cond) : dash}</td>}
                           </tr>
                         );
