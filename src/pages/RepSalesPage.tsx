@@ -308,6 +308,11 @@ export default function RepSalesPage() {
       <div className="ro-bar">
         <button className="btn btn--primary btn--sm" onClick={() => setEditing('new')}><Plus size={15} /> تسجيل مبيع</button>
         {periodPicker}
+        <select className="form-input ro-select rs-type" aria-label="نوع الطلبية" value={typeFilter ?? ''} onChange={e => setTypeFilter((e.target.value || null) as SaleType | 'none' | null)}>
+          <option value="">كل الأنواع ({anyType.length})</option>
+          {SALE_TYPES.map(t => <option key={t.key} value={t.key}>{t.label} ({typeCounts[t.key]})</option>)}
+          {(typeCounts.none > 0 || typeFilter === 'none') && <option value="none">بلا نوع ({typeCounts.none})</option>}
+        </select>
         {isManager && (
           <select className="form-input ro-select" aria-label="المندوب" value={repFilter} onChange={e => setRepFilter(e.target.value)}>
             <option value="">كل المندوبين</option>
@@ -329,14 +334,6 @@ export default function RepSalesPage() {
 
       {err && <div className="ro-note ro-note--warn">⚠️ {err}</div>}
       {data?.truncated && <div className="ro-note ro-note--warn">⚠️ النتائج أكثر من الحد المعروض والمجاميع ناقصة — اختر فترة أقصر.</div>}
-
-      <div className="rs-filter" role="group" aria-label="نوع الطلبية">
-        <button className={`ro-chip ${!typeFilter ? 'is-active' : ''}`} onClick={() => setTypeFilter(null)}>الكل <b>{anyType.length}</b></button>
-        {SALE_TYPES.map(t => (
-          <button key={t.key} className={`ro-chip ${typeFilter === t.key ? 'is-active' : ''}`} onClick={() => setTypeFilter(f => (f === t.key ? null : t.key))}><t.icon size={13} /> {t.label} <b>{typeCounts[t.key]}</b></button>
-        ))}
-        {(typeCounts.none > 0 || typeFilter === 'none') && <button className={`ro-chip ${typeFilter === 'none' ? 'is-active' : ''}`} onClick={() => setTypeFilter(f => (f === 'none' ? null : 'none'))}>بلا نوع <b>{typeCounts.none}</b></button>}
-      </div>
 
       <div className="rs-tabs" role="tablist">
         <button role="tab" aria-selected={activeTab === 'list'} className={activeTab === 'list' ? 'is-active' : ''} onClick={() => pickTab('list')}>المبيعات</button>
@@ -398,14 +395,14 @@ export default function RepSalesPage() {
             <button className={`ro-chip ${view === 'all' ? 'is-active' : ''}`} onClick={() => setView('all')}>الكل <b>{filtered.length}</b></button>
             <button className={`ro-chip ${view === 'confirmed' ? 'is-active' : ''}`} onClick={() => setView('confirmed')}>مؤكد <b>{totals.confirmed.count}</b></button>
             <button className={`ro-chip ${view === 'pending' ? 'is-active' : ''}`} onClick={() => setView('pending')}>غير مؤكد <b>{totals.pending.count}</b></button>
-            <button className={`ro-chip ${view === 'cancelled' ? 'is-active' : ''}`} onClick={() => setView('cancelled')}>لم تتم <b>{totals.cancelled}</b></button>
+            {(totals.cancelled > 0 || view === 'cancelled') && <button className={`ro-chip ${view === 'cancelled' ? 'is-active' : ''}`} onClick={() => setView('cancelled')}>لم تتم <b>{totals.cancelled}</b></button>}
           </div>
 
           {days.map(([day, list]) => (
             <section key={day} className="rs-day">
               <h3 className="rs-day__title">
                 <span>{dayTitle(day)}</span>
-                <span className="rs-cell-sub">{list.length} · مؤكد {fmtMoney(list.filter(s => s.status === 'confirmed').reduce((sum, s) => sum + saleValue(s), 0))}</span>
+                <span className="rs-cell-sub">{list.length}</span>
               </h3>
               {list.map(s => (
                 <SaleCard
@@ -621,35 +618,27 @@ function SaleCard({ sale: s, open, showRep, wait, onToggle, onConfirm, onEdit, o
   onToggle: () => void; onConfirm: () => void; onEdit: () => void; onDelete: () => void;
   onStatus: (st: Status) => void; onAttach: (f: File) => void; onRemoveImage: () => void; onPreview: (src: string) => void;
 }) {
-  const value = saleValue(s);
   const type = typeOf(s.saleType);
+  const canConfirm = s.status === 'pending' && s.canEdit;
   const canAttach = usesInvoice(s) && s.status === 'confirmed' && (!s.invoiceImage || s.canEdit);
   return (
     <article className={`rs-card rs-card--${s.status}`}>
-      <div className="rs-card__head">
-        <button type="button" className="rs-card__summary" aria-expanded={open} onClick={onToggle}>
+      <button type="button" className="rs-card__summary" aria-expanded={open} onClick={onToggle}>
+        <span className="rs-card__main">
           <span className="rs-card__title">
             <span className="ro-strong">{s.pharmacyName}</span>
             {s.areaName && <span className="ro-muted"> — {s.areaName}</span>}
           </span>
-          <span className="rs-card__meta">
-            <span className={`rs-badge rs-badge--${s.status}`}>{STATUS_LABEL[s.status]}</span>
-            {type && <span className="rs-badge rs-badge--type"><type.icon size={11} /> {type.label}</span>}
-            {s.order && s.status === 'pending' && <span>{s.order.sentAt ? 'أُرسلت للمذخر' : 'لم تُرسل للمذخر'}</span>}
-            {missingInvoice(s) && <span className="rs-badge">بلا فاتورة</span>}
-            {s.status === 'pending' && s.canEdit && wait && <span>التأكيد بعد {wait}</span>}
-            {showRep && <span>{s.repName}</span>}
-            <b className="rs-card__value">{fmtMoney(value)}</b>
-            <ChevronDown size={14} className={`rs-chevron ${open ? 'is-open' : ''}`} />
-          </span>
-          {s.fileNote && s.status !== 'cancelled' && <span className="rs-card__note">{s.fileNote}</span>}
-        </button>
-        {s.status === 'pending' && s.canEdit && (!wait || usesInvoice(s)) && (
-          <button className={`btn btn--sm rs-card__confirm ${wait ? 'btn--secondary' : 'btn--primary'}`} onClick={onConfirm}>
-            {wait ? <><Camera size={14} /> الفاتورة</> : <><Check size={14} /> تأكيد</>}
-          </button>
-        )}
-      </div>
+          {(type || showRep) && (
+            <span className="rs-card__meta">
+              {type && <span className="rs-card__type"><type.icon size={12} /> {type.label}</span>}
+              {showRep && <span>{s.repName}</span>}
+            </span>
+          )}
+        </span>
+        <span className={`rs-badge rs-badge--${s.status}`}>{STATUS_LABEL[s.status]}</span>
+        <ChevronDown size={14} className={`rs-chevron ${open ? 'is-open' : ''}`} />
+      </button>
 
       {open && (
         <div className="rs-card__body">
@@ -670,11 +659,11 @@ function SaleCard({ sale: s, open, showRep, wait, onToggle, onConfirm, onEdit, o
           </div>
 
           <dl className="ro-info">
-            {s.order && <><dt>طلبية المذخر</dt><dd>#{s.order.id} في «طلبيات المذاخر»</dd></>}
+            {s.order && <><dt>طلبية المذخر</dt><dd>#{s.order.id}{s.status === 'pending' ? (s.order.sentAt ? ' — أُرسلت للمذخر' : ' — لم تُرسل للمذخر') : ''}</dd></>}
             {s.warehouseName && <><dt>المذخر</dt><dd>{s.warehouseName}</dd></>}
             {s.invoiceNumber && <><dt>رقم الفاتورة</dt><dd>{s.invoiceNumber}</dd></>}
             {s.notes && <><dt>ملاحظات</dt><dd>{s.notes}</dd></>}
-            <dt>سجّله</dt><dd>{s.repName}</dd>
+            {showRep && <><dt>سجّله</dt><dd>{s.repName}</dd></>}
             {s.confirmedAt && <><dt>التأكيد</dt><dd>{fmtDay(s.confirmedAt)}{s.confirmedBy ? ` — ${s.confirmedBy}` : ''} ({s.autoConfirmed && s.saleType ? AUTO_SOURCE[s.saleType] : s.invoiceImage ? 'بالفاتورة' : 'بالأرقام'})</dd></>}
           </dl>
 
@@ -684,6 +673,14 @@ function SaleCard({ sale: s, open, showRep, wait, onToggle, onConfirm, onEdit, o
               {s.canEdit && s.saleType !== 'condition' && <button className="ro-link" onClick={onRemoveImage}><X size={13} /> حذف الصورة</button>}
             </div>
           )}
+
+          {s.fileNote && s.status !== 'cancelled' && <div className="rs-wait-note">{s.fileNote}</div>}
+          {canConfirm && (!wait || usesInvoice(s)) && (
+            <button className="btn btn--primary rs-card__confirm" onClick={onConfirm}>
+              {wait ? <><Camera size={15} /> تأكيد بالفاتورة</> : <><Check size={15} /> {usesInvoice(s) ? 'تأكيد أو إرفاق الفاتورة' : 'تأكيد'}</>}
+            </button>
+          )}
+          {canConfirm && wait && <span className="rs-hint">{usesInvoice(s) ? 'التأكيد بلا فاتورة' : 'التأكيد'} بعد {wait}</span>}
 
           <div className="rs-card__actions">
             {canAttach && (
