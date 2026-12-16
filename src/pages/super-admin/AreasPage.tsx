@@ -2,11 +2,14 @@ import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useSta
 import type { DragEvent } from 'react';
 import { useSuperAdmin } from '../../context/SuperAdminContext';
 import { Modal, Spinner, UI, btnStyle } from './OfficesPage';
+import { areaTreeInfo, compareAreaNames, orderAreaTree } from '../../lib/areaTree';
 
-interface Area { id: number; name: string; provinceId: number | null; provinceConflict?: string | null; subProvinceId: number | null; userId: number | null; user?: { username: string } | null; needsReview?: boolean; }
+interface Area { id: number; name: string; parentId?: number | null; provinceId: number | null; provinceConflict?: string | null; subProvinceId: number | null; userId: number | null; user?: { username: string } | null; needsReview?: boolean; }
 interface Province { id: number; name: string; sortOrder?: number; }
 interface SubProvince { id: number; name: string; provinceId: number; sortOrder?: number; }
 interface MergeSuggestion { a: { id: number; name: string; sales: number }; b: { id: number; name: string; sales: number } }
+// اقتراح مناطق فرعية لمنطقة رئيسية (server/lib/areaHierarchy.js) — id فارغ = اسم دُمج سابقاً وسيُنشأ
+interface HierSuggestion { parentId: number; parentName: string; provinceId: number | null; children: { id: number | null; name: string; source: 'known' | 'name' | 'merged' }[] }
 interface ReviewQueueItem extends Area { suggestions: { id: number; name: string; score: number }[] }
 interface PharmacyVisitDetail { repName: string | null; pharmacyName: string; visitDate: string }
 interface DeleteInfo { id: number; name: string; usage: Record<string, number>; total: number; blocking: boolean; pharmacyVisitDetails: PharmacyVisitDetail[] }
@@ -186,6 +189,17 @@ const CSS = `
 .ar-src-row { display: flex; gap: 6px; margin-top: 6px; font-size: 12px; line-height: 1.6; color: #1e293b; }
 .ar-src-row > span:first-child { flex-shrink: 0; width: 62px; color: #94a3b8; font-size: 11.5px; }
 .ar-src-row small { color: #94a3b8; font-size: 10.5px; }
+.ar-chip.is-sub { background: #f8fafc; border-style: dashed; }
+.ar-chip.is-sub.is-checked { background: #eef2ff; }
+.ar-kids { flex-shrink: 0; padding: 0 6px; border-radius: 999px; background: #dcfce7; color: #166534; font-size: 10.5px; font-weight: 700; line-height: 17px; }
+.ar-under { display: block; margin-top: 2px; font-size: 10.5px; color: #64748b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar-subs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 9px; }
+.ar-sub { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid #bbf7d0; border-radius: 999px; background: #f0fdf4; color: #14532d; font-size: 12px; font-weight: 600; }
+.ar-sub button { background: none; border: none; padding: 0; color: #64748b; cursor: pointer; font-size: 11px; }
+.ar-hier { border: 1px solid #e2e8f0; border-radius: 12px; padding: 11px 13px; }
+.ar-hier + .ar-hier { margin-top: 10px; }
+.ar-hier label { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border: 1px solid #e2e8f0; border-radius: 8px; font-size: 12.5px; cursor: pointer; }
+.ar-hier label.is-on { background: #f0fdf4; border-color: #86efac; }
 .ar-check { position: absolute; top: 9px; inset-inline-end: 8px; width: 18px; height: 18px; padding: 0; border-radius: 5px; border: 1.5px solid #cbd5e1; background: #fff; color: #fff; font-size: 11px; line-height: 1; cursor: pointer; opacity: 0; transition: opacity .12s; }
 .ar-chip:hover .ar-check, .ar-check:focus-visible, .ar-chips.has-selection .ar-check { opacity: 1; }
 .ar-check.is-on { background: #4f46e5; border-color: #4f46e5; opacity: 1; }
@@ -278,22 +292,24 @@ const parseTarget = (val: string): { provinceId: number | null; subProvinceId: n
 
 // ── بطاقة منطقة ───────────────────────────────────────────────────────────
 interface AreaChipProps {
-  a: Area; checked: boolean; flash: boolean; origin?: OriginSummary | null;
+  a: Area; checked: boolean; flash: boolean; origin?: OriginSummary | null; kids: number; under: string | null;
   onActivate: (id: number) => void;
   onToggle: (id: number) => void;
   onDragStart: (e: DragEvent, id: number) => void;
   onDragEnd: () => void;
 }
-const AreaChip = memo(function AreaChip({ a, checked, flash, origin, onActivate, onToggle, onDragStart, onDragEnd }: AreaChipProps) {
+const AreaChip = memo(function AreaChip({ a, checked, flash, origin, kids, under, onActivate, onToggle, onDragStart, onDragEnd }: AreaChipProps) {
   return (
-    <div className={`ar-chip${checked ? ' is-checked' : ''}${flash ? ' is-flash' : ''}`} data-area-id={a.id}
+    <div className={`ar-chip${under ? ' is-sub' : ''}${checked ? ' is-checked' : ''}${flash ? ' is-flash' : ''}`} data-area-id={a.id}
       draggable onDragStart={e => onDragStart(e, a.id)} onDragEnd={onDragEnd}>
       <button className="ar-chip-main" onClick={() => onActivate(a.id)} title={a.name}>
         <span className="ar-chip-line">
           <span className="ar-chip-name">{a.name}</span>
+          {kids > 0 && <span className="ar-kids" title={`منطقة رئيسية داخلها ${kids} منطقة فرعية`}>{kids} فرعية</span>}
           {a.provinceConflict && <span className="ar-dot" style={{ background: '#ef4444' }} title={`تعارض محافظة: ${a.provinceConflict}`} />}
           {a.needsReview && <span className="ar-dot" style={{ background: '#3b82f6' }} title="بانتظار المراجعة" />}
         </span>
+        {under && <span className="ar-under">↳ داخل {under}</span>}
         {origin && <OriginTag o={origin} />}
         {a.userId != null && <span className="ar-chip-owner">👤 {a.user?.username ?? `#${a.userId}`}</span>}
       </button>
@@ -370,8 +386,10 @@ interface AreaDrawerProps {
   onMerge: (fromId: number, toId: number, fromName: string, toName: string) => void;
   onDelete: (id: number, name: string) => void;
   onConfirmReview: (id: number, name: string) => void;
+  onHierarchy: HierarchyFn;
+  onOpen: (id: number) => void;
 }
-function AreaDrawer({ area: a, areas, provinces, subProvinces, busy, inQueue, token, origins, onClose, onRename, onMove, onSub, onPin, onSplit, onSplitByProvince, onMerge, onDelete, onConfirmReview }: AreaDrawerProps) {
+function AreaDrawer({ area: a, areas, provinces, subProvinces, busy, inQueue, token, origins, onClose, onRename, onMove, onSub, onPin, onSplit, onSplitByProvince, onMerge, onDelete, onConfirmReview, onHierarchy, onOpen }: AreaDrawerProps) {
   const [editing, setEditing] = useState(false);
   const [editName, setEditName] = useState(a.name);
   const [splitName, setSplitName] = useState<string | null>(null);
@@ -485,6 +503,8 @@ function AreaDrawer({ area: a, areas, provinces, subProvinces, busy, inQueue, to
           </div>
         )}
 
+        <SubAreas area={a} areas={areas} busy={busy} onHierarchy={onHierarchy} onOpen={onOpen} />
+
         <div className="ar-dr-sec">
           <div className="ar-dr-title">المحافظة — اضغط للنقل</div>
           <div className="ar-grid-pick">
@@ -529,6 +549,119 @@ function AreaDrawer({ area: a, areas, provinces, subProvinces, busy, inQueue, to
         </div>
       </aside>
     </>
+  );
+}
+
+// ── المنطقة الرئيسية وما داخلها (الدورة ← الطعمة، المهدية، شارع 60…) ─────────
+type HierarchyFn = (body: { parentId: number | null; childIds?: number[]; names?: string[] }, done: string) => Promise<boolean>;
+function SubAreas({ area: a, areas, busy, onHierarchy, onOpen }: { area: Area; areas: Area[]; busy: boolean; onHierarchy: HierarchyFn; onOpen: (id: number) => void }) {
+  const [query, setQuery] = useState('');
+  const [asChild, setAsChild] = useState(false);
+  const kids = useMemo(() => areas.filter(x => x.parentId === a.id).sort((x, y) => compareAreaNames(x.name, y.name)), [areas, a.id]);
+  const parent = a.parentId ? areas.find(x => x.id === a.parentId) : null;
+  const mains = useMemo(() => new Set(areas.map(x => x.parentId).filter(Boolean)), [areas]);
+  const q = normAr(query);
+  const pickParent = asChild && kids.length === 0;
+  const results = useMemo(() => {
+    if (!q) return [];
+    return areas
+      .filter(x => x.id !== a.id && !x.parentId && (pickParent || !mains.has(x.id))
+        && (x.provinceId == null || a.provinceId == null || x.provinceId === a.provinceId) && normAr(x.name).includes(q))
+      .sort((x, y) => Number(normAr(y.name).startsWith(q)) - Number(normAr(x.name).startsWith(q)) || compareAreaNames(x.name, y.name))
+      .slice(0, 8);
+  }, [areas, a.id, a.provinceId, q, pickParent, mains]);
+  const isNew = !!q && !areas.some(x => normAr(x.name) === q);
+
+  if (parent) {
+    return (
+      <div className="ar-dr-sec">
+        <div className="ar-dr-title">منطقة فرعية</div>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+          <span style={{ flex: 1, minWidth: 0 }}>داخل <button className="ar-link" style={{ fontSize: 13 }} onClick={() => onOpen(parent.id)}>{parent.name}</button></span>
+          <button disabled={busy} style={btnStyle('#64748b', true)} onClick={() => onHierarchy({ parentId: null, childIds: [a.id] }, `«${a.name}» صارت مستقلة`)}>فصلها عنها</button>
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="ar-dr-sec">
+      <div className="ar-dr-title">{pickParent ? 'وضعها داخل منطقة رئيسية' : `المناطق والشوارع داخلها${kids.length ? ` (${kids.length})` : ''}`}</div>
+      {kids.length > 0 && (
+        <>
+          <div className="ar-subs">
+            {kids.map(k => (
+              <span key={k.id} className="ar-sub">{k.name}
+                <button disabled={busy} title={`فصل «${k.name}»`} aria-label={`فصل ${k.name}`} onClick={() => onHierarchy({ parentId: null, childIds: [k.id] }, `فُصلت «${k.name}»`)}>✕</button>
+              </span>
+            ))}
+          </div>
+          <div style={{ fontSize: 11.5, color: UI.muted, lineHeight: 1.6, marginBottom: 8 }}>من تُعيَّن له «{a.name}» تشمله كلها، وما يُضاف هنا لاحقاً. ولتعيين بعضها فقط أشّر الفرعيات وحدها عند المستخدم.</div>
+        </>
+      )}
+      <input className="ar-input" disabled={busy} value={query} onChange={e => setQuery(e.target.value)}
+        placeholder={pickParent ? 'اسم المنطقة الرئيسية، مثل: الدورة' : 'أضف منطقة أو شارعاً داخلها...'} />
+      <div style={{ marginTop: 4 }}>
+        {results.map(x => (
+          <button key={x.id} className="ar-result" disabled={busy}
+            onClick={async () => {
+              const ok = pickParent
+                ? await onHierarchy({ parentId: x.id, childIds: [a.id] }, `«${a.name}» صارت داخل «${x.name}»`)
+                : await onHierarchy({ parentId: a.id, childIds: [x.id] }, `«${x.name}» صارت داخل «${a.name}»`);
+              if (ok) setQuery('');
+            }}>
+            <span>{x.name}</span><small>{pickParent ? 'اختيار' : 'إضافة'}</small>
+          </button>
+        ))}
+        {isNew && !pickParent && (
+          <button className="ar-result" disabled={busy} onClick={async () => { if (await onHierarchy({ parentId: a.id, names: [query.trim()] }, `أُضيفت «${query.trim()}» داخل «${a.name}»`)) setQuery(''); }}>
+            <span>➕ إنشاء «{query.trim()}» داخل {a.name}</span><small>جديدة</small>
+          </button>
+        )}
+      </div>
+      {kids.length === 0 && (
+        <button className="ar-link" style={{ marginTop: 4 }} onClick={() => { setAsChild(v => !v); setQuery(''); }}>
+          {pickParent ? 'بل أضف مناطق داخلها' : 'هي نفسها داخل منطقة أكبر؟'}
+        </button>
+      )}
+    </div>
+  );
+}
+
+// ── اقتراحات المناطق الفرعية: تأشير ثم تطبيق لكل رئيسية ─────────────────────
+function HierarchySuggestions({ list, busy, onApply, onClose }: { list: HierSuggestion[]; busy: boolean; onApply: (s: HierSuggestion, picked: HierSuggestion['children']) => Promise<void>; onClose: () => void }) {
+  const [off, setOff] = useState<Set<string>>(new Set());
+  return (
+    <Modal title={`🌳 مناطق رئيسية وفرعية مقترحة (${list.length})`} maxWidth={720} onClose={onClose}>
+      {list.length === 0 ? (
+        <div style={{ fontSize: 13, color: UI.muted, padding: '6px 2px' }}>لا توجد اقتراحات جديدة. افتح أي منطقة وأضف ما داخلها يدوياً.</div>
+      ) : (
+        <>
+          <p style={{ margin: '0 0 12px', fontSize: 12.5, lineHeight: 1.7, color: UI.muted }}>ألغِ تأشير ما ليس داخل المنطقة ثم اضغط «ربط». كل منطقة تبقى باسمها وبياناتها.</p>
+          {list.map(s => {
+            const picked = s.children.filter(c => !off.has(`${s.parentId}:${c.name}`));
+            return (
+              <div key={s.parentId} className="ar-hier">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 9 }}>
+                  <b style={{ flex: 1, fontSize: 14 }}>{s.parentName}</b>
+                  <button disabled={busy || picked.length === 0} onClick={() => onApply(s, picked)} style={btnStyle('#15803d', true)}>ربط {picked.length}</button>
+                </div>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {s.children.map(c => {
+                    const k = `${s.parentId}:${c.name}`;
+                    return (
+                      <label key={k} className={off.has(k) ? '' : 'is-on'}>
+                        <input type="checkbox" checked={!off.has(k)} onChange={() => setOff(prev => { const n = new Set(prev); if (!n.delete(k)) n.add(k); return n; })} />
+                        {c.name}{c.source === 'merged' && <small style={{ color: UI.muted }}>دُمجت سابقاً</small>}
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </>
+      )}
+    </Modal>
   );
 }
 
@@ -680,6 +813,7 @@ export default function AreasPage() {
 
   const [mergeSugs, setMergeSugs]     = useState<MergeSuggestion[] | null>(null);
   const [mergeBusy, setMergeBusy]     = useState(false);
+  const [hierSugs, setHierSugs]       = useState<HierSuggestion[] | null>(null);
 
   const [reviewQueue, setReviewQueue] = useState<ReviewQueueItem[]>([]);
   const [reviewBusy, setReviewBusy]   = useState(false);
@@ -835,6 +969,12 @@ export default function AreasPage() {
       if (handleAuthError(r)) return false;
       const j = await r.json();
       if (j.success) { setAreas(j.data); showToast('✅ تم تعديل الاسم'); return true; }
+      // الاسم الجديد لمنطقة موجودة ⇒ دمج الاثنتين بدل رفض التسمية
+      if (r.status === 409 && j.existing) {
+        const from = areas.find(a => a.id === id)?.name ?? '';
+        if (await mergeInto(id, j.existing.id, from, j.existing.name)) { setInspectId(j.existing.id); return true; }
+        return false;
+      }
       showToast('❌ ' + j.error, '#dc2626');
     } catch { showToast('❌ تعذّر الاتصال بالخادم', '#dc2626'); }
     finally { setBusy(false); }
@@ -1010,6 +1150,32 @@ export default function AreasPage() {
     finally { setBusy(false); }
   };
 
+  // ── المناطق الرئيسية والفرعية ─────────────────────────────────────────────
+  const applyHierarchy: HierarchyFn = async (body, done) => {
+    setBusy(true);
+    try {
+      const r = await fetch('/api/sa/areas/hierarchy', { method: 'POST', headers: H(), body: JSON.stringify(body) });
+      if (handleAuthError(r)) return false;
+      const j = await r.json();
+      if (!j.success) { showToast('❌ ' + j.error, '#dc2626'); return false; }
+      setAreas(j.data);
+      showToast(`✅ ${done}${j.stats?.affectedUsers ? ` — شملت ${j.stats.affectedUsers} مستخدم` : ''}`);
+      return true;
+    } catch { showToast('❌ تعذّر الاتصال بالخادم', '#dc2626'); return false; }
+    finally { setBusy(false); }
+  };
+  const loadHierSuggestions = async () => {
+    setMergeBusy(true);
+    try {
+      const r = await fetch('/api/sa/areas/hierarchy-suggestions', { headers: H() });
+      if (handleAuthError(r)) return;
+      const j = await r.json();
+      if (j.success) setHierSugs(j.data);
+      else showToast('❌ ' + j.error, '#dc2626');
+    } catch { showToast('❌ تعذّر الاتصال بالخادم', '#dc2626'); }
+    finally { setMergeBusy(false); }
+  };
+
   // ── أدوات الدمج والمطابقة التلقائية على مستوى القائمة كاملة ───────────────
   const mergeDuplicates = async () => {
     if (!confirm('سيتم دمج المناطق المكررة المتطابقة بالاسم (مثل الحارثية/الحارثيه) في منطقة واحدة، مع نقل كل بياناتها. لا تُحذف أي بيانات. متابعة؟')) return;
@@ -1126,6 +1292,7 @@ export default function AreasPage() {
     () => areas.map(a => ({ a, key: normAr(a.name) })).sort((x, y) => arCollator.compare(x.a.name, y.a.name)),
     [areas],
   );
+  const tree = useMemo(() => areaTreeInfo(areas), [areas]);
   const conflictCount = useMemo(() => areas.filter(a => a.provinceConflict).length, [areas]);
   const legacyCount = useMemo(() => areas.filter(a => a.userId != null).length, [areas]);
 
@@ -1235,6 +1402,7 @@ export default function AreasPage() {
   const narrowed = !!q || !!flag;
   const anyBusy = busy || mergeBusy || reviewBusy;
   const tools = [
+    { icon: '🌳', title: 'مناطق رئيسية وفرعية', desc: 'يقترح ما يقع داخل المناطق الكبيرة مثل الدورة ومدينة الصدر', run: loadHierSuggestions },
     { icon: '🧹', title: 'دمج المكررات', desc: 'يوحّد الأسماء المتطابقة مثل الحارثية/الحارثيه بلا فقدان بيانات', run: mergeDuplicates },
     { icon: '🔍', title: 'اقتراحات الدمج', desc: 'أسماء متشابهة (غير متطابقة) لمراجعتها يدوياً', run: loadMergeSuggestions },
     { icon: '🗺️', title: 'مطابقة المحافظات', desc: 'يسند محافظة لكل منطقة بلا محافظة تلقائياً', run: autoMatchProvinces },
@@ -1252,6 +1420,11 @@ export default function AreasPage() {
   );
 
   const allChecked = visibleIds.length > 0 && visibleIds.every(id => checked.has(id));
+  // رئيسيات ممكنة للمحدَّد: نفس المحافظة، والتي تحتها مناطق أصلاً أولاً
+  const checkedProvinces = new Set(areas.filter(a => checked.has(a.id) && a.provinceId != null).map(a => a.provinceId));
+  const dockParents = checked.size === 0 || checkedProvinces.size > 1 ? [] : areas
+    .filter(a => !a.parentId && !checked.has(a.id) && (checkedProvinces.size === 0 || a.provinceId == null || checkedProvinces.has(a.provinceId)))
+    .sort((x, y) => Number(tree.kidIds(y.id).length > 0) - Number(tree.kidIds(x.id).length > 0) || compareAreaNames(x.name, y.name));
   const panelTitle = flag === 'conflict' ? '⚠️ مناطق عليها تعارض محافظة'
     : flag === 'legacy' ? '👤 صفوف قديمة مرتبطة بحساب'
     : q ? 'نتائج البحث'
@@ -1406,9 +1579,9 @@ export default function AreasPage() {
                 </div>
               )}
               <div className={`ar-chips${checked.size > 0 ? ' has-selection' : ''}`}>
-                {sec.areas.map(a => (
+                {orderAreaTree(sec.areas).map(a => (
                   <AreaChip key={a.id} a={a} checked={checked.has(a.id)} flash={flashId === a.id} origin={origins[a.id]}
-                    onActivate={activateChip} onToggle={toggleChecked} onDragStart={chipDragStart} onDragEnd={chipDragEnd} />
+                    kids={tree.kidIds(a.id).length} under={tree.parentName(a)} onActivate={activateChip} onToggle={toggleChecked} onDragStart={chipDragStart} onDragEnd={chipDragEnd} />
                 ))}
               </div>
             </div>
@@ -1427,6 +1600,14 @@ export default function AreasPage() {
                 <option value="">نقل إلى…</option>
                 <ProvinceOptions provinces={provincesSorted} subProvinces={subProvinces} />
               </select>
+              <select className="ar-select" value="" disabled={busy} aria-label="وضع المحددة داخل منطقة رئيسية"
+                onChange={async e => {
+                  const p = areas.find(a => a.id === Number(e.target.value));
+                  if (p && await applyHierarchy({ parentId: p.id, childIds: [...checked].filter(id => id !== p.id) }, `صارت ${checked.size} منطقة داخل «${p.name}»`)) setChecked(new Set());
+                }}>
+                <option value="">داخل منطقة رئيسية…</option>
+                {dockParents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
+              </select>
               <button className="ar-dock-btn" onClick={() => setChecked(new Set())} style={{ marginInlineStart: 'auto' }}>إلغاء</button>
             </div>
           ) : undo && (
@@ -1444,7 +1625,20 @@ export default function AreasPage() {
           inQueue={reviewQueue.some(x => x.id === inspected.id)} token={token} origins={origins}
           onClose={closeDrawer} onRename={renameArea}
           onMove={(ids, p, s) => moveAreas(ids, p, s)} onSub={(id, s) => (s == null ? assignSubOnly([id], null) : moveAreas([id], inspected.provinceId, s))}
-          onPin={pinConflict} onSplit={splitConflict} onSplitByProvince={splitByProvince} onMerge={mergeInto} onDelete={openDelete} onConfirmReview={confirmReviewItem} />
+          onPin={pinConflict} onSplit={splitConflict} onSplitByProvince={splitByProvince} onMerge={mergeInto} onDelete={openDelete} onConfirmReview={confirmReviewItem}
+          onHierarchy={applyHierarchy} onOpen={setInspectId} />
+      )}
+
+      {hierSugs !== null && (
+        <HierarchySuggestions list={hierSugs} busy={anyBusy} onClose={() => setHierSugs(null)}
+          onApply={async (s, picked) => {
+            const ok = await applyHierarchy({
+              parentId: s.parentId,
+              childIds: picked.flatMap(c => (c.id != null ? [c.id] : [])),
+              names: picked.flatMap(c => (c.id == null ? [c.name] : [])),
+            }, `رُبطت ${picked.length} منطقة داخل «${s.parentName}»`);
+            if (ok) setHierSugs(prev => prev?.filter(x => x.parentId !== s.parentId) ?? null);
+          }} />
       )}
 
       {reviewOpen && (

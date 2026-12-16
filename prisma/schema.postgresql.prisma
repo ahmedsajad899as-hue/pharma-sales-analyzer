@@ -238,6 +238,10 @@ model Area {
   // منطقة أُنشئت تلقائياً بلا تطابق تام/ذاكرة/ثقة عالية (راجع areaResolver.js) —
   // تظهر في طابور "بانتظار المراجعة" حتى يقرر السوبر أدمن دمجها أو تأكيدها.
   needsReview      Boolean           @default(false)
+  // المنطقة الرئيسية التي تقع هذه داخلها (الطعمة ← الدورة). مستوى واحد — areaHierarchy.js
+  parentId         Int?
+  parent           Area?             @relation("AreaParent", fields: [parentId], references: [id], onDelete: SetNull)
+  children         Area[]            @relation("AreaParent")
 
   // Relations
   representatives     RepresentativeArea[]
@@ -256,6 +260,7 @@ model Area {
   @@index([officeId])
   @@index([provinceId])
   @@index([subProvinceId])
+  @@index([parentId])
   @@map("areas")
 }
 

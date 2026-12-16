@@ -102,6 +102,16 @@ export async function areaIdsOfSubProvinces(subProvinceIds) {
   return rows.map(r => r.id);
 }
 
+/**
+ * المناطق + فرعيات كل رئيسية منها: تعيين «الدورة» يشمل الطعمة والمهدية… الآن
+ * ومستقبلاً (راجع areaHierarchy.js). تعيين الفرعيات وحدها لا يشمل الرئيسية.
+ */
+export async function withChildAreas(areaIds) {
+  if (!areaIds || areaIds.length === 0) return [];
+  const kids = await prisma.area.findMany({ where: { parentId: { in: areaIds } }, select: { id: true } });
+  return [...new Set([...areaIds, ...kids.map(k => k.id)])];
+}
+
 /** معرّفات الأقسام المعيّنة لمستخدم (أو كلها لصاحب راية «كل المناطق»). */
 export async function subProvinceIdsForUser(userId) {
   if (await userHasAllAreas(userId)) {
@@ -170,12 +180,12 @@ export async function resolveEffectiveAreaIds(userId, opts = {}) {
     areaIdsOfSubProvinces(subProvinceIds),
   ]);
 
-  return [...new Set([
+  return withChildAreas([...new Set([
     ...ua.map(r => r.areaId),
     ...sa.map(r => r.areaId),
     ...provinceAreaIds,
     ...subProvinceAreaIds,
-  ])];
+  ])]);
 }
 
 /**
@@ -441,6 +451,8 @@ export async function saveUserAreaAssignments(userId, areaIds) {
     console.warn('[saveUserAreaAssignments] manager area resolution failed (non-fatal):', e.message);
     finalAreaIds = parsedAreaIds;
   }
+  // الرئيسية تُحفظ ومعها فرعياتها صراحةً (مواضع كثيرة تقرأ هذا الجدول مباشرة)
+  finalAreaIds = await withChildAreas(finalAreaIds);
 
   await prisma.$transaction([
     prisma.userAreaAssignment.deleteMany({ where: { userId } }),

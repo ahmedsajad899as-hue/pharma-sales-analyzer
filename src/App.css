@@ -3752,6 +3752,21 @@ select.comm-input { cursor: pointer; }
 .rfs-submit { margin-top: 16px; display: flex; justify-content: flex-start; }
 .rfs-total-row td { font-weight: 700; background: var(--c-accent-light); }
 .rfs-child-row td { background: #fafbfe; }
+.rfs-sort-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
+.rfs-sort { all: unset; cursor: pointer; white-space: nowrap; }
+.rfs-sort:focus-visible, .rfs-tree-toggle:focus-visible, .rfs-tree-edit:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; border-radius: 4px; }
+.rfs-area-table { width: 100%; }
+.rfs-area-table th, .rfs-area-table td { padding-inline: 14px; }
+.rfs-area-table th:not(:first-child), .rfs-area-table td:not(:first-child) { width: 92px; font-variant-numeric: tabular-nums; }
+.rfs-area-table td.rfs-tree-child { padding-inline-start: 44px; }
+.rfs-tree-toggle { all: unset; cursor: pointer; display: inline-block; width: 22px; margin-inline-end: 6px; text-align: center; color: var(--c-accent); }
+.rfs-tree-count { margin-inline-start: 8px; padding: 1px 8px; border-radius: 999px; background: var(--c-accent-light); color: var(--c-accent); font-size: 12px; white-space: nowrap; }
+.rfs-tree-edit { all: unset; cursor: pointer; margin-inline-start: 6px; font-size: 13px; }
+.rfs-area-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 6px; max-height: 46vh; overflow-y: auto; margin-top: 10px; }
+.rfs-area-pick label { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border: 1px solid var(--c-border-light); border-radius: 8px; cursor: pointer; }
+.rfs-area-pick label.is-on { background: var(--c-accent-light); border-color: var(--c-accent); }
+.rfs-area-pick label > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.rfs-area-pick small { color: var(--c-text-muted); }
 .rfs-list-controls { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 14px; }
 .rfs-list-controls .section-title { margin: 0; }
 .rfs-filters { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }

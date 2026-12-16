@@ -40,7 +40,25 @@ import { provinceNameKeys, findOrCreateProvinceCenter } from './provinceNameColl
 // وlev يبقيان كافيين لالتقاط الأخطاء الإملائية الحقيقية لنفس المكان.
 const AUTO_LINK_OPTS = { lev: 0.92, prefixRatio: 0.85, wordOverlap: 1.01 };
 
-const AREA_SELECT = { id: true, name: true, provinceId: true, needsReview: true };
+const AREA_SELECT = { id: true, name: true, provinceId: true, needsReview: true, parentId: true };
+
+/**
+ * مفتاحا الاسم المركّب لمنطقة فرعية: الملفات تكتب «دورة طعمه» أو «شارع 60 الدورة»
+ * بدل الاسم الفرعي وحده. بلا فراغات كي لا يفرق «ابو طيارة»/«ابوطيارة».
+ */
+const squashKey = s => s.replace(/\s+/g, '');
+export function compoundAreaKeys(parentName, childName) {
+  const p = normalizeAreaName(parentName), c = normalizeAreaName(childName);
+  return [squashKey(p + c), squashKey(c + p)];
+}
+function findCompoundChild(areas, norm) {
+  const key = squashKey(norm);
+  const byId = new Map(areas.map(a => [a.id, a]));
+  return areas.find(a => {
+    const parent = a.parentId ? byId.get(a.parentId) : null;
+    return parent && compoundAreaKeys(parent.name, a.name).includes(key);
+  }) ?? null;
+}
 
 // ── لقطة جدول المناطق داخل الدفعة الواحدة ────────────────────────────────────
 // التسلسل أدناه كان سيعني استعلاماً كاملاً لجدول المناطق لكل اسم في الدفعة
@@ -132,6 +150,11 @@ async function resolveAreaByNameSerial(rawName, provinceId = null) {
     }
   }
 
+  // 1c) «الرئيسية + الفرعية» ⇒ الفرعية. يسبق الـalias لأن أسماء كهذه دُمجت قديماً
+  // في الرئيسية قبل وجود المناطق الفرعية.
+  const compound = findCompoundChild(allAreas, norm);
+  if (compound) return { area: compound, matched: 'exact' };
+
   // 2) ذاكرة alias محفوظة سابقاً
   const alias = await prisma.areaAlias.findUnique({ where: { fromKey: norm } });
   if (alias) {
@@ -195,5 +218,16 @@ export async function buildKnownAreaLookup() {
     const target = byId.get(al.areaId);
     if (target && !byKey.has(al.fromKey)) byKey.set(al.fromKey, target);
   }
-  return name => byKey.get(normalizeAreaName(name)) ?? null;
+  const compounds = new Map();
+  for (const a of areas) {
+    const parent = a.parentId ? byId.get(a.parentId) : null;
+    if (parent) for (const k of compoundAreaKeys(parent.name, a.name)) compounds.set(k, a);
+  }
+  return name => {
+    const key = normalizeAreaName(name);
+    const hit = byKey.get(key);
+    // الاسم الصريح أولاً، ثم المركّب، ثم الـalias — نفس ترتيب resolveAreaByName
+    if (hit && normalizeAreaName(hit.name) === key) return hit;
+    return compounds.get(squashKey(key)) ?? hit ?? null;
+  };
 }

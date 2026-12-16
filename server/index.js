@@ -36,6 +36,7 @@ import { buildNormalizationMap, areSimilar, normalizeStr, similarity } from './l
 import { normalizeItemKey, normalizeAreaName, loadCompanyContext, resolveItemName } from './lib/itemResolver.js';
 import { mergeAreaInto, mergeDuplicateAreasByName } from './lib/mergeAreas.js';
 import { invalidateAreaSnapshot, buildKnownAreaLookup } from './lib/areaResolver.js';
+import { addSubAreas, detachSubAreas, detachMismatched, idsWithChildren, loadHierarchySuggestions } from './lib/areaHierarchy.js';
 import { getAreaOrigins, summarizeOrigins } from './lib/areaOrigins.js';
 import { previewMergeGroups, mergeExistingFiles } from './lib/cumulativeMerge.js';
 import {
@@ -335,7 +336,7 @@ async function countSurveyDoctorsByAreaName(areaId) {
 // التغيير) كصف "خاص" حساب معيّن، راجع lib/mergeAreas.js.
 const AREA_SA_SELECT = {
   id: true, name: true, provinceId: true, provinceConflict: true, subProvinceId: true,
-  userId: true, user: { select: { username: true } }, needsReview: true,
+  userId: true, user: { select: { username: true } }, needsReview: true, parentId: true,
 };
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -446,10 +447,18 @@ app.put('/api/sa/areas/province-bulk', requireSuperAdmin, async (req, res) => {
       if (!p) return res.status(404).json({ success: false, error: 'المحافظة غير موجودة' });
     }
 
+    // الرئيسية تنتقل ومعها فرعياتها؛ والفرعية المنقولة وحدها لمحافظة أخرى تنفصل عنها
+    const movedIds = await idsWithChildren(areaIds);
     await prisma.area.updateMany({
-      where: { id: { in: areaIds } },
+      where: { id: { in: movedIds } },
       data:  { provinceId, provinceConflict: null },
     });
+    const prov = await prisma.area.findMany({
+      where: { id: { in: movedIds }, parentId: { not: null } },
+      select: { id: true, parent: { select: { provinceId: true } } },
+    });
+    const orphaned = prov.filter(a => a.parent.provinceId !== provinceId).map(a => a.id);
+    if (orphaned.length) await detachSubAreas(orphaned);
 
     // نطاق كل مستخدم معيَّن على المحافظة (القديمة أو الجديدة) تغيّر
     if (provinceId != null) {
@@ -598,7 +607,9 @@ app.put('/api/sa/areas/sub-province-bulk', requireSuperAdmin, async (req, res) =
       data = { subProvinceId: sub.id, provinceId: sub.provinceId, provinceConflict: null };
     }
 
-    await prisma.area.updateMany({ where: { id: { in: areaIds } }, data });
+    const movedIds = await idsWithChildren(areaIds);
+    await prisma.area.updateMany({ where: { id: { in: movedIds } }, data });
+    await detachMismatched(movedIds);
 
     if (subProvinceId != null) {
       for (const uid of await userIdsAssignedToSubProvinces([subProvinceId])) {
@@ -687,6 +698,13 @@ app.get('/api/sa/areas', requireSuperAdmin, async (req, res) => {
   for (const { areaId } of assigned) {
     if (!seenIds.has(areaId)) { seenIds.add(areaId); result.push({ id: areaId }); }
   }
+  // الرئيسية وفرعياتها تظهر دائماً معاً — فرعية أُنشئت يدوياً لا ترد في السيرفي
+  if (result.length > 0) {
+    const tree = await prisma.area.findMany({
+      where: { OR: [{ parentId: { not: null } }, { children: { some: {} } }] }, select: { id: true },
+    });
+    for (const { id } of tree) seenIds.add(id);
+  }
   // If survey has no area data, fall back to all areas in the Area table (deduplicated by name)
   if (result.length === 0) {
     const allAreas = await prisma.area.findMany({ select: AREA_SA_SELECT, orderBy: { id: 'asc' } });
@@ -745,7 +763,9 @@ app.post('/api/sa/areas/reset-from-survey', requireSuperAdmin, async (req, res) 
     // 5. Delete areas NOT in survey AND having no sales/plan_areas (orphans)
     const surveySet = new Set(surveyNames);
     const allFinal = await prisma.area.findMany({ select: AREA_SA_SELECT });
-    const areasNotInSurvey = allFinal.filter(a => !surveySet.has(a.name.trim()));
+    // الرئيسية والفرعية تأسيس يدوي — لا تُحذف لمجرد غيابها عن السيرفي
+    const parentIds = new Set(allFinal.map(a => a.parentId).filter(Boolean));
+    const areasNotInSurvey = allFinal.filter(a => !surveySet.has(a.name.trim()) && !a.parentId && !parentIds.has(a.id));
     for (const area of areasNotInSurvey) {
       const [saleCount, planCount] = await Promise.all([
         prisma.sale.count({ where: { areaId: area.id } }),
@@ -808,6 +828,7 @@ app.get('/api/sa/areas/merge-suggestions', requireSuperAdmin, async (req, res) =
         const a = areas[i], b = areas[j];
         // Skip identical-after-normalisation (handled by deterministic merge).
         if (normalizeArabic(a.name) === normalizeArabic(b.name)) continue;
+        if (a.parentId === b.id || b.parentId === a.id) continue; // رئيسية وفرعيتها ليستا تكراراً
         if (areSimilar(a.name, b.name)) {
           suggestions.push({
             a: { id: a.id, name: a.name, sales: countByArea.get(a.id) || 0 },
@@ -820,6 +841,34 @@ app.get('/api/sa/areas/merge-suggestions', requireSuperAdmin, async (req, res) =
   } catch (err) {
     console.error('[area-merge-suggestions]', err);
     res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// ── المناطق الرئيسية والفرعية (lib/areaHierarchy.js) ─────────────────────────
+// GET  /api/sa/areas/hierarchy-suggestions — اقتراحات للمراجعة، لا تُطبَّق وحدها
+app.get('/api/sa/areas/hierarchy-suggestions', requireSuperAdmin, async (req, res) => {
+  try {
+    res.json({ success: true, data: await loadHierarchySuggestions() });
+  } catch (err) {
+    console.error('[area-hierarchy-suggestions]', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// POST /api/sa/areas/hierarchy { parentId, childIds?, names? } — parentId=null يفكّ childIds
+app.post('/api/sa/areas/hierarchy', requireSuperAdmin, async (req, res) => {
+  try {
+    const childIds = (req.body?.childIds ?? []).map(Number).filter(Number.isInteger);
+    const names = (Array.isArray(req.body?.names) ? req.body.names : []).map(n => String(n ?? '').trim()).filter(Boolean);
+    const parentId = req.body?.parentId == null ? null : Number(req.body.parentId);
+    if (!childIds.length && !names.length) return res.status(400).json({ success: false, error: 'لم تُحدَّد أي منطقة' });
+    if (parentId != null && !Number.isInteger(parentId)) return res.status(400).json({ success: false, error: 'معرّف غير صالح' });
+    const stats = parentId == null ? { detached: await detachSubAreas(childIds) } : await addSubAreas({ parentId, childIds, names });
+    const data = await prisma.area.findMany({ select: AREA_SA_SELECT, orderBy: { name: 'asc' } });
+    res.json({ success: true, data, stats });
+  } catch (err) {
+    if (!err.status) console.error('[area-hierarchy]', err);
+    res.status(err.status || 500).json({ success: false, error: err.message });
   }
 });
 
@@ -1205,9 +1254,11 @@ app.put('/api/sa/areas/:id', requireSuperAdmin, async (req, res) => {
     const area = await prisma.area.findUnique({ where: { id }, select: { id: true } });
     if (!area) return res.status(404).json({ success: false, error: 'منطقة غير موجودة' });
     const norm = normalizeArabic(name);
-    const others = await prisma.area.findMany({ where: { id: { not: id } }, select: { name: true } });
-    if (others.some(a => normalizeArabic(a.name) === norm)) {
-      return res.status(409).json({ success: false, error: 'توجد منطقة أخرى بنفس الاسم' });
+    const others = await prisma.area.findMany({ where: { id: { not: id } }, select: { id: true, name: true } });
+    const clash = others.find(a => normalizeArabic(a.name) === norm);
+    if (clash) {
+      // existing: الواجهة تعرض دمج المنطقتين بدل رفض التسمية
+      return res.status(409).json({ success: false, error: 'توجد منطقة أخرى بنفس الاسم', existing: clash });
     }
     await prisma.area.update({ where: { id }, data: { name } });
     const finalAreas = await prisma.area.findMany({ select: AREA_SA_SELECT, orderBy: { name: 'asc' } });

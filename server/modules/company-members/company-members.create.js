@@ -94,7 +94,7 @@ export async function newUserOptions(req, res, next) {
         select: { id: true, name: true, provinceId: true },
         orderBy: [{ provinceId: 'asc' }, { sortOrder: 'asc' }, { name: 'asc' }],
       }),
-      prisma.area.findMany({ select: { id: true, name: true, provinceId: true, subProvinceId: true }, orderBy: { id: 'asc' } }),
+      prisma.area.findMany({ select: { id: true, name: true, provinceId: true, subProvinceId: true, parentId: true }, orderBy: { id: 'asc' } }),
       prisma.user.findMany({
         where: { officeId, isActive: true, role: { in: MANAGER_ROLES } },
         select: {

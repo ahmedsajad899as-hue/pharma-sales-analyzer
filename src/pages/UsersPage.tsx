@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
+import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from 'react';
 import { useBackHandler } from '../hooks/useBackHandler';
+import { areaTreeInfo, expandAreaIds, orderAreaTree, toggleAreaIds } from '../lib/areaTree';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { ProvinceScopeSwitch, useProvinceRepScope } from '../components/ProvinceRepsToggle';
@@ -76,7 +77,7 @@ interface CompanyMember {
 }
 
 interface AreaItem {
-  id: number; name: string;
+  id: number; name: string; parentId?: number | null;
   province?: string | null;
   subProvince?: string | null;       // الكرخ / الرصافة
   subProvinceOrder?: number | null;
@@ -311,6 +312,7 @@ export default function UsersPage() {
   const [lockedAreas, setLockedAreas]             = useState<LockedArea[]>([]);
   // مناطق داخلة عبر تعيين محافظة/قسم — محدَّدة وقابلة للتعديل، تُعلَّم بـ🗺️
   const [provinceAreaIds, setProvinceAreaIds]     = useState<Set<number>>(new Set());
+  const areaTree = useMemo(() => areaTreeInfo(allAreas), [allAreas]);
   const [scopeIsEmpty, setScopeIsEmpty]           = useState(false);
   const [areaSearch, setAreaSearch]               = useState('');
   const areaSearchRef = useRef<HTMLInputElement>(null);
@@ -491,7 +493,7 @@ export default function UsersPage() {
       const j = await r.json();
       if (r.ok) {
         const opts: AreaItem[] = j.allAreas ?? [];
-        const sel = new Set<number>(j.assignedAreaIds ?? []);
+        const sel = expandAreaIds(j.assignedAreaIds ?? [], opts);
         setAllAreas(opts);
         setSelectedAreaIds(sel);
         // افتح فقط المحافظات التي فيها مناطق محددة؛ إن كانت محافظة واحدة افتحها
@@ -1000,11 +1002,7 @@ export default function UsersPage() {
                       const ids = g.areas.map(a => a.id);
                       const selCount = ids.filter(id => selectedAreaIds.has(id)).length;
                       const isOpen = !!areaSearch.trim() || openProvinces.has(g.province);
-                      const setAll = (on: boolean) => setSelectedAreaIds(prev => {
-                        const next = new Set(prev);
-                        ids.forEach(id => { if (on) next.add(id); else next.delete(id); });
-                        return next;
-                      });
+                      const setAll = (on: boolean) => setSelectedAreaIds(prev => new Set(toggleAreaIds(prev, ids, on, allAreas)));
                       return (
                         <div key={g.province} style={{ border: '1px solid #e2e8f0', borderRadius: 10, overflow: 'hidden', flexShrink: 0 }}>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', background: selCount ? '#eef2ff' : '#f8fafc' }}>
@@ -1033,7 +1031,9 @@ export default function UsersPage() {
                           {isOpen && (() => {
                             const grid = (list: AreaItem[]) => (
                               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: 4, padding: 8 }}>
-                                {list.map(area => {
+                                {orderAreaTree(list).map(area => {
+                                  const kids = areaTree.kidIds(area.id);
+                                  const parentName = areaTree.parentName(area);
                                   const on = selectedAreaIds.has(area.id);
                                   return (
                                     <label key={area.id} style={{
@@ -1045,18 +1045,17 @@ export default function UsersPage() {
                                         checked={on}
                                         onChange={e => {
                                           const checked = e.target.checked;
-                                          setSelectedAreaIds(prev => {
-                                            const next = new Set(prev);
-                                            if (checked) next.add(area.id); else next.delete(area.id);
-                                            return next;
-                                          });
+                                          setSelectedAreaIds(prev => new Set(toggleAreaIds(prev, [area.id], checked, allAreas)));
                                           // اختيار نتيجة بحث: تُمسح خانة البحث وتُركَّز للبحث عن المنطقة التالية.
                                           if (checked && areaSearch.trim()) { setAreaSearch(''); areaSearchRef.current?.focus(); }
                                         }}
                                         style={{ width: 14, height: 14, accentColor: '#6366f1' }}
                                       />
                                       {provinceAreaIds.has(area.id) && <span title="عبر تعيين محافظة" style={{ fontSize: 11 }}>🗺️</span>}
-                                      {area.name}
+                                      <span>{area.name}
+                                        {kids.length > 0 && <small style={{ marginInlineStart: 5, color: '#15803d', whiteSpace: 'nowrap' }}>{on ? `كاملة (${kids.length})` : `${kids.filter(id => selectedAreaIds.has(id)).length}/${kids.length} فرعية`}</small>}
+                                        {parentName && <small style={{ display: 'block', color: '#64748b' }}>↳ {parentName}</small>}
+                                      </span>
                                     </label>
                                   );
                                 })}
@@ -1076,11 +1075,7 @@ export default function UsersPage() {
                                       type="checkbox"
                                       checked={sSel === sIds.length}
                                       ref={el => { if (el) el.indeterminate = sSel > 0 && sSel < sIds.length; }}
-                                      onChange={e => setSelectedAreaIds(prev => {
-                                        const next = new Set(prev);
-                                        sIds.forEach(id => { if (e.target.checked) next.add(id); else next.delete(id); });
-                                        return next;
-                                      })}
+                                      onChange={e => { const on = e.target.checked; setSelectedAreaIds(prev => new Set(toggleAreaIds(prev, sIds, on, allAreas))); }}
                                       style={{ width: 14, height: 14, accentColor: '#0ea5e9' }}
                                     />
                                     <span style={{ fontSize: 12, fontWeight: 800, color: '#0369a1' }}>

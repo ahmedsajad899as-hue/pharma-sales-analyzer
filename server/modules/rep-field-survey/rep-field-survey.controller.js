@@ -114,6 +114,13 @@ export async function renameArea(req, res, next) {
   } catch (err) { next(err); }
 }
 
+// POST /api/rep-field-survey/areas/sub-areas  { parent, add?: string[], remove?: string[] }
+export async function setSubAreas(req, res, next) {
+  try {
+    res.json({ success: true, data: await svc.setSurveySubAreas(req.user, req.body) });
+  } catch (err) { next(err); }
+}
+
 // POST /api/rep-field-survey/specialties/auto-merge  { apply?: boolean }
 export async function autoMergeSpecialties(req, res, next) {
   try {

@@ -191,7 +191,7 @@ const inScope = (scope, name) => scope.all || scope.names.has(normalizeAreaName(
 
 /** المنطقة القانونية لكل اسم داخل النطاق (أقدم id) — خيارات القائمة. */
 async function scopeOptions(scope) {
-  const rows = await prisma.area.findMany({ select: { id: true, name: true }, orderBy: { id: 'asc' } });
+  const rows = await prisma.area.findMany({ select: { id: true, name: true, parentId: true }, orderBy: { id: 'asc' } });
   return dedupeByName(rows.filter(a => inScope(scope, a.name)));
 }
 

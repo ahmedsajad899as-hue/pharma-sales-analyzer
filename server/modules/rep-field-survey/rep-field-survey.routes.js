@@ -31,6 +31,7 @@ router.post('/photo', photoUpload.single('photo'), ctrl.uploadPhoto);
 router.get('/confirmations',  ctrl.listConfirmations);
 router.post('/confirmations/:id/review', ctrl.reviewConfirmation);
 router.post('/areas/rename', ctrl.renameArea);
+router.post('/areas/sub-areas', ctrl.setSubAreas);
 router.post('/specialties/auto-merge', ctrl.autoMergeSpecialties);
 router.get('/compare',        ctrl.compare);
 router.post('/compare/merge', ctrl.compareMerge);

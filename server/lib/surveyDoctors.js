@@ -383,6 +383,15 @@ export async function buildAreaNameIndex(areaRecords) {
       const target = areaById.get(alias.areaId);
       if (target && !normToArea.has(alias.fromKey)) normToArea.set(alias.fromKey, target);
     }
+    // فرعية تُكتب أحياناً مركّبة مع رئيسيتها: «الدورة الطعمة» / «الطعمة الدورة»
+    const subs = await prisma.area.findMany({
+      where: { id: { in: areaIds }, parentId: { not: null } },
+      select: { id: true, name: true, parent: { select: { name: true } } },
+    });
+    for (const s of subs) {
+      const c = normalizeAreaName(s.name), p = normalizeAreaName(s.parent.name);
+      for (const key of [`${p} ${c}`, `${c} ${p}`]) if (!normToArea.has(key)) normToArea.set(key, areaById.get(s.id));
+    }
   }
   return normToArea;
 }

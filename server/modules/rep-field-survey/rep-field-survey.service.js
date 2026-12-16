@@ -12,7 +12,10 @@ import prisma from '../../lib/prisma.js';
 import { AppError } from '../../middleware/errorHandler.js';
 import { getManagerRoster } from '../../lib/managerRoster.js';
 import { resolveEffectiveAreaNames } from '../../lib/areaScope.js';
-import { resolveAreaByName } from '../../lib/areaResolver.js';
+import { resolveAreaByName, buildKnownAreaLookup } from '../../lib/areaResolver.js';
+import { addSubAreas, detachSubAreas, parentNamesFor } from '../../lib/areaHierarchy.js';
+import { AREA_HIERARCHY_SEEDS } from '../../lib/data/areaHierarchySeeds.js';
+import { normalizeAreaName } from '../../lib/itemResolver.js';
 import { cleanDoctorName, doctorMatchScore } from '../../lib/surveyDoctors.js';
 import { normalizeRepName } from '../scientific-reps/scientific-reps.service.js';
 import { similarity } from '../../lib/fuzzyMatch.js';
@@ -81,7 +84,7 @@ function requireText(value, missingMessage, max = 200) {
 // ─── تصحيح أسماء المناطق (RepSurveyAreaRename) ─────────────────────────────
 // موظف المكتب/المدير يصحّح اسم منطقة كتبه المندوبون خطأً: renameSurveyArea
 // يعمّمه على كل السجلات، ويحفظ قاعدة تطبّقها surveyAreaName على كل إدخال لاحق.
-const normAreaText = (s) => String(s ?? '').trim().replace(/s+/g, ' ');
+const normAreaText = (s) => String(s ?? '').trim().replace(/\s+/g, ' ');
 // Map<fromName, toName> — مؤقتة دقيقة واحدة (قد يعمل الخادم بأكثر من نسخة)
 let areaRenameCache = null;
 let areaRenameAt = 0;
@@ -1058,6 +1061,10 @@ export async function listEntries(user, { repUserId = null, kind = null } = {}) 
         hidden:       isHidden(r),
       };
     }),
+    // «الطعمة» → «الدورة» لكل اسم في السجلات له منطقة رئيسية
+    areaParents: await parentNamesFor(rows.map(r => r.areaName)),
+    canGroupAreas: AREA_GROUP_ROLES.has(user?.role),
+    areaSeeds: AREA_GROUP_ROLES.has(user?.role) ? AREA_HIERARCHY_SEEDS : [],
     reps: repsOut,
     mode,
     hidePeerNames: hidePeers,
@@ -1117,26 +1124,78 @@ export async function renameSurveyArea(user, body) {
   if (body?.field === 'specialty') return renameSurveySpecialty(user, body);
   const from = normAreaText(requireText(body?.from, 'اسم المنطقة الحالي مطلوب'));
   const to = normAreaText(requireText(body?.to, 'اسم المنطقة الجديد مطلوب'));
-  if (from === to) throw new AppError('الاسم الجديد مطابق للحالي', 400, 'VALIDATION_ERROR');
 
-  // الأسماء المخزَّنة قد تحمل فراغات زائدة — المطابقة بعد التطبيع كما في العرض
+  // كل الصيغ الإملائية للاسمين (ة/ه، أ/ا، «ال»، حي…) تُجمع تحت الاسم الجديد: الإحصاء
+  // يعرضها سطراً واحداً، فتصحيح السطر يشملها كلها — والدمج مع اسم موجود كذلك.
   const distinct = await prisma.repFieldSurveyEntry.findMany({ distinct: ['areaName'], select: { areaName: true } });
-  const raw = distinct.map(d => d.areaName).filter(a => normAreaText(a) === from);
+  const keys = new Set([normalizeAreaName(from), normalizeAreaName(to)]);
+  const raw = distinct.map(d => d.areaName).filter(a => a !== to && (normAreaText(a) === from || keys.has(normalizeAreaName(a))));
+  const forms = [...new Set([from, ...raw.map(normAreaText)])].filter(f => f !== to);
+  if (!forms.length && !raw.length) throw new AppError('الاسم الجديد مطابق للحالي', 400, 'VALIDATION_ERROR');
 
   const [updated] = await prisma.$transaction([
-    prisma.repFieldSurveyEntry.updateMany({ where: { areaName: { in: raw.length ? raw : [from] } }, data: { areaName: to } }),
-    // سلسلة: قواعد كانت تشير إلى الاسم القديم تشير الآن للجديد
-    prisma.repSurveyAreaRename.updateMany({ where: { toName: from }, data: { toName: to } }),
+    prisma.repFieldSurveyEntry.updateMany({ where: { areaName: { in: raw } }, data: { areaName: to } }),
+    // سلسلة: قواعد كانت تشير إلى الصيغ القديمة تشير الآن للجديد
+    prisma.repSurveyAreaRename.updateMany({ where: { toName: { in: forms } }, data: { toName: to } }),
     // منع الحلقة: لو كان الاسم الجديد نفسه مصحَّحاً سابقاً إلى غيره
     prisma.repSurveyAreaRename.deleteMany({ where: { fromName: to } }),
-    prisma.repSurveyAreaRename.upsert({
-      where: { fromName: from },
-      create: { fromName: from, toName: to, createdById: user.id ?? null },
+    ...forms.map(f => prisma.repSurveyAreaRename.upsert({
+      where: { fromName: f },
+      create: { fromName: f, toName: to, createdById: user.id ?? null },
       update: { toName: to, createdById: user.id ?? null },
-    }),
+    })),
   ]);
   areaRenameCache = null;
+
+  // الاسم القديم كان منطقة فرعية والجديد غير معروف في الكتالوج: يبقى تحت نفس الرئيسية
+  const lookup = await buildKnownAreaLookup();
+  const old = lookup(from);
+  if (old?.parentId && normalizeAreaName(old.name) === normalizeAreaName(from) && !lookup(to)) {
+    try { await addSubAreas({ parentId: old.parentId, names: [to] }); }
+    catch (e) { console.warn('[rep-survey] keep sub-area parent:', e.message); }
+  }
   return { from, to, updated: updated.count };
+}
+
+// ─── منطقة رئيسية وداخلها مناطق فرعية/شوارع (طلب المستخدم 2026-12-17) ─────────
+// نفس كتالوج السوبر أدمن (areaHierarchy.js): الربط هنا يظهر هناك وبالعكس، ويوسّع
+// نطاق من عُيّنت له الرئيسية — لذلك أضيق من تصحيح الاسم: أدوار المكتب فقط.
+const AREA_GROUP_ROLES = new Set(['office_manager', 'office_hr', 'office_employee', 'admin']);
+
+export async function setSurveySubAreas(user, body) {
+  if (!AREA_GROUP_ROLES.has(user?.role)) {
+    throw new AppError('تنظيم المناطق الفرعية متاح لحسابات المكتب فقط', 403, 'FORBIDDEN');
+  }
+  const parentName = normAreaText(requireText(body?.parent, 'المنطقة الرئيسية مطلوبة'));
+  const list = v => [...new Set((Array.isArray(v) ? v : []).map(normAreaText).filter(Boolean))].slice(0, 200);
+  const add = list(body?.add), remove = list(body?.remove);
+  if (!add.length && !remove.length) throw new AppError('لم تُحدَّد أي منطقة', 400, 'VALIDATION_ERROR');
+
+  const exact = (lookup, name) => {
+    const a = lookup(name);
+    return a && normalizeAreaName(a.name) === normalizeAreaName(name) ? a : null;
+  };
+  const lookup = await buildKnownAreaLookup();
+  let parent = lookup(parentName);
+  if (!parent) parent = (await resolveAreaByName(parentName)).area;
+
+  let detached = 0;
+  const removeIds = remove.map(n => exact(lookup, n)).filter(a => a?.parentId === parent.id).map(a => a.id);
+  if (removeIds.length) detached = await detachSubAreas(removeIds);
+  // اسم يظهر تحت الرئيسية لأنه دُمج فيها قديماً: فكّه = نسيان ذلك الدمج
+  const mergedKeys = remove.filter(n => lookup(n)?.id === parent.id && !exact(lookup, n)).map(normalizeAreaName);
+  if (mergedKeys.length) detached += (await prisma.areaAlias.deleteMany({ where: { fromKey: { in: mergedKeys }, areaId: parent.id } })).count;
+  let stats = { linked: 0, created: 0, affectedUsers: 0 };
+  if (add.length) {
+    try { stats = await addSubAreas({ parentId: parent.id, names: add }); }
+    catch (e) { throw e.status ? new AppError(e.message, e.status, 'VALIDATION_ERROR') : e; }
+  }
+  try {
+    await prisma.activityLog.create({
+      data: { userId: user.id, action: 'area_hierarchy_update', module: 'rep-field-survey', details: JSON.stringify({ parent: parent.name, add, remove }) },
+    });
+  } catch (e) { console.warn('[rep-survey] activity log failed (non-fatal):', e.message); }
+  return { parent: parent.name, detached, ...stats };
 }
 
 // نفس الفكرة لاختصاص الطبيب (طلب المستخدم 2026-12-09): «باطنيه» ← «باطنية»

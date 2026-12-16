@@ -1,10 +1,12 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import { useAuth, isMarketerUser } from '../context/AuthContext';
 import RepFieldSurveyMap from '../components/RepFieldSurveyMap';
 import RepSurveyCompareModal from '../components/RepSurveyCompareModal';
 import RepSurveyConfirmations from '../components/RepSurveyConfirmations';
+import SurveyAreaGroupModal from '../components/SurveyAreaGroupModal';
 import SurveyLocationPreview from '../components/SurveyLocationPreview';
+import { areaKey, compareAreaNames } from '../lib/areaTree';
 import {
   sendOrQueue, outboxList, outboxFlush, outboxRemove, outboxRetry, compressPhoto, uploadPhoto,
   type OutboxItem,
@@ -396,6 +398,9 @@ export default function RepFieldSurveyPage() {
   // حملة السيرفي الشامل الجارية (يحددها السوبر أدمن) — «المنجز» يُحسب من بدايتها
   const [campaign, setCampaign]   = useState<{ name: string; startsAt: string; endsAt: string } | null>(null);
   const [specialtyGroups, setSpecialtyGroups] = useState<SpecialtyGroup[]>([]);
+  // اسم المنطقة كما في السجل → منطقتها الرئيسية («الطعمة» → «الدورة»)
+  const [areaParents, setAreaParents] = useState<Record<string, string>>({});
+  const [areaGrouping, setAreaGrouping] = useState<{ can: boolean; seeds: { parents: string[]; children: string[] }[] }>({ can: false, seeds: [] });
   const [compareOpen, setCompareOpen] = useState(false);
   // «السيرفي» أو «التأكيدات» (كل من أكّد اسماً موجوداً + مراجعة التعديلات)
   const [pageTab, setPageTab] = useState<'survey' | 'confirmations'>('survey');
@@ -412,6 +417,8 @@ export default function RepFieldSurveyPage() {
       setReps(j.data.reps);
       setMode(j.data.mode === 'independent' ? 'independent' : 'shared');
       if (Array.isArray(j.data.specialtyGroups)) setSpecialtyGroups(j.data.specialtyGroups);
+      setAreaParents(j.data.areaParents ?? {});
+      setAreaGrouping({ can: !!j.data.canGroupAreas, seeds: j.data.areaSeeds ?? [] });
       setCampaign(j.data.campaign ?? null);
     } catch (e: any) {
       setLoadError(e.message);
@@ -474,15 +481,50 @@ export default function RepFieldSurveyPage() {
   // ── الإحصاء حسب المنطقة ────────────────────────────────────────────────
   const [areaSummaryOpen, setAreaSummaryOpen] = useState(false);
   const areaSummary = useMemo(() => {
-    const map = new Map<string, { area: string; doctors: number; pharmacies: number }>();
+    // صيغ الاسم الواحد (الحارثيه/الحارثية/حارثية) سطر واحد باسم أكثرها استعمالاً
+    const map = new Map<string, { key: string; area: string; doctors: number; pharmacies: number; parent: string | null; forms: Map<string, number> }>();
     for (const e of shown) {
-      const key = normArea(e.areaName);
-      const row = map.get(key) ?? { area: key, doctors: 0, pharmacies: 0 };
+      const name = normArea(e.areaName);
+      const key = areaKey(name) || name;
+      const row = map.get(key) ?? { key, area: name, doctors: 0, pharmacies: 0, parent: null, forms: new Map<string, number>() };
       if (e.kind === 'doctor') row.doctors++; else row.pharmacies++;
+      row.forms.set(name, (row.forms.get(name) ?? 0) + 1);
+      row.parent ??= areaParents[e.areaName] ?? null;
       map.set(key, row);
     }
-    return [...map.values()].sort((a, b) => (b.doctors + b.pharmacies) - (a.doctors + a.pharmacies));
-  }, [shown]);
+    return [...map.values()]
+      .map(r => ({ ...r, area: [...r.forms].sort((a, b) => b[1] - a[1])[0][0] }))
+      .sort((a, b) => (b.doctors + b.pharmacies) - (a.doctors + a.pharmacies));
+  }, [shown, areaParents]);
+
+  // ── الترتيب + الشجرة: الرئيسية سطر بمجموع ما داخلها، يُفتح لعرض الفرعيات ──
+  type SummarySort = 'name' | 'doctors' | 'pharmacies' | 'total';
+  const [summarySort, setSummarySort] = useState<{ by: SummarySort; desc: boolean }>({ by: 'total', desc: true });
+  const [openAreas, setOpenAreas] = useState<Set<string>>(new Set());
+  const [groupModal, setGroupModal] = useState<string | null>(null);
+  const sortBy = (by: SummarySort) => setSummarySort(s => (s.by === by ? { by, desc: !s.desc } : { by, desc: by !== 'name' }));
+  const sortMark = (by: SummarySort) => (summarySort.by === by ? (summarySort.desc ? ' ▾' : ' ▴') : '');
+  const summaryCmp = useCallback((a: { area: string; doctors: number; pharmacies: number }, b: { area: string; doctors: number; pharmacies: number }) => {
+    const { by, desc } = summarySort;
+    const byName = compareAreaNames(a.area, b.area);
+    if (by === 'name') return desc ? -byName : byName;
+    const v = (r: typeof a) => (by === 'total' ? r.doctors + r.pharmacies : r[by]);
+    return (desc ? v(b) - v(a) : v(a) - v(b)) || byName;
+  }, [summarySort]);
+  const areaTree = useMemo(() => {
+    type Row = (typeof areaSummary)[number];
+    const nodes = new Map<string, { key: string; area: string; own: Row | null; kids: Row[]; doctors: number; pharmacies: number }>();
+    const node = (key: string, area: string) => {
+      if (!nodes.has(key)) nodes.set(key, { key, area, own: null, kids: [], doctors: 0, pharmacies: 0 });
+      return nodes.get(key)!;
+    };
+    for (const r of areaSummary) {
+      const n = r.parent ? node(areaKey(r.parent), r.parent) : node(r.key, r.area);
+      if (r.parent) n.kids.push(r); else { n.own = r; n.area = r.area; }
+      n.doctors += r.doctors; n.pharmacies += r.pharmacies;
+    }
+    return [...nodes.values()].map(n => ({ ...n, kids: [...n.kids].sort(summaryCmp) })).sort(summaryCmp);
+  }, [areaSummary, summaryCmp]);
 
   // ── تصحيح اسم منطقة / اختصاص طبيب (موظف المكتب والمدراء): يُعمَّم على كل
   // السجلات بالاسم القديم عند الكل، ويُعتمد لما يُكتب لاحقاً — الخادم يتحقق.
@@ -499,8 +541,9 @@ export default function RepFieldSurveyPage() {
       const key = e.specialty ? normArea(e.specialty) : NO_SPECIALTY;
       map.set(key, (map.get(key) ?? 0) + 1);
     }
-    return [...map.entries()].map(([name, doctors]) => ({ name, doctors })).sort((a, b) => b.doctors - a.doctors);
-  }, [shown]);
+    return [...map.entries()].map(([name, doctors]) => ({ name, doctors })).sort((a, b) =>
+      summaryCmp({ area: a.name, doctors: a.doctors, pharmacies: 0 }, { area: b.name, doctors: b.doctors, pharmacies: 0 }));
+  }, [shown, summaryCmp]);
   const knownAreas = useMemo(() => areaSummary.map(a => a.area), [areaSummary]);
   const specialtySet = useMemo(() => new Set(specialtyGroups.flatMap(g => g.items)), [specialtyGroups]);
   // حقل الاختصاص: قائمة منسدلة فقط. قيمة قديمة خارج القائمة تبقى ظاهرة «(قديم)»
@@ -550,13 +593,17 @@ export default function RepFieldSurveyPage() {
     if (!renaming) return;
     const { field, from } = renaming;
     const to = normArea(renaming.to);
-    if (!to || to === from) { setRenaming(null); return; }
     const isArea = field === 'area';
     const row = isArea ? areaSummary.find(a => a.area === from) : null;
+    // نفس الاسم: يُحفظ فقط لتوحيد صيغ كتابته المختلفة في السجلات
+    if (!to || (to === from && (row?.forms.size ?? 1) < 2)) { setRenaming(null); return; }
     const n = isArea ? (row ? row.doctors + row.pharmacies : 0) : (specialtySummary.find(x => x.name === from)?.doctors ?? 0);
-    const exists = isArea ? knownAreas.includes(to) : specialtySummary.some(x => x.name === to);
+    const target = isArea ? areaSummary.find(a => a !== row && a.key === areaKey(to)) : null;
+    const exists = isArea ? !!target : specialtySummary.some(x => x.name === to);
     const label = isArea ? 'المنطقة' : 'الاختصاص';
-    const merge = exists ? `\n(«${to}» موجود أصلاً — ستُدمج السجلات معه)` : '';
+    const merge = target
+      ? `\n\n«${target.area}» منطقة موجودة (${target.doctors + target.pharmacies} سجل) — ستُدمج المنطقتان تحت «${to}» بمجموع ${n + target.doctors + target.pharmacies} سجل.`
+      : exists ? `\n(«${to}» موجود أصلاً — ستُدمج السجلات معه)` : '';
     if (!window.confirm(`تعديل ${label} «${from}» إلى «${to}»؟\nسيُطبَّق على ${n} سجل لكل المندوبين، وأي إدخال لاحق باسم «${from}» يُصحَّح تلقائياً.${merge}`)) return;
     setRenameBusy(true);
     try {
@@ -570,6 +617,14 @@ export default function RepFieldSurveyPage() {
     } finally {
       setRenameBusy(false);
     }
+  };
+  const saveAreaGroup = async (body: { parent: string; add: string[]; remove: string[] }) => {
+    const r = await fetch('/api/rep-field-survey/areas/sub-areas', { method: 'POST', headers: H(), body: JSON.stringify(body) });
+    const j = await r.json();
+    if (!r.ok || !j.success) throw new Error(j.message || 'تعذّر حفظ المناطق الفرعية');
+    setGroupModal(null);
+    setOpenAreas(s => new Set(s).add(areaKey(j.data.parent)));
+    await load();
   };
   // خلية الاسم: نص + ✏️، أو حقل تعديل عند الضغط
   const renameCell = (field: RenameField, value: string, editable = true) => (
@@ -1178,11 +1233,11 @@ export default function RepFieldSurveyPage() {
       'الصورة': e.photoUrl ? `${window.location.origin}${e.photoUrl}` : '',
       'ملاحظات': e.notes ?? '',
     }));
-    const summary = areaSummary.map(a => ({
-      'المنطقة': a.area, 'أطباء': a.doctors, 'صيدليات': a.pharmacies, 'الإجمالي': a.doctors + a.pharmacies,
+    const summary = [...areaSummary].sort(summaryCmp).map(a => ({
+      'المنطقة الرئيسية': a.parent ?? '', 'المنطقة': a.area, 'أطباء': a.doctors, 'صيدليات': a.pharmacies, 'الإجمالي': a.doctors + a.pharmacies,
     }));
     summary.push({
-      'المنطقة': 'المجموع',
+      'المنطقة الرئيسية': '', 'المنطقة': 'المجموع',
       'أطباء': areaSummary.reduce((s, a) => s + a.doctors, 0),
       'صيدليات': areaSummary.reduce((s, a) => s + a.pharmacies, 0),
       'الإجمالي': areaSummary.reduce((s, a) => s + a.doctors + a.pharmacies, 0),
@@ -1738,7 +1793,10 @@ export default function RepFieldSurveyPage() {
             <div className="table-wrapper" style={{ marginTop: 10 }}>
               <table>
                 <thead>
-                  <tr><th>الاختصاص</th><th>أطباء</th></tr>
+                  <tr>
+                    <th><button type="button" className="rfs-sort" onClick={() => sortBy('name')}>الاختصاص{sortMark('name')}</button></th>
+                    <th><button type="button" className="rfs-sort" onClick={() => sortBy('doctors')}>أطباء{sortMark('doctors')}</button></th>
+                  </tr>
                 </thead>
                 <tbody>
                   {specialtySummary.map(x => (
@@ -1758,20 +1816,66 @@ export default function RepFieldSurveyPage() {
         ) : areaSummary.length === 0 && !loading ? (
           <div className="empty-row">لا توجد سجلات بعد.</div>
         ) : (
+          <>
+          <div className="rfs-sort-bar">
+            <span className="rfs-muted">الترتيب:</span>
+            {([['name', 'أبجدي'], ...(isMarketer ? [] : [['doctors', 'عدد الأطباء']]), ['pharmacies', 'عدد الصيدليات'], ['total', 'الإجمالي']] as [SummarySort, string][]).map(([by, label]) => (
+              <button key={by} type="button" className={`btn btn--sm ${summarySort.by === by ? 'btn--primary' : 'btn--secondary'}`} aria-pressed={summarySort.by === by} onClick={() => sortBy(by)}>{label}{sortMark(by)}</button>
+            ))}
+            {areaGrouping.can && (
+              <button type="button" className="btn btn--secondary btn--sm" style={{ marginInlineStart: 'auto' }} onClick={() => setGroupModal('')}>🌳 مناطق رئيسية وفرعية</button>
+            )}
+          </div>
           <div className="table-wrapper" style={{ marginTop: 10 }}>
-            <table>
+            <table className="rfs-area-table">
               <thead>
-                <tr><th>المنطقة</th>{!isMarketer && <th>أطباء</th>}<th>صيدليات</th><th>الإجمالي</th></tr>
+                <tr>
+                  <th><button type="button" className="rfs-sort" onClick={() => sortBy('name')}>المنطقة{sortMark('name')}</button></th>
+                  {!isMarketer && <th><button type="button" className="rfs-sort" onClick={() => sortBy('doctors')}>أطباء{sortMark('doctors')}</button></th>}
+                  <th><button type="button" className="rfs-sort" onClick={() => sortBy('pharmacies')}>صيدليات{sortMark('pharmacies')}</button></th>
+                  <th><button type="button" className="rfs-sort" onClick={() => sortBy('total')}>الإجمالي{sortMark('total')}</button></th>
+                </tr>
               </thead>
               <tbody>
-                {areaSummary.map(a => (
-                  <tr key={a.area}>
-                    <td>{renameCell('area', a.area)}</td>
-                    {!isMarketer && <td>{a.doctors}</td>}
-                    <td>{a.pharmacies}</td>
-                    <td><strong>{a.doctors + a.pharmacies}</strong></td>
-                  </tr>
-                ))}
+                {areaTree.map(a => {
+                  const open = openAreas.has(a.key);
+                  return (
+                    <Fragment key={a.key}>
+                      <tr>
+                        <td>
+                          {a.kids.length > 0 && (
+                            <button type="button" className="rfs-tree-toggle" aria-expanded={open} title={open ? 'إخفاء المناطق الفرعية' : 'عرض المناطق الفرعية'}
+                              onClick={() => setOpenAreas(s => { const n = new Set(s); if (!n.delete(a.key)) n.add(a.key); return n; })}>{open ? '▾' : '◂'}</button>
+                          )}
+                          {renameCell('area', a.area, !!a.own)}
+                          {a.kids.length > 0 && <span className="rfs-tree-count">{a.kids.length} فرعية</span>}
+                          {areaGrouping.can && a.kids.length > 0 && (
+                            <button type="button" className="rfs-tree-edit" title="تعديل المناطق الفرعية" onClick={() => setGroupModal(a.area)}>🌳</button>
+                          )}
+                        </td>
+                        {!isMarketer && <td>{a.doctors}</td>}
+                        <td>{a.pharmacies}</td>
+                        <td><strong>{a.doctors + a.pharmacies}</strong></td>
+                      </tr>
+                      {open && a.own && a.kids.length > 0 && (
+                        <tr className="rfs-child-row">
+                          <td className="rfs-tree-child rfs-muted">مكتوبة «{a.area}» بلا تحديد</td>
+                          {!isMarketer && <td>{a.own.doctors}</td>}
+                          <td>{a.own.pharmacies}</td>
+                          <td>{a.own.doctors + a.own.pharmacies}</td>
+                        </tr>
+                      )}
+                      {open && a.kids.map(k => (
+                        <tr key={k.key} className="rfs-child-row">
+                          <td className="rfs-tree-child">{renameCell('area', k.area)}</td>
+                          {!isMarketer && <td>{k.doctors}</td>}
+                          <td>{k.pharmacies}</td>
+                          <td>{k.doctors + k.pharmacies}</td>
+                        </tr>
+                      ))}
+                    </Fragment>
+                  );
+                })}
                 <tr className="rfs-total-row">
                   <td>المجموع</td>
                   {!isMarketer && <td>{totals.doctors}</td>}
@@ -1781,8 +1885,12 @@ export default function RepFieldSurveyPage() {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </section>
+      {groupModal !== null && (
+        <SurveyAreaGroupModal rows={areaSummary} initialParent={groupModal} seeds={areaGrouping.seeds} onClose={() => setGroupModal(null)} onSave={saveAreaGroup} />
+      )}
 
       {/* ── قائمة السجلات ── */}
       <section className="card rfs-card">

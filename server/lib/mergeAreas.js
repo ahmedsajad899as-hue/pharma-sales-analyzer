@@ -1,5 +1,6 @@
 import { normalizeAreaName } from './itemResolver.js';
 import { invalidateAreaSnapshot } from './areaResolver.js';
+import { materializeChildAreas } from './areaHierarchy.js';
 
 /**
  * Area-merge utilities.
@@ -37,16 +38,27 @@ export async function mergeAreaInto(prisma, oldId, canonicalId, { skipAlias = fa
   // مختلفين آمن: UserAreaAssignment أدناه يُعيد ربط كل حساب كان معتمداً على
   // النسخة الممتصّة بالمنطقة الباقية، فلا يفقد أحد وصوله.
   const [oldOwner, canonicalOwner] = await Promise.all([
-    prisma.area.findUnique({ where: { id: oldId },       select: { name: true, userId: true, provinceId: true } }),
-    prisma.area.findUnique({ where: { id: canonicalId }, select: { userId: true, provinceId: true } }),
+    prisma.area.findUnique({ where: { id: oldId },       select: { name: true, userId: true, provinceId: true, parentId: true } }),
+    prisma.area.findUnique({ where: { id: canonicalId }, select: { userId: true, provinceId: true, parentId: true, _count: { select: { children: true } } } }),
   ]);
   if (!oldOwner || !canonicalOwner) throw new Error('منطقة غير موجودة');
+
+  // المناطق الرئيسية/الفرعية: فرعيات الممتصّة تنتقل للباقية (أو لرئيسيتها — مستوى
+  // واحد فقط)، والباقية المستقلة ترث رئيسية الممتصّة.
+  const intoOwnChild = canonicalOwner.parentId === oldId;
+  if (intoOwnChild) await prisma.area.update({ where: { id: canonicalId }, data: { parentId: null } });
+  const kidsTarget = intoOwnChild ? canonicalId : (canonicalOwner.parentId ?? canonicalId);
+  await prisma.area.updateMany({ where: { parentId: oldId, id: { not: kidsTarget } }, data: { parentId: kidsTarget } });
+  if (oldOwner.parentId && oldOwner.parentId !== canonicalId && !canonicalOwner.parentId && canonicalOwner._count.children === 0) {
+    await prisma.area.update({ where: { id: canonicalId }, data: { parentId: oldOwner.parentId } });
+  }
 
   // Simple FK tables — bulk reroute
   await prisma.doctor.updateMany({ where: { areaId: oldId }, data: { areaId: canonicalId } });
   await prisma.sale.updateMany({ where: { areaId: oldId }, data: { areaId: canonicalId } });
   await prisma.pharmacyVisit.updateMany({ where: { areaId: oldId }, data: { areaId: canonicalId } });
   await prisma.pharmacy.updateMany({ where: { areaId: oldId }, data: { areaId: canonicalId } });
+  await prisma.dailyPlanEntry.updateMany({ where: { areaId: oldId }, data: { areaId: canonicalId } });
 
   // PlanArea: composite unique [planId, areaId] — only move if canonical not already present
   const dupePlanAreas = await prisma.planArea.findMany({ where: { areaId: oldId }, select: { planId: true, id: true } });
@@ -130,6 +142,8 @@ export async function mergeAreaInto(prisma, oldId, canonicalId, { skipAlias = fa
   // الدمج يحذف صفّ منطقة — أبطل لقطة المناطق كي لا يُرجع محرّك المطابقة
   // معرّفاً لمنطقة لم تعد موجودة لو تزامن الدمج مع رفع ملف جارٍ.
   invalidateAreaSnapshot();
+  // من كان عنده الممتصّة صار عنده الباقية ⇒ وفرعياتها
+  await materializeChildAreas([kidsTarget]);
 }
 
 /**

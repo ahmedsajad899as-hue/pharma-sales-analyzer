@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { areaTreeInfo, expandAreaIds, orderAreaTree, toggleAreaIds } from '../../lib/areaTree';
 import { TabPill, Note, PickerBar, GroupCard, ChipGrid, Chip, Empty, setMany, iconBtn, ACCENT } from './AssignUI';
 
 // تعيين المستخدم الجديد: تبويبات (الشركات، الايتمات، المناطق، المدراء، التابعون) بنفس
@@ -7,7 +8,7 @@ import { TabPill, Note, PickerBar, GroupCard, ChipGrid, Chip, Empty, setMany, ic
 // بعد إنشاء الحساب (saveUser في UsersPage). تعديل حساب موجود يبقى في صفحة المستخدم.
 
 interface Named { id: number; name: string }
-interface AreaRow extends Named { provinceId?: number | null; subProvinceId?: number | null }
+interface AreaRow extends Named { parentId?: number | null; provinceId?: number | null; subProvinceId?: number | null }
 interface SubRow extends Named { provinceId: number }
 interface ItemRow extends Named { companyId: number; companyName: string }
 interface UserLite {
@@ -224,30 +225,32 @@ export default function NewUserAssignments({ form, setForm, role, companies, off
       const [xp, xs] = rank(x); const [yp, ys] = rank(y);
       return xp - yp || xs - ys;
     });
-    for (const g of groups) g.areas.sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+    for (const g of groups) g.areas = orderAreaTree(g.areas.sort((a, b) => a.name.localeCompare(b.name, 'ar')));
     return groups;
   }, [areas, provinces, subProvinces]);
 
   // مشمولة ضمنياً: عبر المحافظة المختارة بالأعلى، أو عبر قسم مؤشَّر كاملاً.
   const provinceAreaIds = useMemo(() => new Set(areas.filter(a => provinceId != null && a.provinceId === provinceId).map(a => a.id)), [areas, provinceId]);
   const subAreaIds = useMemo(() => new Set(areas.filter(a => a.subProvinceId != null && subProvinceIds.includes(a.subProvinceId)).map(a => a.id)), [areas, subProvinceIds]);
-  const effectiveAreaCount = new Set([...areaIds, ...provinceAreaIds, ...subAreaIds]).size;
+  const pickedAreaIds = useMemo(() => expandAreaIds(areaIds, areas), [areaIds, areas]);
+  const tree = useMemo(() => areaTreeInfo(areas), [areas]);
+  const effectiveAreaCount = new Set([...pickedAreaIds, ...provinceAreaIds, ...subAreaIds]).size;
 
   const toggleArea = (a: AreaRow, on: boolean) => {
     // إلغاء منطقة من قسم مؤشَّر كاملاً: يتحوّل القسم إلى مناطق مفردة ما عداها.
     if (!on && a.subProvinceId != null && subProvinceIds.includes(a.subProvinceId)) {
-      const rest = areas.filter(x => x.subProvinceId === a.subProvinceId && x.id !== a.id).map(x => x.id);
-      set({ subProvinceIds: subProvinceIds.filter(x => x !== a.subProvinceId), areaIds: setMany(areaIds, rest, true) });
+      const rest = areas.filter(x => x.subProvinceId === a.subProvinceId).map(x => x.id);
+      set({ subProvinceIds: subProvinceIds.filter(x => x !== a.subProvinceId), areaIds: toggleAreaIds([...areaIds, ...rest], [a.id], false, areas) });
       return;
     }
-    set({ areaIds: setMany(areaIds, [a.id], on) });
+    set({ areaIds: toggleAreaIds(areaIds, [a.id], on, areas) });
   };
   const toggleAreaGroup = (g: AreaGroup, on: boolean) => {
     const ids = g.areas.map(a => a.id);
     if (g.sub) {
       set({ subProvinceIds: setMany(subProvinceIds, [g.sub.id], on), areaIds: setMany(areaIds, ids, false) });
     } else {
-      set({ areaIds: setMany(areaIds, ids, on) });
+      set({ areaIds: toggleAreaIds(areaIds, ids, on, areas) });
     }
   };
 
@@ -327,7 +330,7 @@ export default function NewUserAssignments({ form, setForm, role, companies, off
       key: `s${s.id}`, label: `${s.name} كامل`, onRemove: () => set({ subProvinceIds: subProvinceIds.filter(x => x !== s.id) }),
     })),
     ...areas.filter(a => areaIds.includes(a.id) && !provinceAreaIds.has(a.id) && !subAreaIds.has(a.id)).map(a => ({
-      key: `a${a.id}`, label: a.name, onRemove: () => set({ areaIds: areaIds.filter(x => x !== a.id) }),
+      key: `a${a.id}`, label: a.name, onRemove: () => set({ areaIds: toggleAreaIds(areaIds, [a.id], false, areas) }),
     })),
   ];
   const userTags = (ids: number[], field: string) => ids.map(id => users.find(u => u.id === id)).filter((u): u is UserLite => !!u).map(u => ({
@@ -458,14 +461,15 @@ export default function NewUserAssignments({ form, setForm, role, companies, off
               const wholeSub = !!g.sub && subProvinceIds.includes(g.sub.id);
               return (
                 <GroupCard key={g.key} icon="📍" title={g.title} total={g.areas.length}
-                  sel={g.areas.filter(a => areaIds.includes(a.id) || provinceAreaIds.has(a.id) || subAreaIds.has(a.id)).length}
+                  sel={g.areas.filter(a => pickedAreaIds.has(a.id) || provinceAreaIds.has(a.id) || subAreaIds.has(a.id)).length}
                   onToggleAll={viaProvince ? undefined : on => toggleAreaGroup(g, on)}
                   badge={viaProvince ? <GroupBadge>عبر المحافظة</GroupBadge> : wholeSub ? <GroupBadge>القسم كامل</GroupBadge> : undefined}
                   forceOpen={searching('areas')} defaultOpen={areaGroups.length <= 4 || areaGroups.findIndex(x => x.key === g.key) < 2}>
                   <ChipGrid min={150}>
                     {g.shown.map(a => (
-                      <Chip key={a.id} wrap disabled={provinceAreaIds.has(a.id)} label={a.name}
-                        checked={areaIds.includes(a.id) || provinceAreaIds.has(a.id) || subAreaIds.has(a.id)}
+                      <Chip key={a.id} wrap disabled={provinceAreaIds.has(a.id)}
+                        label={tree.parentName(a) ? `↳ ${a.name} (${tree.parentName(a)})` : tree.kidIds(a.id).length ? `${a.name} — مع ${tree.kidIds(a.id).length} فرعية` : a.name}
+                        checked={pickedAreaIds.has(a.id) || provinceAreaIds.has(a.id) || subAreaIds.has(a.id)}
                         onChange={on => {
                           toggleArea(a, on);
                           // بعد اختيار نتيجة بحث: تُمسح الخانة ويعود التركيز إليها للبحث عن المنطقة التالية.

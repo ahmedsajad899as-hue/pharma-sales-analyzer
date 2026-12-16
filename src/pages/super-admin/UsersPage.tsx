@@ -1,5 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { useSuperAdmin } from '../../context/SuperAdminContext';
+import { areaTreeInfo, expandAreaIds, orderAreaTree, toggleAreaIds } from '../../lib/areaTree';
 import { Spinner, ErrBox, Modal, Field, btnStyle } from './OfficesPage';
 import { getVisiblePageNodes, STANDALONE_FEATURES, FEATURE_PAGE_MAP, effectiveDisabledFeatures, enabledOptInFeatures } from '../../config/featureConfig';
 import type { FeatureNode } from '../../config/featureConfig';
@@ -24,7 +25,7 @@ interface Office   { id: number; name: string; }
 interface Company  { id: number; name: string; officeId: number; }
 interface Line     { id: number; name?: string; companyId: number; }
 interface Item     { id: number; name: string; companyId?: number | null; companyName?: string; }
-interface Area     { id: number; name: string; provinceId?: number | null; provinceConflict?: string | null; subProvinceId?: number | null; }
+interface Area     { id: number; name: string; parentId?: number | null; provinceId?: number | null; provinceConflict?: string | null; subProvinceId?: number | null; }
 interface Province { id: number; name: string; sortOrder?: number; areaCount?: number; }
 interface SubProvince { id: number; name: string; provinceId: number; sortOrder?: number; areaCount?: number; }
 interface UserDetail extends UserRow {
@@ -1049,6 +1050,10 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
         _extra: true as const,
       }));
     const displayAreas = [...areas, ...assignedExtraAreas];
+    const tree = areaTreeInfo(displayAreas);
+    // رئيسية مؤشَّرة ⇒ فرعياتها مؤشَّرة (lib/areaTree.ts)
+    const draftEffective = expandAreaIds(draftAreaIds, displayAreas);
+    const toggleDraft = (ids: number[], on: boolean) => setDraftAreaIds(toggleAreaIds(draftAreaIds, ids, on, displayAreas));
 
     // ── تجميع المناطق حسب المحافظة ─────────────────────────────────────────
     // المناطق «خارج السيرفي» وأي منطقة بلا محافظة تقع في مجموعة «غير محدد».
@@ -1132,7 +1137,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
     const autoAllEligible = detail.autoAllAreasEligible ?? ALL_AREAS_ROLES.has(detail.role);
     const effectiveAreaCount = autoAllAreas
       ? (detail.totalAreaCount ?? displayAreas.length)
-      : new Set([...draftAreaIds, ...impliedAreaIds]).size;
+      : new Set([...draftEffective, ...impliedAreaIds]).size;
     const conflictCount = displayAreas.filter(a => a.provinceConflict).length;
 
 
@@ -1833,7 +1838,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
                   // الشمولية إلى الأقسام والمناطق عبر subImplied/implied أدناه.
                   const provinceChecked = autoAllAreas || (pid != null && draftProvinceIds.includes(pid));
                   const groupAreaIds = group.areas.map(a => a.id);
-                  const directChecked = groupAreaIds.filter(id => draftAreaIds.includes(id)).length;
+                  const directChecked = groupAreaIds.filter(id => draftEffective.has(id)).length;
                   const allChecked  = groupAreaIds.length > 0 && directChecked === groupAreaIds.length;
                   const someChecked = directChecked > 0 && !allChecked;
                   // أثناء البحث: افتح كل مجموعة فيها نتائج، بصرف النظر عن حالة الطيّ المحفوظة
@@ -1884,11 +1889,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
                         <div style={{ flex: 1 }} />
                         {!provinceChecked && groupAreaIds.length > 0 && (
                           <button
-                            onClick={() => setDraftAreaIds(
-                              allChecked
-                                ? draftAreaIds.filter(id => !groupAreaIds.includes(id))
-                                : [...new Set([...draftAreaIds, ...groupAreaIds])],
-                            )}
+                            onClick={() => toggleDraft(groupAreaIds, !allChecked)}
                             title={allChecked ? 'إلغاء تحديد مناطق هذه المجموعة' : 'تحديد مناطق هذه المجموعة فقط (ثابت، غير ديناميكي)'}
                             style={{ ...softBtn(someChecked ? '#d97706' : ACCENT), fontSize: 11, padding: '3px 10px', flexShrink: 0 }}
                           >{allChecked ? '✗ إلغاء الكل' : someChecked ? `◐ ${directChecked}/${groupAreaIds.length}` : '✓ تحديد الكل'}</button>
@@ -1932,7 +1933,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
                             const subId = sg.sub?.id ?? null;
                             const subChecked = subId != null && draftSubProvinceIds.includes(subId);
                             const subAreaIds = sg.areas.map(a => a.id);
-                            const subDirect = subAreaIds.filter(id => draftAreaIds.includes(id)).length;
+                            const subDirect = subAreaIds.filter(id => draftEffective.has(id)).length;
                             const subAll = subAreaIds.length > 0 && subDirect === subAreaIds.length;
                             const subSome = subDirect > 0 && !subAll;
                             const subKeyFull = group.key + ':' + sg.subKey;
@@ -1982,11 +1983,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
                                   <div style={{ flex: 1 }} />
                                   {!provinceChecked && !subChecked && subAreaIds.length > 0 && (
                                     <button
-                                      onClick={() => setDraftAreaIds(
-                                        subAll
-                                          ? draftAreaIds.filter(id => !subAreaIds.includes(id))
-                                          : [...new Set([...draftAreaIds, ...subAreaIds])],
-                                      )}
+                                      onClick={() => toggleDraft(subAreaIds, !subAll)}
                                       title={subAll ? 'إلغاء تحديد مناطق هذا القسم' : 'تحديد مناطق هذا القسم فقط (ثابت، غير ديناميكي)'}
                                       style={{ ...softBtn(subSome ? '#d97706' : '#0369a1'), fontSize: 10.5, padding: '2px 8px', flexShrink: 0 }}
                                     >{subAll ? '✗ إلغاء' : subSome ? `◐ ${subDirect}/${subAreaIds.length}` : '✓ تحديد'}</button>
@@ -2026,9 +2023,12 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
                                     {sg.areas.length === 0 && (
                                       <div style={{ fontSize: 11, color: '#94a3b8', padding: '3px 6px' }}>لا توجد مناطق في هذا القسم بعد.</div>
                                     )}
-                                    {sg.areas.map(a => {
+                                    {orderAreaTree(sg.areas).map(a => {
                             const implied = autoAllAreas || impliedAreaIds.has(a.id);
-                            const checked = implied || draftAreaIds.includes(a.id);
+                            const checked = implied || draftEffective.has(a.id);
+                            const kids = tree.kidIds(a.id);
+                            const kidsOn = kids.filter(id => draftEffective.has(id) || impliedAreaIds.has(id)).length;
+                            const parentName = tree.parentName(a);
                             const pickerOpen = openProvincePicker === a.id;
                             return (
                               <div key={a.id} className="sa-area-chip" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '2px 4px', padding: '4px 6px 4px 4px', background: implied ? '#f0fdf4' : checked ? '#eef2ff' : 'transparent', border: `1px solid ${implied ? '#bbf7d0' : checked ? '#c7d2fe' : 'transparent'}`, borderRadius: 8, fontSize: 13.5 }}>
@@ -2056,13 +2056,16 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
                                         title={implied ? (autoAllAreas ? 'مشمولة تلقائياً — «كل المناطق والمحافظات» مفعّل' : 'مشمولة تلقائياً عبر تعيين المحافظة') : undefined}
                                         onChange={e => {
                                           const on = e.target.checked;
-                                          setDraftAreaIds(on ? [...draftAreaIds, a.id] : draftAreaIds.filter(x => x !== a.id));
+                                          toggleDraft([a.id], on);
                                           // اختيار نتيجة بحث: تُمسح خانة البحث وتُركَّز للبحث عن المنطقة التالية.
                                           if (on && areaSearch.trim()) { setAreaSearch(''); areaSearchRef.current?.focus(); }
                                         }}
                                         style={{ width: 15, height: 15, accentColor: implied ? '#16a34a' : ACCENT, flexShrink: 0 }}
                                       />
-                                      <span>{a.name}</span>
+                                      <span>{a.name}
+                                        {kids.length > 0 && <small title={checked ? 'كل المناطق الفرعية مشمولة، وما يُضاف لاحقاً' : 'أشّرها لتشمل كل مناطقها الفرعية، أو أشّر بعض الفرعيات فقط'} style={{ marginInlineStart: 6, fontSize: 11, color: '#15803d', fontWeight: 600, whiteSpace: 'nowrap' }}>{checked ? `كاملة (${kids.length})` : `${kidsOn}/${kids.length} فرعية`}</small>}
+                                        {parentName && <small style={{ display: 'block', fontSize: 11, color: '#64748b', fontWeight: 500 }}>↳ {parentName}</small>}
+                                      </span>
                                       {implied && <span title={autoAllAreas ? 'تلقائي' : 'عبر المحافظة/القسم'} style={{ fontSize: 10 }}>{autoAllAreas ? '🌍' : '🗺️'}</span>}
                                       {a.provinceConflict && (
                                         <span title={`ورد اسم هذه المنطقة في ملف بمحافظة «${a.provinceConflict}» تختلف عن المحفوظة — راجعها واحسم التعارض`} style={{ fontSize: 10, fontWeight: 700, color: '#b91c1c', background: '#fee2e2', border: '1px solid #fca5a5', borderRadius: 6, padding: '1px 6px' }}>⚠️ {a.provinceConflict}</span>
