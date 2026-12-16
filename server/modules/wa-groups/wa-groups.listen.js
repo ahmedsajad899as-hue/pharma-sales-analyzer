@@ -251,8 +251,20 @@ async function runEntry(key, entry, link) {
   return 'done';
 }
 
-/** @param {{ jid, msgId, sender, senderName, text, imageBase64 }} m */
+// رسالة عُدِّلت بعد ثوانٍ من إرسالها: التعديل ينتظر انتهاء قراءة الأصل (الذكاء قد يأخذ وقتاً)،
+// وإلا لا يجد طلبية يستبدلها فتدخل الطابور طلبيتان لرسالة واحدة.
+const inFlight = new Map(); // معرّف الرسالة الأصلية ← آخر معالجة لها
+
+/** @param {{ jid, msgId, editOf, sender, senderName, text, imageBase64 }} m */
 export async function handleListenGroupMessage(m, link) {
+  const id = m.editOf || m.msgId;
+  if (!id) return processListenMessage(m, link);
+  const run = (inFlight.get(id) || Promise.resolve()).catch(() => {}).then(() => processListenMessage(m, link));
+  inFlight.set(id, run);
+  try { return await run; } finally { if (inFlight.get(id) === run) inFlight.delete(id); }
+}
+
+async function processListenMessage(m, link) {
   const sKey = senderKey(m.sender);
   // اسم سمّاه المراجِع يدوياً (مندوب بمعرّف بلا رقم) يتقدّم على جهات الاتصال وpushName
   const alias = await senderAliasFor(sKey).catch(() => null);

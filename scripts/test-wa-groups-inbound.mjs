@@ -10,6 +10,8 @@ import path from 'path';
 import {
   shouldHandleUpsert, messageTimeMs, createSeenStore, forwardWithRetry, MAX_OFFLINE_AGE_MS,
 } from '../server/wa-groups-sidecar/inbound-guard.js';
+import { createSecretStore, decryptEdit, editKey } from '../server/wa-groups-sidecar/edit-crypto.js';
+import crypto from 'crypto';
 import { retryable, shouldDeferForFullQueue, QUEUE_FULL_CODE } from '../server/modules/wa-groups/listen-retry.js';
 
 let failed = 0;
@@ -51,6 +53,28 @@ check('الطابع بصيغة كائن low', messageTimeMs({ messageTimestamp: 
   a.add('m3');
   check('المنتهية تُحذف من الملف', Object.keys(JSON.parse(fs.readFileSync(file, 'utf8'))), ['m3']);
   check('معرّف مثل constructor ليس معروفاً', createSeenStore(file, { ttlMs: 1000, now }).has('constructor'), false);
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+// ── 2ب) تعديل الرسالة المشفّر (المندوب أضاف اسم الصيدلية بالتعديل) ────────────
+{
+  const secret = crypto.randomBytes(32), iv = crypto.randomBytes(12);
+  const lid = '111@lid', pn = '9647700000000@s.whatsapp.net';
+  // متجه ثابت من تعريف HKDF (RFC 5869) بنداءي HMAC مستقلّين
+  const prk = crypto.createHmac('sha256', Buffer.alloc(32)).update(secret).digest();
+  const okm = crypto.createHmac('sha256', prk).update(Buffer.from(`ORIG${lid}${lid}Message Edit`)).update(Buffer.from([1])).digest();
+  check('مفتاح التعديل يطابق HKDF', editKey(secret, 'ORIG', lid, lid).equals(okm), true);
+  const c = crypto.createCipheriv('aes-256-gcm', okm, iv);
+  const encPayload = Buffer.concat([c.update('ص النور'), c.final(), c.getAuthTag()]);
+  const open = (o) => decryptEdit({ encPayload, encIv: iv }, { secret, originalId: 'ORIG', authors: [pn, lid], editors: [pn, lid], ...o })?.toString() ?? null;
+  check('يُفكّ ولو كانت صيغة المعرّف الثانية هي الصحيحة', open({}), 'ص النور');
+  check('سرّ خاطئ ⇒ null', open({ secret: crypto.randomBytes(32) }), null);
+  check('مرسل آخر ⇒ null', open({ authors: [pn], editors: [pn] }), null);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wa-sec-'));
+  const file = path.join(dir, 's.json');
+  createSecretStore(file).add('ORIG', secret, [lid, null]);
+  const got = createSecretStore(file).get('ORIG');
+  check('السرّ يبقى بعد إعادة التشغيل', [Buffer.from(got.s, 'base64').equals(secret), got.by], [true, [lid]]);
   fs.rmSync(dir, { recursive: true, force: true });
 }
 

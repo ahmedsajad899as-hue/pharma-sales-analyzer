@@ -27,9 +27,10 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import pino from 'pino';
 import makeWASocket, {
-  useMultiFileAuthState, DisconnectReason, Browsers, downloadMediaMessage, decryptPollVote, jidNormalizedUser, fetchLatestWaWebVersion,
+  useMultiFileAuthState, DisconnectReason, Browsers, downloadMediaMessage, decryptPollVote, jidNormalizedUser, fetchLatestWaWebVersion, proto,
 } from '@whiskeysockets/baileys';
 import { shouldHandleUpsert, createSeenStore, forwardWithRetry } from './inbound-guard.js';
+import { createSecretStore, decryptEdit, SECRET_ENC_MESSAGE_EDIT } from './edit-crypto.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SECRET = process.env.WA_GROUPS_SECRET || '';
@@ -81,6 +82,9 @@ async function ensureKnownJids() {
 
 // الرسائل التي مُرّرت للتطبيق — رسالة انقطاع مُعاد تسليمها لا تُقرأ (وتُدفع توكنزها) مرتين
 const seen = createSeenStore(path.join(AUTH_DIR, 'seen.json'));
+
+// أسرار الرسائل — بها يُفكّ تعديل الرسالة لاحقاً (edit-crypto.js)
+const msgSecrets = createSecretStore(path.join(AUTH_DIR, 'msg-secrets.json'));
 
 // رسائل حديثة لاقتباسها عند الرد (Baileys يحتاج الرسالة كاملة لا معرّفها فقط)
 const recent = new Map();
@@ -268,6 +272,7 @@ async function connect() {
         fs.rmSync(AUTH_DIR, { recursive: true, force: true });
         polls = {};
         seen.clear();
+        msgSecrets.clear();
         contactNames.clear(); needContactSnapshot = true; contactsResynced = false;
         Object.assign(state, { status: 'logged_out', me: null, error: 'فُصل الرقم من واتساب — اربطه من جديد' });
       } else {
@@ -329,6 +334,25 @@ function editOf(m) {
   return { originalId: pm.key.id, message: unwrap(pm.editedMessage) };
 }
 
+/** تعديل مشفّر (secretEncryptedMessage) ⇒ نفس شكل editOf، أو null إن تعذّر فكّه. */
+function decryptEditOf(key, enc) {
+  const originalId = enc.targetMessageKey?.id;
+  const stored = originalId && msgSecrets.get(originalId);
+  if (!stored) { console.warn('[wa-groups] تعديل على رسالة بلا سرّ محفوظ:', originalId); return null; }
+  const editors = [key.participant, key.participantAlt].map(userKey);
+  const plain = decryptEdit(enc, {
+    secret: Buffer.from(stored.s, 'base64'), originalId, editors,
+    authors: [userKey(enc.targetMessageKey.participant), ...stored.by, ...editors],
+  });
+  if (!plain) { console.warn('[wa-groups] تعذّر فكّ تعديل الرسالة:', originalId); return null; }
+  const m = unwrap(proto.Message.decode(plain));
+  // المحتوى الجديد إمّا داخل بروتوكول التعديل أو مباشرة
+  const inner = m?.protocolMessage?.editedMessage || m?.editedMessage?.message?.protocolMessage?.editedMessage
+    || m?.editedMessage?.message || m;
+  console.log('[wa-groups] تعديل رسالة فُكّ:', originalId);
+  return { originalId, message: unwrap(inner) };
+}
+
 /** نصّ رسالة مقتبسة (نص، أو تعليق صورة/ملف) — مقصوص. */
 function quotedTextOf(q) {
   const m = unwrap(q);
@@ -376,7 +400,12 @@ async function onMessage(msg, type = 'notify') {
 
   const m = unwrap(msg.message);
   if (!m) return;
-  const ed = editOf(m);
+  msgSecrets.add(msg.key.id, (msg.message.messageContextInfo || m.messageContextInfo)?.messageSecret,
+    [msg.key.participant, msg.key.participantAlt].map(userKey));
+  const enc = m.secretEncryptedMessage;
+  if (enc && enc.secretEncType !== SECRET_ENC_MESSAGE_EDIT) return;
+  const ed = enc ? decryptEditOf(msg.key, enc) : editOf(m);
+  if (enc && !ed) return;
   if (ed) { await onEdit(msg.key, msg.pushName || null, ed); return; }
   // ملف مع تعليق يصل ملفوفاً بـ documentWithCaptionMessage
   const doc = m.documentMessage || m.documentWithCaptionMessage?.message?.documentMessage || null;
