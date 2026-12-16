@@ -9,7 +9,7 @@ interface Province { id: number; name: string; sortOrder?: number; }
 interface SubProvince { id: number; name: string; provinceId: number; sortOrder?: number; }
 interface MergeSuggestion { a: { id: number; name: string; sales: number }; b: { id: number; name: string; sales: number } }
 // اقتراح مناطق فرعية لمنطقة رئيسية (server/lib/areaHierarchy.js) — id فارغ = اسم دُمج سابقاً وسيُنشأ
-interface HierSuggestion { parentId: number; parentName: string; provinceId: number | null; children: { id: number | null; name: string; source: 'known' | 'name' | 'merged' }[] }
+interface HierSuggestion { parentId: number; parentName: string; provinceId: number | null; children: { id: number | null; name: string; source: 'known' | 'name' | 'merged'; sure: boolean }[] }
 interface ReviewQueueItem extends Area { suggestions: { id: number; name: string; score: number }[] }
 interface PharmacyVisitDetail { repName: string | null; pharmacyName: string; visitDate: string }
 interface DeleteInfo { id: number; name: string; usage: Record<string, number>; total: number; blocking: boolean; pharmacyVisitDetails: PharmacyVisitDetail[] }
@@ -629,16 +629,17 @@ function SubAreas({ area: a, areas, busy, onHierarchy, onOpen }: { area: Area; a
 
 // ── اقتراحات المناطق الفرعية: تأشير ثم تطبيق لكل رئيسية ─────────────────────
 function HierarchySuggestions({ list, busy, onApply, onClose }: { list: HierSuggestion[]; busy: boolean; onApply: (s: HierSuggestion, picked: HierSuggestion['children']) => Promise<void>; onClose: () => void }) {
-  const [off, setOff] = useState<Set<string>>(new Set());
+  const [flipped, setFlipped] = useState<Set<string>>(new Set());
+  const isOn = (s: HierSuggestion, c: HierSuggestion['children'][number]) => c.sure !== flipped.has(`${s.parentId}:${c.name}`);
   return (
     <Modal title={`🌳 مناطق رئيسية وفرعية مقترحة (${list.length})`} maxWidth={720} onClose={onClose}>
       {list.length === 0 ? (
         <div style={{ fontSize: 13, color: UI.muted, padding: '6px 2px' }}>لا توجد اقتراحات جديدة. افتح أي منطقة وأضف ما داخلها يدوياً.</div>
       ) : (
         <>
-          <p style={{ margin: '0 0 12px', fontSize: 12.5, lineHeight: 1.7, color: UI.muted }}>ألغِ تأشير ما ليس داخل المنطقة ثم اضغط «ربط». كل منطقة تبقى باسمها وبياناتها.</p>
+          <p style={{ margin: '0 0 12px', fontSize: 12.5, lineHeight: 1.7, color: UI.muted }}>أشّر ما يقع داخل المنطقة فعلاً ثم اضغط «ربط». الأسماء غير المؤشَّرة دُمجت فيها سابقاً وتحتاج قرارك. كل منطقة تبقى باسمها وبياناتها.</p>
           {list.map(s => {
-            const picked = s.children.filter(c => !off.has(`${s.parentId}:${c.name}`));
+            const picked = s.children.filter(c => isOn(s, c));
             return (
               <div key={s.parentId} className="ar-hier">
                 <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 9 }}>
@@ -649,8 +650,8 @@ function HierarchySuggestions({ list, busy, onApply, onClose }: { list: HierSugg
                   {s.children.map(c => {
                     const k = `${s.parentId}:${c.name}`;
                     return (
-                      <label key={k} className={off.has(k) ? '' : 'is-on'}>
-                        <input type="checkbox" checked={!off.has(k)} onChange={() => setOff(prev => { const n = new Set(prev); if (!n.delete(k)) n.add(k); return n; })} />
+                      <label key={k} className={isOn(s, c) ? 'is-on' : ''}>
+                        <input type="checkbox" checked={isOn(s, c)} onChange={() => setFlipped(prev => { const n = new Set(prev); if (!n.delete(k)) n.add(k); return n; })} />
                         {c.name}{c.source === 'merged' && <small style={{ color: UI.muted }}>دُمجت سابقاً</small>}
                       </label>
                     );

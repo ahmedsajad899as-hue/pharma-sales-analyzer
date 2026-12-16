@@ -8,6 +8,7 @@ const { resolveAreaByName, buildKnownAreaLookup } = await import('../server/lib/
 const { resolveEffectiveAreaNames, saveUserAreaAssignments } = await import('../server/lib/areaScope.js');
 const { buildAreaNameIndex } = await import('../server/lib/surveyDoctors.js');
 const { mergeAreaInto } = await import('../server/lib/mergeAreas.js');
+const { normalizeAreaName } = await import('../server/lib/itemResolver.js');
 const S = await import('../server/modules/rep-field-survey/rep-field-survey.service.js');
 
 const names = async uid => (await resolveEffectiveAreaNames(uid)).sort();
@@ -36,6 +37,18 @@ await saveUserAreaAssignments(part.id, [mahdiya.id]);
 const sug = (await H.loadHierarchySuggestions()).find(s => s.parentId === dora.id);
 assert.deepEqual(sug.children.map(c => c.name).sort(), ['الدورة - الصحة', 'الطعمة', 'المهدية'].sort());
 
+// رئيسية دُمجت فرعياتها كلها: لا صف فرعياً لها، والاقتراح يُستخرج من الأسماء المدموجة
+{
+  const al = (fromName, areaId = 1) => ({ fromName, areaId, fromKey: normalizeAreaName(fromName) });
+  const r = H.suggestHierarchy({
+    areas: [{ id: 1, name: 'الدورة', parentId: null, provinceId: 1 }, { id: 2, name: 'مدينة الصدر', parentId: null, provinceId: 1 }],
+    aliases: [al('دوره - طعمه'), al('الدورة شارع ٦٠'), al('شارع 60'), al('الدورة - شارع الفورتات'), al('Aldorah'), al('الدورة مقابل حديقة الميكانيك'), al('الطعمة', 2), al('فلكة 83', 2)],
+  });
+  const of = id => r.find(s => s.parentId === id).children.map(c => `${c.name}:${c.sure}`);
+  assert.deepEqual(of(1), ['شارع 60:true', 'طعمه:true', 'شارع الفورتات:false']);
+  assert.deepEqual(of(2), ['فلكة 83:false']);
+}
+
 // الربط: صف موجود + اسم سبق دمجه في الرئيسية
 const st = await H.addSubAreas({ parentId: dora.id, childIds: [mahdiya.id, loose.id], names: ['الطعمة'] });
 assert.deepEqual([st.linked, st.created, st.affectedUsers], [2, 1, 1]);
@@ -48,6 +61,11 @@ assert.equal(await prisma.userAreaAssignment.count({ where: { userId: whole.id }
 await H.addSubAreas({ parentId: dora.id, names: ['شارع 60'] });
 assert.ok((await names(whole.id)).includes('شارع 60'));
 assert.ok(!(await names(part.id)).includes('شارع 60'));
+// اسم مركّب كان مدموجاً في الرئيسية ينتقل إلى الفرعية
+await prisma.areaAlias.create({ data: { fromKey: normalizeAreaName('الدورة شارع ٦٠'), fromName: 'الدورة شارع ٦٠', areaId: dora.id, confidence: 'confirmed' } });
+await H.addSubAreas({ parentId: dora.id, names: ['شارع 60'] });
+assert.equal((await prisma.areaAlias.findFirst({ where: { fromName: 'الدورة شارع ٦٠' } })).areaId, (await prisma.area.findFirst({ where: { name: 'شارع 60' } })).id);
+assert.equal((await resolveAreaByName('الدورة - شارع ٦٠')).area.name, 'شارع 60');
 
 // قراءة الملفات
 for (const [raw, want] of [['دورة طعمه', 'الطعمة'], ['شارع60 الدوره', 'شارع 60'], ['الطعمه', 'الطعمة'], ['الدوره', 'الدورة']]) {

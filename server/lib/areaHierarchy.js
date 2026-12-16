@@ -14,7 +14,7 @@
 import prisma from './prisma.js';
 import { normalizeAreaName } from './itemResolver.js';
 import { similarity } from './fuzzyMatch.js';
-import { buildKnownAreaLookup, invalidateAreaSnapshot } from './areaResolver.js';
+import { buildKnownAreaLookup, invalidateAreaSnapshot, squashKey, compoundAreaKeys } from './areaResolver.js';
 import { syncUserAreaDerivedLinks, userIdsAssignedToProvinces, userIdsAssignedToSubProvinces } from './areaScope.js';
 import { AREA_HIERARCHY_SEEDS } from './data/areaHierarchySeeds.js';
 import { provinceNameKeys } from './provinceNameCollision.js';
@@ -100,6 +100,16 @@ export async function addSubAreas({ parentId, childIds = [], names = [] }) {
     // اسم دُمج سابقاً في منطقة أخرى (الطعمة ← الدورة) صار منطقة قائمة بذاتها
     ...(toCreate.size ? [prisma.areaAlias.deleteMany({ where: { fromKey: { in: [...toCreate.keys()] } } })] : []),
   ]);
+  // تهجئات أخرى للفرعية كانت مدموجة في الرئيسية («الدورة شارع ٦٠» ← «شارع 60») تتبعها
+  const [kids, merged] = await Promise.all([
+    prisma.area.findMany({ where: { parentId: parent.id }, select: { id: true, name: true } }),
+    prisma.areaAlias.findMany({ where: { areaId: parent.id }, select: { id: true, fromKey: true } }),
+  ]);
+  const kidByKey = new Map(kids.flatMap(k => [squashKey(normalizeAreaName(k.name)), ...compoundAreaKeys(parent.name, k.name)].map(key => [key, k.id])));
+  for (const al of merged) {
+    const kidId = kidByKey.get(squashKey(al.fromKey));
+    if (kidId) await prisma.areaAlias.update({ where: { id: al.id }, data: { areaId: kidId } });
+  }
   invalidateAreaSnapshot();
 
   const affectedUsers = await materializeChildAreas([parent.id]);
@@ -145,7 +155,19 @@ const GENERIC = new Set(['حي', 'شارع', 'سوق', 'مدينه', 'منطقه
 /**
  * اقتراحات (حساب صِرف): منطقة يبدأ/ينتهي اسمها باسم منطقة أخرى في نفس المحافظة
  * («الدورة الطعمة»)، والقوائم المعروفة، وأسماء سبق دمجها داخل الرئيسية.
+ * sure=true يظهر مؤشَّراً في الواجهة؛ الاسم المدموج غير المعروف يُترك لاختيار المراجع.
  */
+// «الدوره - البو عيثه» ← «البو عيثه»: يزيل اسم الرئيسية من طرفي الاسم المدموج
+function stripParent(rawName, parentKey) {
+  const n = parentKey.split(' ').length;
+  let words = String(rawName).split(/[\s\-–—،,/]+/).filter(Boolean);
+  const keyOf = w => normalizeAreaName(w.join(' '));
+  if (words.length > n && keyOf(words.slice(0, n)) === parentKey) words = words.slice(n);
+  if (words.length > n && keyOf(words.slice(-n)) === parentKey) words = words.slice(0, -n);
+  return words.join(' ');
+}
+const tooLong = name => name.length > 25 || /\d{4}|مقابل|سابقا|عياد[هة]/.test(name);
+
 export function suggestHierarchy({ areas, aliases = [], provinceKeys = new Set(), seeds = AREA_HIERARCHY_SEEDS }) {
   const rows = areas.map(a => ({ ...a, key: normalizeAreaName(a.name) })).filter(a => a.key);
   const hasKids = new Set(rows.filter(a => a.parentId).map(a => a.parentId));
@@ -157,19 +179,21 @@ export function suggestHierarchy({ areas, aliases = [], provinceKeys = new Set()
     if (child.id != null && taken.has(child.id)) return;
     if (!out.has(parent.id)) out.set(parent.id, { parentId: parent.id, parentName: parent.name, provinceId: parent.provinceId, children: [] });
     const list = out.get(parent.id).children;
-    if (list.some(c => normalizeAreaName(c.name) === k)) return;
+    if (list.some(c => normalizeAreaName(c.name) === k || (child.id == null && squashKey(normalizeAreaName(c.name)) === squashKey(k)))) return;
     if (child.id != null) taken.add(child.id);
     list.push(child);
   };
   const free = a => !a.parentId && !hasKids.has(a.id);
 
   // القوائم المعروفة أولاً
+  const seedOf = new Map(); // الرئيسية -> مفاتيح فرعياتها المعروفة
   for (const seed of seeds) {
     const parent = seed.parents.map(p => rows.find(a => !a.parentId && a.key === normalizeAreaName(p))).find(Boolean);
     if (!parent) continue;
+    seedOf.set(parent.id, new Set(seed.children.map(n => squashKey(normalizeAreaName(n)))));
     for (const name of seed.children) {
       const hit = rows.find(a => a.key === normalizeAreaName(name) && sameProvince(a, parent));
-      if (hit && free(hit) && hit.id !== parent.id) add(parent, { id: hit.id, name: hit.name, source: 'known' });
+      if (hit && free(hit) && hit.id !== parent.id) add(parent, { id: hit.id, name: hit.name, source: 'known', sure: true });
     }
   }
   // اسم مركّب: «الدورة الطعمة» / «شارع 60 الدورة» — الأطول أولاً
@@ -180,16 +204,29 @@ export function suggestHierarchy({ areas, aliases = [], provinceKeys = new Set()
     if (!free(child)) continue;
     const parent = candidates.find(p => p.id !== child.id && sameProvince(p, child)
       && (child.key.startsWith(`${p.key} `) || child.key.endsWith(` ${p.key}`)));
-    if (parent) add(parent, { id: child.id, name: child.name, source: 'name' });
+    if (parent) add(parent, { id: child.id, name: child.name, source: 'name', sure: true });
   }
   // اسم دُمج سابقاً في منطقة رئيسية وهو مكان مختلف لا تهجئة أخرى لها
   const known = new Set(rows.map(a => a.key));
-  for (const al of aliases) {
+  const knownSquashed = new Set(rows.map(a => squashKey(a.key)));
+  const compound = al => al.key !== al.fromKey;
+  const merged = aliases.map(al => {
     const parent = rows.find(a => a.id === al.areaId);
-    if (!parent || parent.parentId || known.has(al.fromKey)) continue;
-    if (!out.has(parent.id) && !hasKids.has(parent.id)) continue;
-    if (al.fromKey.startsWith(parent.key) || similarity(al.fromKey, parent.key) >= 0.6) continue;
-    add(parent, { id: null, name: al.fromName, source: 'merged' });
+    if (!parent || parent.parentId || known.has(al.fromKey)) return null;
+    // رئيسية معروفة دُمجت فرعياتها كلها (الدورة) لا صف فرعياً لها، ومع ذلك تُقترح
+    if (!out.has(parent.id) && !hasKids.has(parent.id) && !seedOf.has(parent.id)) return null;
+    const name = stripParent(al.fromName, parent.key);
+    return { ...al, parent, name, key: normalizeAreaName(name) };
+  }).filter(Boolean)
+    // الاسم كما يرد وحده في الملفات قبل المستخرَج من اسم مركّب
+    .sort((a, b) => Number(compound(a)) - Number(compound(b)));
+  for (const al of merged) {
+    const { parent, name, key } = al, squashed = squashKey(key);
+    if (!/[\u0621-\u064A]/.test(name) || tooLong(name) || knownSquashed.has(squashed)) continue; // كتابة لاتينية للرئيسية، أو وصف لا اسم
+    if (key.includes(parent.key) || similarity(key, parent.key) >= 0.6) continue;
+    const sure = seedOf.get(parent.id)?.has(squashed) ?? false;
+    if (!sure && [...seedOf].some(([id, keys]) => id !== parent.id && keys.has(squashed))) continue; // «الطعمة» تخص الدورة
+    add(parent, { id: null, name, source: 'merged', sure });
   }
   // رئيسية مقترحة هي نفسها فرعية مقترحة لغيرها ⇒ مستوى واحد فقط
   return [...out.values()].filter(s => !taken.has(s.parentId)).sort((a, b) => b.children.length - a.children.length);

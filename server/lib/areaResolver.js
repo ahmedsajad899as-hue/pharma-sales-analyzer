@@ -44,12 +44,16 @@ const AREA_SELECT = { id: true, name: true, provinceId: true, needsReview: true,
 
 /**
  * مفتاحا الاسم المركّب لمنطقة فرعية: الملفات تكتب «دورة طعمه» أو «شارع 60 الدورة»
- * بدل الاسم الفرعي وحده. بلا فراغات كي لا يفرق «ابو طيارة»/«ابوطيارة».
+ * بدل الاسم الفرعي وحده. بلا فراغات كي لا يفرق «ابو طيارة»/«ابوطيارة»، وبلا
+ * «شارع/حي»، و«٦٠» = «60».
  */
-const squashKey = s => s.replace(/\s+/g, '');
+export const squashKey = s => {
+  const t = s.replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d));
+  return t.replace(/(^|\s)(شارع|حي)(?=\s|\d)/g, '$1').replace(/\s+/g, '') || t.replace(/\s+/g, '');
+};
 export function compoundAreaKeys(parentName, childName) {
   const p = normalizeAreaName(parentName), c = normalizeAreaName(childName);
-  return [squashKey(p + c), squashKey(c + p)];
+  return [squashKey(`${p} ${c}`), squashKey(`${c} ${p}`)];
 }
 function findCompoundChild(areas, norm) {
   const key = squashKey(norm);
