@@ -7,7 +7,7 @@
 // الأخطاء يجب أن يُسقط الاختبار.
 // ════════════════════════════════════════════════════════════════════════════
 
-import { parseOrderText, parseItemLine, reconcileRowsWithText } from '../server/modules/orders/order-text-parse.js';
+import { parseOrderText, parseItemLine, reconcileRowsWithText, isWarehouseStockList } from '../server/modules/orders/order-text-parse.js';
 
 let failed = 0;
 const check = (label, actual, expected) => {
@@ -764,7 +764,6 @@ check('منطقة الموديل غير المذكورة في سطر المذخ�
 
 // [1211] 8 حالات من صاحب المشروع 2026-12-09 (النجف، السماوة، كربلاء، البصرة).
 {
-  const { isWarehouseStockList } = await import('../server/modules/orders/order-text-parse.js');
   const { pickRepBySenderName, pickSenderAmongOwners, senderIsLeader } = await import('../server/modules/orders/group-context.js');
   const show = (s) => { const r = parseOrderText(s); return [r.header.pharmacy, r.header.warehouse, r.itemLines.map(l => { const p = parseItemLine(l); return p ? `${p.name}=${p.quantity}+${p.bonus ?? 0}` : `✗ ${l}`; })]; };
   check('1211 #1 «=10» بعد الجرعة + الصنف الثاني', show('صيدلية النور\nDevit-3 50.000 =10\nDemeprazol 20mg=10\nمذخر الكندي'),
@@ -865,6 +864,20 @@ check('منطقة الموديل غير المذكورة في سطر المذخ�
   check('1216 «Tonix» ← Toinex', link('Tonix'), 2);
 }
 // [/1216]
+
+// [1217] قرارا صاحب المشروع 2026-12-16 (حالتا 122 و123).
+{
+  const stock = 'طلبيات مادة amikaver\nمذخر الصيدلي 200\nمذخر الوافي 100 \nمذخر الشامل 100 \nمذخر المورد 100';
+  check('1217 #123 كمية المادة في كل مذخر = ستوك', isWarehouseStockList(stock), true);
+  check('1217 #123 بعد إضافة صيدلية = طلبية', isWarehouseStockList(`${stock}\nص النور`), false);
+  check('1217 مذخر واحد ليس ستوك', isWarehouseStockList('Amikaver 10 p\nمذخر الصيدلي 200'), false);
+  check('1217 «م X» بدائل بلا أرقام ليست ستوك', isWarehouseStockList('Amikaver 10 p\nم الصيدلي\nم الوافي'), false);
+  const h = (s) => { const x = parseOrderText(s).header; return [x.pharmacy, x.warehouse]; };
+  check('1217 #122 «م الامام الحجة» مستشفى', h('م الامام الحجة \nSelovita amp 50p'), ['مستشفى الامام الحجة', null]);
+  check('1217 مع صيدلية تبقى «م» مذخراً', h('ص النور\nSelovita amp 50p\nم الامام الحجة'), ['النور', 'الامام الحجة']);
+  check('1217 «م الضامن» بلا صيدلية يبقى مذخراً', h('م الضامن\nSelovita amp 50p'), [null, 'الضامن']);
+}
+// [/1217]
 
 console.log(failed ? `\n✗ ${failed} فشل` : '\n✓ كلها ناجحة');
 process.exit(failed ? 1 : 0);

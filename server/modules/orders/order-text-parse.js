@@ -122,6 +122,11 @@ const HOSPITAL_RE = /^(?:ال)?(?:مستشفى|مستشفي|مشتشفى|مشت�
 const fixHospital = (t) => t.replace(/^(ال)?مشتشف[ىي]/, '$1مستشفى');
 // «مكتب النافع ترنزيت لمستشفى الحسن المجتبى (التركي)» (كربلاء): الوجهة مستشفى.
 const TO_HOSPITAL_RE = /(?:^|\s)(?:ل|الى\s+|إلى\s+)(م[سش]تشف[ىي](?:\s+[؀-ۿ]+){1,4})/;
+// [1217] «م الامام الحجة» (كربلاء، صاحب المشروع 2026-12-16): بلا أي صيدلية في الرسالة «م» هنا مستشفى —
+// فقط لأسماء المستشفيات الظاهرة («الامام …»، «… التعليمي/العام/الجراحي»)، وإلا تبقى «م» مذخراً.
+const M_HOSPITAL_RE = /^م(?:\s*[.:：\-/]\s*|\s+)((?:ال)?[اأإ]مام\s+[؀-ۿ\s]+|[؀-ۿ\s]+\s(?:التعليمي|العام|الجراحي|التخصصي|الخيري|للولادة|للاطفال))$/;
+// [1217] «مذخر الصيدلي 200» — رقم بعد اسم المذخر (كمية المادة فيه).
+const WAREHOUSE_WITH_QTY_RE = new RegExp(String.raw`^(?:ال)?(?:مذخر|مثخر|مدخر|م)(?:\s*[.:：\-/]\s*|\s+)[؀-ۿ][؀-ۿ\s]*?\s*[:=\-–(]*\s*\d+\s*(?:قطع[ةه]?|علب[ةه]?|باكيت|ق|p|pcs|pc|pack)?\s*\)?$`, 'i');
 // «الى صيدلية دواء الكندي» (البصرة) أول السطر: الصيدلية — إن لم تُذكر صيدلية غيرها.
 const TO_PHARMACY_RE = /^(?:الى|إلى|الي)\s+(?:ال)?صيدلي[ةه]\s+((?:[؀-ۿ]+\s*){1,4})$/;
 // «ص السنديان 10 vomibreak»، «ص الفرقدين 200 dydrofem» (الحلة): أول صنف ملتصق بسطر الصيدلية.
@@ -290,6 +295,7 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
   let pendingQty = null; // { text, idx }
   let pharmacyLabel = false; // [1205]
   let pulledByPharmacy = false; // [1206]
+  let mHospital = null; // [1217] { name, idx }
   let toPharmacy = null; // [1216] { name, idx }
   // [/1201]
   const handle = (line, idx) => {
@@ -383,6 +389,8 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
     // «م. الضامن ص. علاء» في سطر واحد بلا سهم يكمل لفرع «ص» المضمَّنة أدناه.
     if (!HAS_LATIN.test(line) && !HAS_DIGIT.test(line) && (m = line.match(WAREHOUSE_PREFIX_RE))
         && !EMBEDDED_PHARMACY_RE.test(line)) {
+      const h = line.match(M_HOSPITAL_RE); // [1217]
+      if (h && header.warehouse == null && !isKnownWarehouse(tidy(h[1]))) mHospital ??= { name: `مستشفى ${tidy(h[1])}`, idx };
       header.warehouse ??= cleanWarehouseName(m[1]);
       return;
     }
@@ -584,6 +592,11 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
     }
   }
 
+  // [1217] لا صيدلية في الرسالة ⇒ «م الامام الحجة» هي الزبون (مستشفى) لا المذخر.
+  if (mHospital && header.pharmacy == null && header.pharmacyLines === 0) {
+    header.pharmacy = mHospital.name; header.pharmacyLines = 1; header.warehouse = null;
+  }
+
   // المنطقة باسمها القانوني في السوبر أدمن (والمدموجة باسم ما دُمجت تحته).
   if (header.area) header.area = areaOf(header.area) || header.area;
 
@@ -607,6 +620,10 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
 export function isWarehouseStockList(text, opts = {}) {
   const { header, itemLines } = parseOrderText(text, opts);
   if (header.pharmacy || header.pharmacyLines > 0) return false;
+  // [1217] «amikaver ⏎ مذخر الصيدلي 200 ⏎ مذخر الوافي 100 …» (النجف، صاحب المشروع 2026-12-16): كمية المادة
+  // في كل مذخر = ستوك لا طلبية. إن عُدّلت الرسالة وأُضيفت صيدلية تُقرأ طلبية (الفحص أعلاه).
+  const stockLines = toLatinDigits(text).split(/\r?\n/).filter(l => WAREHOUSE_WITH_QTY_RE.test(tidy(l)));
+  if (stockLines.length >= 2) return true;
   if (itemLines.length >= 10) return true;
   if (itemLines.length < 6) return false;
   const arabic = itemLines.filter(l => !HAS_LATIN.test(l)).length;
