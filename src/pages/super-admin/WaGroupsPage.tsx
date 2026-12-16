@@ -3,10 +3,11 @@ import { useSuperAdmin } from '../../context/SuperAdminContext';
 import { ErrBox, Modal, btnStyle, UI } from './OfficesPage';
 import { OrderTextModeField, ORDER_MODE_SHORT, type OrderTextMode } from './OrderTextModeField';
 import { type AiMode } from './AiModeButtons';
-import { ghost, tag, Toggle, AiSeg, ImageSeg, IMAGE_MODES, type ImageMode, Section, Empty, Card, Bar } from './saKit';
+import { ghost, tag, Toggle, AiSeg, ImageSeg, IMAGE_MODES, type ImageMode, Section, Empty, Card, Notice } from './saKit';
+import WaNumbersPanel, { serves, type Kind, type WaNumber } from './WaNumbersPanel';
 
-interface Status { status?: string; connected?: boolean; me?: string | null; error?: string | null }
-interface Group { jid: string; name: string; size: number }
+// numbers = أرقامنا الأعضاء في الكروب (معرّفات)
+interface Group { jid: string; name: string; size: number; numbers: number[] }
 interface UserOption { id: number; username: string; displayName?: string | null; role: string }
 interface ListenLink {
   jid: string; name: string | null; userId: number; isActive: boolean; orderTextMode: OrderTextMode; aiMode?: AiMode; imageMode?: ImageMode | null; user?: UserOption;
@@ -14,10 +15,10 @@ interface ListenLink {
   skippedCount?: number; allowedSenders?: string[] | null; knownSenders?: Record<string, KnownSender> | null;
 }
 interface KnownSender { name: string | null; count: number; lastAt: string }
-interface LinkForm { jid: string; name: string; userId?: number; orderTextMode: OrderTextMode; isNew: boolean; senders: string[]; known: Record<string, KnownSender> }
+interface LinkForm { jid: string; name: string; userId?: number; orderTextMode: OrderTextMode; isNew: boolean; senders: string[]; known: Record<string, KnownSender>; numberId?: number }
 interface WarehouseOption { id: number; name: string; province: string | null; phone: string; channel: string; groupJid: string | null; owner: string | null }
 interface WhSwitches { send: boolean; read: boolean }
-interface WhForm { jid: string; name: string; warehouseId?: number; q: string }
+interface WhForm { jid: string; name: string; warehouseId?: number; q: string; numberId?: number }
 interface PendingAt { userId: number; name: string; count: number }
 interface Retrying { count: number; nextAt: number | null; lastError: string | null; queueFull?: boolean }
 interface Destination {
@@ -151,25 +152,17 @@ function DestinationBox({ d }: { d: Destination }) {
   );
 }
 
-const STATUS_LABEL: Record<string, { text: string; color: string; bg: string }> = {
-  connected:     { text: 'متصل ✅',          color: '#16a34a', bg: '#f0fdf4' },
-  awaiting_link: { text: 'بانتظار الربط',    color: '#b45309', bg: '#fffbeb' },
-  reconnecting:  { text: 'يعيد الاتصال…',    color: '#b45309', bg: '#fffbeb' },
-  starting:      { text: 'يبدأ…',            color: UI.muted,  bg: UI.bg },
-  logged_out:    { text: 'غير مربوط',         color: '#b91c1c', bg: '#fef2f2' },
-};
-
-// «رقم الكروبات» — شريحة مخصّصة تعمل كواتساب ويب (خدمة wa-groups على السيرفر)
-// لإرسال الطلبيات لكروبات المذاخر. رقم واحد لكل النظام ⇒ ماستر أدمن فقط.
+// «أرقام الكروبات» — شرائح مخصّصة تعمل كواتساب ويب (خدمة wa-groups على السيرفر)، لكل رقم
+// استعماله (مندوبين / مذاخر / الاثنين) ولكل كروب رقمه المسؤول. لكل النظام ⇒ ماستر أدمن فقط.
 // نوع كل كروب يُحدَّد هنا: كروب مذخر (يرسل ويستقبل) أو كروب مندوبين (قراءة صامتة فقط).
 export default function WaGroupsPage() {
   const { token } = useSuperAdmin();
   const H = useCallback(() => ({ Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }), [token]);
 
-  const [st, setSt]         = useState<Status | null>(null);
-  const [phone, setPhone]   = useState('');
-  const [code, setCode]     = useState('');
-  const [busy, setBusy]     = useState(false);
+  const [numbers, setNumbers] = useState<WaNumber[] | null>(null);
+  const [maxNumbers, setMaxNumbers] = useState(5);
+  const [serviceErr, setServiceErr] = useState('');
+  const [numberByJid, setNumberByJid] = useState<Record<string, number>>({});
   const [error, setError]   = useState('');
   const [groups, setGroups] = useState<Group[] | null>(null);
   const [links, setLinks]   = useState<Record<string, ListenLink>>({});
@@ -187,22 +180,26 @@ export default function WaGroupsPage() {
   const [whForm, setWhForm] = useState<WhForm | null>(null);
 
   const load = useCallback(() => {
-    fetch('/api/sa/wa-groups/status', { headers: H() })
-      .then(r => r.json()).then(setSt).catch(() => setSt({ error: 'تعذّر الاتصال بالسيرفر' }));
+    fetch('/api/sa/wa-groups/numbers', { headers: H() }).then(r => r.json()).then(d => {
+      if (!d.success) { setServiceErr(d.error || 'تعذّر التحميل'); return; }
+      setNumbers(d.numbers); setMaxNumbers(d.max); setServiceErr(d.error || '');
+    }).catch(() => setServiceErr('تعذّر الاتصال بالسيرفر'));
   }, [H]);
   useEffect(() => { load(); const t = setInterval(load, 4000); return () => clearInterval(t); }, [load]);
 
-  useEffect(() => {
-    if (!st?.connected || groups) return;
+  // اتصال رقم أو انقطاعه يغيّر الكروبات المتاحة
+  const onlineKey = (numbers || []).filter(n => n.connected).map(n => n.id).join(',');
+  const loadGroups = useCallback(() => {
     fetch('/api/sa/wa-groups/groups', { headers: H() }).then(r => r.json()).then(d => setGroups(d.groups || [])).catch(() => {});
-  }, [st?.connected, groups, H]);
-  useEffect(() => { if (st?.connected) setCode(''); }, [st?.connected]);
+  }, [H]);
+  useEffect(() => { if (onlineKey) loadGroups(); else setGroups(null); }, [onlineKey, loadGroups]);
 
   const loadLinks = useCallback(() => {
     fetch('/api/sa/wa-groups/links', { headers: H() }).then(r => r.json()).then(d => {
       if (!d.success) return;
       setLinks(Object.fromEntries((d.links as ListenLink[]).map(l => [l.jid, l])));
       setWhByJid(d.warehouses || {});
+      setNumberByJid(d.numberByJid || {});
       setWhSw(d.warehouseSwitches || {});
       setPendingByJid(d.pending || {});
       setRetryByJid(d.retrying || {});
@@ -221,7 +218,7 @@ export default function WaGroupsPage() {
       .catch(() => { if (alive) setDestErr('تعذّر جلب المسار'); });
     return () => { alive = false; };
   }, [formUserId, H]);
-  useEffect(() => { if (st?.connected) loadLinks(); }, [st?.connected, loadLinks]);
+  useEffect(() => { loadLinks(); }, [loadLinks]);
   useEffect(() => {
     fetch('/api/sa/users', { headers: H() }).then(r => r.json()).then(d => { if (d.success) setUsers(d.data); }).catch(() => {});
   }, [H]);
@@ -236,7 +233,7 @@ export default function WaGroupsPage() {
     if (!form.userId) { setFormError('اختر الحساب الذي تُسجَّل عليه المبيعات'); return; }
     setSaving(true); setFormError('');
     try {
-      await putLink({ jid: form.jid, name: form.name, userId: form.userId, orderTextMode: form.orderTextMode, allowedSenders: form.senders, ...(form.isNew ? { isActive: true } : {}) });
+      await putLink({ jid: form.jid, name: form.name, userId: form.userId, orderTextMode: form.orderTextMode, allowedSenders: form.senders, ...(form.numberId && form.numberId !== numberByJid[form.jid] ? { numberId: form.numberId } : {}), ...(form.isNew ? { isActive: true } : {}) });
       setForm(null); loadLinks();
     } catch (e: any) { setFormError(e.message); } finally { setSaving(false); }
   };
@@ -259,14 +256,14 @@ export default function WaGroupsPage() {
 
   const openWhForm = (g: Group) => {
     setFormError('');
-    setWhForm({ jid: g.jid, name: g.name, q: '' });
+    setWhForm({ jid: g.jid, name: g.name, q: '', numberId: numberByJid[g.jid] ?? defaultNumber(g, 'warehouses') });
     if (!whList) fetch('/api/sa/wa-groups/warehouses', { headers: H() }).then(r => r.json()).then(d => { if (d.success) setWhList(d.warehouses); }).catch(() => setWhList([]));
   };
   const saveWhForm = async () => {
     if (!whForm?.warehouseId) { setFormError('اختر المذخر'); return; }
     setSaving(true); setFormError('');
     try {
-      const res = await fetch('/api/sa/wa-groups/warehouse-link', { method: 'PUT', headers: H(), body: JSON.stringify({ jid: whForm.jid, groupName: whForm.name, warehouseId: whForm.warehouseId }) });
+      const res = await fetch('/api/sa/wa-groups/warehouse-link', { method: 'PUT', headers: H(), body: JSON.stringify({ jid: whForm.jid, groupName: whForm.name, warehouseId: whForm.warehouseId, ...(whForm.numberId && whForm.numberId !== numberByJid[whForm.jid] ? { numberId: whForm.numberId } : {}) }) });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(d.error || 'تعذّر الحفظ');
       setWhForm(null); setWhList(null); loadLinks();
@@ -288,84 +285,101 @@ export default function WaGroupsPage() {
     setWhList(null); loadLinks();
   };
 
-  const pair = async () => {
-    setBusy(true); setError(''); setCode('');
-    try {
-      const res = await fetch('/api/sa/wa-groups/pair', { method: 'POST', headers: H(), body: JSON.stringify({ phone }) });
-      const d = await res.json();
-      if (!res.ok) throw new Error(d.error || 'تعذّر طلب الكود');
-      setCode(d.pairingCode || '');
-    } catch (e: any) { setError(e.message); } finally { setBusy(false); }
+  const numberName = (id: number) => numbers?.find(n => n.id === id)?.label || `رقم ${id}`;
+  /** الأرقام الصالحة لكروب: استعمالها يشمل نوعه، وعضوة فيه فعلاً. */
+  const candidates = (jid: string, kind: Kind) => {
+    const members = groups?.find(g => g.jid === jid)?.numbers || [];
+    return (numbers || []).filter(n => serves(n.purpose, kind) && members.includes(n.id));
+  };
+  const defaultNumber = (g: Group, kind: Kind) =>
+    [...candidates(g.jid, kind)].sort((a, b) => Number(a.purpose === 'both') - Number(b.purpose === 'both') || a.id - b.id)[0]?.id;
+  const setGroupNumber = async (jid: string, numberId: number) => {
+    setError('');
+    const res = await fetch(`/api/sa/wa-groups/group-number/${encodeURIComponent(jid)}`, { method: 'PUT', headers: H(), body: JSON.stringify({ numberId }) });
+    if (!res.ok) setError((await res.json().catch(() => ({}))).error || 'تعذّر تغيير الرقم');
+    loadLinks(); load();
   };
 
-  const logout = async () => {
-    if (!window.confirm('فصل رقم الكروبات؟ ستتوقف رسائل الكروبات حتى يُربط من جديد.')) return;
-    const res = await fetch('/api/sa/wa-groups/logout', { method: 'POST', headers: H() });
-    if (!res.ok) setError((await res.json().catch(() => ({}))).error || 'تعذّر الفصل');
-    setGroups(null); load();
+  /** الرقم المسؤول عن الكروب: قائمة إن كان أمامه أكثر من رقم صالح، وإلا اسمه فقط. */
+  const numberPicker = (g: Group, kind: Kind) => {
+    const cur = numberByJid[g.jid];
+    const opts = candidates(g.jid, kind);
+    const curRow = numbers?.find(n => n.id === cur);
+    if (!cur || (numbers || []).length < 2) return null;
+    const warn = curRow && !curRow.connected ? 'الرقم غير متصل' : groups && !g.numbers.includes(cur) ? 'الرقم ليس عضواً في الكروب' : '';
+    const others = opts.filter(n => n.id !== cur);
+    return (
+      <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap', fontSize: 12, color: UI.muted }}>
+        <span>رقم الكروب:</span>
+        {others.length > 0
+          ? <select value={cur} onChange={e => setGroupNumber(g.jid, Number(e.target.value))}
+              style={{ padding: '3px 8px', border: `1px solid ${UI.line}`, borderRadius: 7, fontSize: 12, fontFamily: 'inherit', color: UI.ink, background: '#fff' }}>
+              <option value={cur}>{numberName(cur)}</option>
+              {others.map(n => <option key={n.id} value={n.id}>{n.label}</option>)}
+            </select>
+          : <b style={{ color: UI.text }}>{numberName(cur)}</b>}
+        {warn && <span style={tag('#b91c1c', '#fef2f2')}>{warn}</span>}
+      </div>
+    );
   };
 
-  const label = STATUS_LABEL[st?.status || ''] || { text: st?.status ? st.status : 'الخدمة غير مشغّلة', color: '#b91c1c', bg: '#fef2f2' };
-  const meNumber = st?.me ? String(st.me).split(':')[0].split('@')[0] : '';
-  const fmtCode = code.length === 8 ? `${code.slice(0, 4)}-${code.slice(4)}` : code;
+  /** اختيار الرقم داخل نافذة الربط. */
+  const numberField = (jid: string, kind: Kind, value: number | undefined, onChange: (v: number) => void) => {
+    const opts = candidates(jid, kind);
+    if ((numbers || []).length < 2) return null;
+    return (
+      <div style={{ marginBottom: 14 }}>
+        <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: UI.text, marginBottom: 5 }}>رقم الواتساب المسؤول عن الكروب</label>
+        {opts.length === 0
+          ? <div style={{ fontSize: 12, color: '#b91c1c' }}>لا يوجد رقم متصل مخصّص لهذا النوع وعضو في الكروب.</div>
+          : <select value={value ?? ''} onChange={e => onChange(Number(e.target.value))}
+              style={{ width: '100%', padding: '8px 12px', border: '1px solid #d8dee8', borderRadius: 8, fontSize: 13.5, boxSizing: 'border-box', color: UI.ink, fontFamily: 'inherit' }}>
+              {value != null && !opts.some(n => n.id === value) && <option value={value}>{numberName(value)}</option>}
+              {opts.map(n => <option key={n.id} value={n.id}>{n.label}</option>)}
+            </select>}
+      </div>
+    );
+  };
 
-  const all = groups || [];
+  // كروب مربوط رقمه مفصول أو خرج منه: يبقى ظاهراً كي يمكن نقله إلى رقم آخر
+  const live = groups || [];
+  const liveJids = new Set(live.map(g => g.jid));
+  const missing: Group[] = groups || !onlineKey
+    ? Object.keys(numberByJid).filter(j => !liveJids.has(j)).map(jid => ({ jid, name: links[jid]?.name || whByJid[jid]?.join('، ') || jid, size: 0, numbers: [] }))
+    : [];
+  const all = [...live, ...missing];
   const whGroups = all.filter(g => whByJid[g.jid]);
   const repGroups = all.filter(g => !whByJid[g.jid] && links[g.jid]);
   const untyped = all.filter(g => !whByJid[g.jid] && !links[g.jid]);
   const openRepForm = (g: Group, l?: ListenLink) => {
     setFormError('');
     setForm(l
-      ? { jid: g.jid, name: g.name, userId: l.userId, orderTextMode: l.orderTextMode, isNew: false, senders: l.allowedSenders || [], known: l.knownSenders || {} }
-      : { jid: g.jid, name: g.name, orderTextMode: 'all', isNew: true, senders: [], known: {} });
+      ? { jid: g.jid, name: g.name, userId: l.userId, orderTextMode: l.orderTextMode, isNew: false, senders: l.allowedSenders || [], known: l.knownSenders || {}, numberId: numberByJid[g.jid] }
+      : { jid: g.jid, name: g.name, orderTextMode: 'all', isNew: true, senders: [], known: {}, numberId: defaultNumber(g, 'reps') });
   };
+
+  const metaOf = (g: Group) => g.size ? `${g.size} عضو` : undefined;
 
   return (
     <div style={{ direction: 'rtl', maxWidth: 1100 }}>
-      {/* شريط الحالة */}
-      <Bar end={st?.connected && <>
-        <button onClick={() => { setGroups(null); loadLinks(); }} style={ghost()}>تحديث</button>
-        <button onClick={logout} style={ghost('#dc2626')}>فصل الرقم</button>
-      </>}>
-        <span style={{ background: label.bg, color: label.color, borderRadius: 20, padding: '2px 10px', fontSize: 11.5, fontWeight: 700 }}>{label.text}</span>
-        {meNumber && <span dir="ltr" style={{ fontSize: 12.5, color: UI.text, fontWeight: 600 }}>+{meNumber}</span>}
-      </Bar>
-
+      {serviceErr && <Notice tone="bad">{serviceErr}</Notice>}
       {error && <ErrBox msg={error} />}
+      <WaNumbersPanel numbers={numbers} max={maxNumbers} H={H}
+        onChanged={() => { load(); loadLinks(); if (onlineKey) loadGroups(); }} />
 
-      {/* الربط */}
-      {st && !st.connected && (
-        <div style={{ background: '#fff', border: `1px solid ${UI.line}`, borderRadius: 12, padding: 14, display: 'flex', flexDirection: 'column', gap: 10 }}>
-          {st.error && <div style={{ fontSize: 12, color: UI.faint }}>{st.error}</div>}
-          {st.status && (
-            <>
-              <div style={{ fontSize: 12.5, color: UI.muted }}>واتساب ← الأجهزة المرتبطة ← ربط جهاز ← الربط برقم الهاتف</div>
-              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <input dir="ltr" value={phone} onChange={e => setPhone(e.target.value)} placeholder="07XXXXXXXXX"
-                  style={{ padding: '7px 12px', border: '1px solid #d8dee8', borderRadius: 8, fontSize: 13.5, width: 190, maxWidth: '100%', fontFamily: 'inherit' }} />
-                <button onClick={pair} disabled={busy || !phone.trim()} style={{ ...btnStyle('#1e293b', true), opacity: busy || !phone.trim() ? 0.5 : 1 }}>
-                  {busy ? '…' : 'كود الربط'}
-                </button>
-              </div>
-              {code && <div dir="ltr" style={{ fontSize: 28, fontWeight: 800, letterSpacing: 5, color: UI.ink, textAlign: 'center', background: UI.bg, borderRadius: 10, padding: 12 }}>{fmtCode}</div>}
-            </>
-          )}
-        </div>
-      )}
-
-      {st?.connected && (
+      {(onlineKey || Object.keys(numberByJid).length > 0) && (
         <>
-          {groups && groups.length === 0 && <Empty text="الرقم ليس عضواً في أي كروب" />}
+          {groups && groups.length === 0 && <Empty text="الأرقام المتصلة ليست أعضاء في أي كروب" />}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, 380px), 1fr))', gap: 12, alignItems: 'start' }}>
             <Section title="كروبات المذاخر" count={whGroups.length} accent="#2563eb">
-              {!groups && <Empty text="جاري التحميل…" />}
+              {!groups && !!onlineKey && <Empty text="جاري التحميل…" />}
               {groups && !whGroups.length && <Empty text="لا يوجد" />}
               {whGroups.map(g => {
                 const wh = whByJid[g.jid];
                 const sw = whSw[g.jid] || { send: true, read: true };
                 const stopped = !sw.send && !sw.read;
                 return (
-                  <Card key={g.jid} title={g.name} meta={`${g.size} عضو`} dim={stopped} actions={<>
+                  <Card key={g.jid} title={g.name} meta={metaOf(g)} dim={stopped} actions={<>
                     <button onClick={() => openWhForm(g)} style={ghost()}>تغيير</button>
                     <button onClick={() => unlinkWarehouse(g, wh)} style={ghost('#dc2626')}>فصل</button>
                   </>}>
@@ -373,6 +387,7 @@ export default function WaGroupsPage() {
                       المذخر: <b style={{ color: UI.text }}>{wh.join('، ')}</b>
                       {stopped && <span style={{ ...tag('#b91c1c', '#fef2f2'), marginInlineStart: 6 }}>متوقف</span>}
                     </div>
+                    {numberPicker(g, 'warehouses')}
                     <div style={{ display: 'flex', gap: 16, flexWrap: 'wrap' }}>
                       <Toggle on={sw.send} label="إرسال الطلبيات" title="مطفأ = لا تُرسل أي طلبية لهذا الكروب عبر البوت" onToggle={() => setWhSwitch(g, 'send', !sw.send)} />
                       <Toggle on={sw.read} label="تحليل الفواتير" title="مطفأ = لا يُقرأ أي شيء ينزل في الكروب" onToggle={() => setWhSwitch(g, 'read', !sw.read)} />
@@ -383,7 +398,7 @@ export default function WaGroupsPage() {
             </Section>
 
             <Section title="كروبات المندوبين" count={repGroups.length} accent="#16a34a">
-              {!groups && <Empty text="جاري التحميل…" />}
+              {!groups && !!onlineKey && <Empty text="جاري التحميل…" />}
               {groups && !repGroups.length && <Empty text="لا يوجد" />}
               {repGroups.map(g => {
                 const l = links[g.jid];
@@ -391,7 +406,7 @@ export default function WaGroupsPage() {
                 const pending = pendingByJid[g.jid] || [];
                 const limited = (l.allowedSenders?.length ?? 0) > 0;
                 return (
-                  <Card key={g.jid} title={g.name} meta={`${g.size} عضو`} dim={!l.isActive} actions={<>
+                  <Card key={g.jid} title={g.name} meta={metaOf(g)} dim={!l.isActive} actions={<>
                     <button onClick={() => openRepForm(g, l)} style={ghost()}>تعديل</button>
                     <button onClick={() => toggleLink(l)} style={ghost(l.isActive ? '#b45309' : '#16a34a')}>{l.isActive ? 'إيقاف' : 'تفعيل'}</button>
                     <button onClick={() => removeLink(l)} style={ghost('#dc2626')}>إلغاء</button>
@@ -402,6 +417,7 @@ export default function WaGroupsPage() {
                       <span style={tag('#6d28d9', '#f5f3ff')}>{(ORDER_MODE_SHORT[l.orderTextMode] || '').replace('طلبيات: ', '')}</span>
                       {limited && <span style={tag(UI.text, UI.bg)}>{l.allowedSenders!.length} أشخاص فقط</span>}
                     </div>
+                    {numberPicker(g, 'reps')}
                     <div style={{ fontSize: 11.5, color: UI.muted }}>
                       {l.messageCount} رسالة · {l.orderCount} طلبية{l.attachedCount > 0 ? ` · ${l.attachedCount} مثبّتة` : ''}
                       {limited && l.skippedCount ? ` · ${l.skippedCount} متجاهلة` : ''} · آخر رسالة {ago(l.lastMessageAt)}
@@ -431,7 +447,7 @@ export default function WaGroupsPage() {
             <div style={{ marginTop: 12 }}>
               <Section title="كروبات غير مصنّفة" count={untyped.length} accent="#94a3b8">
                 {untyped.map(g => (
-                  <Card key={g.jid} title={g.name} meta={`${g.size} عضو`} actions={<>
+                  <Card key={g.jid} title={g.name} meta={metaOf(g)} actions={<>
                     <button onClick={() => openWhForm(g)} style={ghost('#2563eb')}>كروب مذخر</button>
                     <button onClick={() => openRepForm(g)} style={ghost('#16a34a')}>كروب مندوبين</button>
                   </>} />
@@ -452,6 +468,7 @@ export default function WaGroupsPage() {
               {users.map(u => <option key={u.id} value={u.id}>{userLabel(u)} ({u.role})</option>)}
             </select>
           </div>
+          {numberField(form.jid, 'reps', form.numberId, v => setForm(f => f && ({ ...f, numberId: v })))}
           {dest && <DestinationBox d={dest} />}
           {destErr && <div style={{ fontSize: 12, color: '#b91c1c', marginBottom: 10 }}>{destErr}</div>}
           <OrderTextModeField value={form.orderTextMode} onChange={v => setForm(f => f && ({ ...f, orderTextMode: v }))} />
@@ -469,6 +486,7 @@ export default function WaGroupsPage() {
         const list = (whList || []).filter(w => !q || `${w.name} ${w.province || ''} ${w.owner || ''}`.toLowerCase().includes(q));
         return (
           <Modal onClose={() => setWhForm(null)} title={`كروب مذخر · ${whForm.name}`}>
+            {numberField(whForm.jid, 'warehouses', whForm.numberId, v => setWhForm(f => f && ({ ...f, numberId: v })))}
             <input value={whForm.q} onChange={e => setWhForm(f => f && ({ ...f, q: e.target.value }))} placeholder="بحث باسم المذخر أو المحافظة…" autoFocus
               style={{ width: '100%', padding: '8px 12px', border: '1px solid #d8dee8', borderRadius: 8, fontSize: 13.5, boxSizing: 'border-box', marginBottom: 8, fontFamily: 'inherit' }} />
             <div style={{ maxHeight: 320, overflowY: 'auto', border: `1px solid ${UI.line}`, borderRadius: 10 }}>

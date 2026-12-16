@@ -12,7 +12,8 @@ import { getManagerRoster } from '../../lib/managerRoster.js';
 import { normalizeWaId } from '../../lib/waId.js';
 import { loadViewer, orderScopeWhere, warehouseScopeWhere, getVisibleOrder, assertCanDispatch } from '../rep-orders/rep-orders.service.js';
 import { whatsappEnabled } from '../whatsapp/whatsapp.service.js';
-import { groupsConfigured, sidecar } from '../wa-groups/wa-groups.client.js';
+import { groupsConfigured } from '../wa-groups/wa-groups.client.js';
+import { liveGroups, pickNumberFor, refreshSidecarJids } from '../wa-groups/wa-groups.numbers.js';
 import {
   MODES, PRE_SEND, getConfig, sendDispatch, applyAction, forwardToWarehouse, warehouseReady, warehouseBotVia,
 } from './dispatch.core.js';
@@ -194,6 +195,7 @@ export async function updateWarehouseDispatch(reqUser, id, body = {}) {
     if (jid && !/@g\.us$/.test(jid)) throw new AppError('معرّف كروب غير صالح', 400);
     data.groupJid = jid || null;
     data.groupName = String(body.groupName || '').trim().slice(0, 120) || null;
+    data.groupNumberId = null;
   }
   if (body.backupWarehouseIds !== undefined) {
     const ids = [...new Set((Array.isArray(body.backupWarehouseIds) ? body.backupWarehouseIds : []).map(Number).filter(n => n > 0 && n !== w.id))].slice(0, 5);
@@ -203,7 +205,14 @@ export async function updateWarehouseDispatch(reqUser, id, body = {}) {
       data.backupWarehouseIds = ids.filter(i => ok.has(i));
     } else data.backupWarehouseIds = [];
   }
-  return prisma.orderWarehouse.update({ where: { id: w.id }, data });
+  // الرقم المسؤول: رقم مسموح له بكروبات المذاخر وعضو في هذا الكروب
+  const jid = data.groupJid !== undefined ? data.groupJid : w.groupJid;
+  if (jid && (data.channel ?? w.channel) === 'group' && (data.channel !== undefined || data.groupJid !== undefined)) {
+    data.groupNumberId = await pickNumberFor(jid, 'warehouses', jid === w.groupJid ? (w.groupNumberId || 1) : null);
+  }
+  const updated = await prisma.orderWarehouse.update({ where: { id: w.id }, data });
+  if (data.groupJid !== undefined || data.channel !== undefined) refreshSidecarJids();
+  return updated;
 }
 
 // ─── الإعدادات ───────────────────────────────────────────────────────────────
@@ -272,11 +281,11 @@ export async function setConfig(reqUser, body = {}) {
 export async function listGroups(reqUser) {
   const viewer = await loadViewer(reqUser);
   requireManager(viewer);
-  const r = await sidecar('/groups');
+  const r = await liveGroups('warehouses');
   if (r.error) return { groups: [], error: r.error };
   // كروبات المندوبين الصامتة (لوحة الماستر أدمن) ليست كروبات مذاخر — لا تُعرض للربط
   const listen = new Set((await prisma.waGroupLink.findMany({ select: { jid: true } })).map(l => l.jid));
-  return { groups: (r.data?.groups || []).filter(g => !listen.has(g.jid)) };
+  return { groups: r.groups.filter(g => !listen.has(g.jid)) };
 }
 
 /** ترحيل كسول: مذاخر قديمة بلا waId مطبَّع (قبل الإرسال الآلي). */

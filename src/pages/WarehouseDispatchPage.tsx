@@ -472,55 +472,60 @@ function SettingsTab({ api }: { api: Api }) {
 // ─── رقم الكروبات ────────────────────────────────────────────────────────────
 
 function GroupsTab({ api }: { api: Api }) {
-  const [st, setSt] = useState<any>(null);
+  const [numbers, setNumbers] = useState<any[] | null>(null);
+  const [error, setError] = useState('');
+  const load = useCallback(() => {
+    api('/wa-groups/admin/numbers').then(d => { setNumbers(d.numbers || []); setError(d.error || ''); }).catch(e => setError(e.message));
+  }, [api]);
+  useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [load]);
+  return (
+    <>
+      <div className="wd-note wd-note--warn">
+        ⚠️ أرقام الكروبات تعمل بطريقة غير رسمية (واتساب ويب). استعمل <b>شرائح مخصّصة</b> فقط — ليس رقم البوت الرسمي ولا رقماً مهماً — لأن احتمال حظرها من واتساب قائم.
+      </div>
+      {error && <div className="wd-note wd-note--warn">{error}</div>}
+      {!numbers && !error && <div className="wd-muted">…</div>}
+      {(numbers || []).map(n => <GroupNumberPanel key={n.id} n={n} api={api} reload={load} />)}
+    </>
+  );
+}
+
+const GROUP_STATUS: Record<string, string> = { connected: 'متصل ✅', awaiting_link: 'بانتظار الربط', reconnecting: 'يعيد الاتصال…', logged_out: 'غير مربوط', starting: 'يبدأ…' };
+const GROUP_PURPOSE: Record<string, string> = { both: 'كل الكروبات', reps: 'كروبات المندوبين', warehouses: 'كروبات المذاخر' };
+
+function GroupNumberPanel({ n, api, reload }: { n: any; api: Api; reload: () => void }) {
   const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-
-  const load = useCallback(() => { api('/wa-groups/admin/status').then(setSt).catch(e => setError(e.message)); }, [api]);
-  useEffect(() => { load(); const t = setInterval(load, 5000); return () => clearInterval(t); }, [load]);
-
+  useEffect(() => { if (n.connected) setCode(''); }, [n.connected]);
   const pair = async () => {
     setBusy(true); setError(''); setCode('');
-    try { const d = await api('/wa-groups/admin/pair', { method: 'POST', body: JSON.stringify({ phone }) }); setCode(d.pairingCode || ''); }
+    try { const d = await api(`/wa-groups/admin/numbers/${n.id}/pair`, { method: 'POST', body: JSON.stringify({ phone }) }); setCode(d.pairingCode || ''); }
     catch (e: any) { setError(e.message); } finally { setBusy(false); }
   };
   const logout = async () => {
-    if (!window.confirm('فصل رقم الكروبات؟ ستتوقف رسائل الكروبات حتى يُربط من جديد.')) return;
-    try { await api('/wa-groups/admin/logout', { method: 'POST' }); load(); } catch (e: any) { setError(e.message); }
+    if (!window.confirm(`فصل «${n.label}»؟ ستتوقف رسائل كروباته حتى يُربط من جديد.`)) return;
+    try { await api(`/wa-groups/admin/numbers/${n.id}/logout`, { method: 'POST' }); reload(); } catch (e: any) { setError(e.message); }
   };
-
-  const STATUS: Record<string, string> = { connected: 'متصل ✅', awaiting_link: 'بانتظار الربط', reconnecting: 'يعيد الاتصال…', logged_out: 'غير مربوط', starting: 'يبدأ…' };
   return (
-    <>
-      <div className="wd-note wd-note--warn">
-        ⚠️ رقم الكروبات يعمل بطريقة غير رسمية (واتساب ويب). استعمل <b>شريحة مخصّصة جديدة</b> فقط — ليس رقم البوت الرسمي ولا رقماً مهماً — لأن احتمال حظره من واتساب قائم.
-      </div>
+    <div className="wd-panel">
+      <div className="wd-panel__title">{n.label} — {GROUP_PURPOSE[n.purpose] || ''}</div>
       {error && <div className="wd-note wd-note--warn">{error}</div>}
-      <div className="wd-panel">
-        <div className="wd-panel__title">الحالة</div>
-        {!st ? <div className="wd-muted">…</div> : st.error && !st.status ? (
-          <div className="wd-muted">{st.error}</div>
-        ) : (
-          <>
-            <div>الحالة: <b>{STATUS[st.status] || st.status || 'غير مشغّل'}</b>{st.me ? <span dir="ltr"> — {String(st.me).split(':')[0].split('@')[0]}</span> : null}</div>
-            {st.error && <div className="wd-small wd-muted">{st.error}</div>}
-          </>
-        )}
-        {st?.connected ? (
-          <button className="btn btn-secondary wd-bad wd-self-start" onClick={logout}>فصل الرقم</button>
-        ) : st?.status ? (
-          <>
-            <div className="wd-small">1) ضع الشريحة في هاتف وثبّت واتساب (عادي أو Business) وفعّله عليها. 2) اكتب الرقم هنا واضغط «كود الربط». 3) في واتساب الهاتف: الإعدادات ← الأجهزة المرتبطة ← ربط جهاز ← «الربط برقم الهاتف بدلاً من ذلك» وأدخل الكود.</div>
-            <div className="wd-inline">
-              <input className="form-input" dir="ltr" placeholder="07XXXXXXXXX" value={phone} onChange={e => setPhone(e.target.value)} />
-              <button className="btn btn-primary" disabled={busy || !phone.trim()} onClick={pair}>كود الربط</button>
-            </div>
-            {code && <div className="wd-code" dir="ltr">{code}</div>}
-          </>
-        ) : null}
-      </div>
-    </>
+      <div>الحالة: <b>{GROUP_STATUS[n.status] || n.status || 'غير مشغّل'}</b>{n.me ? <span dir="ltr"> — {String(n.me).split(':')[0].split('@')[0]}</span> : null}</div>
+      {n.error && <div className="wd-small wd-muted">{n.error}</div>}
+      {n.connected ? (
+        <button className="btn btn-secondary wd-bad wd-self-start" onClick={logout}>فصل الرقم</button>
+      ) : (
+        <>
+          <div className="wd-small">1) ضع الشريحة في هاتف وثبّت واتساب (عادي أو Business) وفعّله عليها. 2) اكتب الرقم هنا واضغط «كود الربط». 3) في واتساب الهاتف: الإعدادات ← الأجهزة المرتبطة ← ربط جهاز ← «الربط برقم الهاتف بدلاً من ذلك» وأدخل الكود.</div>
+          <div className="wd-inline">
+            <input className="form-input" dir="ltr" placeholder="07XXXXXXXXX" value={phone} onChange={e => setPhone(e.target.value)} />
+            <button className="btn btn-primary" disabled={busy || !phone.trim()} onClick={pair}>كود الربط</button>
+          </div>
+          {code && <div className="wd-code" dir="ltr">{code}</div>}
+        </>
+      )}
+    </div>
   );
 }

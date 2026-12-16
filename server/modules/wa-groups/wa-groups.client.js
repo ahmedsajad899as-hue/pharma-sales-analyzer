@@ -11,11 +11,11 @@ const baseUrl = () => process.env.WA_GROUPS_URL || 'http://127.0.0.1:8091';
 export const groupsSecret = () => process.env.WA_GROUPS_SECRET || '';
 export const groupsConfigured = () => Boolean(groupsSecret());
 
-/** لا يرمي أبداً: { data } أو { error }. */
-export async function sidecar(path, { method = 'GET', body, timeoutMs = 20_000 } = {}) {
+/** لا يرمي أبداً: { data } أو { error }. number = رقم الكروبات (WaGroupNumber.id؛ الافتراضي الأساسي 1). */
+export async function sidecar(path, { method = 'GET', body, timeoutMs = 20_000, number } = {}) {
   if (!groupsConfigured()) return { error: 'رقم الكروبات غير مفعّل (WA_GROUPS_SECRET غير مضبوط)' };
   try {
-    const res = await fetch(`${baseUrl()}${path}`, {
+    const res = await fetch(`${baseUrl()}${path}${number ? `?number=${Number(number)}` : ''}`, {
       method,
       headers: { 'x-wa-groups-secret': groupsSecret(), ...(body ? { 'Content-Type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
@@ -30,13 +30,13 @@ export async function sidecar(path, { method = 'GET', body, timeoutMs = 20_000 }
 }
 
 /** نصّ لكروب، اختيارياً ردّاً على رسالة سابقة. يُعيد { id } أو { error }. */
-export async function sendGroupText(jid, text, { quotedId } = {}) {
-  const r = await sidecar('/send', { method: 'POST', body: { jid, text, quotedId } });
+export async function sendGroupText(jid, text, { quotedId, number } = {}) {
+  const r = await sidecar('/send', { method: 'POST', body: { jid, text, quotedId }, number });
   return r.data?.id ? { id: r.data.id } : { error: r.error || 'تعذّر الإرسال للكروب' };
 }
 
 /** تصويت بخيار واحد لكروب (بديل الأزرار). يُعيد { id } أو { error }. */
-export async function sendGroupPoll(jid, name, options, { quotedId } = {}) {
-  const r = await sidecar('/send-poll', { method: 'POST', body: { jid, name, options, quotedId } });
+export async function sendGroupPoll(jid, name, options, { quotedId, number } = {}) {
+  const r = await sidecar('/send-poll', { method: 'POST', body: { jid, name, options, quotedId }, number });
   return r.data?.id ? { id: r.data.id } : { error: r.error || 'تعذّر إرسال التصويت للكروب' };
 }

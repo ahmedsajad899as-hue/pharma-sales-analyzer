@@ -700,6 +700,7 @@ model WhatsAppChatLink {
 model WaGroupLink {
   id            Int      @id @default(autoincrement())
   jid           String   @unique // معرّف الكروب من واتساب (…@g.us)
+  numberId      Int?     // رقم الكروبات الذي يقرأ هذا الكروب (WaGroupNumber.id)؛ null = الأساسي 1
   name          String?
   isActive      Boolean  @default(true)
   orderTextMode String   @default("all") // off | trigger | all — كروب مبيعات مخصّص فـall افتراضياً
@@ -723,6 +724,18 @@ model WaGroupLink {
 
   @@index([userId])
   @@map("wa_group_links")
+}
+
+// أرقام الكروبات (2026-12-16): عدة شرائح في خدمة wa-groups، كل رقم بجلسته. purpose يحدّد ما
+// يُسمح للرقم بخدمته، والكروب نفسه يحمل رقمه المسؤول (WaGroupLink.numberId / OrderWarehouse.groupNumberId).
+model WaGroupNumber {
+  id        Int      @id // 1 = الرقم الأساسي؛ البقية تُرقَّم في الكود (يطابق مجلد الربط على القرص)
+  label     String
+  purpose   String   @default("both") // reps = كروبات المندوبين فقط | warehouses = كروبات المذاخر فقط | both
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("wa_group_numbers")
 }
 
 // اسم يدوي لمرسل في كروبات المندوبين (2026-12-01): بعض المندوبين يظهرون بمعرّف (username)
@@ -3628,6 +3641,7 @@ model OrderWarehouse {
   waId               String? // phone مطبَّعاً (9647…) — مطابقة ردود المذخر الواردة
   groupJid           String? // معرّف الكروب (…@g.us) حين channel=group
   groupName          String?
+  groupNumberId      Int? // رقم الكروبات الذي يرسل للكروب ويقرأه (WaGroupNumber.id)؛ null = الأساسي 1
   backupWarehouseIds Int[]     @default([]) // مذاخر بديلة بالترتيب عند الرفض أو عدم الرد
   waLastInboundAt    DateTime? // آخر رسالة من المذخر — نافذة الـ24 ساعة
   groupSendOn        Boolean   @default(true) // الإرسال الآلي للمذخر على أي قناة (لوحة الماستر «المذاخر والبوت» + «رقم الكروبات») — مطفأ = لا إرسال آلي حتى لو اختير «عبر البوت»

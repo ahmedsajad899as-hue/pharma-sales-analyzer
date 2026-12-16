@@ -185,7 +185,7 @@ export async function sendDispatch(dispatchOrId, { byUserId = null, forceTemplat
 
   let ids = [], kind, err = null;
   if (w.channel === 'group') {
-    const r = await sendGroupText(w.groupJid, buildOrderText(d));
+    const r = await sendGroupText(w.groupJid, buildOrderText(d), { number: w.groupNumberId || 1 });
     if (r.id) { ids = [r.id]; kind = 'group'; }
     else err = r.error;
   } else {
