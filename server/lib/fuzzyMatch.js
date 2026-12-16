@@ -224,6 +224,17 @@ function wordOverlapRatio(a, b) {
 // ─── Similarity decision ─────────────────────────────────────────────────────
 
 /**
+ * [1216] أدرينالين ونورأدرينالين دواءان مختلفان رغم تشابه الاسم — رُبط «Noreadrenaline» بـ
+ * «Adrenaline 1mg/1m» في طلبية مستشفى (الموصل 2026-12-16). true = أحدهما «نور» والآخر لا.
+ */
+const ADRENALINE_RE = /adrenal|epinephr|ادرينال|أدرينال/i;
+const NOR_RE = /\bnor\s*-?\s*e?\s*-?\s*(?:adrenal|epinephr)|نور\s*-?\s*[اأ]?درينال/i;
+export function differentAdrenaline(a, b) {
+  const x = String(a ?? ''), y = String(b ?? '');
+  return ADRENALINE_RE.test(x) && ADRENALINE_RE.test(y) && NOR_RE.test(x) !== NOR_RE.test(y);
+}
+
+/**
  * Decides whether two names should be merged.
  *
  * @param {string} nameA
@@ -237,6 +248,7 @@ export function areSimilar(nameA, nameB, { lev = 0.85, prefixRatio = 0.55, wordO
 
   if (a === b) return false; // identical → already same DB record, nothing to flag
 
+  if (differentAdrenaline(nameA, nameB)) return false;
   // Block if core dose-numbers conflict (e.g. amoxil 250 vs amoxil 500)
   if (hasDifferentCoreNumbers(a, b)) return false;
   // Block if administration routes conflict (e.g. 1g IM vs 1g IV)

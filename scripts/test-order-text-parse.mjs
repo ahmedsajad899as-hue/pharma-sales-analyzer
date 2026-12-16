@@ -834,5 +834,37 @@ check('منطقة الموديل غير المذكورة في سطر المذخ�
 }
 // [/1214]
 
+// [1216] دفعة «رسائل صحّحها المراجعون» 2026-12-16 (الموصل، الحلة، كربلاء، ذي قار، البصرة، ميسان، النجف).
+{
+  const { areSimilar } = await import('../server/lib/fuzzyMatch.js');
+  const o = { formNumberQty: () => true };
+  const show = (s) => { const r = parseOrderText(s); return [r.header.pharmacy, r.header.area, r.header.warehouse, r.itemLines.map(l => { const p = parseItemLine(l, o); return p ? `${p.name}=${p.quantity}+${p.bonus ?? 0}` : `✗ ${l}`; })]; };
+  check('1216 #129 مستشفى / مذخر', show('مستشفى اطياف الموصل / مذخر الدواء الشافي\nAdrenaline 10pack\nSugaver 1 pack'),
+    ['مستشفى اطياف الموصل', null, 'الدواء الشافي', ['Adrenaline=10+0', 'Sugaver=1+0']]);
+  check('1216 #71 «مشتشفى» و«باكيت Atropin 30»', show('مشتشفى مديكانا / مذخر الدواء الشافي\nAdrenaline 30 باكيت\n باكيت Atropin 30\nTonix 5 باكيت'),
+    ['مستشفى مديكانا', null, 'الدواء الشافي', ['Adrenaline=30+0', 'Atropin=30+0', 'Tonix=5+0']]);
+  check('1216 #124 «5 ب»', show('5 ب Sciomir \nص ناجي سوادي \nد گوران \nم الجنوب'), ['ناجي سوادي', null, 'الجنوب', ['Sciomir=5+0']]);
+  check('1216 #121 «+43 bouns» و«لمستشفى X»', show('Adrenalin amp 145psc +43 bouns \nمكتب النافع ترنزيت لمستشفى الحسن المجتبى (التركي)'),
+    ['مستشفى الحسن المجتبى', null, null, ['Adrenalin amp=145+43']]);
+  check('1216 #120 «صيدلية X / منطقة brand»', show('تم تجهيز صيدلية اصيل غالب / سوق الشيوخ devit-3 50,000\nعدد ٣٠ قطعة \n\nGetamisin 80 mg \nعدد ٢٠ قطعة'),
+    ['اصيل غالب', 'سوق الشيوخ', null, ['devit-3 50000=30+0', 'Getamisin 80 mg=20+0']]);
+  check('1216 #117 «20pcs صيدلية X»', show('Biogest 200mg pessaris \n20pcs صيدلية السدرة \nمذخر الراية'), ['السدرة', null, 'الراية', ['Biogest 200mg pessaris=20+0']]);
+  check('1216 #112 «ص X 200 brand» و«...م Y»', show('ص الفرقدين 200 dydrofem\n50 biogest 200mg ...م الصادق'), ['الفرقدين', null, 'الصادق', ['dydrofem=200+0', 'biogest 200mg=50+0']]);
+  check('1216 #111 «10vomibreak»', show('ص اللمسة الشافية 10vomibreak\n10 biogest 200mg م الضامن'), ['اللمسة الشافية', null, 'الضامن', ['vomibreak=10+0', 'biogest 200mg=10+0']]);
+  check('1216 «20pcs» ليست علامة', parseItemLine('20pcs', o), null);
+  check('1216 #85 «الى صيدلية X» ثم المذخر', show('Ziver 3mg\n30 قطعة\nالى صيدلية دواء الكندي \nساوة'), ['دواء الكندي', null, 'ساوة', ['Ziver 3mg=30+0']]);
+  check('1216 «الى صيدلية» لا تغلب «ص»', show('ص النور\nZiver 10p\nالى صيدلية اليوم\nم ساوة')[0], 'النور');
+  check('1216 #84 «ستوك الصيدلي كاملاً»', show('pantactive 20 mg \nصيدلية امنة محسن حمزة\nم/ستوك الصيدلي كاملاً').slice(0, 3), ['امنة محسن حمزة', null, 'الصيدلي']);
+  check('1216 #75 «amp10p»', show('ص الاسراء \nDikloron amp10p \nمذخر الصادق'), ['الاسراء', null, 'الصادق', ['Dikloron amp=10+0']]);
+  check('1216 #73 «الصيدلية سحبت»', show('بعد موافقه دكتور صادق جار الله \nعلى ماده EllE-Digest \nالصيدلية سحبت \n20 قطعه \nمذخر الفرات \nصيدلية المرجان'),
+    ['المرجان', null, 'الفرات', ['EllE-Digest=20+0']]);
+  const cat = [{ id: 1, name: 'Adrenaline 1mg/1m' }, { id: 2, name: 'Toinex amp' }];
+  const link = (n) => brandDoseFallback(n, cat)?.canonicalItem?.id ?? null;
+  check('1216 «Noreadrenaline» ليس Adrenaline', ['Noreadrenaline', 'Noradrenaline 1mg', 'Nor-adrenalin', 'نورادرينالين'].map(n => [link(n), areSimilar(n, 'Adrenaline 1mg/1m')]), Array(4).fill([null, false]));
+  check('1216 «Adrenalin amp» ← Adrenaline', link('Adrenalin amp'), 1);
+  check('1216 «Tonix» ← Toinex', link('Tonix'), 2);
+}
+// [/1216]
+
 console.log(failed ? `\n✗ ${failed} فشل` : '\n✓ كلها ناجحة');
 process.exit(failed ? 1 : 0);

@@ -21,7 +21,7 @@ import { matchInvoiceCustomers } from '../../lib/invoiceCustomerMatch.js';
 import { REP_ROLES } from '../../lib/areaScope.js';
 import { isPharmacyRep } from '../../lib/pharmacyRep.js';
 import { isManagementRepRecord, candidateOwnsItem, candidateHoldsItem, provinceIdByNameKey, rowCoverage, candidateCoversRow, pickRepOrLeader, areaProvinceResolver } from '../../lib/repGuessRules.js';
-import { similarity, routesOf, hasDifferentRoutes, truncatedDose } from '../../lib/fuzzyMatch.js';
+import { similarity, routesOf, hasDifferentRoutes, truncatedDose, differentAdrenaline } from '../../lib/fuzzyMatch.js';
 import { arabicBrandWord, crossScriptFamily } from '../../lib/drugSkeleton.js';
 import { applyTextParse, TEXT_PARSE_VERSION, parseOrderRowsWithoutAi } from './order-extract.js';
 import { fillRepFromSenderName, fillAreaFromGroup, fillAreaFromRep } from './group-context.js';
@@ -132,6 +132,7 @@ function vowelSkeletonFamily(brand, catalog) {
 // [1209] أسماء علمية/شائعة يكتبها المندوب بدل الاسم التجاري: [ما يُكتب، ما في الكتالوج].
 const GENERIC_SYNONYMS = [
   [/\bvit(?:amin)?\.?\s*-?\s*k\s*1?\b/i, /phyt\w*men\w*d|vitamin\s*-?\s*k\b|\bvit\.?\s*k\b/i],
+  [/\btonix\b/i, /\btoinex\b/i], // [1216] بتصحيح المراجِع (الموصل)
 ];
 // حرفان متجاوران مقلوبان فقط («osteron» = «osetron»، ذي قار 2026-11-23). ليفنشتاين يعدّها
 // تعديلين (0.71 < 0.75) وهي خطأ كتابة واحد. ≥5 أحرف كي لا تتساوى علامات قصيرة.
@@ -185,6 +186,7 @@ const formOf = (s) => {
  */
 export function brandDoseFallback(name, catalog) {
   if (!Array.isArray(catalog)) return null;
+  catalog = catalog.filter(c => !differentAdrenaline(name, c.name)); // [1216]
   const brand = brandWord(name);
   // [1214] «Vitamin k1 / 10mg / Haver» (ذي قار) = Phytmenodine K1 10mg: المرادف العلمي أولاً — وإلا
   // عائلة «Vitamin» (Vitamin C…) تسبقه فلا تطابق الجرعة ولا يُربط.
