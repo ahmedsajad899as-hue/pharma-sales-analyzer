@@ -127,6 +127,29 @@ async function dropRetiredSources() {
   }, { timeout: 120_000 });
 }
 
+/** مرة واحدة: فكّ ما ربطته القاعدة الأولى تلقائياً بدليل ضعيف (اسم مفرد بين منطقة وفرعيتها، أو مصدر بلا منطقة) */
+const STRICT_FLAG = 'client-registry:strict-links';
+async function dropLooseLinks(src, refOf) {
+  if (await prisma.migrationFlag.findUnique({ where: { key: STRICT_FLAG } })) return;
+  const [refs, names] = await Promise.all([
+    prisma.registeredClientRef.findMany({ include: { client: { select: { name: true, areaName: true } } } }),
+    prisma.registeredClientName.findMany({ where: { createdById: null, clientId: { not: null } } }),
+  ]);
+  const loose = refs.filter(r => {
+    const row = src.fieldById.get(r.refId);
+    if (!row) return false;
+    const key = clientNameKey(row.name);
+    return !key.includes(' ') && key === clientNameKey(r.client.name) && refOf(row.areaName).key !== refOf(r.client.areaName).key;
+  }).map(r => r.id);
+  const vague = names.filter(n => refOf(n.areaName).vague).map(n => n.id);
+  await prisma.$transaction([
+    prisma.registeredClientRef.deleteMany({ where: { id: { in: loose } } }),
+    prisma.registeredClientName.deleteMany({ where: { id: { in: vague } } }),
+    prisma.migrationFlag.create({ data: { key: STRICT_FLAG } }),
+  ]);
+  console.log(`[client-registry] loose automatic links dropped: survey=${loose.length} names=${vague.length}`);
+}
+
 // ── التحميل ──────────────────────────────────────────────────────────────────
 async function loadSources() {
   const [field, importRows] = await Promise.all([
@@ -177,6 +200,7 @@ async function build() {
   const t0 = Date.now();
   const [src, refOf] = await Promise.all([loadSources(), loadAreaRefs()]);
   await dropRetiredSources();
+  await dropLooseLinks(src, refOf);
   let rows = await loadRows();
   let index = indexOf(rows, src, refOf);
 

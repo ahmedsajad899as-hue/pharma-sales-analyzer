@@ -42,6 +42,7 @@ assert.equal(find('صيدلية النور', 'الدورة'), 'unknown');
 assert.equal(find('صيدلية النور', 'بغداد'), 'unknown', '«بغداد» لا تحدد أي نور');
 // 3) المنطقة الفرعية ورئيسيتها
 assert.equal(find('قمر الجامعه', 'الطعمة'), 4);
+assert.equal(idOf(resolveClient(buildClientIndex([client(1, 'النور', 'الدورة')], [], refOf), 'النور', refOf('الطعمة'))), 'unknown', 'اسم مفرد لا يعبر إلى فرعية');
 // 4) الاسم المدموج والاسم المحفوظ والمُستثنى
 assert.equal(find('سر الدوا', 'الحارثية'), 1);
 assert.equal(find('سر الدواء الجديدة', 'الحارثية'), 1);
@@ -55,7 +56,7 @@ assert.equal(typo[0].id, 4); assert.equal(typo[0].sure, false);
 assert.deepEqual(suggestClients(index, 'ابنحيان', refOf('الدورة')).map(x => [x.id, x.sure]), [[7, true]]);
 assert.equal(suggestClients(index, 'علي حسين', refOf('الدورة'))[0].sure, false, 'شخصان مختلفان');
 const vague = suggestClients(index, 'قمر الجامعة', refOf('بغداد'));
-assert.equal(vague[0].id, 4); assert.equal(vague[0].sure, true);
+assert.equal(vague[0].id, 4); assert.equal(vague[0].sure, false, 'مصدر بلا منطقة لا يُربط وحده');
 const twoNoor = suggestClients(index, 'النور', refOf('بغداد'));
 assert.equal(twoNoor.length, 2); assert.ok(twoNoor.every(s => !s.sure), 'اسم في منطقتين لا يُقبل جماعياً');
 assert.ok(suggestClients(index, 'الشفاء', refOf('الحارثية')).every(s => s.id !== 6));
@@ -101,7 +102,7 @@ assert.equal(at('المحذوفة', 'المنصور'), 'ignored');
 const pairOf = async (list, opt) => findDuplicatePairs(buildClientIndex(list, [], refOf), list, refOf, opt);
 assert.equal((await pairOf(near))[0].sure, false);
 assert.equal((await pairOf(near, { phonesOf: () => ['1'] }))[0].sure, true);
-assert.equal((await pairOf(near, { distance: () => 20 }))[0].sure, true);
+assert.equal((await pairOf(near, { distance: () => 20 }))[0].sure, false);
 assert.equal((await pairOf([client(1, 'زهرة بغداد', 'المنصور'), client(2, 'زهراء بغداد', 'الحارثية')], { phonesOf: () => ['1'] })).length, 1, 'هاتف واحد ومنطقتان');
 assert.equal((await pairOf([client(1, 'ابن سينا', 'المنصور'), client(2, 'ابن سينا', 'الزبير')], { phonesOf: () => ['1'] })).length, 0);
 

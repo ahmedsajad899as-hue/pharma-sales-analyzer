@@ -6,6 +6,7 @@ import RepSurveyCompareModal from '../components/RepSurveyCompareModal';
 import RepSurveyConfirmations from '../components/RepSurveyConfirmations';
 import SurveyAreaGroupModal from '../components/SurveyAreaGroupModal';
 import SurveyAreaPlacesModal from '../components/SurveyAreaPlacesModal';
+import SurveyMergeModal from '../components/SurveyMergeModal';
 import SurveyAreaLinkModal, { type AreaCatalog, type AreaLink, type LinkBody } from '../components/SurveyAreaLinkModal';
 import SurveyLocationPreview from '../components/SurveyLocationPreview';
 import { areaKey, compareAreaNames } from '../lib/areaTree';
@@ -750,16 +751,76 @@ export default function RepFieldSurveyPage() {
   }, [reps, groupOf, groupFilter]);
   // END rep-groups
 
+  // الترتيب: الأحدث (كما يصل من الخادم)، أو أبجدي، أو مناطق داخلها الأسماء أبجدياً («النور» و«نور» متجاوران)
+  const [listSort, setListSort] = useState<'new' | 'name' | 'area'>('new');
   const visible = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return shown.filter(e => {
+    const list = shown.filter(e => {
       if (kindFilter !== 'all' && e.kind !== kindFilter) return false;
       if (groupUserIds && !groupUserIds.has(e.userId)) return false;
       if (!q) return true;
       return [e.name, e.areaName, e.specialty, e.repName, ...e.nearPharmacies]
         .some(v => (v ?? '').toLowerCase().includes(q));
     });
-  }, [shown, kindFilter, search, groupUserIds]);
+    if (listSort === 'new') return list;
+    const ar = new Intl.Collator('ar', { sensitivity: 'base', numeric: true });
+    const key = new Map(list.map(e => [e.id, normName(e.name)]));
+    const area = (e: Entry) => areaKey(e.areaName);
+    return list.sort((a, b) => (listSort === 'area' ? ar.compare(area(a), area(b)) : 0) || ar.compare(key.get(a.id)!, key.get(b.id)!) || a.id - b.id);
+  }, [shown, kindFilter, search, groupUserIds, listSort]);
+
+  // ── تعديل الاسم من مكانه + تحديد عدة أسماء لدمجها (الإدارة) ──
+  const canMerge = canRenameArea && !isRep;
+  const [naming, setNaming] = useState<{ id: number; value: string; busy?: boolean; error?: string } | null>(null);
+  const [picked, setPicked] = useState<Set<number>>(new Set());
+  const [merging, setMerging] = useState(false);
+  const [listMsg, setListMsg] = useState('');
+  const pickedRows = useMemo(() => shown.filter(e => picked.has(e.id)), [shown, picked]);
+  const pickedKind = pickedRows[0]?.kind;
+  const togglePick = (e: Entry) => setPicked(p => { const n = new Set(p); if (!n.delete(e.id)) n.add(e.id); return n; });
+  const saveName = async (e: Entry) => {
+    if (!naming || naming.busy) return;
+    const name = naming.value.trim();
+    if (!name || name === e.name) { setNaming(null); return; }
+    setNaming({ ...naming, busy: true, error: undefined });
+    try {
+      const r = await fetch(`/api/rep-field-survey/entries/${e.id}`, { method: 'PATCH', headers: H(), body: JSON.stringify({ name }) });
+      const j = await r.json();
+      if (!r.ok || !j.success) throw new Error(j.message || 'تعذّر حفظ الاسم');
+      const saved = j.data.entry.name as string;
+      // بلا إعادة تحميل: القائمة تبقى في مكانها ليُكمل التصحيح
+      setEntries(list => list.map(x => (x.id === e.id ? { ...x, name: saved, editedAt: j.data.entry.editedAt }
+        : e.kind === 'pharmacy' && x.kind === 'doctor' && x.pharmacyIds.includes(e.id)
+          ? { ...x, nearPharmacies: x.nearPharmacies.map(p => (normName(p) === normName(e.name) ? saved : p)) } : x)));
+      setNaming(null);
+      setListMsg(`صار الاسم «${saved}»${j.data.published ? ' ونُشر في قاعدة الزبائن' : j.data.published === false ? ' — وتعذّر نشره في قاعدة الزبائن' : ''}`);
+    } catch (err: any) { setNaming({ id: e.id, value: naming.value, error: err.message }); }
+  };
+  const nameCell = (e: Entry) => {
+    if (!canMerge || !e.canEdit) return <>{e.name}</>;
+    if (naming?.id !== e.id) return <button type="button" className="rfs-name-edit" title="اضغط لتعديل الاسم" onClick={() => { setListMsg(''); setNaming({ id: e.id, value: e.name }); }}>{e.name}</button>;
+    return (
+      <span className="rfs-name-form">
+        <input className="form-input" autoFocus aria-label="الاسم الجديد" value={naming.value} disabled={naming.busy} maxLength={200}
+          onChange={x => setNaming({ ...naming, value: x.target.value })}
+          onKeyDown={x => { if (x.key === 'Enter') saveName(e); if (x.key === 'Escape') setNaming(null); }} />
+        <button className="btn btn--primary btn--sm" disabled={naming.busy} onClick={() => saveName(e)}>{naming.busy ? '…' : 'حفظ'}</button>
+        <button className="btn btn--secondary btn--sm" disabled={naming.busy} onClick={() => setNaming(null)}>إلغاء</button>
+        {naming.error && <small className="rfs-name-err" role="alert">{naming.error}</small>}
+      </span>
+    );
+  };
+  const pickBox = (e: Entry) => (
+    <input type="checkbox" className="rfs-pick" aria-label={`تحديد ${e.name}`} checked={picked.has(e.id)}
+      disabled={!!pickedKind && pickedKind !== e.kind} title={pickedKind && pickedKind !== e.kind ? 'لا يُدمج طبيب مع صيدلية' : undefined} onChange={() => togglePick(e)} />
+  );
+  // عنوان كل منطقة حين تُرتَّب حسب المناطق
+  const areaHead = (e: Entry, i: number) => (listSort === 'area' && (i === 0 || areaKey(visible[i - 1].areaName) !== areaKey(e.areaName)) ? (e.areaName?.trim() || 'بلا منطقة') : null);
+  const areaCounts = useMemo(() => {
+    const m = new Map<string, number>();
+    if (listSort === 'area') for (const e of visible) m.set(areaKey(e.areaName), (m.get(areaKey(e.areaName)) ?? 0) + 1);
+    return m;
+  }, [visible, listSort]);
 
   // ── نموذج التسجيل (للمندوب فقط) ────────────────────────────────────────
   const [kind, setKind]           = useState<Kind>(isMarketer ? 'pharmacy' : 'doctor');
@@ -2028,9 +2089,31 @@ export default function RepFieldSurveyPage() {
                 ))}
               </div>
             )}
+            {!isRep && viewMode === 'list' && (
+              <div className="tabs" role="group" aria-label="الترتيب">
+                {([['new', 'الأحدث'], ['name', 'أبجدي'], ['area', 'حسب المنطقة']] as const).map(([k, l]) => (
+                  <button key={k} className={`tab ${listSort === k ? 'tab--active' : ''}`} aria-pressed={listSort === k} onClick={() => setListSort(k)}>{l}</button>
+                ))}
+              </div>
+            )}
             <input className="form-input" placeholder="بحث بالاسم أو المنطقة أو الصيدلية…" value={search} onChange={e => setSearch(e.target.value)} />
           </div>
         </div>
+        {canMerge && viewMode === 'list' && (
+          <div className={`rfs-pick-bar${pickedRows.length ? ' is-on' : ''}`}>
+            {pickedRows.length ? <>
+              <b>محدد: {pickedRows.length}</b>
+              <span className="rfs-pick-names">{pickedRows.map(e => e.name).join('، ')}</span>
+              <button className="btn btn--primary btn--sm" disabled={pickedRows.length < 2} onClick={() => setMerging(true)}>دمج في اسم واحد</button>
+              <button className="btn btn--secondary btn--sm" onClick={() => setPicked(new Set())}>إلغاء التحديد</button>
+            </> : <span className="rfs-muted">{listMsg ? `✓ ${listMsg}` : 'اضغط الاسم لتعديله، أو حدد اسمين أو أكثر لدمجها. التحديد يبقى إن غيّرت البحث.'}</span>}
+          </div>
+        )}
+        {merging && pickedRows.length > 1 && (
+          <SurveyMergeModal rows={pickedRows} doctorsOf={nearbyOf} headers={H} onClose={() => setMerging(false)}
+            onRemove={id => setPicked(p => { const n = new Set(p); n.delete(id); return n; })}
+            onDone={m => { setMerging(false); setPicked(new Set()); setListMsg(m); load(); }} />
+        )}
 
         {loading ? (
           <div className="empty-row">جارٍ التحميل…</div>
@@ -2042,13 +2125,16 @@ export default function RepFieldSurveyPage() {
           <>
           {/* الهاتف: بطاقة مضغوطة لكل اسم بدل جدول عريض يحتاج تمرير يمين/يسار */}
           <div className="rfs-cards">
-            {visible.map(e => (
-              <div key={e.id} className={`rfs-card-item ${e.closedReason ? 'rfs-card-item--closed' : ''}`}>
+            {visible.map((e, i) => (
+              <Fragment key={e.id}>
+              {areaHead(e, i) && <div className="rfs-area-head">{areaHead(e, i)} <small>{areaCounts.get(areaKey(e.areaName))}</small></div>}
+              <div className={`rfs-card-item ${e.closedReason ? 'rfs-card-item--closed' : ''}`}>
                 <div className="rfs-card-item-top">
+                  {canMerge && pickBox(e)}
                   {!isMarketer && (
                     <span className={`badge ${e.kind === 'doctor' ? 'badge--blue' : 'badge--gray'}`}>{e.kind === 'doctor' ? 'طبيب' : 'صيدلية'}</span>
                   )}
-                  <strong className="rfs-card-item-name">{e.name}</strong>
+                  <strong className="rfs-card-item-name">{nameCell(e)}</strong>
                   {e.closedReason && <span className="badge badge--red">{e.closedReason}</span>}
                   <span className="rfs-card-item-area">{e.areaName}</span>
                 </div>
@@ -2072,12 +2158,14 @@ export default function RepFieldSurveyPage() {
                   </span>
                 </div>
               </div>
+              </Fragment>
             ))}
           </div>
           <div className="table-wrapper rfs-table-desktop">
             <table>
               <thead>
                 <tr>
+                  {canMerge && <th aria-label="تحديد"></th>}
                   {!isMarketer && <th>النوع</th>}
                   <th>الاسم</th>
                   <th>المنطقة</th>
@@ -2089,8 +2177,11 @@ export default function RepFieldSurveyPage() {
                 </tr>
               </thead>
               <tbody>
-                {visible.map(e => (
-                  <tr key={e.id}>
+                {visible.map((e, i) => (
+                  <Fragment key={e.id}>
+                  {areaHead(e, i) && <tr className="rfs-area-head"><td colSpan={9}>{areaHead(e, i)} <small>{areaCounts.get(areaKey(e.areaName))}</small></td></tr>}
+                  <tr className={picked.has(e.id) ? 'is-picked' : undefined}>
+                    {canMerge && <td>{pickBox(e)}</td>}
                     {!isMarketer && (
                       <td>
                         <span className={`badge ${e.kind === 'doctor' ? 'badge--blue' : 'badge--gray'}`}>
@@ -2099,7 +2190,7 @@ export default function RepFieldSurveyPage() {
                       </td>
                     )}
                     <td>
-                      {e.name}
+                      {nameCell(e)}
                       {e.closedReason && <span className="badge badge--red" style={{ marginInlineStart: 6 }}>{e.closedReason}</span>}
                       {(e.phone || e.photoUrl) && <span className="rfs-muted" style={{ marginInlineStart: 6 }}>{e.phone ? '📞' : ''}{e.photoUrl ? '📷' : ''}</span>}
                     </td>
@@ -2120,7 +2211,7 @@ export default function RepFieldSurveyPage() {
                       <span dir="ltr">{fmtShortDate(e.createdAt)}</span> <span className="rfs-time" dir="ltr">{fmtShortTime(e.createdAt)}</span>
                       {e.editedAt && <div>معدّل: <span dir="ltr">{fmtShortDate(e.editedAt)}</span></div>}
                     </td>
-                    <td className="rfs-actions-cell">
+                    <td><div className="rfs-actions-cell">
                       <button className="btn btn--secondary btn--sm" onClick={() => setViewing(e)}>تفاصيل</button>
                       {e.canEdit && (
                         <button className="btn btn--secondary btn--sm" onClick={() => openEdit(e)}>تعديل</button>
@@ -2130,8 +2221,9 @@ export default function RepFieldSurveyPage() {
                           {deletingId === e.id ? 'جارٍ الحذف…' : 'حذف'}
                         </button>
                       )}
-                    </td>
+                    </div></td>
                   </tr>
+                  </Fragment>
                 ))}
               </tbody>
             </table>

@@ -23,6 +23,7 @@ const router = Router();
 router.get('/entries',     ctrl.listEntries);
 router.post('/doctors',    ctrl.createDoctor);
 router.post('/pharmacies', ctrl.createPharmacy);
+router.post('/entries/merge', ctrl.mergeEntries);
 router.patch('/entries/:id', ctrl.updateEntry);
 router.delete('/entries/:id', ctrl.deleteEntry);
 router.post('/entries/:id/confirm', ctrl.confirmEntry);

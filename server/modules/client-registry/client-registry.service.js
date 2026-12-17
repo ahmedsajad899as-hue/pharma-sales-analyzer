@@ -338,7 +338,10 @@ export async function undo(id) {
   const e = await prisma.registeredClientLog.findUnique({ where: { id: Number(id) || 0 } });
   if (!e || e.undoneAt) throw new ClientError('لا شيء للتراجع عنه', 404);
   const model = MODELS[e.kind];
-  if (e.action === 'update') await model.update({ where: { id: e.targetId }, data: e.before ?? {} });
+  if (e.kind === 'survey') {
+    const { undoSurveyChange } = await import('../rep-field-survey/rep-field-survey.service.js'); // ذاك يستورد النشر من هنا
+    try { await undoSurveyChange(e); } catch (err) { throw err.statusCode || err.status ? new ClientError(err.message, 409) : err; }
+  } else if (e.action === 'update') await model.update({ where: { id: e.targetId }, data: e.before ?? {} });
   else if (e.action === 'merge') await model.update({ where: { id: e.targetId }, data: { mergedIntoId: null } });
   else if (e.action === 'create' && e.kind === 'doctor') await model.update({ where: { id: e.targetId }, data: { status: 'removed' } });
   else if (e.action === 'unlink') await prisma.registeredClientName.createMany({ data: [e.before.name], skipDuplicates: true });

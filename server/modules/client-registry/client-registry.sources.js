@@ -85,14 +85,14 @@ function suggestFor(reg, index, u) {
     let s = list.find(x => x.id === c.id);
     if (!s) { s = { id: c.id, score: ns, nameScore: ns, relation, sure: false }; list.push(s); }
     s.phone = true;
-    if (ns >= 0.75) s.sure = true;
+    if (ns >= 0.85) s.sure = true;
   }
   if (h.lat != null && h.lng != null) for (const s of list) {
     const v = reg.views.get(s.id);
     const m = v?.lat != null ? distanceMeters(h.lat, h.lng, v.lat, v.lng) : null;
     if (m == null) continue;
     s.meters = Math.round(m);
-    if (m <= 60 && s.nameScore >= 0.85) s.sure = true;
+    if (m <= 60 && s.nameScore >= 0.9) s.sure = true;
     else if (m > 1500 && !s.phone) s.sure = false;
   }
   return list.sort((a, b) => b.sure - a.sure || b.score - a.score);

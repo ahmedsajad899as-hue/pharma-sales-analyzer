@@ -22,6 +22,7 @@ import { cleanDoctorName, doctorMatchScore } from '../../lib/surveyDoctors.js';
 import { normalizeRepName } from '../scientific-reps/scientific-reps.service.js';
 import { similarity } from '../../lib/fuzzyMatch.js';
 import { distanceMeters } from '../../lib/geo.js';
+import { publishSurvey, restoreSnapshot } from '../client-registry/client-registry.survey.js';
 import { userFeatureOn } from '../../lib/userFeatures.js';
 import { SPECIALTY_GROUPS, SPECIALTY_SET, canonicalSpecialty } from '../../lib/doctorSpecialties.js';
 
@@ -468,7 +469,8 @@ async function migrateLegacyParent(row) {
 async function ensureOwnPharmacies(userId, names, areaName, coords) {
   if (!names.length) return 0;
   const own = await prisma.repFieldSurveyEntry.findMany({
-    where: { userId, kind: 'pharmacy' },
+    // + صيدليته التي دُمجت في سجل زميل: لا تُنشأ ثانيةً
+    where: { kind: 'pharmacy', OR: [{ userId }, { confirmedByIds: { has: userId } }] },
     select: { name: true },
   });
   const ownKeys = new Set(own.map(p => plainKey(p.name)));
@@ -744,6 +746,10 @@ async function logConfirmation({ entry, userId, source, changes, coords, at }) {
   }
 }
 
+const editTitle = (old, changes) => `سيرفي المندوب: «${old.name}» ${[
+  changes.name && `← «${changes.name.to}»`, changes.areaName && `المنطقة ← ${changes.areaName.to}`, changes.specialty && `الاختصاص ← ${changes.specialty.to ?? 'بلا'}`,
+].filter(Boolean).join('، ')}`;
+
 // ─── Update ──────────────────────────────────────────────────
 
 /**
@@ -766,7 +772,7 @@ export async function updateEntry(user, entryId, body, { skipLog = false } = {})
         throw new AppError('السجل غير موجود أو لا تملك صلاحية تعديله', 404, 'NOT_FOUND');
       }
     }
-  } else if (current.userId !== user.id) {
+  } else if (current.userId !== user.id && !(current.confirmedByIds ?? []).includes(user.id)) {
     const scope = await resolveRepSharedScope(user);
     if (!(await inSharedScope(scope, current))) {
       throw new AppError('السجل غير موجود أو لا تملك صلاحية تعديله', 404, 'NOT_FOUND');
@@ -865,7 +871,15 @@ export async function updateEntry(user, entryId, body, { skipLog = false } = {})
       coords: data.latitude !== undefined ? { latitude: data.latitude, longitude: data.longitude, accuracy: data.accuracy } : null,
     });
   }
-  return { entry: row, pharmaciesCreated, nearby, changes };
+  // اسم أو منطقة أو اختصاص صحّحته الإدارة يُعتمد في «قاعدة الزبائن»؛ تعديل المندوب ينتظر اعتماده (reviewConfirmation)
+  let published;
+  const fixed = ['name', 'areaName', 'specialty'].filter(k => changes[k]);
+  if (!skipLog && fixed.length && canRenameAreas(user)) {
+    published = await publishToRegistry(user, {
+      action: 'survey-edit', keep: row, title: editTitle(current, changes), before: { fields: Object.fromEntries(fixed.map(k => [k, current[k]])) },
+    });
+  }
+  return { entry: row, pharmaciesCreated, nearby, changes, published };
 }
 
 // ─── Read ────────────────────────────────────────────────────
@@ -912,7 +926,8 @@ export async function listEntries(user, { repUserId = null, kind = null } = {}) 
   }
 
   const where = {
-    ...(userIds ? { userId: { in: userIds } } : {}),
+    // المندوب: + سجل دُمج فيه سجله (صار مؤكِّداً له)، وإلا اختفى عمله من شاشته
+    ...(userIds ? (scope ? { OR: [{ userId: { in: userIds } }, { confirmedByIds: { has: user.id } }] } : { userId: { in: userIds } }) : {}),
     ...(kind ? { kind } : {}),
   };
 
@@ -931,7 +946,7 @@ export async function listEntries(user, { repUserId = null, kind = null } = {}) 
     ? await canonicalAreaIdMap(allRows.filter(r => r.userId !== user.id).map(r => r.areaName))
     : new Map();
   const rows = scope
-    ? allRows.filter(r => r.userId === user.id || scopeHasArea(scope, peerAreaIdByName.get(String(r.areaName ?? '').trim())))
+    ? allRows.filter(r => r.userId === user.id || (r.confirmedByIds ?? []).includes(user.id) || scopeHasArea(scope, peerAreaIdByName.get(String(r.areaName ?? '').trim())))
     : allRows;
 
   // «قائمة منطقتي»: ما أنجزه هذا المستخدم اليوم (بتوقيت بغداد) — أكّده، أو علّمه
@@ -958,6 +973,11 @@ export async function listEntries(user, { repUserId = null, kind = null } = {}) 
     if (r.kind !== 'pharmacy') continue;
     const k = `${r.userId}|${plainKey(r.name)}`;
     pharmaIdsByKey.set(k, [...(pharmaIdsByKey.get(k) ?? []), r.id]);
+    // صيدلية دُمجت من عدة مندوبين: أطباء كل واحد منهم يتبعونها
+    for (const id of r.confirmedByIds ?? []) {
+      const c = `${id}|${plainKey(r.name)}`;
+      pharmaIdsByKey.set(c, [...(pharmaIdsByKey.get(c) ?? []), r.id]);
+    }
   }
 
   const peopleIds = [...new Set([
@@ -1636,6 +1656,13 @@ export async function reviewConfirmation(user, confirmationId, { action, note } 
       await updateEntry({ id: user.id ?? null, role: 'admin' }, c.entryId, patch, { skipLog: true });
     }
   }
+  const fixed = action === 'approve' ? ['name', 'areaName', 'specialty'].filter(k => c.changes?.[k]) : [];
+  const entry = fixed.length ? await prisma.repFieldSurveyEntry.findUnique({ where: { id: c.entryId } }) : null;
+  if (entry) {
+    await publishToRegistry(user, {
+      action: 'survey-edit', keep: entry, title: editTitle({ name: c.entryName }, c.changes), before: { fields: Object.fromEntries(fixed.map(k => [k, c.changes[k].from])) },
+    });
+  }
   const updated = await prisma.repFieldSurveyConfirmation.update({
     where: { id: confirmationId },
     data: {
@@ -1795,71 +1822,130 @@ export async function compareRepSurvey(viewer, repUserId) {
   };
 }
 
-/** يفكّ ربط الأطباء القدامى (parentId) قبل حذف صيدلية — كي لا يحذفهم Cascade. */
-async function deleteEntrySafely(entry, keepName = entry.name) {
-  const children = await prisma.repFieldSurveyEntry.findMany({ where: { parentId: entry.id } });
-  await prisma.$transaction([
-    ...children.map(c => prisma.repFieldSurveyEntry.update({
-      where: { id: c.id },
-      data:  { parentId: null, nearPharmacies: dedupeNames([...c.nearPharmacies, keepName]) },
-    })),
-    prisma.repFieldSurveyEntry.delete({ where: { id: entry.id } }),
-  ]);
+// ════════════════════════════════════════════════════════════════════════════
+// دمج عدة سجلات في سجل واحد + نشر تعديلات الإدارة إلى «قاعدة الزبائن»
+// ════════════════════════════════════════════════════════════════════════════
+const MERGE_MAX = 50;
+const joinNotes = (list) => [...new Set(list.map(n => n?.trim()).filter(Boolean))].join(' · ').slice(0, 1000) || null;
+const firstValue = (rows, f) => rows.find(r => r[f] != null && String(r[f]).trim())?.[f] ?? null;
+
+/** القرار نفسه يُطبَّق في «قاعدة الزبائن» ويُسجَّل هناك ليُتراجع عنه. فشله لا يُلغي ما حُفظ في السيرفي. */
+async function publishToRegistry(user, { action, title, keep, dropIds, before }) {
+  let registry = null, published = true;
+  try { registry = await publishSurvey(user?.id ?? null, keep, dropIds); }
+  catch (err) { published = false; console.error('[rep-field-survey] publish to client registry', keep.id, err); }
+  await prisma.registeredClientLog.create({
+    data: { userId: user?.id ?? null, kind: 'survey', action, targetId: keep.id, title: title.slice(0, 300), before: { ...before, registry } },
+  });
+  return published;
 }
 
 /**
- * دمج زوج من المقارنة في سجل واحد: يبقى keepId (السجل السابق عادةً)، ويُحذف
- * dropId. الاسم والموقع يُختاران من أيّهما (تصحيح)، والصيدليات تُجمع، والناقص
- * من الاختصاص/الكلاس/الملاحظات يُكمَّل، وصاحب السجل المحذوف يُسجَّل «مؤكِّداً».
+ * يجمع سجلات اسم واحد (لمندوب أو أكثر) في سجل واحد: الأطباء والصيدليات والملاحظات والهاتف والصورة،
+ * والاسم والمنطقة والموقع كما اختارها المستخدم. أصحاب السجلات الأخرى يُسجَّلون «مؤكِّدين».
+ * @param body { ids, keepId?, name?, areaName?, locationId?, specialty? }
  */
+export async function mergeEntries(user, body, { allowed = null } = {}) {
+  if (!allowed && !canRenameAreas(user)) throw new AppError('دمج السجلات لموظف المكتب والمدراء', 403, 'FORBIDDEN');
+  const ids = [...new Set((Array.isArray(body?.ids) ? body.ids : []).map(Number))].filter(n => Number.isInteger(n) && n > 0);
+  if (ids.length < 2) throw new AppError('اختر اسمين أو أكثر للدمج', 400, 'VALIDATION_ERROR');
+  if (ids.length > MERGE_MAX) throw new AppError(`لا يُدمج أكثر من ${MERGE_MAX} سجلاً دفعة واحدة`, 400, 'VALIDATION_ERROR');
+  const rows = await prisma.repFieldSurveyEntry.findMany({ where: { id: { in: ids } }, orderBy: { createdAt: 'asc' } });
+  const scope = allowed ?? (user.role === 'admin' ? null : (await viewerOwnerIds(user)).ids.add(user.id));
+  if (rows.length !== ids.length || (scope && rows.some(r => !scope.has(r.userId)))) {
+    throw new AppError('أحد السجلات غير موجود أو ليس ضمن فريقك — حدّث الصفحة', 404, 'NOT_FOUND');
+  }
+  const kind = rows[0].kind, isDoctor = kind === 'doctor';
+  if (rows.some(r => r.kind !== kind)) throw new AppError('لا يمكن دمج طبيب مع صيدلية', 400, 'VALIDATION_ERROR');
+
+  const keep = rows.find(r => r.id === Number(body.keepId)) ?? rows[0];
+  const drops = rows.filter(r => r !== keep);
+  const ordered = [keep, ...drops];
+  const name = body.name === undefined ? keep.name : isDoctor ? requireDoctorName(body.name) : requirePharmacyName(body.name);
+  const areaName = body.areaName === undefined || normAreaText(body.areaName) === normAreaText(keep.areaName) ? keep.areaName : await surveyAreaName(body.areaName);
+  const place = rows.find(r => r.id === Number(body.locationId))
+    ?? [...ordered].sort((a, b) => (a.accuracy || 999) - (b.accuracy || 999))[0];
+  const open = rows.some(r => !r.closedReason);
+  const data = {
+    name, areaName, latitude: place.latitude, longitude: place.longitude, accuracy: place.accuracy,
+    notes: joinNotes(ordered.map(r => r.notes)), phone: firstValue(ordered, 'phone'), photoUrl: firstValue(ordered, 'photoUrl'),
+    ...(open ? { closedReason: null, closedAt: null, closedById: null } : {}),
+    confirmedByIds: [...new Set(rows.flatMap(r => [...(r.confirmedByIds ?? []), r.userId]))].filter(id => id !== keep.userId),
+    confirmedAt: new Date(), editedAt: new Date(), editedById: user?.id ?? null,
+  };
+  if (isDoctor) {
+    const full = await Promise.all(ordered.map(migrateLegacyParent));
+    data.nearPharmacies = dedupeNames(full.flatMap(r => r.nearPharmacies));
+    if (data.nearPharmacies.length > MAX_NEAR_PHARMACIES) throw new AppError(`مجموع صيدليات الطبيب يتجاوز ${MAX_NEAR_PHARMACIES}`, 400, 'VALIDATION_ERROR');
+    data.parentId = null;
+    // اختصاص قديم غير موحّد لا يُنقل كما هو، بل باسمه الموحّد إن عُرف
+    const spec = body.specialty || firstValue(ordered, 'specialty');
+    data.specialty = spec ? (SPECIALTY_SET.has(spec) ? spec : canonicalSpecialty(spec) ?? keep.specialty) : null;
+    data.className = firstValue(ordered, 'className');
+  }
+
+  // الأطباء الذين يذكرون أي صيدلية من المدموجة (بالاسم عند صاحبها، أو بالربط القديم) ينتقلون إلى الاسم النهائي
+  const doctorPatches = [];
+  if (!isDoctor) {
+    const owners = [...new Set(rows.map(r => r.userId))];
+    const [doctors, others] = await Promise.all([
+      prisma.repFieldSurveyEntry.findMany({ where: { kind: 'doctor', OR: [{ userId: { in: owners } }, { parentId: { in: ids } }] }, select: { id: true, userId: true, areaName: true, nearPharmacies: true, parentId: true } }),
+      prisma.repFieldSurveyEntry.findMany({ where: { kind: 'pharmacy', userId: { in: owners }, id: { notIn: ids } }, select: { userId: true, name: true } }),
+    ]);
+    const elsewhere = new Set(others.map(o => `${o.userId}|${plainKey(o.name)}`)); // للمندوب صيدلية أخرى بالاسم نفسه
+    for (const d of doctors) {
+      const mine = rows.filter(r => r.userId === d.userId && (!elsewhere.has(`${r.userId}|${plainKey(r.name)}`) || normAreaText(r.areaName) === normAreaText(d.areaName)));
+      const keys = new Set(mine.map(r => plainKey(r.name)));
+      const child = ids.includes(d.parentId);
+      if (!child && !d.nearPharmacies.some(p => keys.has(plainKey(p)))) continue;
+      const near = dedupeNames([...d.nearPharmacies.map(p => (keys.has(plainKey(p)) ? name : p)), ...(child ? [name] : [])]);
+      doctorPatches.push({ id: d.id, before: { nearPharmacies: d.nearPharmacies, parentId: d.parentId }, data: { nearPharmacies: near, ...(child ? { parentId: null } : {}) } });
+    }
+  }
+  const entry = await prisma.$transaction(async tx => {
+    for (const d of doctorPatches) await tx.repFieldSurveyEntry.update({ where: { id: d.id }, data: d.data });
+    await tx.repFieldSurveyEntry.deleteMany({ where: { id: { in: drops.map(r => r.id) } } });
+    return tx.repFieldSurveyEntry.update({ where: { id: keep.id }, data });
+  }, { timeout: 30_000 });
+
+  const names = [...new Set(rows.map(r => r.name))];
+  const published = await publishToRegistry(user, {
+    action: 'survey-merge', keep: entry, dropIds: drops.map(r => r.id),
+    title: `سيرفي المندوب: دُمج ${rows.length} سجلات (${names.slice(0, 6).join('، ')}${names.length > 6 ? '…' : ''}) في «${name}»`,
+    before: { entries: rows, doctors: doctorPatches.map(({ id, before }) => ({ id, ...before })) },
+  });
+  return { entry, merged: drops.length, published };
+}
+
+/** تراجع السوبر أدمن عن دمج أو تعديل نُشر من السيرفي (سجل «قاعدة الزبائن») */
+export async function undoSurveyChange(log) {
+  const current = await prisma.repFieldSurveyEntry.findUnique({ where: { id: log.targetId } });
+  if (!current) throw new AppError('السجل حُذف من السيرفي بعد هذا التغيير', 409, 'CHANGED');
+  if (current.editedAt && current.editedAt.getTime() > new Date(log.createdAt).getTime() + 2000) {
+    throw new AppError('عُدّل السجل بعد هذا التغيير — تراجع عن الأحدث أولاً', 409, 'CHANGED');
+  }
+  const { entries, doctors, fields, registry } = log.before ?? {};
+  if (entries) {
+    await prisma.$transaction(async tx => {
+      for (const { id, ...e } of entries) {
+        if (id === log.targetId) await tx.repFieldSurveyEntry.update({ where: { id }, data: e });
+        else await tx.repFieldSurveyEntry.create({ data: { id, ...e } });
+      }
+      for (const { id, ...d } of doctors) await tx.repFieldSurveyEntry.updateMany({ where: { id }, data: d });
+    }, { timeout: 30_000 });
+  } else if (fields) await updateEntry(SA_EDITOR, log.targetId, fields, { skipLog: true });
+  await restoreSnapshot(registry);
+}
+
+/** دمج زوج من شاشة المقارنة: الاسم والموقع من أيّهما، والباقي كالدمج المتعدد. */
 export async function mergeComparedEntries(viewer, body) {
   const keepId = Number(body?.keepId), dropId = Number(body?.dropId);
   if (!keepId || !dropId || keepId === dropId) throw new AppError('اختيار غير صالح', 400, 'VALIDATION_ERROR');
-  const [keep, drop] = await Promise.all([
-    prisma.repFieldSurveyEntry.findUnique({ where: { id: keepId } }),
-    prisma.repFieldSurveyEntry.findUnique({ where: { id: dropId } }),
-  ]);
+  const [keep, drop] = await Promise.all([keepId, dropId].map(id => prisma.repFieldSurveyEntry.findUnique({ where: { id } })));
   if (!keep || !drop) throw new AppError('أحد السجلين غير موجود — حدّث المقارنة', 404, 'NOT_FOUND');
-  if (keep.kind !== drop.kind) throw new AppError('لا يمكن دمج طبيب مع صيدلية', 400, 'VALIDATION_ERROR');
   try { await assertCanReviewRep(viewer, drop.userId); } catch { await assertCanReviewRep(viewer, keep.userId); }
-
-  const patch = {};
-  const finalName = body?.useName === 'drop' ? drop.name : keep.name;
-  if (finalName !== keep.name) patch.name = finalName;
-  if (body?.useLocation === 'drop') {
-    Object.assign(patch, { latitude: drop.latitude, longitude: drop.longitude, accuracy: Math.min(drop.accuracy ?? 0, MAX_ACCURACY_M) });
-  }
-  if (!keep.notes && drop.notes) patch.notes = drop.notes;
-  if (keep.kind === 'doctor') {
-    // اختصاص قديم غير موحّد لا يُنقل كما هو (يُرفض في updateEntry) — بل باسمه الموحّد إن عُرف
-    const dropSpec = drop.specialty && (SPECIALTY_SET.has(drop.specialty) ? drop.specialty : canonicalSpecialty(drop.specialty));
-    if (!keep.specialty && dropSpec) patch.specialty = dropSpec;
-    if (!keep.className && drop.className) patch.className = drop.className;
-    const [kb, db] = await Promise.all([migrateLegacyParent(keep), migrateLegacyParent(drop)]);
-    const union = dedupeNames([...kb.nearPharmacies, ...db.nearPharmacies]).slice(0, MAX_NEAR_PHARMACIES);
-    if (union.length !== kb.nearPharmacies.length || keep.parentId) patch.nearPharmacies = union;
-  }
-
-  // نفس مسار التعديل (تتالي اسم الصيدلية إلى أطباء مالكها…) بصلاحية بلا قيد فريق
-  if (Object.keys(patch).length) await updateEntry({ id: viewer?.id ?? null, role: 'admin' }, keepId, patch);
-
-  // صيدلية: أطباء صاحب السجل المحذوف يذكرونها باسمها عنده — تُعاد تسميتهم للاسم النهائي
-  if (keep.kind === 'pharmacy' && plainKey(drop.name) !== plainKey(finalName)) {
-    const docs = await prisma.repFieldSurveyEntry.findMany({ where: { userId: drop.userId, kind: 'doctor' }, select: { id: true, nearPharmacies: true } });
-    for (const d of docs) {
-      if (!d.nearPharmacies.some(p => plainKey(p) === plainKey(drop.name))) continue;
-      await prisma.repFieldSurveyEntry.update({
-        where: { id: d.id },
-        data: { nearPharmacies: dedupeNames(d.nearPharmacies.map(p => (plainKey(p) === plainKey(drop.name) ? finalName : p))) },
-      });
-    }
-  }
-  await deleteEntrySafely(drop, finalName);
-
-  const confirmed = [...new Set([...(keep.confirmedByIds ?? []), ...(drop.confirmedByIds ?? []), drop.userId])].filter(id => id !== keep.userId);
-  const entry = await prisma.repFieldSurveyEntry.update({
-    where: { id: keepId },
-    data: { confirmedByIds: confirmed, confirmedAt: new Date() },
-  });
+  const { entry } = await mergeEntries(viewer, {
+    ids: [keepId, dropId], keepId, name: body?.useName === 'drop' ? drop.name : keep.name, locationId: body?.useLocation === 'drop' ? dropId : keepId,
+  }, { allowed: new Set([keep.userId, drop.userId]) });
   return { entry };
 }

@@ -156,7 +156,8 @@ export function resolveClient(index, rawName, ref, officeId = 0) {
     if (c) return found(c, 'saved');
   }
   const cands = index.byKey.get(key) ?? [];
-  for (const rel of ['same', 'related']) {
+  // «النور» في «الدورة» و«النور» في فرعيتها «الطعمة» قد تكونان صيدليتين: الاسم المفرد لا يُربط إلا بمنطقته نفسها
+  for (const rel of key.includes(' ') ? ['same', 'related'] : ['same']) {
     const roots = rootsOf(index, cands.filter(e => areaRelation(ref, e.ref) === rel));
     const live = roots.filter(c => c.status !== 'removed');
     if (live.length === 1 || (roots.length && !live.length)) return found(live[0] ?? roots[0], 'exact');
@@ -170,8 +171,7 @@ export const SUGGEST_FLOOR = 0.58;
 
 /**
  * أقرب السجلات لاسم غير معروف. sure = آمن للقبول الجماعي: نفس المنطقة والاختلاف في المسافات فقط
- * (حرف واحد يفرّق «علي حسن» عن «علي حسين» فيبقى لقرار المستخدم)،
- * أو الاسم نفسه (كلمتان فأكثر) والمصدر لم يكتب منطقة محددة ولا يوجد غيره في المحافظة.
+ * (حرف واحد يفرّق «علي حسن» عن «علي حسين» فيبقى لقرار المستخدم).
  */
 export function suggestClients(index, rawName, ref, limit = 4) {
   const key = clientNameKey(rawName);
@@ -199,9 +199,7 @@ export function suggestClients(index, rawName, ref, limit = 4) {
   const top = list[0];
   if (top) {
     const alone = !list[1] || top.score - list[1].score >= 0.05;
-    const near = (top.relation === 'same' || top.relation === 'related') && top.nameScore >= 0.97;
-    const only = top.relation === 'vague' && top.nameScore >= 0.97 && key.includes(' ');
-    top.sure = alone && (near || only);
+    top.sure = alone && top.nameScore >= 0.97 && (top.relation === 'same' || (top.relation === 'related' && key.includes(' ')));
   }
   return list.slice(0, limit).map(s => ({ ...s, score: Math.round(s.score * 100) / 100, sure: !!s.sure }));
 }
@@ -285,7 +283,7 @@ export async function findDuplicatePairs(index, clients, refOf, { distance = () 
       if (!ok) continue;
       seen.add(pair);
       // يُدمج جماعياً: فرق مسافات فقط، أو دليل ثانٍ غير الاسم (الهاتف أو الموقع نفسه)
-      const sure = (rel === 'same' && ns >= 0.97) || (phone && ns >= 0.75) || (m != null && m <= 60 && ns >= 0.85);
+      const sure = (rel === 'same' && ns >= 0.97) || (phone && ns >= 0.85) || (m != null && m <= 60 && ns >= 0.9);
       out.push({ phone, sure, a: a.id, b: b.id, score: Math.round(ns * 100) / 100, relation: rel, meters: m == null ? null : Math.round(m) });
     }
   }
