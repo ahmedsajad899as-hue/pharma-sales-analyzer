@@ -317,7 +317,7 @@ export default function Sidebar({ activePage, onNavigate, isOpen, onToggle, acti
 
       {/* ── MOBILE TOP HEADER ── */}
       <header className="mobile-header">
-        <div style={{ position: 'absolute', left: '50%', transform: 'translateX(-50%)', display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ position: 'absolute', left: 16, display: 'flex', alignItems: 'center', gap: 8 }}>
           <span className="mobile-header-title" style={{
             fontSize: 22,
             fontWeight: 700,

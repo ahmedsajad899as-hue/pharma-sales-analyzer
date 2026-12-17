@@ -1,5 +1,6 @@
 import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from 'react';
 import { useBackHandler } from '../hooks/useBackHandler';
+import { useIsMobile } from '../hooks/useIsMobile';
 import { areaTreeInfo, expandAreaIds, orderAreaTree, toggleAreaIds } from '../lib/areaTree';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -253,6 +254,7 @@ export default function UsersPage() {
   const authH = () => ({ Authorization: `Bearer ${token}` });
   // مدير الشركة و HR المكتب: عرض أعضاء الفريق + تعديل مناطقهم ضمن نطاقهم (company-members)
   // مدير المكتب / موظف المكتب / HR: نفس القائمة لكن مصفوفة حسب الشركة ← التيم ليدر ← المندوبين
+  const isMobile = useIsMobile();
   const isOfficeView = currentUser?.role === 'office_manager' || currentUser?.role === 'office_employee' || currentUser?.role === 'office_hr';
   const isCompanyManager = currentUser?.role === 'company_manager' || isOfficeView;
   // إنشاء مندوب/مسوّق من إدارة المكتب — ميزة اشتراك يفعّلها السوبر أدمن (users_create)
@@ -610,14 +612,17 @@ export default function UsersPage() {
 
   // ── Company Manager View ─────────────────────────────────────
   if (isCompanyManager) {
+    const headerButtons = (
+      <>
+        {canCreateUsers && (
+          <button onClick={() => setCreateOpen(true)} style={{ fontSize: 11.5, fontWeight: 700, padding: '4px 10px', background: '#0f172a', color: '#fff', border: 'none', borderRadius: 7, cursor: 'pointer', whiteSpace: 'nowrap' }}>{isMobile ? '＋ إضافة' : '＋ إضافة مستخدم'}</button>
+        )}
+        <button onClick={load} title="تحديث" aria-label="تحديث" style={{ fontSize: 11.5, padding: '4px 10px', background: '#f1f5f9', border: '1px solid #e2e8f0', borderRadius: 7, cursor: 'pointer' }}>{isMobile ? '🔄' : '🔄 تحديث'}</button>
+      </>
+    );
     return (
       <div className="page">
-        <div className="page-header" style={{ justifyContent: 'flex-end', gap: 6 }}>
-          {canCreateUsers && (
-            <button onClick={() => setCreateOpen(true)} style={{ fontSize: 11.5, fontWeight: 700, padding: '4px 10px', background: '#0f172a', color: '#fff', border: 'none', borderRadius: 7, cursor: 'pointer' }}>＋ إضافة مستخدم</button>
-          )}
-          <button onClick={load} style={{ fontSize: 11.5, padding: '4px 10px', background: '#f1f5f9', border: '1px solid #e2e8f0', borderRadius: 7, cursor: 'pointer' }}>🔄 تحديث</button>
-        </div>
+        {!isMobile && <div className="page-header" style={{ justifyContent: 'flex-end', gap: 6 }}>{headerButtons}</div>}
 
         {createOpen && (
           <Suspense fallback={null}>
@@ -631,6 +636,7 @@ export default function UsersPage() {
           <div className="loading-spinner">جاري التحميل...</div>
         ) : companyMembers.length === 0 ? (
           <div style={{ textAlign: 'center', padding: '40px 20px', color: '#94a3b8' }}>
+            {isMobile && <div style={{ display: 'flex', justifyContent: 'center', gap: 6, marginBottom: 20 }}>{headerButtons}</div>}
             <div style={{ fontSize: 40, marginBottom: 12 }}>👥</div>
             {membersNoOffice ? (<>
               <p>حسابك غير مربوط بمكتب، لذلك لا تظهر الشركات والمندوبون</p>
@@ -642,16 +648,17 @@ export default function UsersPage() {
           </div>
         ) : (
           <>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12, flexWrap: 'wrap' }}>
+            <div style={{ display: 'flex', alignItems: 'center', gap: isMobile ? 6 : 10, marginBottom: isMobile ? 10 : 12, flexWrap: 'wrap' }}>
               <input
                 value={memberSearch}
                 onChange={e => setMemberSearch(e.target.value)}
                 placeholder={isOfficeView ? "🔍 بحث باسم الموظف أو الشركة أو المنطقة..." : "🔍 بحث باسم الموظف أو المنطقة..."}
-                style={{ flex: '1 1 220px', padding: '5px 10px', border: '1px solid #e2e8f0', borderRadius: 8, fontSize: 12 }}
+                style={{ flex: isMobile ? '1 1 150px' : '1 1 220px', minWidth: 0, padding: '5px 10px', border: '1px solid #e2e8f0', borderRadius: 8, fontSize: 12 }}
               />
+              {isMobile && headerButtons}
               {isOfficeView && <KindFilterSwitch value={kindFilter} onChange={setKindFilter} counts={kindCounts} />}
               {isOfficeView && <ProvinceScopeSwitch compact reps={officeFieldMembers} value={onlyProvince} onChange={setOnlyProvince} />}
-              <span style={{ fontSize: 12, color: '#64748b' }}>{visibleMembers.length} موظف</span>
+              {!(isMobile && isOfficeView) && <span style={{ fontSize: 12, color: '#64748b' }}>{visibleMembers.length} موظف</span>}
             </div>
             {(() => {
               const q = memberSearch.trim();
@@ -670,31 +677,11 @@ export default function UsersPage() {
                   return next;
                 });
                 const isLead = childCount > 0;
-                return (
-                  <div key={member.id} style={{
-                    borderTop: idx ? '1px solid #f1f5f9' : 'none',
-                    background: !member.isActive ? '#fef2f2' : isLead ? '#fafaff' : undefined,
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px', paddingInlineStart: 16 + depth * 28, flexWrap: 'wrap' }}>
-                      {depth > 0 && <span style={{ color: '#cbd5e1', fontSize: 14, marginInlineEnd: -6 }}>└</span>}
-                      <div style={{
-                        width: 36, height: 36, borderRadius: '50%', flexShrink: 0,
-                        background: isLead ? '#4f46e5' : '#eef2ff', color: isLead ? '#fff' : '#4f46e5',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 900, fontSize: 16,
-                      }}>{name[0]?.toUpperCase()}</div>
-
-                      <div style={{ minWidth: 150, flex: '0 1 220px' }}>
-                        <div style={{ fontWeight: isLead ? 900 : 700, fontSize: 14, color: '#1e293b' }}>{name}</div>
-                        <div style={{ fontSize: 11, color: '#6366f1', marginTop: 2 }}>
-                          {(isMarketerMember(member) && MARKETER_ROLE_LABELS[member.role])
+                const roleLabel = (isMarketerMember(member) && MARKETER_ROLE_LABELS[member.role])
                             || (member.isProvinceLeader && member.role === 'team_leader' && `🎯 قائد فريق محافظة${member.provinces?.length ? ' ' + member.provinces.join('، ') : ''}`)
-                            || ROLE_LABELS[member.role] || member.role}
-                          {isLead && <span style={{ color: '#64748b', marginRight: 6 }}>· {childCount} تحته</span>}
-                          {!member.isActive && <span style={{ color: '#ef4444', marginRight: 6 }}>● غير نشط</span>}
-                        </div>
-                      </div>
-
-                      {/* ملخّص: عدد المناطق + توزيعها على المحافظات */}
+                            || ROLE_LABELS[member.role] || member.role;
+                // ملخّص: عدد المناطق + توزيعها على المحافظات
+                const summary = (
                       <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                         {isMarketerMember(member) && member.companies.length > 0 && (
                           <span title={'شركات يعمل عليها (لا ينتمي لها):\n' + member.companies.map(c => c.name).join('\n')}
@@ -732,8 +719,9 @@ export default function UsersPage() {
                           </>
                         )}
                       </div>
-
-                      <div style={{ display: 'flex', gap: 4, flexShrink: 0 }}>
+                );
+                const actions = (
+                      <div style={{ display: 'flex', gap: isMobile ? 6 : 4, flexShrink: 0, flexWrap: isMobile ? 'wrap' : undefined }}>
                         {canAssignTL(member) && member.teamLeader && (
                           <span title="التيم ليدر — يغيّره السوبر أدمن" style={{
                             padding: '3px 8px', fontSize: 11, fontWeight: 700, borderRadius: 6, whiteSpace: 'nowrap',
@@ -756,7 +744,7 @@ export default function UsersPage() {
                             </select>
                           );
                         })()}
-                        {member.areas.length > 0 && (
+                        {!isMobile && member.areas.length > 0 && (
                           <button onClick={toggle} style={{
                             padding: '3px 8px', fontSize: 11, fontWeight: 600, background: '#f8fafc', color: '#475569',
                             border: '1px solid #e2e8f0', borderRadius: 6, cursor: 'pointer', whiteSpace: 'nowrap',
@@ -776,12 +764,11 @@ export default function UsersPage() {
                           </>
                         )}
                       </div>
-                    </div>
-
-                    {expanded && (
-                      <div style={{ padding: '0 16px 12px 16px', paddingInlineStart: 16 + depth * 28, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                );
+                const regions = (
+                      <div style={{ padding: isMobile ? 0 : '0 16px 12px 16px', paddingInlineStart: isMobile ? 0 : 16 + depth * 28, display: 'flex', flexDirection: 'column', gap: 6 }}>
                         {groups.map(g => (
-                          <div key={g.key} style={{ display: 'flex', gap: 10, alignItems: 'baseline', background: '#f8fafc', borderRadius: 8, padding: '6px 10px' }}>
+                          <div key={g.key} style={{ display: 'flex', flexDirection: isMobile ? 'column' : undefined, gap: isMobile ? 0 : 10, alignItems: isMobile ? 'stretch' : 'baseline', background: isMobile ? '#fff' : '#f8fafc', borderRadius: 8, padding: '6px 10px' }}>
                             <span style={{ fontSize: 12, fontWeight: 800, color: '#334155', minWidth: 120, flexShrink: 0 }}>
                               🗺️ {regionLabel(g)} <span style={{ color: '#94a3b8', fontWeight: 600 }}>({g.areas.length})</span>
                             </span>
@@ -791,14 +778,67 @@ export default function UsersPage() {
                           </div>
                         ))}
                       </div>
+                );
+
+                // الهاتف: سطر واحد لكل موظف، والضغط عليه يفتح المناطق وأزرار التعديل
+                if (isMobile) return (
+                  <div key={member.id} style={{ borderTop: idx ? '1px solid #f1f5f9' : 'none', background: expanded ? '#f8fafc' : isLead ? '#f5f6ff' : undefined }}>
+                    <button type="button" className="m-user-row" aria-expanded={expanded} onClick={toggle} style={{ paddingInlineStart: 10 + depth * 14 }}>
+                      <span className="m-user-ava" style={{ background: isLead ? '#4f46e5' : '#eef2ff', color: isLead ? '#fff' : '#4f46e5' }}>{name[0]?.toUpperCase()}</span>
+                      <span className="m-user-txt">
+                        <span className="m-user-name" style={{ fontWeight: isLead ? 800 : 600, color: member.isActive ? '#1e293b' : '#94a3b8' }}>{name}</span>
+                        <span className="m-user-sub">
+                          {String(roleLabel).replace(/^[^\p{L}]+/u, '')}{isLead && ` · ${childCount} تحته`}
+                          {!member.isActive && <b style={{ color: '#dc2626' }}> · غير نشط</b>}
+                          {canAssignTL(member) && !member.teamLeader && !teamLeaders.some(t => member.managerIds?.includes(t.id)) && <b style={{ color: '#b91c1c' }}> · بلا تيم ليدر</b>}
+                        </span>
+                      </span>
+                      <span className="m-user-n">{member.areas.length ? `${member.areas.length} منطقة` : 'بلا مناطق'}</span>
+                      <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="#94a3b8" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, transform: expanded ? 'rotate(180deg)' : undefined }}><path d="M2 3.5 5 6.5 8 3.5" /></svg>
+                    </button>
+                    {expanded && (
+                      <div className="m-user-more">
+                        {actions}
+                        {summary}
+                        {member.areas.length > 0 && regions}
+                      </div>
                     )}
+                  </div>
+                );
+                return (
+                  <div key={member.id} style={{
+                    borderTop: idx ? '1px solid #f1f5f9' : 'none',
+                    background: !member.isActive ? '#fef2f2' : isLead ? '#fafaff' : undefined,
+                  }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px', paddingInlineStart: 16 + depth * 28, flexWrap: 'wrap' }}>
+                      {depth > 0 && <span style={{ color: '#cbd5e1', fontSize: 14, marginInlineEnd: -6 }}>└</span>}
+                      <div style={{
+                        width: 36, height: 36, borderRadius: '50%', flexShrink: 0,
+                        background: isLead ? '#4f46e5' : '#eef2ff', color: isLead ? '#fff' : '#4f46e5',
+                        display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 900, fontSize: 16,
+                      }}>{name[0]?.toUpperCase()}</div>
+
+                      <div style={{ minWidth: 150, flex: '0 1 220px' }}>
+                        <div style={{ fontWeight: isLead ? 900 : 700, fontSize: 14, color: '#1e293b' }}>{name}</div>
+                        <div style={{ fontSize: 11, color: '#6366f1', marginTop: 2 }}>
+                          {roleLabel}
+                          {isLead && <span style={{ color: '#64748b', marginRight: 6 }}>· {childCount} تحته</span>}
+                          {!member.isActive && <span style={{ color: '#ef4444', marginRight: 6 }}>● غير نشط</span>}
+                        </div>
+                      </div>
+
+                      {summary}
+                      {actions}
+                    </div>
+
+                    {expanded && regions}
                   </div>
                 );
               };
 
               const sectionHeader = (icon: string, label: string, count: number) => (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '0 4px 8px' }}>
-                  <span style={{ fontSize: 14, fontWeight: 900, color: '#1e293b' }}>{icon} {label}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: isMobile ? '0 4px 5px' : '0 4px 8px' }}>
+                  <span style={{ fontSize: isMobile ? 13 : 14, fontWeight: 900, color: '#1e293b' }}>{icon} {label}</span>
                   <span style={{ fontSize: 11, fontWeight: 700, color: '#4f46e5', background: '#eef2ff', padding: '2px 8px', borderRadius: 10 }}>
                     {count}
                   </span>
@@ -857,7 +897,7 @@ export default function UsersPage() {
                   };
                   section.roots.forEach(r => walk(r, 0));
                   return (
-                    <div key={section.key} style={{ marginBottom: 18 }}>
+                    <div key={section.key} style={{ marginBottom: isMobile ? 12 : 18 }}>
                       {sectionHeader(section.icon, section.name, section.members.length)}
                       <div style={{ background: '#fff', borderRadius: 14, border: '1px solid #e2e8f0', overflow: 'hidden' }}>
                         {rows}
@@ -869,7 +909,7 @@ export default function UsersPage() {
 
               // ── عرض مدير الشركة: حسب منطقة العمل (المندوب بلا تيم ليدر في مكانه مع قائمة «تعيين تيم ليدر») ──
               return memberSections(filtered).map(section => (
-                <div key={section.key} style={{ marginBottom: 18 }}>
+                <div key={section.key} style={{ marginBottom: isMobile ? 12 : 18 }}>
                   {sectionHeader(section.province === NO_AREAS_SECTION ? '⚪' : '🗺️', regionLabel(section), section.members.length)}
                   <div style={{ background: '#fff', borderRadius: 14, border: '1px solid #e2e8f0', overflow: 'hidden' }}>
                     {section.members.map((member, idx) => renderMember(member, idx))}
