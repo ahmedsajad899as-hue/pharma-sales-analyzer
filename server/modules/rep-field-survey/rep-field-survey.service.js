@@ -1846,9 +1846,11 @@ async function publishToRegistry(user, { action, title, keep, dropIds, before })
  * والاسم والمنطقة والموقع كما اختارها المستخدم. أصحاب السجلات الأخرى يُسجَّلون «مؤكِّدين».
  * @param body { ids, keepId?, name?, areaName?, locationId?, specialty?, pharmacies? }
  *   pharmacies (مع دمج الأطباء فقط) = { name, names, ids, areaName? }: صيدلياتهم التي هي صيدلية واحدة، تُدمج معهم
+ *   doctors (مع دمج الصيدليات فقط) = [{ ids, keepId?, name?, areaName?, specialty? }]: أطباؤها المكررون، كل مجموعة طبيب واحد
  */
 export async function mergeEntries(user, body, { allowed = null } = {}) {
   if (body?.pharmacies && !allowed) return mergeWithPharmacies(user, body);
+  if (body?.doctors && !allowed) return mergeWithDoctors(user, body);
   if (!allowed && !canRenameAreas(user)) throw new AppError('دمج السجلات لموظف المكتب والمدراء', 403, 'FORBIDDEN');
   const ids = [...new Set((Array.isArray(body?.ids) ? body.ids : []).map(Number))].filter(n => Number.isInteger(n) && n > 0);
   if (ids.length < 2) throw new AppError('اختر اسمين أو أكثر للدمج', 400, 'VALIDATION_ERROR');
@@ -1921,23 +1923,49 @@ export async function mergeEntries(user, body, { allowed = null } = {}) {
   return { entry, merged: drops.length, published };
 }
 
-/** الصيدليات أولاً (يتبعها كل طبيب يذكرها)، ثم الأطباء بالاسم الجديد لها. كل دمج يُسجَّل وحده في «السجل». */
-async function mergeWithPharmacies(user, { pharmacies: ph, ...body }) {
+const intIds = (list) => (Array.isArray(list) ? list : []).map(Number);
+
+/** يُفحص الطرفان قبل أي حفظ: لا يُدمج أحدهما ثم يُرفض الآخر */
+async function assertMergeable(user, pharmacyIds, doctorIds) {
   if (!canRenameAreas(user)) throw new AppError('دمج السجلات لموظف المكتب والمدراء', 403, 'FORBIDDEN');
-  const to = requirePharmacyName(ph.name);
-  const from = new Set((Array.isArray(ph.names) ? ph.names : []).map(plainKey).filter(Boolean));
-  const ids = [...new Set((Array.isArray(ph.ids) ? ph.ids : []).map(Number))];
-  const intIds = list => (Array.isArray(list) ? list : []).map(Number).filter(Number.isInteger);
-  // يُفحص الطرفان قبل أي حفظ: لا تُدمج الصيدليات ثم يُرفض دمج الأطباء
-  const rows = await prisma.repFieldSurveyEntry.findMany({ where: { id: { in: [...intIds(body.ids), ...intIds(ids)] } }, select: { id: true, kind: true, userId: true } });
+  const all = [...pharmacyIds, ...doctorIds];
+  const rows = await prisma.repFieldSurveyEntry.findMany({ where: { id: { in: all.filter(n => Number.isInteger(n) && n > 0) } }, select: { id: true, kind: true, userId: true } });
   const kindOf = new Map(rows.map(r => [r.id, r.kind]));
-  if (intIds(body.ids).some(id => kindOf.get(id) === 'pharmacy') || ids.some(id => kindOf.get(id) === 'doctor')) {
-    throw new AppError('لا يمكن دمج طبيب مع صيدلية', 400, 'VALIDATION_ERROR');
-  }
   const scope = user.role === 'admin' ? null : (await viewerOwnerIds(user)).ids.add(user.id);
-  if ([...intIds(body.ids), ...ids].some(id => !kindOf.has(id)) || (scope && rows.some(r => !scope.has(r.userId)))) {
+  if (all.some(id => !kindOf.has(id)) || (scope && rows.some(r => !scope.has(r.userId)))) {
     throw new AppError('أحد السجلات غير موجود أو ليس ضمن فريقك — حدّث الصفحة', 404, 'NOT_FOUND');
   }
+  if (pharmacyIds.some(id => kindOf.get(id) !== 'pharmacy') || doctorIds.some(id => kindOf.get(id) !== 'doctor')) {
+    throw new AppError('لا يمكن دمج طبيب مع صيدلية', 400, 'VALIDATION_ERROR');
+  }
+}
+
+/** الصيدليات أولاً، ثم كل مجموعة أطباء مكررين عندها. كل دمج يُسجَّل وحده في «السجل». */
+async function mergeWithDoctors(user, { doctors, ...body }) {
+  const groups = (Array.isArray(doctors) ? doctors : []).map(g => ({ ...g, ids: [...new Set(intIds(g?.ids))] }));
+  const doctorIds = groups.flatMap(g => g.ids);
+  if (groups.some(g => g.ids.length < 2)) throw new AppError('حدد سجلين أو أكثر لكل طبيب مكرر', 400, 'VALIDATION_ERROR');
+  if (doctorIds.length > MERGE_MAX || new Set(doctorIds).size !== doctorIds.length) throw new AppError('الطبيب الواحد لا يكون في مجموعتين، والحد 50 سجلاً', 400, 'VALIDATION_ERROR');
+  for (const g of groups) if (g.name !== undefined) requireDoctorName(g.name);
+  await assertMergeable(user, intIds(body.ids), doctorIds);
+  const result = await mergeEntries(user, { ...body, doctors: undefined });
+  const merged = [];
+  for (const { ids, keepId, name, areaName, specialty } of groups) {
+    try { merged.push(await mergeEntries(user, { ids, keepId, name, areaName, specialty })); }
+    catch (err) {
+      err.message = `دُمجت الصيدليات${merged.length ? ` و${merged.length} من الأطباء` : ''}، وتعذّر دمج الطبيب «${name ?? ''}»: ${err.message}`;
+      throw err;
+    }
+  }
+  return { ...result, published: result.published && merged.every(m => m.published), doctors: merged.map(m => m.entry) };
+}
+
+/** الصيدليات أولاً (يتبعها كل طبيب يذكرها)، ثم الأطباء بالاسم الجديد لها. كل دمج يُسجَّل وحده في «السجل». */
+async function mergeWithPharmacies(user, { pharmacies: ph, ...body }) {
+  const to = requirePharmacyName(ph.name);
+  const from = new Set((Array.isArray(ph.names) ? ph.names : []).map(plainKey).filter(Boolean));
+  const ids = [...new Set(intIds(ph.ids))];
+  await assertMergeable(user, ids, intIds(body.ids));
   let first = null;
   if (ids.length > 1) first = await mergeEntries(user, { ids, keepId: ph.keepId, name: to, areaName: ph.areaName });
   else if (ids.length) first = await updateEntry(user, ids[0], { name: to });

@@ -11,3 +11,16 @@ export const fmtShortTime = (iso: string) => {
 };
 
 export const mapsUrl = (lat: number, lng: number) => `https://www.google.com/maps?q=${lat},${lng}`;
+
+// تطبيع عربي بسيط: بلا «د./دكتور/صيدلية»، توحيد الألف والتاء المربوطة والياء،
+// بلا تشكيل، و«ال» التعريف لا تفرّق («النور» = «نور»).
+const NAME_PREFIX_RE = /^\s*(الدكتورة|الدكتور|دكتورة|دكتور|د\s*\.|د\s|صيدلية|صيدليه)\s*/;
+export function normName(s: string): string {
+  let v = String(s ?? '').trim();
+  for (let i = 0; i < 3 && NAME_PREFIX_RE.test(v); i++) v = v.replace(NAME_PREFIX_RE, '');
+  return v
+    .replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ـ/g, '')
+    .replace(/[ً-ٰٟ]/g, '')
+    .toLowerCase().replace(/\s+/g, ' ').trim()
+    .split(' ').map(w => w.replace(/^ال(?=..)/, '')).join(' ');
+}

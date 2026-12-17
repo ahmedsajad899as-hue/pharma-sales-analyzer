@@ -13,7 +13,7 @@ import { useIsMobile } from '../hooks/useIsMobile';
 import SurveyAreaLinkModal, { type AreaCatalog, type AreaLink, type LinkBody } from '../components/SurveyAreaLinkModal';
 import SurveyLocationPreview from '../components/SurveyLocationPreview';
 import { areaKey, compareAreaNames } from '../lib/areaTree';
-import { fmtShortDate, fmtShortTime, mapsUrl } from '../lib/surveyFormat';
+import { mapsUrl, normName } from '../lib/surveyFormat';
 import {
   sendOrQueue, outboxList, outboxFlush, outboxRemove, outboxRetry, compressPhoto, uploadPhoto,
   type OutboxItem,
@@ -91,18 +91,6 @@ const CLOSE_REASONS = ['مغلق', 'غير موجود', 'انتقل لمكان �
 const QUEUED_LINE = '📴 لا يوجد إنترنت الآن — حُفظ على هاتفك وسيُرسل تلقائياً عند رجوع الإنترنت. لا تحذف بيانات المتصفح.';
 
 // ── اقتراح الأسماء الموجودة أثناء الكتابة (الوضع المشترك) ─────────────────
-// تطبيع عربي بسيط: بلا «د./دكتور/صيدلية»، توحيد الألف والتاء المربوطة والياء،
-// بلا تشكيل، و«ال» التعريف لا تفرّق («النور» = «نور»).
-const NAME_PREFIX_RE = /^\s*(الدكتورة|الدكتور|دكتورة|دكتور|د\s*\.|د\s|صيدلية|صيدليه)\s*/;
-function normName(s: string): string {
-  let v = String(s ?? '').trim();
-  for (let i = 0; i < 3 && NAME_PREFIX_RE.test(v); i++) v = v.replace(NAME_PREFIX_RE, '');
-  return v
-    .replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/ـ/g, '')
-    .replace(/[ً-ٰٟ]/g, '')
-    .toLowerCase().replace(/\s+/g, ' ').trim()
-    .split(' ').map(w => w.replace(/^ال(?=..)/, '')).join(' ');
-}
 const uniq = <T,>(l: T[]) => [...new Set(l)];
 /** أثر الدمج على القائمة المعروضة قبل رد الخادم (يطابق mergeEntries هناك) */
 function mergeLocal(list: Entry[], c: MergeChoice): Entry[] {
@@ -859,19 +847,23 @@ export default function RepFieldSurveyPage() {
       next = next.map(x => (c.ids.includes(x.id) ? { ...x, nearPharmacies: x.nearPharmacies.map(p => (keys.has(normName(p)) ? ph.name : p)) } : x));
     }
     next = mergeLocal(next, c);
+    for (const g of c.doctors ?? []) {
+      const at = entries.filter(e => g.ids.includes(e.id)).sort((a, b) => (a.accuracy || 999) - (b.accuracy || 999))[0];
+      next = mergeLocal(next, { ...g, locationId: at.id });
+    }
     const now = new Map(next.map(e => [e.id, e]));
     const touched = entries.filter(e => now.get(e.id) !== e), ids = new Set(touched.map(e => e.id));
     setEntries(next);
     setMerging(false); setPicked(new Set()); setToast(null);
     saveLater('POST', 'merge', c, d => {
-      const fix = new Map([d.entry, d.pharmacy].filter(Boolean).map(({ id, name, areaName, specialty, notes }: Entry) => [id, { name, areaName, specialty, notes }]));
+      const fix = new Map([d.entry, d.pharmacy, ...(d.doctors ?? [])].filter(Boolean).map(({ id, name, areaName, specialty, notes }: Entry) => [id, { name, areaName, specialty, notes }]));
       setEntries(list => list.map(x => (fix.has(x.id) ? { ...x, ...fix.get(x.id) } : x)));
-      const text = `دُمج ${c.ids.length} سجلات في «${d.entry.name}»${ph ? ` وصيدلياتهم في «${ph.name}»` : ''}`;
+      const text = `دُمج ${c.ids.length} سجلات في «${d.entry.name}»${ph ? ` وصيدلياتهم في «${ph.name}»` : ''}${c.doctors ? ` ومعها ${c.doctors.map(g => `«${g.name}»`).join('، ')}` : ''}`;
       setToast(d.published ? { text: `${text} ونُشر في قاعدة الزبائن` } : { bad: true, text: `${text} في السيرفي، وتعذّر النشر في قاعدة الزبائن` });
     }, msg => {
       setEntries(list => [...list.filter(x => !ids.has(x.id)), ...touched].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
       setToast({ bad: true, text: `لم يكتمل دمج «${c.name}»: ${msg}` });
-      if (ph) load(); // قد تكون الصيدليات دُمجت قبل الخطأ
+      if (ph || c.doctors) load(); // قد يكون جزء منه دُمج قبل الخطأ
     });
   };
   // عنوان كل منطقة حين تُرتَّب حسب المناطق

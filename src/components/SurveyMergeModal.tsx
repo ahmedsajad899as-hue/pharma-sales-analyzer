@@ -1,6 +1,7 @@
 /** دمج عدة سجلات من سيرفي المندوب في اسم واحد: يختار المستخدم الاسم والمنطقة والموقع، والباقي يُجمع. */
 import { useMemo, useState } from 'react';
 import type { Entry } from '../pages/RepFieldSurveyPage';
+import SurveyDoctorGroups, { doctorMerges, type DoctorGroup, type DoctorMerge } from './SurveyDoctorGroups';
 
 const metersBetween = (a: Entry, b: Entry) => {
   const r = Math.PI / 180, x = (b.longitude - a.longitude) * r * Math.cos(((a.latitude + b.latitude) / 2) * r), y = (b.latitude - a.latitude) * r;
@@ -9,7 +10,7 @@ const metersBetween = (a: Entry, b: Entry) => {
 const FAR_M = 300;
 const uniq = (l: (string | null | undefined)[]) => [...new Set(l.map(x => x?.trim()).filter(Boolean) as string[])];
 
-export interface MergeChoice { ids: number[]; keepId: number; name: string; areaName: string; locationId: number; specialty?: string; pharmacies?: { name: string; names: string[]; ids: number[]; keepId?: number; areaName?: string } }
+export interface MergeChoice { ids: number[]; keepId: number; name: string; areaName: string; locationId: number; specialty?: string; pharmacies?: { name: string; names: string[]; ids: number[]; keepId?: number; areaName?: string }; doctors?: DoctorMerge[] }
 
 export default function SurveyMergeModal({ rows, doctorsOf, pharmaciesOf, onRemove, onClose, onMerge }: {
   rows: Entry[]; doctorsOf: (pharmacyId: number) => Entry[]; pharmaciesOf: (doctors: Entry[]) => { name: string; entry?: Entry }[];
@@ -38,6 +39,10 @@ export default function SurveyMergeModal({ rows, doctorsOf, pharmaciesOf, onRemo
   const phSpread = phEntries.length > 1 ? Math.max(...phEntries.map(e => metersBetween(phEntries[0], e))) : 0;
   const phAreas = uniq(phEntries.map(e => e.areaName));
   const togglePh = (key: string) => setPhPicked(s => { const n = new Set(s); if (!n.delete(key)) n.add(key); return n; });
+  // وبالعكس: أطباء الصيدليات المدموجة، ومنهم المكرر
+  const doctors = isDoctor ? [] : [...new Map(rows.flatMap(r => doctorsOf(r.id)).map(d => [d.id, d])).values()];
+  const [groups, setGroups] = useState<DoctorGroup[]>([{ ids: [], name: null }]);
+  const docMerges = doctorMerges(groups, doctors);
   const notes = uniq(rows.map(r => r.notes));
   const warnings = [
     spread > FAR_M && `بين مواقع هذه السجلات حتى ${spread.toLocaleString('en-US')} متر — تأكد أنها ${isDoctor ? 'لطبيب واحد' : 'صيدلية واحدة'}.`,
@@ -50,10 +55,12 @@ export default function SurveyMergeModal({ rows, doctorsOf, pharmaciesOf, onRemo
   const save = () => {
     if (!name.trim()) { setErr('اكتب الاسم النهائي.'); return; }
     if (phRows.length > 1 && !phName.trim()) { setErr('اكتب الاسم النهائي للصيدلية.'); return; }
+    if (docMerges.some(g => !g.name)) { setErr('اكتب الاسم النهائي للطبيب.'); return; }
     const phKeep = phEntries.find(e => e.name === phName.trim()) ?? phEntries[0];
     const keepId = (rows.find(r => r.name === name && r.areaName === areaName) ?? rows.find(r => r.name === name) ?? rows[0]).id;
     onMerge({ ids: rows.map(x => x.id), keepId, name: name.trim(), areaName, locationId, ...(isDoctor && specialty ? { specialty } : {}),
       ...(phRows.length > 1 ? { pharmacies: { name: phName.trim(), names: phRows.map(p => p.name), ids: phEntries.map(e => e.id), keepId: phKeep?.id, areaName: phKeep?.areaName } } : {}),
+      ...(docMerges.length ? { doctors: docMerges } : {}),
     });
   };
 
@@ -97,8 +104,9 @@ export default function SurveyMergeModal({ rows, doctorsOf, pharmaciesOf, onRemo
               {phRows.length > 1 && <label>الاسم النهائي للصيدلية<input className="form-input" value={phName} maxLength={200} onChange={e => setPhTyped(e.target.value)} /></label>}
             </div>
           )}
+          {doctors.length > 1 && <SurveyDoctorGroups doctors={doctors} groups={groups} onChange={setGroups} />}
           <div className="rfs-merge-sum">
-            {pharmacies.length < 2 && <div><b>{isDoctor ? 'الصيدليات' : 'الأطباء'} ({gathered.length}):</b> {gathered.join('، ') || '—'}</div>}
+            {pharmacies.length < 2 && doctors.length < 2 && <div><b>{isDoctor ? 'الصيدليات' : 'الأطباء'} ({gathered.length}):</b> {gathered.join('، ') || '—'}</div>}
             <div><b>الملاحظات:</b> {notes.join(' · ') || '—'}</div>
           </div>
           {warnings.map(w => <div key={w} className="rfs-merge-warn">⚠ {w}</div>)}
@@ -107,7 +115,7 @@ export default function SurveyMergeModal({ rows, doctorsOf, pharmaciesOf, onRemo
         <div className="modal-footer">
           <span className="rfs-muted" style={{ marginInlineEnd: 'auto' }}>يظهر للمندوبين وفي قاعدة الزبائن. التراجع من السوبر أدمن.</span>
           <button className="btn btn--secondary" onClick={onClose}>إلغاء</button>
-          <button className="btn btn--primary" autoFocus onClick={save}>{phRows.length > 1 ? 'دمج الأطباء والصيدليات' : 'دمج ونشر'}</button>
+          <button className="btn btn--primary" autoFocus onClick={save}>{phRows.length > 1 || docMerges.length ? 'دمج الأطباء والصيدليات' : 'دمج ونشر'}</button>
         </div>
       </div>
     </div>
