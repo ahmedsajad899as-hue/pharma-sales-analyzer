@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ClientProfile, { EditForm } from './ClientProfile';
 import ClientsMap from './ClientsMap';
 import CoverageTab, { StateFilter } from './CoverageTab';
-import { DoctorsTab } from './DoctorsTab';
+import { DoctorsTab, type Doctor } from './DoctorsTab';
 import { HistoryTab, SourcesTab } from './SourcesTab';
 import { DuplicatesTab, UnlinkedTab, WarehousesTab } from './ReviewTabs';
 import { Call, CHANNEL_LABEL, Channel, Client, day, fold, inCoverage, isSold, isVisited, KIND_LABEL, Modal, money, netIqd, num, Overview, RegistryCtx } from './shared';
@@ -117,6 +117,7 @@ export default function ClientRegistryView({ base, headers, query = '' }: Props)
     try {
       const XLSX = await import('xlsx');
       const iso = (t?: number) => (t ? new Date(t).toISOString().slice(0, 10) : '');
+      const { doctors } = await call<{ doctors: Doctor[] }>('/doctors');
       const ws = XLSX.utils.json_to_sheet(rows.map(c => ({
         'الاسم': c.name, 'النوع': KIND_LABEL[c.kind], 'المحافظة': c.province ?? '', 'المنطقة': c.areaName ?? '', 'العنوان': c.address ?? '', 'الهاتف': c.phone ?? '', 'صاحبها': c.ownerName ?? '',
         ...Object.fromEntries((Object.keys(CHANNEL_LABEL) as Channel[]).map(k => [`${CHANNEL_LABEL[k]} (د.ع)`, Math.round(c.ch?.[k]?.iqd ?? 0)])),
@@ -126,6 +127,11 @@ export default function ClientRegistryView({ base, headers, query = '' }: Props)
       const wb = XLSX.utils.book_new();
       wb.Workbook = { Views: [{ RTL: true }] };
       XLSX.utils.book_append_sheet(wb, ws, 'الزبائن');
+      const shown = doctors.filter(d => !province || (d.province ?? NONE) === province);
+      XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(shown.map(d => ({
+        'الطبيب': d.name, 'الاختصاص': d.specialty ?? '', 'المحافظة': d.province ?? '', 'المنطقة': d.areaName ?? '', 'الهاتف': d.phone ?? '',
+        'الصيدليات': [...d.clients.map(c => c.name), ...d.unknown].join('، '),
+      }))), 'الأطباء');
       XLSX.writeFile(wb, 'قاعدة الزبائن.xlsx');
     } catch (e) { fail(e); }
   };
@@ -149,7 +155,7 @@ export default function ClientRegistryView({ base, headers, query = '' }: Props)
   if (!data) {
     return <div className="cr"><div className="cr-card">{err
       ? <><div className="cr-err">{err}</div><button className="cr-btn" style={{ marginTop: 10 }} onClick={() => load()}>إعادة المحاولة</button></>
-      : <span className="cr-muted">جاري تحميل القاعدة… أول مرة تُبنى من كل السيرفيات فتأخذ وقتاً أطول.</span>}</div></div>;
+      : <span className="cr-muted">جاري تحميل القاعدة… أول مرة تُجمع الأسماء من كل ملفات المبيعات فتأخذ وقتاً أطول.</span>}</div></div>;
   }
   return (
     <RegistryCtx.Provider value={ctx}>

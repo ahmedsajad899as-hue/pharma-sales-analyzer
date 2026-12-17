@@ -1,33 +1,26 @@
-/** مصادر القاعدة المشتركة (السوبر أدمن): إدخال أسماء الملفات والزيارات دفعة واحدة، ورفع ملفات أسماء جديدة. */
+/** مصادر القاعدة المشتركة (السوبر أدمن): من أين جاءت الأسماء، ورفع ملفات أسماء جديدة. */
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { day, fold, num, SOURCE_LABEL, useRegistry } from './shared';
+import { day, fold, num, useRegistry } from './shared';
 
+type Origin = 'office' | 'mercato' | 'field' | 'import' | 'manual';
 interface Sources {
-  clients: number; doctors: number; linkedRows: { survey: number; field: number; import: number }; bySource: Record<string, number>;
-  open: Record<string, number>; openTotal: number; imports: { id: number; fileName: string; rowCount: number; createdAt: string }[];
+  clients: number; doctors: number; open: number; from: Record<Origin, number>; doctorsFrom: { field: number };
+  imports: { id: number; fileName: string; rowCount: number; createdAt: string }[];
 }
-interface Ingested { names: number; linked: number; created: number; review: number }
-const OPEN_KEYS = ['office', 'mercato', 'condition', 'returns', 'visits', 'orders', 'doctors', 'import'];
-const ORIGIN: Record<string, string> = { survey: 'السيرفي الرئيسي', field: 'سيرفي المندوب', files: 'المبيعات والزيارات', import: 'ملفات مرفوعة هنا', manual: 'إضافة يدوية' };
+const ORIGINS: [Origin, string, string][] = [
+  ['office', 'ملفات مبيعات المكتب', 'الاسم والمنطقة والمحافظة'],
+  ['mercato', 'ملفات مبيعات ميركاتو', 'الاسم والمنطقة والمحافظة'],
+  ['field', 'سيرفي المندوب', 'ما أدخله المندوبون من صيدليات وأطباء'],
+  ['import', 'ملفات أسماء رفعتها هنا', ''],
+  ['manual', 'أُضيفت يدوياً', ''],
+];
 
 export function SourcesTab({ goToReview }: { goToReview: () => void }) {
   const { call, changed, fail } = useRegistry();
   const [data, setData] = useState<Sources | null>(null);
-  const [off, setOff] = useState<string[]>([]);
-  const [preview, setPreview] = useState<Ingested | null>(null);
-  const [busy, setBusy] = useState('');
   const load = useCallback(() => call<Sources>('/sources').then(setData).catch(fail), [call, fail]);
   useEffect(() => { load(); }, [load]);
   if (!data) return <div className="cr-card cr-muted">جاري جمع المصادر كلها ومقارنتها…</div>;
-  const keys = OPEN_KEYS.filter(k => data.open[k]);
-  const chosen = keys.filter(k => !off.includes(k));
-  const run = async (apply: boolean) => {
-    setBusy(apply ? 'إدخال' : 'مقارنة');
-    try {
-      const j = await call<Ingested>('/ingest', 'POST', { sources: chosen, apply });
-      if (apply) { setPreview(null); changed(`أُضيفت ${num(j.created)} صيدلية ورُبط ${num(j.linked)} اسم`); await load(); } else setPreview(j);
-    } catch (e) { fail(e); } finally { setBusy(''); }
-  };
   const remove = async (id: number, name: string) => {
     if (!confirm(`حذف «${name}» من المصادر؟ تُحذف الصيدليات والأطباء التي أضافها وحده، ويبقى ما عدّلته أو ربطته أو له مصدر آخر.`)) return;
     try { await call(`/imports/${id}`, 'DELETE'); changed('حُذف الملف'); await load(); } catch (e) { fail(e); }
@@ -35,36 +28,15 @@ export function SourcesTab({ goToReview }: { goToReview: () => void }) {
   return (
     <>
       <div className="cr-card">
-        <strong>ما في القاعدة الآن</strong>
-        <div className="cr-muted" style={{ margin: '4px 0 10px' }}>صيدليات السيرفي الرئيسي وسيرفي المندوب، والأطباء المرتبطون بالصيدليات، تدخل تلقائياً ويُدمج المتطابق منها.</div>
-        <div className="cr-row">
-          <span className="cr-tag"><b>{num(data.clients)}</b> زبون</span>
-          {Object.entries(data.bySource).map(([k, n]) => <span key={k} className="cr-tag">{ORIGIN[k] ?? k}: {num(n)}</span>)}
-          <span className="cr-tag"><b>{num(data.doctors)}</b> طبيب</span>
-        </div>
-      </div>
-
-      <div className="cr-card">
-        <strong>أسماء في التطبيق لم تدخل القاعدة بعد: {num(data.openTotal)}</strong>
-        <div className="cr-muted" style={{ margin: '4px 0 10px' }}>«مقارنة» لا تحفظ شيئاً. «إدخال» يربط المطابق المؤكد، ويضيف ما له منطقة محددة ولا شبيه له، ويترك الملتبس لقرارك. ويُتراجع عنه من «السجل».</div>
-        {keys.length > 0 ? <>
-          <div className="cr-row" style={{ marginBottom: 10 }}>
-            {keys.map(k => (
-              <label key={k} className="cr-btn" style={{ display: 'inline-flex', gap: 6, alignItems: 'center' }}>
-                <input type="checkbox" checked={!off.includes(k)} onChange={() => { setPreview(null); setOff(o => (o.includes(k) ? o.filter(x => x !== k) : [...o, k])); }} />
-                {SOURCE_LABEL[k] ?? k} <small>{num(data.open[k])}</small>
-              </label>
-            ))}
-          </div>
-          <div className="cr-row">
-            <button className="cr-btn" disabled={!!busy || !chosen.length} onClick={() => run(false)}>{busy === 'مقارنة' ? 'جاري المقارنة…' : 'مقارنة'}</button>
-            {preview && <>
-              <span className="cr-tag">يُربط: {num(preview.linked)}</span><span className="cr-tag">يُضاف: {num(preview.created)}</span><span className="cr-tag warn">يحتاج قرارك: {num(preview.review)}</span>
-              <button className="cr-btn primary" disabled={!!busy || !(preview.linked + preview.created)} onClick={() => run(true)}>{busy === 'إدخال' ? 'جاري الإدخال…' : 'إدخال'}</button>
-            </>}
-            <button className="cr-btn" onClick={goToReview}>مراجعة الملتبس</button>
-          </div>
-        </> : <span className="cr-muted">كل الأسماء معروفة.</span>}
+        <strong>مصادر القاعدة: {num(data.clients)} صيدلية و{num(data.doctors)} طبيب</strong>
+        <div className="cr-muted" style={{ margin: '4px 0 10px' }}>كل اسم جديد في هذه المصادر يدخل وحده، والصيدلية الواردة في أكثر من مصدر سجل واحد. الأسماء المتشابهة تُدمج من «تكرار محتمل».</div>
+        <div className="cr-table-wrap"><table className="cr-table">
+          <thead><tr><th>المصدر</th><th>الصيدليات</th><th>الأطباء</th></tr></thead>
+          <tbody>{ORIGINS.filter(([k]) => data.from[k] || ['office', 'mercato', 'field'].includes(k)).map(([k, label, what]) => (
+            <tr key={k}><td><b>{label}</b>{what && <div className="cr-sub">{what}</div>}</td><td className="n">{num(data.from[k])}</td><td className="n">{k === 'field' ? num(data.doctorsFrom.field) : '—'}</td></tr>
+          ))}</tbody>
+        </table></div>
+        {data.open > 0 && <div className="cr-row" style={{ marginTop: 10 }}><span className="cr-muted">{num(data.open)} اسم لم يدخل وحده (مستشفيات وأسماء عامة وما كُتب عند الأطباء)</span><button className="cr-btn" onClick={goToReview}>مراجعتها</button></div>}
       </div>
 
       <ImportCard onDone={load} />

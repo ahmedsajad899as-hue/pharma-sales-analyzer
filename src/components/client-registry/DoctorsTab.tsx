@@ -1,4 +1,4 @@
-/** الأطباء المرتبطون بالصيدليات: سجل واحد لكل طبيب من السيرفي وسيرفي المندوب وقوائم الحسابات والملفات. */
+/** الأطباء المرتبطون بالصيدليات: سجل واحد لكل طبيب من سيرفي المندوب والملفات المرفوعة في «المصادر». */
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ClientPicker, fold, Modal, num, useRegistry } from './shared';
 

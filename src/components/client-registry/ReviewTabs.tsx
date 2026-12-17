@@ -68,14 +68,14 @@ export function UnlinkedTab() {
     }, us);
   };
 
-  if (!data) return <div className="cr-card cr-muted">جاري جمع الأسماء من كل الملفات والزيارات…</div>;
+  if (!data) return <div className="cr-card cr-muted">جاري جمع الأسماء…</div>;
   const shownSure = rows.filter(u => bucket(u) === 'sure').length;
   const shownFresh = rows.filter(u => bucket(u) === 'fresh').length;
   const CHIPS: [UFilter, string][] = [['all', 'الكل'], ['sure', 'تطابق مؤكد'], ['maybe', 'يحتاج قرارك'], ['fresh', 'زبون جديد'], ['other', 'بلا منطقة واضحة']];
   return (
     <div className="cr-card">
       <div className="cr-muted" style={{ marginBottom: 10 }}>
-        أسماء وردت في المبيعات أو الزيارات أو الطلبيات ولا تعرفها القاعدة. الربط يُحفظ: أي ملف لاحق بالاسم نفسه والمنطقة نفسها يُربط وحده.
+        أسماء من ملفات المكتب وميركاتو أو سيرفي المندوب لم تدخل القاعدة وحدها: مستشفيات، أو أسماء عامة مثل «نقدي»، أو صيدليات كتبها المندوب عند طبيب. الربط يُحفظ: أي ملف لاحق بالاسم نفسه والمنطقة نفسها يُربط وحده.
         {data.warehouseNames > 0 && ` (${num(data.warehouseNames)} اسم مذخر لا يظهر هنا)`}
       </div>
       <div className="cr-row" style={{ marginBottom: 10 }}>
@@ -126,7 +126,7 @@ export function UnlinkedTab() {
 }
 
 // ─── تكرار محتمل داخل القاعدة (السوبر أدمن) ─────────────────────
-interface DupSide { id: number; name: string; areaName: string | null; phone?: string | null; specialty?: string | null; clients?: string[]; inSurvey?: boolean; inField?: boolean; inImport?: boolean }
+interface DupSide { id: number; name: string; areaName: string | null; phone?: string | null; specialty?: string | null; clients?: string[]; inField?: boolean; inImport?: boolean }
 interface Pair { a: DupSide; b: DupSide; score: number; sure: boolean; meters?: number | null; phone?: boolean; clash?: boolean; sameClient?: boolean }
 export function DuplicatesTab() {
   const [kind, setKind] = useState<'' | '/doctors'>('');
@@ -140,8 +140,8 @@ export function DuplicatesTab() {
     </div>
   );
 }
-/** الأغنى معلومات يبقى: من السيرفي، ثم من له هاتف أو صيدلية، ثم الأقدم */
-const weight = (s: DupSide) => (s.inSurvey ? 4 : 0) + (s.inField ? 2 : 0) + (s.phone || s.clients?.length ? 1 : 0);
+/** الأغنى معلومات يبقى: من سيرفي المندوب، ثم من له هاتف أو صيدلية، ثم الأقدم */
+const weight = (s: DupSide) => (s.inField ? 2 : 0) + (s.phone || s.clients?.length ? 1 : 0);
 const keepOf = (p: Pair) => (weight(p.b) > weight(p.a) || (weight(p.b) === weight(p.a) && p.b.id < p.a.id) ? [p.b, p.a] : [p.a, p.b]);
 
 function PairList({ kind }: { kind: '' | '/doctors' }) {
@@ -170,7 +170,7 @@ function PairList({ kind }: { kind: '' | '/doctors' }) {
   const side = (s: DupSide, other: DupSide) => (
     <td>
       {kind ? <b>{s.name}</b> : <button className="cr-link" onClick={() => open(s.id)}>{s.name}</button>}
-      <div className="cr-sub">{[s.specialty, s.areaName, s.phone, s.clients?.join('، '), s.inSurvey && 'السيرفي', s.inField && 'سيرفي المندوب', s.inImport && 'ملف مرفوع'].filter(Boolean).join(' · ')}</div>
+      <div className="cr-sub">{[s.specialty, s.areaName, s.phone, s.clients?.join('، '), s.inField && 'سيرفي المندوب', s.inImport && 'ملف مرفوع'].filter(Boolean).join(' · ')}</div>
       <button className="cr-btn" style={{ marginTop: 4 }} disabled={busy} onClick={() => merge(s, other)}>أبقِ هذا الاسم</button>
     </td>
   );

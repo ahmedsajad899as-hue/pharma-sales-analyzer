@@ -1,10 +1,11 @@
 // ════════════════════════════════════════════════════════════════════════════
 // clientRegistry.js — تحميل «قاعدة الزبائن» العامة وبذرها من المصادر
 // ────────────────────────────────────────────────────────────────────────────
-// قاعدة واحدة للتطبيق كله. الأساس: صيدليات السيرفي الرئيسي + ما سجّله المندوبون في
-// «سيرفي المندوب»: كل صف جديد فيهما يدخل تلقائياً عند أول قراءة (إضافة فقط). وكذلك
-// الأطباء المرتبطون بالصيدليات من السيرفي وسيرفي المندوب وقوائم الحسابات والملفات.
-// أسماء ملفات المبيعات والملفات المستوردة لا تُنشئ سجلاً وحدها (service.ingest).
+// قاعدة واحدة للتطبيق كله، ومصادرها اثنان فقط (قرار المستخدم 17-12-2026):
+//   • أسماء الصيدليات ومناطقها في ملفات مبيعات المكتب وميركاتو (sources.syncSales)
+//   • صيدليات وأطباء «سيرفي المندوب»: كل صف جديد يدخل تلقائياً عند أول قراءة
+// وما يرفعه السوبر أدمن في «المصادر» من ملفات أسماء. السيرفي الرئيسي والزيارات وقوائم
+// الأطباء القديمة ليست مصدراً للأسماء.
 // الموقع/الهاتف/العنوان تُقرأ حيّةً من المصادر ما لم تُكتب في السجل نفسه.
 // ════════════════════════════════════════════════════════════════════════════
 
@@ -50,6 +51,8 @@ export function phoneKeys(...values) {
 // ── مرجع المنطقة ─────────────────────────────────────────────────────────────
 const PROVINCE_KEYS = new Map(IRAQ_PROVINCES.flatMap(p => [p.name, ...p.aliases].map(n => [normalizeAreaName(n), p.name])));
 
+const NO_AREA = /^(غير\s+(محدد|معروف)[ةه]?|بلا منطقة|unknown|-+)$/i; // ما يكتبه الرفع حين يخلو الملف من المنطقة
+
 async function loadAreaParents() {
   const rows = await prisma.area.findMany({ where: { parentId: { not: null } }, select: { id: true, parent: { select: { name: true } } } });
   return new Map(rows.filter(r => r.parent).map(r => [r.id, r.parent.name]));
@@ -63,7 +66,7 @@ export async function loadAreaRefs() {
   const provName = new Map(provinces.map(p => [p.id, p.name]));
   const memo = new Map();
   return (areaName, province = null) => {
-    const raw = String(areaName ?? '').trim();
+    const raw = String(areaName ?? '').trim().replace(NO_AREA, '');
     const mk = `${raw}|${province ?? ''}`;
     let ref = memo.get(mk);
     if (ref) return ref;
@@ -86,16 +89,47 @@ export async function loadAreaRefs() {
   };
 }
 
+// ── المصادر المتروكة ─────────────────────────────────────────────────────────
+/**
+ * أول نسخة بذرت القاعدة من السيرفي الرئيسي وقوائم أطباء الحسابات. تُزال آثارها من جداول
+ * القاعدة وحدها، ويبقى ما له صف في سيرفي المندوب أو عدّله أحد أو ربط به اسماً.
+ */
+async function dropRetiredSources() {
+  const retired = { source: { in: ['survey', 'account'] } };
+  const [c, d] = await Promise.all([prisma.registeredClientRef.count({ where: retired }), prisma.registeredDoctorRef.count({ where: retired })]);
+  if (!c && !d) return;
+  await prisma.$transaction(async (tx) => {
+    await tx.registeredClientRef.deleteMany({ where: retired });
+    await tx.registeredDoctorRef.deleteMany({ where: retired });
+    const [edited, chosen, rowChosen] = await Promise.all([
+      tx.registeredClientLog.findMany({ where: { action: 'update', undoneAt: null }, select: { kind: true, targetId: true } }),
+      tx.registeredDoctor.findMany({ where: { clientId: { not: null } }, select: { clientId: true } }),
+      tx.registeredImportRow.findMany({ where: { clientId: { not: null } }, select: { clientId: true } }),
+    ]);
+    const touched = (kind) => edited.filter(e => e.kind === kind && e.targetId != null).map(e => e.targetId);
+    const keep = new Set([...touched('client'), ...chosen.map(x => x.clientId), ...rowChosen.map(x => x.clientId)]);
+    const gone = (await tx.registeredClient.findMany({ where: { ...retired, updatedById: null, refs: { none: {} }, names: { none: {} } }, select: { id: true } }))
+      .map(x => x.id).filter(id => !keep.has(id));
+    const keepDoctors = new Set(touched('doctor'));
+    const goneDoctors = (await tx.registeredDoctor.findMany({ where: { ...retired, updatedById: null, refs: { none: {} } }, select: { id: true } }))
+      .map(x => x.id).filter(id => !keepDoctors.has(id));
+    for (const [model, kind, ids] of [[tx.registeredClient, 'client', gone], [tx.registeredDoctor, 'doctor', goneDoctors]]) {
+      for (let i = 0; i < ids.length; i += 5000) {
+        const of = { in: ids.slice(i, i + 5000) };
+        await model.updateMany({ where: { mergedIntoId: of }, data: { mergedIntoId: null } });
+        await tx.registeredClientLog.deleteMany({ where: { kind, targetId: of } });
+        await model.deleteMany({ where: { id: of } });
+      }
+      await model.updateMany({ where: { ...retired, refs: { some: {} } }, data: { source: 'field' } });
+      await model.updateMany({ where: retired, data: { source: 'manual' } });
+    }
+    console.log(`[client-registry] dropped master-survey seed: clients=${gone.length} doctors=${goneDoctors.length}`);
+  }, { timeout: 120_000 });
+}
+
 // ── التحميل ──────────────────────────────────────────────────────────────────
 async function loadSources() {
-  const surveys = await prisma.masterSurvey.findMany({ where: { isActive: true }, select: { id: true } });
-  const surveyId = { in: surveys.map(s => s.id) };
-  const [survey, field, surveyDoctors, accountDoctors, areas, importRows] = await Promise.all([
-    prisma.masterSurveyPharmacy.findMany({
-      where: { surveyId },
-      select: { id: true, name: true, ownerName: true, phone: true, address: true, areaName: true, notes: true, isActive: true },
-      orderBy: { id: 'asc' },
-    }),
+  const [field, importRows] = await Promise.all([
     prisma.repFieldSurveyEntry.findMany({
       select: {
         id: true, userId: true, kind: true, name: true, specialty: true, pharmacyName: true, nearPharmacies: true, parentId: true,
@@ -104,29 +138,14 @@ async function loadSources() {
       },
       orderBy: { id: 'asc' },
     }),
-    prisma.masterSurveyDoctor.findMany({
-      where: { surveyId, isActive: true, pharmacyName: { not: null } },
-      select: { id: true, name: true, specialty: true, areaName: true, pharmacyName: true, phone: true },
-      orderBy: { id: 'asc' },
-    }),
-    prisma.doctor.findMany({
-      where: { isActive: true, masterSurveyDoctorId: null, pharmacyName: { not: null } },
-      select: { id: true, name: true, specialty: true, areaId: true, pharmacyName: true },
-      orderBy: { id: 'asc' },
-    }),
-    prisma.area.findMany({ select: { id: true, name: true } }),
     prisma.registeredImportRow.findMany({ orderBy: { id: 'asc' } }),
   ]);
-  const areaName = new Map(areas.map(a => [a.id, a.name]));
   const pharm = field.filter(r => r.kind === 'pharmacy');
   return {
-    survey, field: pharm, importRows,
-    surveyById: new Map(survey.map(r => [r.id, r])), fieldById: new Map(pharm.map(r => [r.id, r])),
+    field: pharm, importRows, fieldById: new Map(pharm.map(r => [r.id, r])),
     doctors: [
-      ...surveyDoctors.map(d => ({ source: 'survey', refId: d.id, name: d.name, specialty: d.specialty, areaName: d.areaName, phone: d.phone, pharmacies: [d.pharmacyName] })),
-      ...field.filter(r => r.kind === 'doctor' && !r.closedReason && (r.parentId || r.pharmacyName?.trim() || r.nearPharmacies.length))
+      ...field.filter(r => r.kind === 'doctor' && !r.closedReason)
         .map(d => ({ source: 'field', refId: d.id, name: d.name, specialty: d.specialty, areaName: d.areaName, phone: d.phone, parentId: d.parentId, pharmacies: [d.pharmacyName, ...d.nearPharmacies] })),
-      ...accountDoctors.map(d => ({ source: 'account', refId: d.id, name: d.name, specialty: d.specialty, areaName: areaName.get(d.areaId) ?? null, pharmacies: [d.pharmacyName] })),
       ...importRows.filter(r => r.doctorName && !r.skipped)
         .map(r => ({ source: 'import', refId: r.id, name: r.doctorName, specialty: r.specialty, areaName: r.areaName, phone: r.doctorPhone, row: r, pharmacies: [] })),
     ].map(d => ({ ...d, pharmacies: [...new Set(d.pharmacies.map(p => p?.trim()).filter(Boolean))] })),
@@ -148,7 +167,7 @@ const loadRows = async () => {
 function indexOf({ clients, refs, names }, src, refOf) {
   const index = buildClientIndex(clients, names, refOf);
   for (const r of refs) {
-    const row = (r.source === 'field' ? src.fieldById : src.surveyById).get(r.refId);
+    const row = src.fieldById.get(r.refId);
     if (row && index.byId.has(r.clientId)) addName(index, r.clientId, row.name, refOf(row.areaName));
   }
   return index;
@@ -157,14 +176,13 @@ function indexOf({ clients, refs, names }, src, refOf) {
 async function build() {
   const t0 = Date.now();
   const [src, refOf] = await Promise.all([loadSources(), loadAreaRefs()]);
+  await dropRetiredSources();
   let rows = await loadRows();
   let index = indexOf(rows, src, refOf);
 
   const known = new Set(rows.refs.map(r => `${r.source}|${r.refId}`));
-  const pending = [
-    ...src.survey.filter(r => r.isActive).map(r => ({ source: 'survey', refId: r.id, name: r.name, areaName: r.areaName })),
-    ...src.field.filter(r => !r.closedReason).map(r => ({ source: 'field', refId: r.id, name: r.name, areaName: r.areaName })),
-  ].filter(r => !known.has(`${r.source}|${r.refId}`) && clientNameKey(r.name));
+  const pending = src.field.filter(r => !r.closedReason).map(r => ({ source: 'field', refId: r.id, name: r.name, areaName: r.areaName }))
+    .filter(r => !known.has(`${r.source}|${r.refId}`) && clientNameKey(r.name));
   if (pending.length) {
     const plan = planSeed(index, pending, refOf);
     if (plan.creates.length || plan.links.length) {
@@ -185,14 +203,14 @@ async function build() {
     else if (hit.status === 'unknown') openImportRows.push({ ...r, ambiguous: hit.ambiguous });
   }
 
-  const refsOf = new Map(); // معرّف الزبون الباقي → { survey: [], field: [], import: [], dead }
-  const bag = (id) => { let g = refsOf.get(id); if (!g) { g = { survey: [], field: [], import: [], dead: 0 }; refsOf.set(id, g); } return g; };
+  const refsOf = new Map(); // معرّف الزبون الباقي → { field: [], import: [], dead }
+  const bag = (id) => { let g = refsOf.get(id); if (!g) { g = { field: [], import: [], dead: 0 }; refsOf.set(id, g); } return g; };
   const clientOfField = new Map();
   for (const r of rows.refs) {
     const root = index.rootOf(r.clientId);
     if (!root) continue;
-    if (r.source === 'field') clientOfField.set(r.refId, root.id);
-    const row = (r.source === 'field' ? src.fieldById : src.surveyById).get(r.refId);
+    clientOfField.set(r.refId, root.id);
+    const row = src.fieldById.get(r.refId);
     if (row) bag(root.id)[r.source].push(row); else bag(root.id).dead++;
   }
   for (const r of src.importRows) if (clientOfImport.has(r.id)) bag(clientOfImport.get(r.id)).import.push(r);
@@ -330,7 +348,6 @@ async function seedDoctors({ links, creates }) {
 const firstOf = (rows, f) => { for (const r of rows) { const v = r[f]; if (v != null && String(v).trim()) return v; } return null; };
 
 function viewOf(c, refs, refOf, merged) {
-  const survey = (refs?.survey ?? []).filter(r => r.isActive);
   const field = (refs?.field ?? []).filter(r => !r.closedReason);
   const files = refs?.import ?? [];
   const ref = refOf(c.areaName, c.province);
@@ -339,24 +356,24 @@ function viewOf(c, refs, refOf, merged) {
     ?? files.find(r => r.latitude != null && r.longitude != null) ?? null;
   const manualLoc = c.latitude != null && c.longitude != null;
   let status = c.status, closedReason = c.status === 'closed' ? 'أُغلق يدوياً' : null;
-  // كل صفوفه في السيرفيات مغلقة/معطّلة/محذوفة ⇒ مغلق (يبقى ظاهراً بمبيعاته)
-  if (status === 'active' && refs && !survey.length && !field.length && !files.length && (c.source === 'survey' || c.source === 'field')) {
+  // كل صفوفه في سيرفي المندوب مغلقة/محذوفة ⇒ مغلق (يبقى ظاهراً بمبيعاته)
+  if (status === 'active' && refs && !field.length && !files.length && c.source === 'field') {
     status = 'closed';
-    closedReason = firstOf(refs.field, 'closedReason') || 'معطّلة أو محذوفة من السيرفي';
+    closedReason = firstOf(refs.field, 'closedReason') || 'محذوفة من سيرفي المندوب';
   }
   return {
     id: c.id, kind: c.kind, name: c.name,
     areaName: c.areaName ?? null, areaLabel: ref.vague ? null : ref.label,
     province: c.province || ref.province || firstOf(files, 'province'),
-    address: c.address ?? firstOf(survey, 'address') ?? firstOf(files, 'address'),
-    phone: c.phone ?? firstOf(survey, 'phone') ?? firstOf(field, 'phone') ?? firstOf(files, 'phone'),
-    ownerName: c.ownerName ?? firstOf(survey, 'ownerName') ?? firstOf(files, 'ownerName'),
+    address: c.address ?? firstOf(files, 'address'),
+    phone: c.phone ?? firstOf(field, 'phone') ?? firstOf(files, 'phone'),
+    ownerName: c.ownerName ?? firstOf(files, 'ownerName'),
     notes: c.notes ?? null,
     lat: manualLoc ? c.latitude : gps?.latitude ?? null,
     lng: manualLoc ? c.longitude : gps?.longitude ?? null,
     locSource: manualLoc ? 'manual' : gps ? (field.includes(gps) ? 'field' : 'import') : null,
-    phones: phoneKeys(c.phone, ...survey.map(r => r.phone), ...field.map(r => r.phone), ...files.map(r => r.phone)),
-    inSurvey: survey.length > 0, inField: field.length > 0, inImport: files.length > 0,
+    phones: phoneKeys(c.phone, ...field.map(r => r.phone), ...files.map(r => r.phone)),
+    inField: field.length > 0, inImport: files.length > 0,
     status, closedReason, source: c.source, merged,
   };
 }

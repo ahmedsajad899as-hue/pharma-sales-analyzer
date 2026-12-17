@@ -22,13 +22,13 @@ const wrap = (fn) => async (req, res) => {
 
 function mount(router, ctxOf, admin = false) {
   const on = (method, path, fn) => router[method](path, wrap(async (req, res) => {
-    const out = await fn(await ctxOf(req), req);
+    const ctx = await ctxOf(req);
+    if (req.query.fresh === '1') svc.refresh();
+    if (method === 'get') await svc.syncSales(); // أسماء ملفات المبيعات الجديدة تدخل قبل العرض
+    const out = await fn(ctx, req);
     res.json({ success: true, ...(out ?? {}) });
   }));
-  on('get', '/', (c, req) => {
-    if (req.query.fresh === '1') svc.refresh();
-    return svc.overview(c, req.query);
-  });
+  on('get', '/', (c, req) => svc.overview(c, req.query));
   on('get', '/unlinked', c => svc.unlinked(c));
   on('get', '/doctors', () => svc.doctors());
   on('post', '/doctors', (c, req) => svc.saveDoctor(c, null, req.body));
@@ -50,7 +50,6 @@ function mount(router, ctxOf, admin = false) {
     on('post', '/doctors/not-same', (_c, req) => svc.notSameDoctors(req.body));
     on('post', '/doctors/:id/unmerge', (c, req) => svc.unmergeDoctor(c, req.params.id));
     on('get', '/sources', c => svc.sources(c));
-    on('post', '/ingest', (c, req) => svc.ingest(c, req.body));
     on('post', '/imports', (c, req) => svc.importFile(c, req.body));
     on('delete', '/imports/:id', (_c, req) => svc.deleteImport(req.params.id));
     on('get', '/history', (_c, req) => svc.history(req.query));

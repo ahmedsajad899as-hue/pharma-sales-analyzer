@@ -7,7 +7,7 @@ export interface Client {
   areaName: string | null; areaLabel: string | null; province: string | null;
   address: string | null; phone: string | null; ownerName: string | null;
   lat: number | null; lng: number | null; locSource: 'manual' | 'field' | 'import' | null;
-  inSurvey: boolean; inField: boolean; inImport: boolean; doctors: number; status: 'active' | 'closed'; closedReason: string | null;
+  inField: boolean; inImport: boolean; doctors: number; status: 'active' | 'closed'; closedReason: string | null;
   source: string; hasNotes: boolean; aka: string[];
   ch?: Partial<Record<Channel, Stat>>; last?: number; visits?: number; lastVisit?: number; orders?: number;
 }

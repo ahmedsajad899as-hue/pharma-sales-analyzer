@@ -1,24 +1,26 @@
 /**
- * مصادر القاعدة: كل اسم ورد في ملفات المبيعات والزيارات والطلبيات وعند الأطباء وفي الملفات
- * المستوردة يُقارن بالقاعدة — المؤكد يُربط، والجديد يُضاف، والملتبس ينتظر قرار المستخدم.
+ * مصادر القاعدة: أسماء ملفات مبيعات المكتب وميركاتو تدخل وحدها (syncSales)، والصيدليات المكتوبة
+ * عند أطباء سيرفي المندوب والملفات التي يرفعها السوبر أدمن تُقارن بها. الزيارات والطلبيات
+ * واللكوديشن تُربط بالقاعدة عند العرض ولا تضيف إليها أسماء.
  */
 import { distanceMeters } from '../../lib/geo.js';
 import { phoneKeys } from '../../lib/clientRegistry.js';
 import { loadRegistry, resolveInRegistry } from '../../lib/warehouseRegistry.js';
 import {
-  addToIndex, areaRelation, clientNameKey, cloneIndex, decisionSlot, looksLikeHospital, nameScore, suggestClients,
+  addToIndex, areaRelation, clientNameKey, cloneIndex, decisionSlot, looksLikeHospital, nameScore, resolveClient, suggestClients,
 } from '../../lib/clientMatch.js';
-import { aggregateOrders, aggregateVisits, officeFileNames, parsePeriod } from './client-registry.activity.js';
+import { officeFileNames } from './client-registry.activity.js';
 import { clean, ClientError, invalidateClientRegistry, loadClientRegistry, logChange, makeResolver, prisma, saveNames, scopesOf } from './client-registry.core.js';
 
 const breathe = () => new Promise(r => setImmediate(r));
 // أسماء عامة ترد في عمود الزبون ولا تسمّي أحداً
 const NOT_A_NAME = /^(نقدي|نقد|كاش|زبون|زباين|متفرق\S*|عام|هدايا|هديه|نماذج|تجربه|test|cash)$/i;
 
-/** مصادر: office | mercato | condition | returns | visits | orders | doctors | import */
+export const SALES_SOURCES = ['office', 'mercato'];
+/** أسماء لا تعرفها القاعدة من: office | mercato | doctors | import. counts = زبائن القاعدة الواردون في كل ملف */
 async function collect(ctx, reg) {
-  const all = parsePeriod();
   const out = new Map(), warehouses = new Set();
+  const seen = { office: new Set(), mercato: new Set() };
   const put = (k, r, ch, ref, extra) => {
     let u = out.get(k);
     if (!u) {
@@ -32,22 +34,20 @@ async function collect(ctx, reg) {
     return u;
   };
   for (const scope of await scopesOf(ctx)) {
-    const [files, visits, orders, whReg] = await Promise.all([
-      officeFileNames(scope.key, scope.userIds), aggregateVisits(scope.userIds, all), aggregateOrders(scope.orderWhere, all),
-      scope.officeId ? loadRegistry(scope.officeId) : null,
+    const [files, whReg] = await Promise.all([
+      officeFileNames(scope.key, scope.userIds), scope.officeId ? loadRegistry(scope.officeId) : null,
     ]);
     const resolve = makeResolver(reg, scope.officeId);
     const add = (r, ch) => {
       const res = resolve(r.name, r.areaName);
+      if (res.status === 'linked') seen[ch].add(res.client.id);
       if (res.status !== 'unknown') return;
       if (r.warehouse || (whReg && resolveInRegistry(whReg, r.name, r.areaName ?? ''))) { warehouses.add(r.name); return; }
       const ref = reg.refOf(r.areaName);
       const officeId = ref.vague ? scope.officeId ?? 0 : 0; // راجع decisionOffice
       put(decisionSlot(officeId, clientNameKey(r.name) || r.name, ref.key), r, ch, ref, { officeId, ambiguous: !!res.ambiguous });
     };
-    for (const r of files) add(r, r.ch);
-    for (const v of visits) add(v, 'visits');
-    for (const o of orders) add(o, 'orders');
+    for (const r of files) if (SALES_SOURCES.includes(r.ch)) add(r, r.ch);
   }
   if (ctx.sa) {
     for (const p of reg.doctors.openPharmacies) {
@@ -68,7 +68,7 @@ async function collect(ctx, reg) {
     const [name, ...others] = [...spellings].sort((a, b) => b[1] - a[1]).map(x => x[0]);
     return { ...u, name, spellings: others.slice(0, 6), key: clientNameKey(name) };
   });
-  return { rows, warehouses: warehouses.size };
+  return { rows, warehouses: warehouses.size, counts: { office: seen.office.size, mercato: seen.mercato.size } };
 }
 
 /** الاقتراحات بالاسم والمنطقة، ثم بالهاتف والموقع إن حملهما المصدر */
@@ -97,9 +97,9 @@ function suggestFor(reg, index, u) {
   }
   return list.sort((a, b) => b.sure - a.sure || b.score - a.score);
 }
+const isName = (u) => u.key.length >= 3 && !/^[\d\s]+$/.test(u.key) && !NOT_A_NAME.test(u.key);
 // جديد بلا لبس: منطقة محددة واسم ذو معنى ولا شبيه له ⇒ يُقبل جماعياً
-const isFresh = (u, suggest) => !u.ref.vague && !u.ambiguous && !suggest.length && u.key.length >= 3
-  && !/^[\d\s]+$/.test(u.key) && !NOT_A_NAME.test(u.key);
+const isFresh = (u, suggest) => !u.ref.vague && !u.ambiguous && !suggest.length && isName(u);
 
 export const UNLINKED_MAX = 3000;
 export async function unlinked(ctx) {
@@ -122,10 +122,11 @@ export async function unlinked(ctx) {
 }
 
 /**
- * إدخال أسماء المصادر دفعة واحدة: ما طابق سجلاً مؤكداً يُربط به، وما لا شبيه له يُضاف،
- * والباقي يبقى في «غير مربوطة». apply=false: أعداد فقط بلا حفظ.
+ * إدخال أسماء دفعة واحدة: ما طابق سجلاً مؤكداً يُربط به، وما لا شبيه له يُضاف، والباقي
+ * يبقى في «غير مربوطة». auto (ملفات المبيعات): كل صيدلية في الملف تدخل القاعدة ولو شابهت
+ * غيرها أو لم تُكتب منطقتها، والشبيهان يظهران في «تكرار محتمل»؛ ولا يُسجَّل لأنه يتكرر وحده.
  */
-async function run(ctx, { sources, apply = false, title, importId = null }) {
+async function run(ctx, { sources, auto = false, title, importId = null }) {
   const reg = await loadClientRegistry();
   const wanted = Array.isArray(sources) && sources.length ? new Set(sources) : null;
   const { rows } = await collect(ctx, reg);
@@ -135,19 +136,22 @@ async function run(ctx, { sources, apply = false, title, importId = null }) {
   for (const u of rows) {
     if (wanted && !Object.keys(u.sources).some(s => wanted.has(s))) continue;
     if (++names % 50 === 0) await breathe();
+    // الاسم نفسه أضيف قبل قليل في هذه الدفعة (مكتب آخر بالاسم والمنطقة نفسيهما)
+    if (auto && u.key && resolveClient(index, u.name, u.ref, u.officeId).status === 'linked') continue;
     const suggest = u.key ? suggestFor(reg, index, u) : [];
     if (suggest[0]?.sure && !u.ambiguous) { links.push({ u, id: suggest[0].id }); continue; }
-    if (!u.key || !isFresh(u, suggest)) { review++; continue; }
+    const enter = auto ? !u.ambiguous && isName(u) && !looksLikeHospital(u.name) : !!u.key && isFresh(u, suggest);
+    if (!enter) { review++; continue; }
     const id = tmp--;
     addToIndex(index, { id, name: u.name, areaName: u.areaName, province: u.hint?.province ?? null, mergedIntoId: null }, u.ref);
     byTmp.set(id, creates.length);
     creates.push({
-      name: clean(u.name), areaName: clean(u.areaName, 120), province: u.hint?.province ?? null, kind: looksLikeHospital(u.name) ? 'hospital' : 'pharmacy',
+      name: clean(u.name), areaName: u.ref.key ? clean(u.areaName, 120) : null, province: u.hint?.province ?? null, kind: looksLikeHospital(u.name) ? 'hospital' : 'pharmacy',
       source: u.sources.import ? 'import' : 'files', importId: u.sources.import ? importId : null, createdById: ctx.userId,
     });
   }
   const result = { names, linked: links.length, created: creates.length, review };
-  if (!apply || (!links.length && !creates.length)) return result;
+  if (!links.length && !creates.length) return result;
 
   const ids = [];
   const slot = (c) => `${c.name}|${c.areaName ?? ''}`; // فريد داخل الدفعة: التكرار يُربط ولا يُنشأ
@@ -166,20 +170,40 @@ async function run(ctx, { sources, apply = false, title, importId = null }) {
     } else named.push({ name: u.name, areaName: u.areaName, clientId: real(id), officeId: u.officeId });
   }
   const slots = await saveNames(reg, ctx.userId, named);
-  await logChange(ctx, { kind: 'client', action: 'ingest', title: `${title ?? 'إدخال المصادر'}: أُضيف ${ids.length} ورُبط ${links.length}`, after: { clientIds: ids, slots, rowIds } });
+  if (!auto) await logChange(ctx, { kind: 'client', action: 'ingest', title: `${title}: أُضيف ${ids.length} ورُبط ${links.length}`, after: { clientIds: ids, slots, rowIds } });
   invalidateClientRegistry();
   return result;
 }
-export const ingest = (ctx, body) => run(ctx, { sources: body?.sources, apply: body?.apply === true });
+
+/** أسماء ملفات مبيعات المكاتب كلها إلى القاعدة: عند أول فتح، ثم كل 10 دقائق، وفور «تحديث» */
+const SYNC_TTL = 10 * 60_000;
+let synced = null; // { at, promise }
+let running = Promise.resolve(); // إدخالان معاً قد يضيفان الاسم مرتين
+export function resetSalesSync() { synced = null; }
+export function syncSales() {
+  if (synced && Date.now() - synced.at < SYNC_TTL) return synced.promise;
+  const t0 = Date.now();
+  const entry = {
+    at: t0,
+    promise: running.then(() => run({ sa: true, role: 'super_admin', userId: null, officeId: null }, { sources: SALES_SOURCES, auto: true })).then(
+      (r) => { if (r.created || r.linked) console.log(`[client-registry] sales names: added=${r.created} linked=${r.linked} review=${r.review} ${Date.now() - t0}ms`); },
+      (e) => { console.error('[client-registry] sales names sync', e); if (synced === entry) synced = null; }, // القاعدة تُعرض بما فيها
+    ),
+  };
+  synced = entry;
+  running = entry.promise;
+  return entry.promise;
+}
 
 export async function sources(ctx) {
   const reg = await loadClientRegistry();
-  const linkedRows = { survey: 0, field: 0, import: 0 }, bySource = {}, open = {};
-  for (const g of reg.refsOf.values()) for (const k of ['survey', 'field', 'import']) linkedRows[k] += g[k].length;
-  for (const c of reg.views.values()) bySource[c.source] = (bySource[c.source] ?? 0) + 1;
-  const [{ rows }, imports] = await Promise.all([collect(ctx, reg), prisma.registeredImport.findMany({ orderBy: { id: 'desc' } })]);
-  for (const u of rows) for (const s of Object.keys(u.sources)) open[s] = (open[s] ?? 0) + 1;
-  return { clients: reg.views.size, doctors: reg.doctors.views.size, linkedRows, bySource, open, openTotal: rows.length, imports };
+  const [{ rows, counts }, imports] = await Promise.all([collect(ctx, reg), prisma.registeredImport.findMany({ orderBy: { id: 'desc' } })]);
+  const views = [...reg.views.values()], doctors = [...reg.doctors.views.values()];
+  return {
+    clients: views.length, doctors: doctors.length, open: rows.length, imports,
+    from: { ...counts, field: views.filter(v => v.inField).length, import: views.filter(v => v.inImport).length, manual: views.filter(v => v.source === 'manual').length },
+    doctorsFrom: { field: doctors.filter(d => d.sources.includes('field')).length },
+  };
 }
 
 // ─── ملفات الأسماء (السوبر أدمن) ────────────────────────────────
@@ -216,7 +240,7 @@ export async function importFile(ctx, body) {
   } catch (e) { await prisma.registeredImport.delete({ where: { id: imp.id } }); throw e; }
   invalidateClientRegistry();
   const matched = [...(await loadClientRegistry()).refsOf.values()].reduce((s, g) => s + g.import.filter(r => r.importId === imp.id).length, 0);
-  const r = await run(ctx, { sources: ['import'], apply: true, title: `ملف «${imp.fileName}»`, importId: imp.id });
+  const r = await run(ctx, { sources: ['import'], title: `ملف «${imp.fileName}»`, importId: imp.id });
   const after = await loadClientRegistry();
   return { id: imp.id, rows: data.length, dropped: raw.length - data.length, matched, ...r, doctorsAdded: after.doctors.views.size - doctorsBefore };
 }

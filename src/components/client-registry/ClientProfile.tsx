@@ -14,7 +14,6 @@ interface ProfileData {
   visits: { id: number; date: string; notes: string | null; rep: string | null; items: string[] }[];
   orders: { id: string; type: 'order' | 'repSale'; date: string; warehouse: string | null; status: string; by: string | null; lines: { itemName: string; quantity: number }[] }[];
   field: { id: number; name: string; areaName: string; notes: string | null; closedReason: string | null; createdAt: string; confirmedAt: string | null; photoUrl: string | null; by: string | null }[];
-  survey: { id: number; name: string; areaName: string | null; notes: string | null; isActive: boolean }[];
   files: { id: number; name: string | null; areaName: string | null; notes: string | null }[];
   doctors: { id: number; name: string; specialty: string | null; phone: string | null }[];
 }
@@ -39,7 +38,6 @@ export default function ClientProfile({ id, onClose }: { id: number; onClose: ()
   const max = Math.max(1, ...p.months.map(m => m.iqd));
   const notes = [
     ...(c.notes ? [{ k: 'n', t: c.notes, by: 'القاعدة' }] : []),
-    ...p.survey.filter(s => s.notes).map(s => ({ k: `s${s.id}`, t: s.notes!, by: 'السيرفي' })),
     ...p.files.filter(f => f.notes).map(f => ({ k: `i${f.id}`, t: f.notes!, by: 'ملف مرفوع' })),
     ...p.field.filter(f => f.notes).map(f => ({ k: `f${f.id}`, t: f.notes!, by: f.by ?? 'مندوب' })),
   ];
@@ -51,7 +49,6 @@ export default function ClientProfile({ id, onClose }: { id: number; onClose: ()
           <span className="cr-tag">{KIND_LABEL[c.kind]}</span>
           <b>{place(c)}</b>
           {c.status === 'closed' && <span className="cr-tag warn">مغلق: {c.closedReason}</span>}
-          {c.inSurvey && <span className="cr-tag">في السيرفي</span>}
           {c.inField && <span className="cr-tag">سجّلها المندوبون ميدانياً</span>}
           <span className="cr-grow" />
           <button className={`cr-btn${mode === 'edit' ? ' on' : ''}`} onClick={() => setMode(m => (m === 'edit' ? 'view' : 'edit'))}>تعديل</button>
@@ -153,7 +150,7 @@ export default function ClientProfile({ id, onClose }: { id: number; onClose: ()
         <div className="cr-card">
           <div className="cr-row" style={{ marginBottom: 8 }}><h4 style={{ margin: 0 }}>الأطباء المرتبطون ({p.doctors.length})</h4><span className="cr-grow" /><button className="cr-btn" onClick={() => setAddDoctor(true)}>+ طبيب</button></div>
           <div className="cr-row" style={{ marginBottom: 10 }}>{p.doctors.map(d => <span key={d.id} className="cr-tag" title={d.phone ?? ''}>{d.name}{d.specialty ? ` · ${d.specialty}` : ''}</span>)}{!p.doctors.length && <span className="cr-muted">لا طبيب مرتبط بها.</span>}</div>
-          <h4>السيرفي</h4>
+          <h4>سيرفي المندوب</h4>
           {p.field.map(f => (
             <div key={f.id} style={{ fontSize: 12.5, marginBottom: 6 }}>
               {f.by ?? 'مندوب'} سجّلها «{f.name}» في {f.areaName} بتاريخ {day(f.createdAt)}{f.confirmedAt ? ` · أُكّدت ${day(f.confirmedAt)}` : ''}{f.closedReason ? ` · ${f.closedReason}` : ''}

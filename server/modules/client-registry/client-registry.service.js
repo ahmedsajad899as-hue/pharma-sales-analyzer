@@ -14,10 +14,10 @@ import {
   accountsOf, addNet, clean, ClientError, decisionOffice, emptyStat, getClient, intIds, invalidateClientRegistry, KINDS,
   loadClientRegistry, logChange, makeResolver, prisma, readSales, saveNames, scopesOf,
 } from './client-registry.core.js';
-import { UNLINKED_MAX } from './client-registry.sources.js';
+import { resetSalesSync, SALES_SOURCES, UNLINKED_MAX } from './client-registry.sources.js';
 
 export { ClientError };
-export { deleteImport, importFile, ingest, sources, unlinked } from './client-registry.sources.js';
+export { deleteImport, importFile, sources, syncSales, unlinked } from './client-registry.sources.js';
 
 // ─── القائمة + التغطية ─────────────────────────────────────────
 export async function overview(ctx, query) {
@@ -55,7 +55,7 @@ export async function overview(ctx, query) {
       else if (g.warehouse) addNet(totals.warehouses, g);
       else {
         addNet(totals.unlinked, g);
-        unlinkedNames.add(nameSlot(clientNameKey(g.name) || g.name, reg.refOf(g.areaName).key));
+        if (SALES_SOURCES.some(ch => g.ch[ch])) unlinkedNames.add(nameSlot(clientNameKey(g.name) || g.name, reg.refOf(g.areaName).key));
       }
     }
     for (const v of visits) {
@@ -225,8 +225,8 @@ export async function duplicates() {
     phonesOf: (c) => view(c.id)?.phones ?? [],
   });
   const brief = (id) => {
-    const { name, areaName, province, phone, lat, lng, inSurvey, inField, inImport, status } = view(id);
-    return { id, name, areaName, province, phone, lat, lng, inSurvey, inField, inImport, status };
+    const { name, areaName, province, phone, lat, lng, inField, inImport, status } = view(id);
+    return { id, name, areaName, province, phone, lat, lng, inField, inImport, status };
   };
   return { pairs: pairs.map(p => ({ ...p, a: brief(p.a), b: brief(p.b) })) };
 }
@@ -388,7 +388,7 @@ export async function profile(ctx, id, query) {
   const rows = found.flatMap(f => f.rows).sort((a, b) => b._ts - a._ts);
   const myVisits = found.flatMap(f => f.visits);
   const orderPairs = found.flatMap(f => f.orderPairs), repSalePairs = found.flatMap(f => f.repSalePairs);
-  const refs = reg.refsOf.get(view.id) ?? { survey: [], field: [], import: [] };
+  const refs = reg.refsOf.get(view.id) ?? { field: [], import: [] };
   const channels = {}, months = new Map(), items = new Map(), seenAs = new Map();
   for (const s of rows) {
     const ch = channelOf(s), qty = Math.abs(s.quantity), iqd = Math.abs(s._iqd), sign = ch === 'returns' ? -1 : 1;
@@ -444,7 +444,6 @@ export async function profile(ctx, id, query) {
         notes: own ? f.notes : null, photoUrl: own ? f.photoUrl : null, by: own ? userName.get(f.userId) ?? null : 'مندوب من مكتب آخر',
       };
     }),
-    survey: refs.survey.map(s => ({ id: s.id, name: s.name, areaName: s.areaName, notes: s.notes, isActive: s.isActive })),
     files: refs.import.map(r => ({ id: r.id, name: r.name, areaName: r.areaName, notes: r.notes })),
     doctors: (reg.doctors.ofClient.get(view.id) ?? []).map(({ id, name, specialty, phone }) => ({ id, name, specialty, phone })),
   };
@@ -500,4 +499,4 @@ export async function updateWarehouse(ctx, id, body = {}) {
   invalidateRegistry(officeId);
 }
 
-export function refresh() { invalidateClientRegistry(); clearFileNames(); }
+export function refresh() { invalidateClientRegistry(); clearFileNames(); resetSalesSync(); }

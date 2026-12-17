@@ -42,7 +42,7 @@ export default function CoverageTab({ data, province, setProvince, goTo }: {
   const t = data.totals;
   const parts: [string, { n: number; qty: number; iqd: number }, string][] = [
     ['زبائن مربوطون بالقاعدة', t.linked, ''],
-    ['أسماء غير مربوطة بعد', t.unlinked, 'من تبويب «غير مربوطة» تُربط أو تُضاف'],
+    ['أسماء غير مربوطة بعد', t.unlinked, 'منها أسماء وردت في اللكوديشن أو الإرجاع وحدهما، والباقي في تبويب «غير مربوطة»'],
     ['مذاخر', t.warehouses, 'مبيع المكتب للمذاخر — تبويب «المذاخر»'],
     ['أسماء مُستثناة', t.ignored, 'علّمتها «ليس زبوناً»'],
     ['صفوف بلا اسم زبون', t.noName, 'الملف نفسه لا يحمل اسماً'],
