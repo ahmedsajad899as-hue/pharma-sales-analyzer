@@ -8,6 +8,7 @@ import RepSurveyConfirmations from '../components/RepSurveyConfirmations';
 import SurveyAreaGroupModal from '../components/SurveyAreaGroupModal';
 import SurveyAreaPlacesModal from '../components/SurveyAreaPlacesModal';
 import SurveyMergeModal, { type MergeChoice } from '../components/SurveyMergeModal';
+import SearchPicker, { type PickOption } from '../components/SearchPicker';
 import SurveyDuplicates, { type DupToast } from '../components/SurveyDuplicates';
 import type { DupScan } from '../lib/surveyDuplicates';
 import SurveyListRow, { SurveyDetail, type RowActions, type RowFlags } from '../components/SurveyListRow';
@@ -398,6 +399,8 @@ export default function RepFieldSurveyPage() {
   // تقسيم فلتر المندوبين: حسب الشركة الرئيسية أو حسب المحافظة/بغداد
   const [groupBy, setGroupBy] = useState<'company' | 'province'>('company');
   const [groupFilter, setGroupFilter] = useState('');
+  // منطقة مختارة من الخانة نفسها (في «حسب المحافظة والمنطقة»)
+  const [areaFilter, setAreaFilter] = useState<{ key: string; name: string } | null>(null);
   const [kindFilter, setKindFilter] = useState<'all' | Kind>('all');
   const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
   const [search, setSearch]       = useState('');
@@ -764,6 +767,27 @@ export default function RepFieldSurveyPage() {
     if (!groupFilter) return null;
     return new Set(reps.filter(r => groupOf(r) === groupFilter).map(r => r.userId));
   }, [reps, groupOf, groupFilter]);
+  // الرئيسية تشمل فرعياتها
+  const areaFilterKeys = useMemo(() => (areaFilter
+    ? new Set([areaFilter.key, ...(areaTree.find(n => n.key === areaFilter.key)?.kids.map(k => k.key) ?? [])]) : null), [areaFilter, areaTree]);
+  const groupOptions = useMemo((): PickOption[] => {
+    if (groupBy === 'company') return repGroups.map(([g, list]) => ({ value: `g:${g}`, label: g, count: list.length }));
+    const areas = areaTree.flatMap(n => [
+      { key: n.key, name: n.area, hint: n.province ?? '', count: n.doctors + n.pharmacies },
+      ...n.kids.map(k => ({ key: k.key, name: k.area, hint: [n.area, n.province].filter(Boolean).join('، '), count: k.doctors + k.pharmacies })),
+    ]).sort((a, b) => compareAreaNames(a.name, b.name));
+    return [
+      ...repGroups.map(([g, list]) => ({ value: `g:${g}`, label: g, group: 'المحافظات (عدد المندوبين)', hint: 'محافظة', count: list.length })),
+      ...areas.map(a => ({ value: `a:${a.key}`, label: a.name, group: 'المناطق (عدد الأسماء)', hint: a.hint, count: a.count })),
+    ];
+  }, [groupBy, repGroups, areaTree]);
+  const pickGroup = (v: string) => {
+    const g = v.startsWith('g:') ? v.slice(2) : '';
+    setAreaFilter(v.startsWith('a:') ? { key: v.slice(2), name: groupOptions.find(o => o.value === v)!.label } : null);
+    setGroupFilter(g);
+    const r = reps.find(x => x.userId === repFilter);
+    if (r && g && groupOf(r) !== g) setRepFilter('');
+  };
   // END rep-groups
 
   // الترتيب: الأحدث (كما يصل من الخادم)، أو أبجدي، أو مناطق داخلها الأسماء أبجدياً («النور» و«نور» متجاوران)
@@ -773,6 +797,7 @@ export default function RepFieldSurveyPage() {
     const list = shown.filter(e => {
       if (kindFilter !== 'all' && e.kind !== kindFilter) return false;
       if (groupUserIds && !groupUserIds.has(e.userId)) return false;
+      if (areaFilterKeys && !areaFilterKeys.has(areaKey(e.areaName))) return false;
       if (!q) return true;
       return [e.name, e.areaName, e.specialty, e.repName, ...e.nearPharmacies]
         .some(v => (v ?? '').toLowerCase().includes(q));
@@ -782,7 +807,7 @@ export default function RepFieldSurveyPage() {
     const key = new Map(list.map(e => [e.id, normName(e.name)]));
     const area = (e: Entry) => areaKey(e.areaName);
     return list.sort((a, b) => (listSort === 'area' ? ar.compare(area(a), area(b)) : 0) || ar.compare(key.get(a.id)!, key.get(b.id)!) || a.id - b.id);
-  }, [shown, kindFilter, search, groupUserIds, listSort]);
+  }, [shown, kindFilter, search, groupUserIds, areaFilterKeys, listSort]);
 
   // ── تعديل الاسم من مكانه + تحديد عدة أسماء لدمجها (الإدارة) ──
   const canMerge = canRenameArea && !isRep;
@@ -875,7 +900,7 @@ export default function RepFieldSurveyPage() {
   // القائمة آلاف الأسماء: يُرسم جزء منها ويُكمَّل كلما اقترب التمرير من آخره
   const LIST_STEP = 120;
   const [limit, setLimit] = useState(LIST_STEP);
-  useEffect(() => { setLimit(LIST_STEP); }, [kindFilter, search, groupUserIds, listSort, repFilter]);
+  useEffect(() => { setLimit(LIST_STEP); }, [kindFilter, search, groupUserIds, areaFilter, listSort, repFilter]);
   const more = useRef<HTMLDivElement>(null);
   const hasMore = visible.length > limit;
   useEffect(() => {
@@ -2130,17 +2155,12 @@ export default function RepFieldSurveyPage() {
             {reps.length > 1 && hasGroups && (
               <>
                 <div className="tabs">
-                  <button className={`tab ${groupBy === 'company' ? 'tab--active' : ''}`} onClick={() => { setGroupBy('company'); setGroupFilter(''); }}>🏢 حسب الشركة</button>
-                  <button className={`tab ${groupBy === 'province' ? 'tab--active' : ''}`} onClick={() => { setGroupBy('province'); setGroupFilter(''); }}>📍 حسب المحافظة</button>
+                  <button className={`tab ${groupBy === 'company' ? 'tab--active' : ''}`} onClick={() => { setGroupBy('company'); pickGroup(''); }}>🏢 حسب الشركة</button>
+                  <button className={`tab ${groupBy === 'province' ? 'tab--active' : ''}`} onClick={() => { setGroupBy('province'); pickGroup(''); }}>📍 حسب المحافظة والمنطقة</button>
                 </div>
-                <select className="form-input" value={groupFilter} onChange={e => {
-                  setGroupFilter(e.target.value);
-                  const r = reps.find(x => x.userId === repFilter);
-                  if (r && e.target.value && groupOf(r) !== e.target.value) setRepFilter('');
-                }}>
-                  <option value="">{groupBy === 'company' ? 'كل الشركات' : 'كل المحافظات + بغداد'}</option>
-                  {repGroups.map(([g, list]) => <option key={g} value={g}>{g} ({list.length})</option>)}
-                </select>
+                <SearchPicker label={groupBy === 'company' ? 'الشركة' : 'المحافظة أو المنطقة'} options={groupOptions} onChange={pickGroup}
+                  value={areaFilter ? `a:${areaFilter.key}` : groupFilter && `g:${groupFilter}`} valueLabel={areaFilter?.name ?? groupFilter}
+                  allLabel={groupBy === 'company' ? 'كل الشركات' : 'كل المحافظات والمناطق'} placeholder={groupBy === 'company' ? 'اكتب اسم الشركة…' : 'اكتب اسم المحافظة أو المنطقة…'} />
               </>
             )}
             {reps.length > 1 && (
