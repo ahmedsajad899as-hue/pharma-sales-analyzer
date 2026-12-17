@@ -1,8 +1,8 @@
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import type { DragEvent } from 'react';
+import type { DragEvent, ReactNode } from 'react';
 import { useSuperAdmin } from '../../context/SuperAdminContext';
 import { Modal, Spinner, UI, btnStyle } from './OfficesPage';
-import { areaTreeInfo, compareAreaNames, orderAreaTree } from '../../lib/areaTree';
+import { areaTreeInfo, compareAreaNames } from '../../lib/areaTree';
 
 interface Area { id: number; name: string; parentId?: number | null; provinceId: number | null; provinceConflict?: string | null; subProvinceId: number | null; userId: number | null; user?: { username: string } | null; needsReview?: boolean; }
 interface Province { id: number; name: string; sortOrder?: number; }
@@ -21,7 +21,7 @@ interface OriginGroup { key: string; kind: string; target: string; label: string
 
 type Sel = 'all' | 'none' | number;
 type SubTab = 'all' | 'direct' | number;
-type Flag = 'conflict' | 'legacy' | null;
+type Flag = 'review' | 'conflict' | 'legacy' | null;
 type Section = { key: string; title: string | null; onOpen?: () => void; areas: Area[] };
 
 // توست خفيف — نفس النمط المستخدم في UsersPage.tsx، معزول هنا لأن هذه صفحة مستقلة.
@@ -127,20 +127,23 @@ const CSS = `
 .ar-search-ico { position: absolute; top: 50%; right: 14px; transform: translateY(-50%); font-size: 14px; opacity: .55; pointer-events: none; }
 .ar-search-x { position: absolute; top: 50%; left: 10px; transform: translateY(-50%); width: 26px; height: 26px; border-radius: 50%; border: none; background: #e2e8f0; color: #475569; cursor: pointer; font-size: 11px; }
 
-.ar-pills { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 14px; }
-.ar-pill { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border-radius: 999px; border: 1px solid; font-size: 12.5px; font-weight: 600; cursor: pointer; transition: transform .12s, box-shadow .12s; white-space: nowrap; }
-.ar-pill:hover { transform: translateY(-1px); box-shadow: 0 3px 9px rgba(15,23,42,.1); }
-.ar-pill b { font-size: 13.5px; }
+.ar-pills { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+.ar-pill { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid #e2e8f0; background: #fff; color: #475569; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; transition: border-color .12s, background .12s; }
+.ar-pill:hover { border-color: #a5b4fc; }
+.ar-pill i { width: 7px; height: 7px; border-radius: 50%; }
+.ar-pill b { font-size: 13px; color: #0f172a; }
+.ar-pill.is-active { background: #eef2ff; border-color: #6366f1; color: #3730a3; }
 
 .ar-layout { display: grid; grid-template-columns: 252px minmax(0, 1fr); gap: 20px; align-items: start; }
 .ar-rail { position: sticky; top: 4px; max-height: calc(100vh - 150px); overflow-y: auto; scrollbar-width: thin; padding: 2px; }
 .ar-tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
-.ar-tile { display: flex; align-items: center; justify-content: space-between; gap: 6px; height: 36px; min-width: 0; padding: 0 9px; border-radius: 9px; border: 1px solid transparent; font-size: 12.5px; font-weight: 600; color: #1e293b; cursor: pointer; transition: transform .12s, box-shadow .12s, opacity .15s; }
+.ar-tile { display: flex; align-items: center; justify-content: space-between; gap: 6px; height: 36px; min-width: 0; padding: 0 9px; border-radius: 8px; border: 1px solid #e2e8f0; background: #fff; font-size: 12.5px; font-weight: 600; color: #1e293b; cursor: pointer; transition: border-color .12s, opacity .15s; }
 .ar-tile > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ar-tile:hover { transform: translateY(-1px); box-shadow: 0 3px 9px rgba(15,23,42,.12); }
+.ar-tile:hover { border-color: #a5b4fc; }
+.ar-tile.is-zero { color: #94a3b8; background: #f8fafc; }
 .ar-tile-n { flex-shrink: 0; font-size: 11px; font-weight: 700; opacity: .72; }
 .ar-tile-wide { grid-column: 1 / -1; }
-.ar-tile.is-active { background: #4f46e5 !important; border-color: #4f46e5 !important; color: #fff !important; box-shadow: 0 4px 12px rgba(79,70,229,.3); }
+.ar-tile.is-active { background: #4f46e5 !important; border-color: #4f46e5 !important; color: #fff !important; }
 .ar-tile.is-active .ar-tile-n { opacity: 1; }
 .ar-tile.is-dim { opacity: .38; }
 .ar-tile.is-drop { outline: 2px dashed #4f46e5; outline-offset: 1px; transform: scale(1.05); }
@@ -159,49 +162,82 @@ const CSS = `
 .ar-tab.is-active { background: #fff; color: #4338ca; box-shadow: 0 1px 3px rgba(15,23,42,.13); }
 .ar-tab.is-drop { outline: 2px dashed #4f46e5; background: #eef2ff; }
 
-.ar-section + .ar-section { margin-top: 18px; }
+.ar-group + .ar-group { margin-top: 18px; }
 .ar-sec { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12.5px; font-weight: 700; color: #475569; }
-.ar-sec button { background: none; border: none; padding: 0; font: inherit; color: inherit; cursor: pointer; }
+.ar-sec button:not(.ar-link) { background: none; border: none; padding: 0; font: inherit; color: inherit; cursor: pointer; }
 .ar-sec button:hover { color: #4f46e5; }
 .ar-sec small { font-size: 11px; font-weight: 600; color: #94a3b8; }
 .ar-sec i { flex: 1; height: 1px; background: #eef1f6; }
 
-.ar-chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 7px; }
-.ar-chip { position: relative; min-width: 0; background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; transition: border-color .12s, box-shadow .12s, transform .12s, background .12s; }
-.ar-chip:hover { border-color: #a5b4fc; box-shadow: 0 3px 10px rgba(79,70,229,.12); transform: translateY(-1px); }
-.ar-chip[draggable="true"] { cursor: grab; }
-.ar-chip.is-checked { background: #eef2ff; border-color: #818cf8; }
-.ar-chip.is-flash { animation: ar-flash 1.8s ease-out; }
-.ar-chip-main { display: block; width: 100%; min-height: 38px; padding: 7px 10px; padding-inline-end: 28px; background: none; border: none; text-align: start; cursor: inherit; color: #1e293b; font-size: 13px; font-weight: 500; direction: rtl; }
-.ar-chip-line { display: flex; align-items: center; gap: 5px; min-width: 0; }
+.ar-chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); grid-auto-flow: dense; gap: 7px; align-items: start; }
+.ar-chip { min-width: 0; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; transition: border-color .12s, background .12s; }
+.ar-chip:hover { border-color: #a5b4fc; }
+.ar-chip.is-open { grid-column: 1 / -1; border-color: #c7d2fe; }
+.ar-chip-row { display: flex; align-items: center; gap: 4px; min-height: 38px; padding-inline-end: 6px; border-radius: 8px; }
+.ar-chip-row[draggable="true"] { cursor: grab; }
+.ar-chip-row.is-checked { background: #eef2ff; }
+.ar-chip-row.is-flash { animation: ar-flash 1.8s ease-out; }
+.ar-chip-main { flex: 1; min-width: 0; min-height: 38px; padding: 5px 11px; padding-inline-end: 2px; background: none; border: none; text-align: start; cursor: pointer; color: #1e293b; font-size: 13px; font-weight: 600; direction: rtl; }
+.ar-chip-main:hover .ar-chip-name { color: #4338ca; }
+.ar-chip-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .ar-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ar-more { flex-shrink: 0; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border: none; border-radius: 6px; background: #f1f5f9; color: #475569; font-size: 11.5px; font-weight: 700; cursor: pointer; }
+.ar-more:hover { background: #e0e7ff; color: #3730a3; }
+.ar-caret { flex-shrink: 0; transition: transform .15s; }
+.is-open > .ar-chip-row .ar-caret, .ar-fold.is-open > .ar-fold-head .ar-caret { transform: rotate(180deg); }
+.ar-kidlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 2px 8px; padding: 6px 8px 8px; border-top: 1px solid #eef1f6; background: #f8fafc; border-radius: 0 0 8px 8px; }
+.ar-kidlist .ar-chip-row, .ar-kidlist .ar-chip-main { min-height: 32px; }
+.ar-kidlist .ar-chip-main { font-size: 12.5px; font-weight: 500; }
+
+.ar-lines { border: 1px solid #e2e8f0; border-radius: 10px; background: #fff; overflow: hidden; }
+.ar-line { display: grid; grid-template-columns: 18px minmax(130px, 1.1fr) minmax(110px, 1fr) auto; align-items: center; gap: 10px; min-height: 44px; padding: 5px 12px; }
+.ar-line.is-review { grid-template-columns: 18px minmax(130px, 1fr) auto; }
+.ar-line.is-review .ar-origin { margin-top: 3px; font-weight: 500; }
+.ar-line + .ar-line { border-top: 1px solid #f1f5f9; }
+.ar-line:hover { background: #f8fafc; }
+.ar-line.is-checked { background: #eef2ff; }
+.ar-line .ar-origin { margin-top: 0; font-size: 11.5px; }
+.ar-line .ar-check { opacity: 1; }
+.ar-line-name { min-width: 0; padding: 0; background: none; border: none; text-align: start; font-size: 13px; font-weight: 600; color: #1e293b; cursor: pointer; overflow-wrap: anywhere; }
+.ar-line-name:hover { color: #4338ca; }
+.ar-line-acts { display: flex; align-items: center; gap: 6px; justify-content: flex-end; flex-wrap: wrap; }
+.ar-line-acts .ar-select { width: 140px; height: 30px; }
+.ar-btn { height: 30px; max-width: 240px; padding: 0 11px; border-radius: 7px; border: 1px solid #cbd5e1; background: #fff; color: #334155; font-size: 12px; font-weight: 600; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar-btn:hover:not(:disabled) { border-color: #818cf8; color: #3730a3; background: #eef2ff; }
+.ar-btn:disabled { opacity: .5; cursor: default; }
+.ar-btn.is-primary { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+.ar-btn.is-primary:hover:not(:disabled) { background: #4338ca; color: #fff; }
+
+.ar-fold { border-bottom: 1px solid #f1f5f9; }
+.ar-fold-head { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 0 18px; background: none; border: none; cursor: pointer; text-align: start; font-size: 13px; font-weight: 600; color: #1e293b; }
+.ar-fold-head:hover { background: #f8fafc; }
+.ar-fold-head small { flex: 1; min-width: 0; text-align: end; font-size: 12px; font-weight: 500; color: #64748b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ar-fold-body { padding: 2px 18px 16px; }
 .ar-dot { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; }
-.ar-chip-owner { display: block; margin-top: 2px; font-size: 10.5px; color: #6366f1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ar-origin { display: flex; align-items: center; gap: 4px; min-width: 0; margin-top: 3px; font-size: 10.5px; color: #475569; }
 .ar-origin b { flex-shrink: 0; padding: 0 5px; border-radius: 5px; font-weight: 700; line-height: 16px; }
 .ar-origin > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .ar-origin.is-big { font-size: 12px; margin: 0 0 12px; }
 .ar-origin.is-big b { line-height: 20px; padding: 0 7px; }
-.ar-src { border: 1px solid #e2e8f0; border-radius: 10px; padding: 9px 11px; }
-.ar-src + .ar-src { margin-top: 8px; }
-.ar-src-head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 12px; color: #64748b; }
+.ar-src + .ar-src { border-top: 1px solid #f1f5f9; }
+.ar-src-head { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 0; background: none; border: none; cursor: pointer; text-align: start; font-size: 12px; color: #64748b; }
 .ar-src-head b { padding: 1px 7px; border-radius: 6px; font-size: 12px; }
+.ar-src-head .ar-src-date { margin-inline-start: auto; }
+.ar-src.is-open .ar-caret { transform: rotate(180deg); }
+.ar-src-body { padding: 0 0 10px; }
 .ar-src-row { display: flex; gap: 6px; margin-top: 6px; font-size: 12px; line-height: 1.6; color: #1e293b; }
 .ar-src-row > span:first-child { flex-shrink: 0; width: 62px; color: #94a3b8; font-size: 11.5px; }
 .ar-src-row small { color: #94a3b8; font-size: 10.5px; }
-.ar-chip.is-sub { background: #f8fafc; border-style: dashed; }
-.ar-chip.is-sub.is-checked { background: #eef2ff; }
-.ar-kids { flex-shrink: 0; padding: 0 6px; border-radius: 999px; background: #dcfce7; color: #166534; font-size: 10.5px; font-weight: 700; line-height: 17px; }
 .ar-under { display: block; margin-top: 2px; font-size: 10.5px; color: #64748b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ar-subs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 9px; }
-.ar-sub { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid #bbf7d0; border-radius: 999px; background: #f0fdf4; color: #14532d; font-size: 12px; font-weight: 600; }
+.ar-sub { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border: 1px solid #e2e8f0; border-radius: 7px; background: #f8fafc; color: #1e293b; font-size: 12px; font-weight: 600; }
 .ar-sub button { background: none; border: none; padding: 0; color: #64748b; cursor: pointer; font-size: 11px; }
 .ar-hier { border: 1px solid #e2e8f0; border-radius: 12px; padding: 11px 13px; }
 .ar-hier + .ar-hier { margin-top: 10px; }
 .ar-hier label { display: inline-flex; align-items: center; gap: 6px; padding: 4px 9px; border: 1px solid #e2e8f0; border-radius: 8px; font-size: 12.5px; cursor: pointer; }
 .ar-hier label.is-on { background: #f0fdf4; border-color: #86efac; }
-.ar-check { position: absolute; top: 9px; inset-inline-end: 8px; width: 18px; height: 18px; padding: 0; border-radius: 5px; border: 1.5px solid #cbd5e1; background: #fff; color: #fff; font-size: 11px; line-height: 1; cursor: pointer; opacity: 0; transition: opacity .12s; }
-.ar-chip:hover .ar-check, .ar-check:focus-visible, .ar-chips.has-selection .ar-check { opacity: 1; }
+.ar-check { flex-shrink: 0; width: 18px; height: 18px; padding: 0; border-radius: 5px; border: 1.5px solid #cbd5e1; background: #fff; color: #fff; font-size: 11px; line-height: 1; cursor: pointer; opacity: 0; transition: opacity .12s; }
+.ar-chip-row:hover .ar-check, .ar-check:focus-visible, .ar-chips.has-selection .ar-check { opacity: 1; }
 .ar-check.is-on { background: #4f46e5; border-color: #4f46e5; opacity: 1; }
 
 .ar-add { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; margin-bottom: 14px; border: 1.5px dashed #86efac; border-radius: 11px; background: #f0fdf4; font-size: 13px; color: #166534; }
@@ -222,7 +258,7 @@ const CSS = `
 
 .ar-scrim { position: fixed; inset: 0; z-index: 900; background: rgba(15,23,42,.22); }
 .ar-drawer { position: fixed; top: 0; bottom: 0; left: 0; z-index: 901; width: min(390px, 100vw); box-sizing: border-box; overflow-y: auto; background: #fff; direction: rtl; box-shadow: 8px 0 34px rgba(15,23,42,.2); animation: ar-drawer .2s ease-out; }
-.ar-dr-head { position: sticky; top: 0; z-index: 2; padding: 16px 18px 12px; background: #fff; border-bottom: 1px solid #eef1f6; }
+.ar-dr-head { position: sticky; top: 0; z-index: 2; padding: 16px 18px 14px; background: #fff; border-bottom: 1px solid #eef1f6; }
 .ar-dr-sec { padding: 14px 18px; border-bottom: 1px solid #f1f5f9; }
 .ar-dr-title { margin-bottom: 8px; font-size: 12px; font-weight: 700; color: #64748b; }
 .ar-grid-pick { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
@@ -257,11 +293,13 @@ const CSS = `
   .ar-tile { flex-shrink: 0; }
   .ar-tile-wide { grid-column: auto; }
   .ar-rail-hint { display: none; }
-  .ar-chips { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); }
+  .ar-chips, .ar-kidlist { grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); }
+  .ar-line, .ar-line.is-review { grid-template-columns: 18px minmax(0, 1fr); padding: 9px 12px; }
+  .ar-line > :nth-child(n+3) { grid-column: 2; justify-content: flex-start; }
 }
 @media (hover: none) { .ar-check { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) {
-  .ar-panel, .ar-dock, .ar-menu, .ar-drawer, .ar-deck, .ar-tile.is-pulse, .ar-chip.is-flash { animation: none; }
+  .ar-panel, .ar-dock, .ar-menu, .ar-drawer, .ar-deck, .ar-tile.is-pulse, .ar-chip-row.is-flash { animation: none; }
 }
 `;
 
@@ -290,33 +328,93 @@ const parseTarget = (val: string): { provinceId: number | null; subProvinceId: n
   return { provinceId: p, subProvinceId: s ?? null };
 };
 
-// ── بطاقة منطقة ───────────────────────────────────────────────────────────
+const Caret = () => (
+  <svg className="ar-caret" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" /></svg>
+);
+
+// ── اسم منطقة: الضغط يفتح تفاصيلها، والسهم (للرئيسية) يعرض ما داخلها ─────────
 interface AreaChipProps {
-  a: Area; checked: boolean; flash: boolean; origin?: OriginSummary | null; kids: number; under: string | null;
+  a: Area; checked: boolean; flash: boolean; under: string | null; kids: number; kidsAlert: boolean; showOwner: boolean; open: boolean;
   onActivate: (id: number) => void;
   onToggle: (id: number) => void;
+  onExpand: (id: number) => void;
   onDragStart: (e: DragEvent, id: number) => void;
   onDragEnd: () => void;
 }
-const AreaChip = memo(function AreaChip({ a, checked, flash, origin, kids, under, onActivate, onToggle, onDragStart, onDragEnd }: AreaChipProps) {
+const AreaChip = memo(function AreaChip({ a, checked, flash, under, kids, kidsAlert, showOwner, open, onActivate, onToggle, onExpand, onDragStart, onDragEnd }: AreaChipProps) {
   return (
-    <div className={`ar-chip${under ? ' is-sub' : ''}${checked ? ' is-checked' : ''}${flash ? ' is-flash' : ''}`} data-area-id={a.id}
+    <div className={`ar-chip-row${checked ? ' is-checked' : ''}${flash ? ' is-flash' : ''}`} data-area-id={a.id}
       draggable onDragStart={e => onDragStart(e, a.id)} onDragEnd={onDragEnd}>
       <button className="ar-chip-main" onClick={() => onActivate(a.id)} title={a.name}>
         <span className="ar-chip-line">
           <span className="ar-chip-name">{a.name}</span>
-          {kids > 0 && <span className="ar-kids" title={`منطقة رئيسية داخلها ${kids} منطقة فرعية`}>{kids} فرعية</span>}
           {a.provinceConflict && <span className="ar-dot" style={{ background: '#ef4444' }} title={`تعارض محافظة: ${a.provinceConflict}`} />}
           {a.needsReview && <span className="ar-dot" style={{ background: '#3b82f6' }} title="بانتظار المراجعة" />}
         </span>
-        {under && <span className="ar-under">↳ داخل {under}</span>}
-        {origin && <OriginTag o={origin} />}
-        {a.userId != null && <span className="ar-chip-owner">👤 {a.user?.username ?? `#${a.userId}`}</span>}
+        {under && <span className="ar-under">داخل {under}</span>}
+        {showOwner && a.userId != null && <span className="ar-under">{a.user?.username ?? `#${a.userId}`}</span>}
       </button>
       <button className={`ar-check${checked ? ' is-on' : ''}`} aria-pressed={checked} aria-label={`تحديد ${a.name}`} title="تحديد" onClick={() => onToggle(a.id)}>{checked ? '✓' : ''}</button>
+      {kids > 0 && (
+        <button className="ar-more" aria-expanded={open} aria-label={`المناطق داخل ${a.name}`} title={`${kids} منطقة داخل ${a.name}`} onClick={() => onExpand(a.id)}>
+          {kidsAlert && <span className="ar-dot" style={{ background: '#f59e0b' }} title="داخلها منطقة تحتاج مراجعة" />}
+          {kids}<Caret />
+        </button>
+      )}
     </div>
   );
 });
+
+// ── سطر في قائمتي «بلا محافظة» و«بانتظار المراجعة»: الاسم، مصدره، ثم القرار ──
+interface AreaRowProps {
+  a: Area; checked: boolean; under: string | null; origin?: OriginSummary | null; busy: boolean;
+  suggestions?: ReviewQueueItem['suggestions']; provinceVal: string; options: ReactNode;
+  onActivate: (id: number) => void;
+  onToggle: (id: number) => void;
+  onDragStart: (e: DragEvent, id: number) => void;
+  onDragEnd: () => void;
+  onProvince: (val: string) => void;
+  onLink?: (s: { id: number; name: string }) => void;
+  onConfirm?: () => void;
+}
+function AreaRow({ a, checked, under, origin, busy, suggestions = [], provinceVal, options, onActivate, onToggle, onDragStart, onDragEnd, onProvince, onLink, onConfirm }: AreaRowProps) {
+  const [all, setAll] = useState(false);
+  const shown = all ? suggestions : suggestions.slice(0, 1);
+  return (
+    <div className={`ar-line${onConfirm ? ' is-review' : ''}${checked ? ' is-checked' : ''}`} data-area-id={a.id} draggable onDragStart={e => onDragStart(e, a.id)} onDragEnd={onDragEnd}>
+      <button className={`ar-check${checked ? ' is-on' : ''}`} aria-pressed={checked} aria-label={`تحديد ${a.name}`} onClick={() => onToggle(a.id)}>{checked ? '✓' : ''}</button>
+      <button className="ar-line-name" onClick={() => onActivate(a.id)}>
+        {a.name}{under && <span className="ar-under">داخل {under}</span>}
+        {onConfirm && origin && <OriginTag o={origin} />}
+      </button>
+      {!onConfirm && <div style={{ minWidth: 0 }}>{origin && <OriginTag o={origin} />}</div>}
+      <div className="ar-line-acts">
+        {onLink && shown.map(s => (
+          <button key={s.id} className="ar-btn" disabled={busy} title={`دمج «${a.name}» في «${s.name}» — تشابه ${(s.score * 100).toFixed(0)}%`} onClick={() => onLink(s)}>دمج في «{s.name}»</button>
+        ))}
+        {onLink && !all && suggestions.length > 1 && <button className="ar-link" title="أسماء مشابهة أخرى" onClick={() => setAll(true)}>+{suggestions.length - 1}</button>}
+        <select className="ar-select" value={provinceVal === '__none' ? '' : provinceVal} disabled={busy} aria-label={`محافظة ${a.name}`} onChange={e => onProvince(e.target.value)}>
+          <option value="" disabled>اختر المحافظة…</option>
+          {options}
+        </select>
+        {onConfirm && <button className="ar-btn is-primary" disabled={busy} title="منطقة جديدة فعلاً، بلا دمج" onClick={onConfirm}>تأكيد</button>}
+      </div>
+    </div>
+  );
+}
+
+// ── قسم مطوي في بطاقة المنطقة: عنوان + خلاصة بسطر واحد ─────────────────────
+function Fold({ title, summary, defaultOpen = false, children }: { title: string; summary?: ReactNode; defaultOpen?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(defaultOpen);
+  return (
+    <div className={`ar-fold${open ? ' is-open' : ''}`}>
+      <button className="ar-fold-head" aria-expanded={open} onClick={() => setOpen(o => !o)}>
+        <span>{title}</span><small>{summary}</small><Caret />
+      </button>
+      {open && <div className="ar-fold-body">{children}</div>}
+    </div>
+  );
+}
 
 // ── «من أين جاءت؟» — كل مصادر منطقة واحدة، الأقدم أولاً (هو ما أنشأها) ─────
 function NameList({ items, total }: { items: NamedCount[]; total: number }) {
@@ -329,6 +427,7 @@ function NameList({ items, total }: { items: NamedCount[]; total: number }) {
 }
 function AreaOrigin({ areaId, token }: { areaId: number; token: string | null }) {
   const [state, setState] = useState<{ createdAt: string | null; groups: OriginGroup[] } | null | 'err'>(null);
+  const [openKey, setOpenKey] = useState<string | null>(null);
   useEffect(() => {
     let live = true;
     setState(null);
@@ -340,11 +439,7 @@ function AreaOrigin({ areaId, token }: { areaId: number; token: string | null })
   }, [areaId, token]);
 
   return (
-    <div className="ar-dr-sec">
-      <div className="ar-dr-title" style={{ display: 'flex', justifyContent: 'space-between' }}>
-        <span>📍 من أين جاءت المنطقة</span>
-        {state && state !== 'err' && state.createdAt && <span style={{ fontWeight: 500 }}>أُنشئت {fmtDay(state.createdAt)}</span>}
-      </div>
+    <div>
       {state === null && <div style={{ fontSize: 12, color: UI.faint }}>جاري التحميل…</div>}
       {state === 'err' && <div style={{ fontSize: 12, color: '#b91c1c' }}>تعذّر جلب المصدر</div>}
       {state && state !== 'err' && state.groups.length === 0 && (
@@ -353,21 +448,27 @@ function AreaOrigin({ areaId, token }: { areaId: number; token: string | null })
       {state && state !== 'err' && state.groups.map((g, i) => {
         const [fg, bg] = originColor(g.kind);
         const pw = placeWord(g.target, g.kind);
+        const open = openKey === g.key;
         return (
-          <div key={g.key} className="ar-src" style={i === 0 && state.groups.length > 1 ? { borderColor: fg } : undefined}>
-            <div className="ar-src-head">
+          <div key={g.key} className={`ar-src${open ? ' is-open' : ''}`}>
+            <button className="ar-src-head" aria-expanded={open} onClick={() => setOpenKey(open ? null : g.key)}>
               <b style={{ color: fg, background: bg }}>{originTitle(g)}</b>
               <span>{g.count} {g.target === 'record' ? 'سجل' : g.target === 'sale' ? 'صف' : 'زيارة'}</span>
-              {i === 0 && state.groups.length > 1 && <span style={{ color: fg, fontWeight: 700 }}>• الأصل</span>}
-              {g.first && <span style={{ marginInlineStart: 'auto' }}>{fmtDay(g.first)}{g.last && fmtDay(g.last) !== fmtDay(g.first) ? ` ← ${fmtDay(g.last)}` : ''}</span>}
-            </div>
+              {i === 0 && state.groups.length > 1 && <span style={{ fontWeight: 700, color: UI.text }}>الأصل</span>}
+              <span className="ar-src-date">{fmtDay(g.first)}</span>
+              <Caret />
+            </button>
+            {open && <div className="ar-src-body">
+            {g.last && fmtDay(g.last) !== fmtDay(g.first) && <div className="ar-src-row"><span>آخر ظهور</span><span>{fmtDay(g.last)}</span></div>}
             {g.reps.length > 0 && <div className="ar-src-row"><span>المندوب</span><NameList items={g.reps} total={g.repCount} /></div>}
             {g.places.length > 0 && pw && <div className="ar-src-row"><span>{pw}</span><NameList items={g.places} total={g.placeCount} /></div>}
             {g.accounts.length > 0 && <div className="ar-src-row"><span>الحساب</span><NameList items={g.accounts} total={g.accounts.length} /></div>}
             {g.files.length > 0 && <div className="ar-src-row"><span>الملف</span><NameList items={g.files} total={g.files.length} /></div>}
+            </div>}
           </div>
         );
       })}
+      {state && state !== 'err' && state.createdAt && <div style={{ marginTop: 6, fontSize: 11.5, color: UI.faint }}>أُنشئت {fmtDay(state.createdAt)}</div>}
     </div>
   );
 }
@@ -443,30 +544,26 @@ function AreaDrawer({ area: a, areas, provinces, subProvinces, busy, inQueue, to
               <h3 style={{ flex: 1, margin: 0, fontSize: 17, fontWeight: 700, color: UI.ink, lineHeight: 1.45, overflowWrap: 'anywhere' }}>{a.name}</h3>
             )}
             {editing ? (
-              <button onClick={saveName} disabled={busy || !editName.trim()} style={{ ...btnStyle('#16a34a', true), height: 36 }}>حفظ</button>
+              <button className="ar-btn is-primary" onClick={saveName} disabled={busy || !editName.trim()} style={{ height: 36 }}>حفظ</button>
             ) : (
-              <button onClick={() => { setEditName(a.name); setEditing(true); }} disabled={busy} title="تعديل الاسم" style={{ ...btnStyle('#2563eb', true), padding: '5px 9px' }}>✏️</button>
+              <button onClick={() => { setEditName(a.name); setEditing(true); }} disabled={busy} className="ar-btn">تعديل الاسم</button>
             )}
-            <button onClick={onClose} title="إغلاق" style={{ ...btnStyle('#64748b', true), padding: '5px 10px' }}>✕</button>
+            <button className="ar-btn" onClick={onClose} title="إغلاق" aria-label="إغلاق">✕</button>
           </div>
           <div style={{ marginTop: 5, fontSize: 12, color: UI.muted }}>
             {provinceName(a.provinceId) ?? 'بلا محافظة'}{curSub ? ` ‹ ${curSub.name}` : ''}
           </div>
           {a.userId != null && (
-            <div style={{ marginTop: 6, fontSize: 11.5, lineHeight: 1.6, color: '#3730a3', background: '#eef2ff', borderRadius: 7, padding: '5px 9px' }}>
-              👤 صف قديم مرتبط بحساب {a.user?.username ?? `#${a.userId}`} — يمكن دمجه مع أي منطقة بنفس الاسم عبر «دمج المكررات».
-            </div>
+            <div style={{ marginTop: 3, fontSize: 11.5, color: UI.faint }} title="صف قديم من قبل توحيد المناطق — يمكن دمجه عبر «دمج المكررات»">مرتبطة بحساب {a.user?.username ?? `#${a.userId}`}</div>
           )}
         </div>
 
         {inQueue && (
-          <div className="ar-dr-sec" style={{ background: '#eff6ff' }}>
-            <div style={{ fontSize: 12, color: '#1e40af', marginBottom: 8 }}>🕓 أُنشئت تلقائياً وما زالت بانتظار المراجعة.</div>
-            <button onClick={() => onConfirmReview(a.id, a.name)} disabled={busy} style={btnStyle('#16a34a', true)}>✅ تأكيد كمنطقة جديدة</button>
+          <div className="ar-dr-sec" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, background: '#f8fafc' }}>
+            <span style={{ fontSize: 12.5, color: UI.text }}>منطقة جديدة بانتظار المراجعة</span>
+            <button className="ar-btn is-primary" onClick={() => onConfirmReview(a.id, a.name)} disabled={busy}>تأكيد</button>
           </div>
         )}
-
-        <AreaOrigin areaId={a.id} token={token} />
 
         {/* حسم تعارض المحافظة — يظهر فقط إن كانت على المنطقة بشارة تعارض */}
         {a.provinceConflict && (
@@ -505,8 +602,7 @@ function AreaDrawer({ area: a, areas, provinces, subProvinces, busy, inQueue, to
 
         <SubAreas area={a} areas={areas} busy={busy} onHierarchy={onHierarchy} onOpen={onOpen} />
 
-        <div className="ar-dr-sec">
-          <div className="ar-dr-title">المحافظة — اضغط للنقل</div>
+        <Fold title="المحافظة والقسم" defaultOpen={a.provinceId == null} summary={`${provinceName(a.provinceId) ?? 'بلا محافظة'}${curSub ? ` ‹ ${curSub.name}` : ''}`}>
           <div className="ar-grid-pick">
             {provinces.map(p => (
               <button key={p.id} className={`ar-pick${p.id === a.provinceId ? ' is-on' : ''}`} title={p.name} disabled={busy}
@@ -528,10 +624,9 @@ function AreaDrawer({ area: a, areas, provinces, subProvinces, busy, inQueue, to
               </div>
             </>
           )}
-        </div>
+        </Fold>
 
-        <div className="ar-dr-sec">
-          <div className="ar-dr-title">🔀 دمجها داخل منطقة أخرى</div>
+        <Fold title="دمج مع منطقة أخرى">
           <input className="ar-input" disabled={busy} value={mergeQuery} onChange={e => setMergeQuery(e.target.value)} placeholder="اكتب اسم المنطقة..." />
           {!mergeQuery.trim() && mergeResults.length > 0 && <div style={{ margin: '9px 2px 2px', fontSize: 11, color: UI.faint }}>أسماء قريبة:</div>}
           {mergeQuery.trim() && mergeResults.length === 0 && <div style={{ padding: '9px 2px 0', fontSize: 12, color: UI.faint }}>لا توجد نتائج</div>}
@@ -542,10 +637,14 @@ function AreaDrawer({ area: a, areas, provinces, subProvinces, busy, inQueue, to
               </button>
             ))}
           </div>
-        </div>
+        </Fold>
+
+        <Fold title="مصدر المنطقة" summary={origins[a.id] ? originTitle(origins[a.id]!) : undefined}>
+          <AreaOrigin areaId={a.id} token={token} />
+        </Fold>
 
         <div style={{ padding: '14px 18px 22px' }}>
-          <button onClick={() => onDelete(a.id, a.name)} disabled={busy} style={{ ...btnStyle('#dc2626', true), width: '100%' }}>🗑️ حذف المنطقة</button>
+          <button className="ar-link" style={{ color: '#b91c1c', padding: 0 }} onClick={() => onDelete(a.id, a.name)} disabled={busy}>حذف المنطقة</button>
         </div>
       </aside>
     </>
@@ -584,18 +683,16 @@ function SubAreas({ area: a, areas, busy, onHierarchy, onOpen }: { area: Area; a
     );
   }
   return (
-    <div className="ar-dr-sec">
-      <div className="ar-dr-title">{pickParent ? 'وضعها داخل منطقة رئيسية' : `المناطق والشوارع داخلها${kids.length ? ` (${kids.length})` : ''}`}</div>
+    <Fold title="المناطق داخلها" summary={kids.length || 'لا يوجد'} defaultOpen={kids.length > 0}>
       {kids.length > 0 && (
         <>
-          <div className="ar-subs">
+          <div className="ar-subs" title={`من تُعيَّن له «${a.name}» تشمله كلها، وما يُضاف هنا لاحقاً`}>
             {kids.map(k => (
-              <span key={k.id} className="ar-sub">{k.name}
+              <span key={k.id} className="ar-sub"><button style={{ color: 'inherit', font: 'inherit' }} onClick={() => onOpen(k.id)}>{k.name}</button>
                 <button disabled={busy} title={`فصل «${k.name}»`} aria-label={`فصل ${k.name}`} onClick={() => onHierarchy({ parentId: null, childIds: [k.id] }, `فُصلت «${k.name}»`)}>✕</button>
               </span>
             ))}
           </div>
-          <div style={{ fontSize: 11.5, color: UI.muted, lineHeight: 1.6, marginBottom: 8 }}>من تُعيَّن له «{a.name}» تشمله كلها، وما يُضاف هنا لاحقاً. ولتعيين بعضها فقط أشّر الفرعيات وحدها عند المستخدم.</div>
         </>
       )}
       <input className="ar-input" disabled={busy} value={query} onChange={e => setQuery(e.target.value)}
@@ -623,7 +720,7 @@ function SubAreas({ area: a, areas, busy, onHierarchy, onOpen }: { area: Area; a
           {pickParent ? 'بل أضف مناطق داخلها' : 'هي نفسها داخل منطقة أكبر؟'}
         </button>
       )}
-    </div>
+    </Fold>
   );
 }
 
@@ -807,6 +904,8 @@ export default function AreasPage() {
   const [dragCount, setDragCount]     = useState(0);
   const [undo, setUndo]               = useState<UndoMove | null>(null);
   const [toolsOpen, setToolsOpen]     = useState(false);
+  // رئيسيات عكس المستخدمُ حالتها الافتراضية (مطوية، أو مفتوحة إن طابق البحثُ ما داخلها)
+  const [flipped, setFlipped]         = useState<Set<number>>(new Set());
 
   const checkedRef = useRef(checked);
   checkedRef.current = checked;
@@ -1260,6 +1359,7 @@ export default function AreasPage() {
     setTimeout(() => setDragCount(ids.length), 0);
   }, []);
   const chipDragEnd = useCallback(() => { setDragCount(0); setDropKey(null); dragIds.current = []; }, []);
+  const expandChip = useCallback((id: number) => setFlipped(prev => { const n = new Set(prev); if (!n.delete(id)) n.add(id); return n; }), []);
   const closeDrawer = useCallback(() => setInspectId(null), []);
   const closeReview = useCallback(() => setReviewOpen(false), []);
 
@@ -1290,33 +1390,30 @@ export default function AreasPage() {
   );
   const subById = useMemo(() => new Map(subProvinces.map(s => [s.id, s])), [subProvinces]);
   const sortedAreas = useMemo(
-    () => areas.map(a => ({ a, key: normAr(a.name) })).sort((x, y) => arCollator.compare(x.a.name, y.a.name)),
+    () => areas.map(a => ({ a, key: normAr(a.name) })).sort((x, y) => compareAreaNames(x.a.name, y.a.name)),
     [areas],
   );
   const tree = useMemo(() => areaTreeInfo(areas), [areas]);
+  const areaById = useMemo(() => new Map(areas.map(a => [a.id, a])), [areas]);
+  const queueById = useMemo(() => new Map(reviewQueue.map(x => [x.id, x])), [reviewQueue]);
+  useEffect(() => { setFlipped(new Set()); }, [q, flag]);
   const conflictCount = useMemo(() => areas.filter(a => a.provinceConflict).length, [areas]);
   const legacyCount = useMemo(() => areas.filter(a => a.userId != null).length, [areas]);
 
   const matches = useMemo(() => {
     let rows = sortedAreas;
     if (q) rows = rows.filter(r => r.key.includes(q));
+    if (flag === 'review') rows = rows.filter(r => queueById.has(r.a.id));
     if (flag === 'conflict') rows = rows.filter(r => r.a.provinceConflict);
     if (flag === 'legacy') rows = rows.filter(r => r.a.userId != null);
     return rows.map(r => r.a);
-  }, [sortedAreas, q, flag]);
+  }, [sortedAreas, q, flag, queueById]);
 
   const tileCounts = useMemo(() => {
     const counts = new Map<string, number>();
     for (const a of matches) { const k = a.provinceId == null ? 'none' : String(a.provinceId); counts.set(k, (counts.get(k) ?? 0) + 1); }
     return counts;
   }, [matches]);
-
-  // شدة لون كل محافظة تتبع عدد مناطقها الكلي (جذر تربيعي كي لا تطمس بغداد البقية).
-  const { areaTotals, maxTotal } = useMemo(() => {
-    const m = new Map<number, number>();
-    for (const a of areas) if (a.provinceId != null) m.set(a.provinceId, (m.get(a.provinceId) ?? 0) + 1);
-    return { areaTotals: m, maxTotal: Math.max(1, ...m.values()) };
-  }, [areas]);
 
   const panelSubs = useMemo(
     () => (typeof selected === 'number' ? subProvinces.filter(s => s.provinceId === selected) : [])
@@ -1337,7 +1434,12 @@ export default function AreasPage() {
     }
 
     const out: Section[] = [];
-    if (selected === 'all') {
+    if (flag === 'review') {
+      const similar = inScope.filter(a => queueById.get(a.id)?.suggestions.length);
+      const fresh = inScope.filter(a => !queueById.get(a.id)?.suggestions.length);
+      if (similar.length > 0) out.push({ key: 'similar', title: 'تشبه منطقة موجودة', areas: similar });
+      if (fresh.length > 0) out.push({ key: 'fresh', title: 'أسماء جديدة', areas: fresh });
+    } else if (selected === 'all') {
       const byProv = new Map<string, Area[]>();
       for (const a of inScope) { const k = a.provinceId == null ? 'none' : String(a.provinceId); byProv.set(k, [...(byProv.get(k) ?? []), a]); }
       for (const p of provincesSorted) {
@@ -1361,7 +1463,10 @@ export default function AreasPage() {
     }
     return { sections: out, subCounts: counts, visibleIds: out.flatMap(s => s.areas.map(a => a.id)), selectedTotal: inScope.length };
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
-  }, [matches, selected, subTab, panelSubs, provincesSorted, subById]);
+  }, [matches, selected, subTab, panelSubs, provincesSorted, subById, flag, queueById]);
+
+  // الفرعية تظهر داخل رئيسيتها فقط؛ وإن غابت رئيسيتها عن العرض (بحث/فلتر) تظهر وحدها.
+  const visibleSet = useMemo(() => new Set(visibleIds), [visibleIds]);
 
   const exactExists = useMemo(() => !!q && sortedAreas.some(r => r.key === q), [sortedAreas, q]);
 
@@ -1426,12 +1531,44 @@ export default function AreasPage() {
   const dockParents = checked.size === 0 || checkedProvinces.size > 1 ? [] : areas
     .filter(a => !a.parentId && !checked.has(a.id) && (checkedProvinces.size === 0 || a.provinceId == null || checkedProvinces.has(a.provinceId)))
     .sort((x, y) => Number(tree.kidIds(y.id).length > 0) - Number(tree.kidIds(x.id).length > 0) || compareAreaNames(x.name, y.name));
-  const panelTitle = flag === 'conflict' ? '⚠️ مناطق عليها تعارض محافظة'
-    : flag === 'legacy' ? '👤 صفوف قديمة مرتبطة بحساب'
+  const panelTitle = flag === 'review' ? 'بانتظار المراجعة'
+    : flag === 'conflict' ? 'تعارض محافظة'
+    : flag === 'legacy' ? 'مرتبطة بحساب'
     : q ? 'نتائج البحث'
     : selected === 'all' ? 'كل المحافظات'
     : selected === 'none' ? 'مناطق بلا محافظة'
     : selectedProvince?.name ?? '';
+
+  const asList = flag === 'review' || (selected === 'none' && !flag);
+  const provinceOptions = <ProvinceOptions provinces={provincesSorted} subProvinces={subProvinces} />;
+  const renderRow = (a: Area) => {
+    const item = flag === 'review' ? queueById.get(a.id) : undefined;
+    const sub = effectiveSubId(a, subById);
+    return (
+      <AreaRow key={a.id} a={a} checked={checked.has(a.id)} under={tree.parentName(a)} origin={origins[a.id]} busy={anyBusy} suggestions={item?.suggestions}
+        provinceVal={a.provinceId == null ? '__none' : sub != null ? `${a.provinceId}:${sub}` : String(a.provinceId)} options={provinceOptions}
+        onActivate={activateChip} onToggle={toggleChecked} onDragStart={chipDragStart} onDragEnd={chipDragEnd}
+        onProvince={val => { const t = parseTarget(val); moveAreas([a.id], t.provinceId, t.subProvinceId); }}
+        onLink={item && (s => linkReviewItem(a.id, s.id, a.name, s.name))} onConfirm={item && (() => confirmReviewItem(a.id, a.name))} />
+    );
+  };
+  const renderChip = (a: Area, kids: Area[], open: boolean, nested: boolean) => (
+    <AreaChip key={a.id} a={a} checked={checked.has(a.id)} flash={flashId === a.id} under={nested ? null : tree.parentName(a)}
+      kids={kids.length} kidsAlert={kids.some(k => k.provinceConflict || k.needsReview)} showOwner={flag === 'legacy'} open={open}
+      onActivate={activateChip} onToggle={toggleChecked} onExpand={expandChip} onDragStart={chipDragStart} onDragEnd={chipDragEnd} />
+  );
+  const renderArea = (a: Area) => {
+    if (a.parentId && visibleSet.has(a.parentId)) return null;
+    const kids = tree.kidIds(a.id).map(id => areaById.get(id)!).sort((x, y) => compareAreaNames(x.name, y.name));
+    const open = kids.length > 0 && (narrowed && kids.some(k => visibleSet.has(k.id))) !== flipped.has(a.id);
+    return (
+      <div key={a.id} className={`ar-chip${open ? ' is-open' : ''}`}>
+        {renderChip(a, kids, open, false)}
+        {open && <div className="ar-kidlist">{kids.map(k => renderChip(k, [], false, true))}</div>}
+      </div>
+    );
+  };
+  const freshIds = flag === 'review' ? sections.find(s => s.key === 'fresh')?.areas.map(a => a.id) ?? [] : [];
 
   return (
     <div className="ar-root">
@@ -1440,7 +1577,7 @@ export default function AreasPage() {
 
       <div className="ar-head">
         <div>
-          <h2 style={{ margin: 0, fontSize: 19, fontWeight: 700, color: '#0f172a' }}>🗺️ المحافظات والمناطق</h2>
+          <h2 style={{ margin: 0, fontSize: 19, fontWeight: 700, color: '#0f172a' }}>المحافظات والمناطق</h2>
           <div style={{ marginTop: 2, fontSize: 12, color: UI.muted }}>{provinces.length} محافظة · {areas.length} منطقة</div>
         </div>
         <div className="ar-search">
@@ -1457,7 +1594,7 @@ export default function AreasPage() {
           {search && <button className="ar-search-x" title="مسح" onClick={() => onSearchChange('')}>✕</button>}
         </div>
         <div className="ar-menu-wrap">
-          <button onClick={() => setToolsOpen(o => !o)} aria-expanded={toolsOpen} style={{ ...btnStyle('#4f46e5', true), height: 36 }}>🧰 أدوات ذكية {toolsOpen ? '▴' : '▾'}</button>
+          <button onClick={() => setToolsOpen(o => !o)} aria-expanded={toolsOpen} className="ar-btn" style={{ height: 44, padding: '0 16px', borderRadius: 12 }}>أدوات ذكية {toolsOpen ? '▴' : '▾'}</button>
           {toolsOpen && (
             <>
               <div style={{ position: 'fixed', inset: 0, zIndex: 29 }} onClick={() => setToolsOpen(false)} />
@@ -1474,41 +1611,25 @@ export default function AreasPage() {
         </div>
       </div>
 
-      {(reviewQueue.length > 0 || conflictCount > 0 || legacyCount > 0) && (
-        <div className="ar-pills">
-          {reviewQueue.length > 0 && (
-            <button className="ar-pill" onClick={() => setReviewOpen(true)} title="مناطق أُنشئت تلقائياً من ملفات/سيرفي بلا تطابق أكيد"
-              style={{ background: '#eff6ff', borderColor: '#93c5fd', color: '#1e40af' }}>
-              🕓 <b>{reviewQueue.length}</b> بانتظار المراجعة · ابدأ ←
-            </button>
-          )}
-          {conflictCount > 0 && (
-            <button className="ar-pill" onClick={() => toggleFlag('conflict')} aria-pressed={flag === 'conflict'} title="ورد اسمها في ملف بمحافظة تختلف عن المحفوظة"
-              style={flag === 'conflict' ? { background: '#dc2626', borderColor: '#dc2626', color: '#fff' } : { background: '#fef2f2', borderColor: '#fca5a5', color: '#991b1b' }}>
-              ⚠️ <b>{conflictCount}</b> تعارض محافظة{flag === 'conflict' ? ' ✕' : ''}
-            </button>
-          )}
-          {legacyCount > 0 && (
-            <button className="ar-pill" onClick={() => toggleFlag('legacy')} aria-pressed={flag === 'legacy'} title="صفوف قديمة من قبل توحيد نظام المناطق، ما زالت مرتبطة بحساب"
-              style={flag === 'legacy' ? { background: '#4338ca', borderColor: '#4338ca', color: '#fff' } : { background: '#eef2ff', borderColor: '#c7d2fe', color: '#3730a3' }}>
-              👤 <b>{legacyCount}</b> مرتبطة بحساب{flag === 'legacy' ? ' ✕' : ''}
-            </button>
-          )}
-        </div>
-      )}
+      <div className="ar-pills">
+        {([
+          ['review', reviewQueue.length, 'بانتظار المراجعة', '#3b82f6', 'مناطق أُنشئت تلقائياً من ملفات/سيرفي بلا تطابق أكيد'],
+          ['conflict', conflictCount, 'تعارض محافظة', '#ef4444', 'ورد اسمها في ملف بمحافظة تختلف عن المحفوظة'],
+          ['legacy', legacyCount, 'مرتبطة بحساب', '#94a3b8', 'صفوف قديمة من قبل توحيد نظام المناطق، ما زالت مرتبطة بحساب'],
+        ] as const).filter(([f, n]) => n > 0 || flag === f).map(([f, n, label, color, title]) => (
+          <button key={f} className={`ar-pill${flag === f ? ' is-active' : ''}`} aria-pressed={flag === f} title={title} onClick={() => toggleFlag(f)}>
+            <i style={{ background: color }} />{label}<b>{n}</b>{flag === f && <span>✕</span>}
+          </button>
+        ))}
+      </div>
 
       <div className="ar-layout">
         <div className="ar-rail">
           <div className="ar-tiles">
-            {tile('all', 'all', 'كل المحافظات', matches.length, 'ar-tile-wide', { background: UI.bg, borderColor: UI.line })}
+            {tile('all', 'all', 'كل المحافظات', matches.length, 'ar-tile-wide', {})}
             {provincesSorted.map(p => {
-              const total = areaTotals.get(p.id) ?? 0;
-              const heat = total === 0 ? 0 : Math.round(7 + 26 * Math.sqrt(total / maxTotal));
-              return tile(String(p.id), p.id, p.name, tileCounts.get(String(p.id)) ?? 0, '',
-                total === 0
-                  ? { background: UI.bg, borderColor: UI.line, color: UI.faint }
-                  : { background: `color-mix(in srgb, #4f46e5 ${heat}%, #fff)` },
-                ids => moveAreas(ids, p.id, null));
+              const total = tileCounts.get(String(p.id)) ?? 0;
+              return tile(String(p.id), p.id, p.name, tileCounts.get(String(p.id)) ?? 0, total === 0 ? 'is-zero' : '', {}, ids => moveAreas(ids, p.id, null));
             })}
             {tile('none', 'none', 'بلا محافظة', tileCounts.get('none') ?? 0, 'ar-tile-wide',
               { background: '#fffbeb', borderColor: '#fde68a', color: '#92400e' }, ids => moveAreas(ids, null, null))}
@@ -1516,7 +1637,7 @@ export default function AreasPage() {
           <div className="ar-rail-hint">
             {dragCount > 0
               ? <b style={{ color: UI.accent }}>أفلت {dragCount > 1 ? `${dragCount} مناطق` : 'المنطقة'} على المحافظة أو القسم</b>
-              : '💡 اسحب أي منطقة إلى محافظة لنقلها. اللون الأغمق = مناطق أكثر.'}
+              : 'اسحب أي منطقة إلى محافظة لنقلها.'}
           </div>
         </div>
 
@@ -1525,6 +1646,9 @@ export default function AreasPage() {
             <div style={{ fontSize: 15, fontWeight: 700, color: UI.ink }}>
               {panelTitle} <span style={{ fontSize: 12.5, fontWeight: 500, color: UI.muted }}>({visibleIds.length})</span>
             </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {flag === 'review' && reviewQueue.length > 0 && <button className="ar-btn" onClick={() => setReviewOpen(true)}>مراجعة واحدة واحدة</button>}
+            {asList && !flag && visibleIds.length > 0 && <button className="ar-btn" disabled={anyBusy} title="يسند محافظة لكل منطقة بلا محافظة من المبيعات أو الاسم" onClick={autoMatchProvinces}>مطابقة تلقائية</button>}
             {visibleIds.length > 0 && (
               <button className="ar-link" onClick={() => setChecked(prev => {
                 const next = new Set(prev);
@@ -1532,9 +1656,10 @@ export default function AreasPage() {
                 return next;
               })}>{allChecked ? 'إلغاء التحديد' : 'تحديد الكل'}</button>
             )}
+            </div>
           </div>
 
-          {panelSubs.length > 0 && (
+          {panelSubs.length > 0 && flag !== 'review' && (
             <div className="ar-tabs">
               <button className={`ar-tab${subTab === 'all' ? ' is-active' : ''}`} onClick={() => setSubTab('all')}>الكل<small>{selectedTotal}</small></button>
               {panelSubs.map(s => (
@@ -1570,21 +1695,19 @@ export default function AreasPage() {
             </div>
           )}
 
-          {sections.map(sec => (
-            <div key={sec.key} className="ar-section">
+          {sections.filter(sec => asList || sec.areas.some(a => !(a.parentId && visibleSet.has(a.parentId)))).map(sec => (
+            <div key={sec.key} className="ar-group">
               {sec.title && (
                 <div className="ar-sec">
-                  <button onClick={sec.onOpen}>{sec.title}</button>
+                  {sec.onOpen ? <button onClick={sec.onOpen}>{sec.title}</button> : <span>{sec.title}</span>}
                   <small>{sec.areas.length}</small>
                   <i />
+                  {sec.key === 'fresh' && freshIds.length > 1 && <button className="ar-link" disabled={anyBusy} onClick={() => confirmManyReview(freshIds)}>تأكيد الكل</button>}
                 </div>
               )}
-              <div className={`ar-chips${checked.size > 0 ? ' has-selection' : ''}`}>
-                {orderAreaTree(sec.areas).map(a => (
-                  <AreaChip key={a.id} a={a} checked={checked.has(a.id)} flash={flashId === a.id} origin={origins[a.id]}
-                    kids={tree.kidIds(a.id).length} under={tree.parentName(a)} onActivate={activateChip} onToggle={toggleChecked} onDragStart={chipDragStart} onDragEnd={chipDragEnd} />
-                ))}
-              </div>
+              {asList
+                ? <div className="ar-lines">{sec.areas.map(renderRow)}</div>
+                : <div className={`ar-chips${checked.size > 0 ? ' has-selection' : ''}`}>{sec.areas.map(renderArea)}</div>}
             </div>
           ))}
 
