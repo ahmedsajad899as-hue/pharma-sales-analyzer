@@ -11,10 +11,11 @@ import { loadWarehouseKeys, makeWarehouseMatcher } from '../pharmacy-analysis/wa
 const SALES_ROLES = ['office_employee', 'office_manager', 'office_hr'];
 const hasFiles = (u) => { try { return JSON.parse(u.activeFileIds || '[]').length > 0; } catch { return false; } };
 
-/** الحساب الذي تُقرأ مبيعاته: حساب المستخدم، وإلا حساب إداري في المكتب له ملفات مفعّلة. */
-export async function pickSalesAccount(officeId, userId) {
+/** الحساب الذي تُقرأ مبيعاته: حساب المستخدم، وإلا حساب إداري في المكتب له ملفات مفعّلة.
+ *  ownOnly (مدير الشركة): حسابه وحده، فلا يرى مبيعات ايتمات غيره. */
+export async function pickSalesAccount(officeId, userId, ownOnly = false) {
   const rows = await prisma.user.findMany({
-    where: { isActive: true, OR: [{ id: userId ?? -1 }, { officeId, role: { in: SALES_ROLES } }] },
+    where: { isActive: true, OR: [{ id: userId ?? -1 }, ...(ownOnly ? [] : [{ officeId, role: { in: SALES_ROLES } }])] },
     select: { id: true, username: true, displayName: true, role: true, activeFileIds: true },
     orderBy: { id: 'asc' },
   });
@@ -99,16 +100,16 @@ export async function aggregateVisits(userIds, period) {
 }
 
 /** طلبيات المذاخر + مبيعات المندوبين: عدد فقط، لا تدخل أي مجموع مبيعات */
-export async function aggregateOrders(officeId, period) {
+export async function aggregateOrders(where, period) {
   const d = dateWhere(period);
   const [orders, repSales] = await Promise.all([
     prisma.repOrder.groupBy({
-      by: ['pharmacyName', 'areaName'], where: { officeId, status: { not: 'cancelled' }, ...(d ? { orderDate: d } : {}) },
+      by: ['pharmacyName', 'areaName'], where: { ...where, status: { not: 'cancelled' }, ...(d ? { orderDate: d } : {}) },
       _count: { _all: true }, _max: { orderDate: true },
     }),
     // repOrderId: الطلبية نفسها مسجّلة في القائمتين
     prisma.repSale.groupBy({
-      by: ['pharmacyName', 'areaName'], where: { officeId, status: { not: 'cancelled' }, repOrderId: null, ...(d ? { saleDate: d } : {}) },
+      by: ['pharmacyName', 'areaName'], where: { ...where, status: { not: 'cancelled' }, repOrderId: null, ...(d ? { saleDate: d } : {}) },
       _count: { _all: true }, _max: { saleDate: true },
     }),
   ]);
@@ -120,18 +121,18 @@ export async function aggregateOrders(officeId, period) {
 // كل اسم زبون ورد في أي ملف مبيعات لحسابات المكتب، المفعّل منها وغير المفعّل — كي يُعرف
 // الاسم ويُربط قبل تفعيل الملف. عدد الصفوف هنا للترتيب لا للمجاميع (الملفات تتداخل).
 const FILE_NAMES_TTL = 10 * 60_000;
-const fileNamesCache = new Map();
-export function clearFileNames(officeId) { fileNamesCache.delete(officeId); }
-export function officeFileNames(officeId, userIds) {
-  const hit = fileNamesCache.get(officeId);
+const fileNamesCache = new Map(); // scope.key → { at, promise }
+export function clearFileNames() { fileNamesCache.clear(); }
+export function officeFileNames(key, userIds) {
+  const hit = fileNamesCache.get(key);
   if (hit && Date.now() - hit.at < FILE_NAMES_TTL) return hit.promise;
-  const entry = { at: Date.now(), promise: loadFileNames(officeId, userIds) };
-  fileNamesCache.set(officeId, entry);
-  entry.promise.catch(() => { if (fileNamesCache.get(officeId) === entry) fileNamesCache.delete(officeId); });
+  const entry = { at: Date.now(), promise: loadFileNames(key, userIds) };
+  fileNamesCache.set(key, entry);
+  entry.promise.catch(() => { if (fileNamesCache.get(key) === entry) fileNamesCache.delete(key); });
   return entry.promise;
 }
 
-async function loadFileNames(officeId, userIds) {
+async function loadFileNames(key, userIds) {
   if (!userIds.length) return [];
   const t0 = Date.now();
   const [rows, keys] = await Promise.all([
@@ -150,6 +151,6 @@ async function loadFileNames(officeId, userIds) {
     loadWarehouseKeys().catch(() => new Set()),
   ]);
   const isWarehouse = makeWarehouseMatcher(keys);
-  console.log(`[client-registry] file names office=${officeId} groups=${rows.length} ${Date.now() - t0}ms`);
+  console.log(`[client-registry] file names scope=${key} groups=${rows.length} ${Date.now() - t0}ms`);
   return rows.map(r => ({ name: r.name, areaName: r.area, ch: r.ch, n: r.n, last: r.last?.getTime?.() ?? 0, warehouse: isWarehouse(r.name) }));
 }

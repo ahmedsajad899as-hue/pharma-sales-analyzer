@@ -1,7 +1,7 @@
 /**
- * قاعدة الزبائن (صيدليات + مذاخر):
- *   /api/client-registry      — موظف المكتب (مكتبه هو)، ميزة اشتراك client_registry
- *   /api/sa/client-registry   — السوبر أدمن (?officeId=)
+ * قاعدة الزبائن العامة (صيدليات + أطباؤها + مذاخر المكتب):
+ *   /api/client-registry      — المكاتب ومدراء الشركات، ميزة اشتراك client_registry: عرض وإضافة وتعديل
+ *   /api/sa/client-registry   — السوبر أدمن (?officeId= اختياري): + المصادر والدمج والسجل
  */
 import { Router } from 'express';
 import prisma from '../../lib/prisma.js';
@@ -20,37 +20,54 @@ const wrap = (fn) => async (req, res) => {
   }
 };
 
-function mount(router, ctxOf) {
+function mount(router, ctxOf, admin = false) {
   const on = (method, path, fn) => router[method](path, wrap(async (req, res) => {
     const out = await fn(await ctxOf(req), req);
     res.json({ success: true, ...(out ?? {}) });
   }));
   on('get', '/', (c, req) => {
-    if (req.query.fresh === '1') svc.refresh(c.officeId);
-    return svc.overview(c.officeId, c.userId, req.query);
+    if (req.query.fresh === '1') svc.refresh();
+    return svc.overview(c, req.query);
   });
-  on('get', '/unlinked', c => svc.unlinked(c.officeId));
-  on('get', '/duplicates', c => svc.duplicates(c.officeId));
-  on('get', '/warehouses', (c, req) => svc.warehouses(c.officeId, c.userId, req.query));
-  on('put', '/warehouses/:id', (c, req) => svc.updateWarehouse(c.officeId, req.params.id, req.body));
-  on('post', '/link', (c, req) => svc.linkName(c.officeId, c.userId, req.body));
-  on('delete', '/names/:id', (c, req) => svc.unlinkName(c.officeId, req.params.id));
-  on('post', '/bulk', (c, req) => svc.bulk(c.officeId, c.userId, req.body));
-  on('post', '/merge', (c, req) => svc.merge(c.officeId, c.userId, req.body ?? {}));
-  on('post', '/not-same', (c, req) => svc.notSame(c.officeId, req.body ?? {}));
-  on('post', '/', (c, req) => svc.create(c.officeId, c.userId, req.body));
-  on('get', '/:id', (c, req) => svc.profile(c.officeId, c.userId, req.params.id, req.query));
-  on('put', '/:id', (c, req) => svc.update(c.officeId, c.userId, req.params.id, req.body));
-  on('post', '/:id/unmerge', (c, req) => svc.unmerge(c.officeId, c.userId, req.params.id));
+  on('get', '/unlinked', c => svc.unlinked(c));
+  on('get', '/doctors', () => svc.doctors());
+  on('post', '/doctors', (c, req) => svc.saveDoctor(c, null, req.body));
+  on('put', '/doctors/:id', (c, req) => svc.saveDoctor(c, req.params.id, req.body));
+  on('get', '/warehouses', (c, req) => svc.warehouses(c, req.query));
+  on('put', '/warehouses/:id', (c, req) => svc.updateWarehouse(c, req.params.id, req.body));
+  on('post', '/link', (c, req) => svc.linkName(c, req.body));
+  on('delete', '/names/:id', (c, req) => svc.unlinkName(c, req.params.id));
+  on('post', '/bulk', (c, req) => svc.bulk(c, req.body));
+  on('post', '/', (c, req) => svc.create(c, req.body));
+  // ما يغيّر القاعدة المشتركة على الجميع: السوبر أدمن وحده
+  if (admin) {
+    on('get', '/duplicates', () => svc.duplicates());
+    on('post', '/merge', (c, req) => svc.merge(c, req.body));
+    on('post', '/not-same', (_c, req) => svc.notSame(req.body));
+    on('post', '/:id/unmerge', (c, req) => svc.unmerge(c, req.params.id));
+    on('get', '/doctors/duplicates', () => svc.doctorDuplicates());
+    on('post', '/doctors/merge', (c, req) => svc.mergeDoctors(c, req.body));
+    on('post', '/doctors/not-same', (_c, req) => svc.notSameDoctors(req.body));
+    on('post', '/doctors/:id/unmerge', (c, req) => svc.unmergeDoctor(c, req.params.id));
+    on('get', '/sources', c => svc.sources(c));
+    on('post', '/ingest', (c, req) => svc.ingest(c, req.body));
+    on('post', '/imports', (c, req) => svc.importFile(c, req.body));
+    on('delete', '/imports/:id', (_c, req) => svc.deleteImport(req.params.id));
+    on('get', '/history', (_c, req) => svc.history(req.query));
+    on('post', '/history/:id/undo', (_c, req) => svc.undo(req.params.id));
+  }
+  on('get', '/:id', (c, req) => svc.profile(c, req.params.id, req.query));
+  on('put', '/:id', (c, req) => svc.update(c, req.params.id, req.body));
   return router;
 }
 
+const ROLES = new Set(['office_employee', 'office_manager', 'office_hr', 'company_manager']);
 export const userRouter = mount(Router(), async (req) => {
-  if (req.user?.role !== 'office_employee') throw new svc.ClientError('قاعدة الزبائن لموظف المكتب فقط', 403);
-  const u = await prisma.user.findUnique({ where: { id: req.user.id }, select: { isActive: true, officeId: true, permissions: true } });
-  if (!u?.isActive || !userFeatureOn(u, FEATURE_KEY, { optIn: true })) throw new svc.ClientError('صفحة «قاعدة الزبائن» غير مفعّلة لحسابك', 403);
-  if (u.officeId == null) throw new svc.ClientError('حسابك غير مرتبط بمكتب', 400);
-  return { officeId: u.officeId, userId: req.user.id };
+  const u = await prisma.user.findUnique({ where: { id: req.user.id }, select: { isActive: true, role: true, officeId: true, permissions: true } });
+  if (!ROLES.has(u?.role)) throw new svc.ClientError('قاعدة الزبائن للمكاتب ومدراء الشركات', 403);
+  if (!u.isActive || !userFeatureOn(u, FEATURE_KEY, { optIn: true })) throw new svc.ClientError('صفحة «قاعدة الزبائن» غير مفعّلة لحسابك', 403);
+  if (u.officeId == null && u.role !== 'company_manager') throw new svc.ClientError('حسابك غير مرتبط بمكتب', 400);
+  return { sa: false, role: u.role, officeId: u.officeId, userId: req.user.id };
 });
 
 const sa = Router();
@@ -60,6 +77,5 @@ sa.get('/offices', wrap(async (_req, res) => {
 }));
 export const saRouter = mount(sa, async (req) => {
   const officeId = Number(req.query.officeId);
-  if (!Number.isInteger(officeId) || officeId <= 0) throw new svc.ClientError('اختر المكتب', 400);
-  return { officeId, userId: null };
-});
+  return { sa: true, role: 'super_admin', userId: null, officeId: Number.isInteger(officeId) && officeId > 0 ? officeId : null };
+}, true);

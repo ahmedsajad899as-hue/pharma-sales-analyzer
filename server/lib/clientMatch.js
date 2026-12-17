@@ -11,7 +11,6 @@
 
 import { pharmacyKey } from './pharmacyKey.js';
 import { normalizeArabic } from './itemResolver.js';
-import { similarity } from './fuzzyMatch.js';
 
 export const EMPTY_REF = Object.freeze({ key: '', parentKey: '', province: null, vague: true });
 
@@ -20,32 +19,86 @@ export const clientNameKey = (name) => pharmacyKey(name);
 
 export const nameSlot = (nameKey, areaKey) => `${nameKey}|${areaKey}`;
 
-const squash = (s) => s.replace(/\s+/g, '');
-const digitsOf = (s) => (s.match(/\d+/g) || []).join(',');
+// المقارنة تُستدعى ملايين المرات: أجزاء الاسم تُحسب مرة، والبعيد يُرفض قبل حساب المسافة
+const partsMemo = new Map();
+function partsOf(key) {
+  let p = partsMemo.get(key);
+  if (p) return p;
+  const tokens = key.split(' '), flat = tokens.join('');
+  let bits = 0;
+  for (let i = 0; i < flat.length; i++) bits |= 1 << (flat.charCodeAt(i) & 31);
+  p = { flat, tokens, sorted: [...tokens].sort().join(' '), digits: (key.match(/\d+/g) || []).join(','), bits };
+  if (partsMemo.size > 60000) partsMemo.clear();
+  partsMemo.set(key, p);
+  return p;
+}
+const bitCount = (x) => { let n = 0; for (; x; x &= x - 1) n++; return n; };
+let rowA = new Uint16Array(64), rowB = new Uint16Array(64);
+/** مسافة التحرير إن لم تتجاوز max، وإلا max + 1 */
+function editDistance(a, b, max) {
+  const n = b.length;
+  if (n + 1 > rowA.length) { rowA = new Uint16Array(n * 2); rowB = new Uint16Array(n * 2); }
+  let prev = rowA, cur = rowB;
+  for (let j = 0; j <= n; j++) prev[j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    const ch = a.charCodeAt(i - 1);
+    let best = cur[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const v = ch === b.charCodeAt(j - 1) ? prev[j - 1] : 1 + Math.min(prev[j], cur[j - 1], prev[j - 1]);
+      cur[j] = v;
+      if (v < best) best = v;
+    }
+    if (best > max) return max + 1;
+    [prev, cur] = [cur, prev];
+  }
+  return prev[n];
+}
 
-/** تشابه مفتاحي اسمين 0..1 — للاقتراح فقط */
-export function nameScore(a, b) {
+/** تشابه مفتاحي اسمين 0..1 — للاقتراح فقط. ما يقل عن min يعود 0 */
+export function nameScore(a, b, min = 0) {
   if (!a || !b) return 0;
   if (a === b) return 1;
-  if (digitsOf(a) !== digitsOf(b)) return 0; // «النور 1» ≠ «النور 2»
-  const sa = squash(a), sb = squash(b);
-  if (sa === sb) return 0.97;
-  const ta = a.split(' '), tb = b.split(' ');
-  if (ta.length === tb.length && [...ta].sort().join(' ') === [...tb].sort().join(' ')) return 0.95;
-  let s = similarity(sa, sb);
+  const x = partsOf(a), y = partsOf(b);
+  if (x.digits !== y.digits) return 0; // «النور 1» ≠ «النور 2»
+  if (x.flat === y.flat) return 0.97;
+  if (x.sorted === y.sorted) return 0.95;
+  if (min > 0.94) return 0;
+  let s = 0;
   // «سر الدواء» ⊂ «سر الدواء الجديدة»: كلمات كاملة محتواة
-  const [short, long] = ta.length <= tb.length ? [ta, tb] : [tb, ta];
-  if (short.join('').length >= 4 && short.every(t => long.includes(t))) s = Math.max(s, 0.75);
-  return Math.min(s, 0.94);
+  const [short, long] = x.tokens.length <= y.tokens.length ? [x, y] : [y, x];
+  if (short.flat.length >= 4 && short.tokens.every(t => long.tokens.includes(t))) s = 0.75;
+  const len = Math.max(x.flat.length, y.flat.length);
+  const max = Math.floor((1 - Math.max(min, s)) * len + 1e-9);
+  const atLeast = Math.max(Math.abs(x.flat.length - y.flat.length), bitCount(x.bits & ~y.bits), bitCount(y.bits & ~x.bits));
+  if (atLeast <= max) {
+    const d = editDistance(x.flat, y.flat, max);
+    if (d <= max) s = Math.max(s, 1 - d / len);
+  }
+  return s < min ? 0 : Math.min(s, 0.94);
 }
 
 /** علاقة منطقتين: same | related (رئيسية/فرعية) | vague (إحداهما لا تحدد مكاناً) | far | other (محافظة أخرى) */
 export function areaRelation(a, b) {
+  if (a.province && b.province && a.province !== b.province) return 'other'; // منطقتان بالاسم نفسه في محافظتين
   if (a.key === b.key && (a.key || a.province === b.province)) return 'same';
-  if (a.province && b.province && a.province !== b.province) return 'other';
   if (a.key && b.key && (a.parentKey === b.key || b.parentKey === a.key)) return 'related';
   if (a.vague || b.vague) return 'vague';
   return 'far';
+}
+
+export const makeRootOf = (byId) => (id) => {
+  let c = byId.get(id);
+  for (let i = 0; c?.mergedIntoId && i < 20; i++) c = byId.get(c.mergedIntoId) ?? null;
+  return c ?? null;
+};
+/** officeId = 0: القرار لكل المكاتب */
+export const decisionSlot = (officeId, nameKey, areaKey) => `${officeId || 0}#${nameSlot(nameKey, areaKey)}`;
+
+/** نسخة تُضاف إليها سجلات مؤقتة (معاينة الإدخال) دون مسّ الفهرس المخبّأ */
+export function cloneIndex(index) {
+  const lists = (m) => new Map([...m].map(([k, v]) => [k, [...v]]));
+  const byId = new Map(index.byId);
+  return { ...index, byId, rootOf: makeRootOf(byId), byKey: lists(index.byKey), byToken: lists(index.byToken), byArea: lists(index.byArea) };
 }
 
 /**
@@ -55,17 +108,12 @@ export function areaRelation(a, b) {
  */
 export function buildClientIndex(clients, names, refOf) {
   const byId = new Map(clients.map(c => [c.id, c]));
-  const rootOf = (id) => {
-    let c = byId.get(id);
-    for (let i = 0; c?.mergedIntoId && i < 20; i++) c = byId.get(c.mergedIntoId) ?? null;
-    return c ?? null;
-  };
-  const index = { byId, rootOf, byKey: new Map(), byToken: new Map(), byArea: new Map(), decisions: new Map() };
+  const index = { byId, rootOf: makeRootOf(byId), byKey: new Map(), byToken: new Map(), byArea: new Map(), decisions: new Map() };
   for (const c of clients) addToIndex(index, c, refOf(c.areaName, c.province));
   for (const n of names) {
     const k = clientNameKey(n.rawName);
     if (!k) continue;
-    index.decisions.set(nameSlot(k, refOf(n.areaName).key), n);
+    index.decisions.set(decisionSlot(n.officeId, k, refOf(n.areaName).key), n);
   }
   return index;
 }
@@ -97,20 +145,22 @@ const rootsOf = (index, entries) => {
 /**
  * @returns {{ status: 'linked', client, via: 'saved'|'exact' } | { status: 'ignored' } | { status: 'unknown', ambiguous: boolean }}
  */
-export function resolveClient(index, rawName, ref) {
+export function resolveClient(index, rawName, ref, officeId = 0) {
   const key = clientNameKey(rawName);
   if (!key) return { status: 'unknown', ambiguous: false };
-  const saved = index.decisions.get(nameSlot(key, ref.key));
+  const saved = (officeId ? index.decisions.get(decisionSlot(officeId, key, ref.key)) : null) ?? index.decisions.get(decisionSlot(0, key, ref.key));
+  const found = (c, via) => (c.status === 'removed' ? { status: 'ignored' } : { status: 'linked', client: c, via });
   if (saved) {
     if (saved.clientId == null) return { status: 'ignored' };
     const c = index.rootOf(saved.clientId);
-    if (c) return { status: 'linked', client: c, via: 'saved' };
+    if (c) return found(c, 'saved');
   }
   const cands = index.byKey.get(key) ?? [];
   for (const rel of ['same', 'related']) {
     const roots = rootsOf(index, cands.filter(e => areaRelation(ref, e.ref) === rel));
-    if (roots.length === 1) return { status: 'linked', client: roots[0], via: 'exact' };
-    if (roots.length > 1) return { status: 'unknown', ambiguous: true };
+    const live = roots.filter(c => c.status !== 'removed');
+    if (live.length === 1 || (roots.length && !live.length)) return found(live[0] ?? roots[0], 'exact');
+    if (live.length > 1) return { status: 'unknown', ambiguous: true };
   }
   return { status: 'unknown', ambiguous: false };
 }
@@ -126,22 +176,22 @@ export const SUGGEST_FLOOR = 0.58;
 export function suggestClients(index, rawName, ref, limit = 4) {
   const key = clientNameKey(rawName);
   if (!key) return [];
-  const pool = new Map();
-  const take = (e) => pool.set(`${e.id}|${e.key}|${e.ref.key}`, e);
+  const pool = new Set();
+  const take = (e) => pool.add(e);
   for (const t of new Set(key.split(' '))) for (const e of index.byToken.get(t) ?? []) take(e);
   for (const e of index.byArea.get(ref.key) ?? []) take(e);
   if (ref.parentKey) for (const e of index.byArea.get(ref.parentKey) ?? []) take(e);
 
   const best = new Map(); // root id → اقتراح
-  for (const e of pool.values()) {
+  for (const e of pool) {
     const rel = areaRelation(ref, e.ref);
     const f = AREA_FACTOR[rel];
     if (!f) continue;
-    const ns = nameScore(key, e.key);
+    const ns = nameScore(key, e.key, SUGGEST_FLOOR / f);
     const score = ns * f;
     if (score < SUGGEST_FLOOR) continue;
     const root = index.rootOf(e.id);
-    if (!root) continue;
+    if (!root || root.status === 'removed') continue;
     const cur = best.get(root.id);
     if (!cur || score > cur.score) best.set(root.id, { id: root.id, score, nameScore: ns, relation: rel });
   }
@@ -192,39 +242,54 @@ export function planSeed(index, rows, refOf) {
   return { links, creates };
 }
 
-/** أزواج يُحتمل أنها صيدلية واحدة مسجّلة مرتين: اسم شديد الشبه في نفس المنطقة، أو نفس الاسم بموقعين متقاربين. */
-export function findDuplicatePairs(index, clients, refOf, { distance = () => null, limit = 300 } = {}) {
-  const live = clients.filter(c => !c.mergedIntoId);
+/**
+ * أزواج يُحتمل أنها صيدلية واحدة مسجّلة مرتين: اسم شديد الشبه في نفس المنطقة، أو متقارب مع موقع أو هاتف واحد.
+ * @param phonesOf (client) => أرقامه الموحّدة
+ */
+export async function findDuplicatePairs(index, clients, refOf, { distance = () => null, phonesOf = () => [], limit = 500 } = {}) {
+  const live = clients.filter(c => !c.mergedIntoId && c.status !== 'removed');
   const liveIds = new Map(live.map(c => [c.id, c]));
-  const seen = new Set();
-  const out = [];
+  const byPhone = new Map();
+  for (const c of live) for (const p of phonesOf(c)) push(byPhone, p, c);
+  const seen = new Set(), out = [];
+  let i = 0;
   for (const a of live) {
+    if (++i % 200 === 0) await new Promise(r => setImmediate(r)); // لا يُحجز الخادم عن غيره
     const key = clientNameKey(a.name);
     if (!key) continue;
     const ref = refOf(a.areaName, a.province);
-    const pool = new Map();
-    for (const t of new Set(key.split(' '))) for (const e of index.byToken.get(t) ?? []) pool.set(e.id, e);
-    for (const e of index.byArea.get(ref.key) ?? []) pool.set(e.id, e);
-    for (const e of pool.values()) {
+    const pool = new Set();
+    for (const t of new Set(key.split(' '))) for (const e of index.byToken.get(t) ?? []) pool.add(e);
+    for (const e of index.byArea.get(ref.key) ?? []) pool.add(e);
+    const mates = new Set();
+    for (const p of phonesOf(a)) for (const c of byPhone.get(p)) {
+      mates.add(c.id);
+      pool.add({ id: c.id, key: clientNameKey(c.name), ref: refOf(c.areaName, c.province) });
+    }
+    for (const e of pool) {
       const b = liveIds.get(e.id);
       if (!b || b.id === a.id) continue;
-      const pair = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
-      if (seen.has(pair)) continue;
-      seen.add(pair);
-      if ((a.notSameIds ?? []).includes(b.id) || (b.notSameIds ?? []).includes(a.id)) continue;
       const rel = areaRelation(ref, e.ref);
       if (rel === 'other') continue;
-      const ns = nameScore(key, e.key);
-      if (ns < 0.75) continue;
-      const m = distance(a, b);
+      const phone = mates.has(b.id); // رقم واحد واسمان متقاربان = صيدلية واحدة غالباً
+      let m;
+      if (rel === 'far' && !phone) { m = distance(a, b); if (m == null || m > 150) continue; }
+      const ns = nameScore(key, e.key, phone ? 0.6 : 0.75);
+      if (!ns) continue;
+      const pair = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
+      if (seen.has(pair) || (a.notSameIds ?? []).includes(b.id) || (b.notSameIds ?? []).includes(a.id)) continue;
+      if (m === undefined) m = distance(a, b);
       const close = m != null && m <= 150;
       if (m != null && m > 1500 && !(rel === 'same' && ns === 1)) continue; // موقعان متباعدان = صيدليتان
-      const ok = (rel === 'same' || rel === 'related') ? ns >= 0.8 || close : close || (rel === 'vague' && ns >= 0.97);
+      const ok = phone || close || (rel === 'same' || rel === 'related' ? ns >= 0.8 : rel === 'vague' && ns >= 0.97);
       if (!ok) continue;
-      out.push({ a: a.id, b: b.id, score: Math.round(ns * 100) / 100, relation: rel, meters: m == null ? null : Math.round(m) });
+      seen.add(pair);
+      // يُدمج جماعياً: فرق مسافات فقط، أو دليل ثانٍ غير الاسم (الهاتف أو الموقع نفسه)
+      const sure = (rel === 'same' && ns >= 0.97) || (phone && ns >= 0.75) || (m != null && m <= 60 && ns >= 0.85);
+      out.push({ phone, sure, a: a.id, b: b.id, score: Math.round(ns * 100) / 100, relation: rel, meters: m == null ? null : Math.round(m) });
     }
   }
-  return out.sort((x, y) => (y.meters != null && y.meters <= 150 ? 1 : 0) - (x.meters != null && x.meters <= 150 ? 1 : 0) || y.score - x.score).slice(0, limit);
+  return out.sort((x, y) => y.sure - x.sure || y.score - x.score).slice(0, limit);
 }
 
 export const looksLikeHospital = (name) => /(^|\s)(ال)?(مستشفي|مشفي|مركز|مستوصف)(\s|$)/.test(normalizeArabic(name));

@@ -1,5 +1,5 @@
 /**
- * قاعدة الزبائن — عرض مشترك بين صفحة موظف المكتب ولوحة السوبر أدمن.
+ * قاعدة الزبائن — قاعدة واحدة لكل المكاتب. العرض مشترك بين صفحة المكاتب والشركات ولوحة السوبر أدمن.
  * لكل صيدلية سجل واحد باسم ثابت، تُجمع تحته المبيعات والإرجاع والزيارات والطلبيات
  * من كل الملفات وقت القراءة. لا يُعدَّل أي ملف ولا يُخفى أي مبيع.
  */
@@ -7,6 +7,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import ClientProfile, { EditForm } from './ClientProfile';
 import ClientsMap from './ClientsMap';
 import CoverageTab, { StateFilter } from './CoverageTab';
+import { DoctorsTab } from './DoctorsTab';
+import { HistoryTab, SourcesTab } from './SourcesTab';
 import { DuplicatesTab, UnlinkedTab, WarehousesTab } from './ReviewTabs';
 import { Call, CHANNEL_LABEL, Channel, Client, day, fold, inCoverage, isSold, isVisited, KIND_LABEL, Modal, money, netIqd, num, Overview, RegistryCtx } from './shared';
 import './client-registry.css';
@@ -18,7 +20,7 @@ interface Props {
   /** officeId=… للسوبر أدمن */
   query?: string;
 }
-type Tab = 'list' | 'coverage' | 'map' | 'unlinked' | 'duplicates' | 'warehouses';
+type Tab = 'list' | 'doctors' | 'sources' | 'history' | 'coverage' | 'map' | 'unlinked' | 'duplicates' | 'warehouses';
 const STATES: [StateFilter, string][] = [
   ['all', 'الكل'], ['sold', 'تم البيع لها'], ['unsold', 'بلا مبيع'], ['visited', 'تمت زيارتها'], ['unvisited', 'بلا زيارة'],
   ['field', 'وصلها المندوبون'], ['noloc', 'بلا موقع'], ['closed', 'مغلقة'],
@@ -119,7 +121,7 @@ export default function ClientRegistryView({ base, headers, query = '' }: Props)
         'الاسم': c.name, 'النوع': KIND_LABEL[c.kind], 'المحافظة': c.province ?? '', 'المنطقة': c.areaName ?? '', 'العنوان': c.address ?? '', 'الهاتف': c.phone ?? '', 'صاحبها': c.ownerName ?? '',
         ...Object.fromEntries((Object.keys(CHANNEL_LABEL) as Channel[]).map(k => [`${CHANNEL_LABEL[k]} (د.ع)`, Math.round(c.ch?.[k]?.iqd ?? 0)])),
         'الصافي (د.ع)': Math.round(netIqd(c)), 'آخر مبيع': iso(c.last), 'الزيارات': c.visits ?? 0, 'آخر زيارة': iso(c.lastVisit),
-        'خط العرض': c.lat ?? '', 'خط الطول': c.lng ?? '', 'الحالة': c.status === 'closed' ? 'مغلقة' : 'مفتوحة', 'أسماء أخرى': c.aka.join('، '),
+        'خط العرض': c.lat ?? '', 'خط الطول': c.lng ?? '', 'الحالة': c.status === 'closed' ? 'مغلقة' : 'مفتوحة', 'الأطباء': c.doctors, 'أسماء أخرى': c.aka.join('، '),
       })));
       const wb = XLSX.utils.book_new();
       wb.Workbook = { Views: [{ RTL: true }] };
@@ -128,10 +130,14 @@ export default function ClientRegistryView({ base, headers, query = '' }: Props)
     } catch (e) { fail(e); }
   };
 
-  const ctx = useMemo(() => ({ call, period, clients, provinces: PROVINCES, open, changed, fail }), [call, period, clients, open, changed, fail]);
+  const ctx = useMemo(() => ({ call, period, clients, provinces: PROVINCES, manage: !!data?.caps.manage, open, changed, fail }), [call, period, clients, data?.caps.manage, open, changed, fail]);
   const TABS: [Tab, string, number | null][] = [
-    ['list', 'الزبائن', clients.length], ['coverage', 'التغطية', null], ['map', 'الخريطة', null],
-    ['unlinked', 'غير مربوطة', data?.unlinkedNames ?? null], ['duplicates', 'تكرار محتمل', null], ['warehouses', 'المذاخر', null],
+    ['list', 'الصيدليات', clients.length], ['doctors', 'الأطباء', data?.doctorsTotal ?? null], ['coverage', 'التغطية', null], ['map', 'الخريطة', null],
+    ...(data?.caps.manage ? [['sources', 'المصادر', null]] as [Tab, string, null][] : []),
+    ['unlinked', 'غير مربوطة', data?.unlinkedNames ?? null],
+    ...(data?.caps.manage ? [['duplicates', 'تكرار محتمل', null]] as [Tab, string, null][] : []),
+    ...(data?.caps.warehouses ? [['warehouses', 'المذاخر', null]] as [Tab, string, null][] : []),
+    ...(data?.caps.manage ? [['history', 'السجل', null]] as [Tab, string, null][] : []),
   ];
   const monthSelect = (k: 'from' | 'to', label: string) => (
     <select className="cr-input" aria-label={label} value={range[k]} onChange={e => setRange(r => ({ ...r, [k]: e.target.value }))}>
@@ -143,7 +149,7 @@ export default function ClientRegistryView({ base, headers, query = '' }: Props)
   if (!data) {
     return <div className="cr"><div className="cr-card">{err
       ? <><div className="cr-err">{err}</div><button className="cr-btn" style={{ marginTop: 10 }} onClick={() => load()}>إعادة المحاولة</button></>
-      : <span className="cr-muted">جاري تحميل القاعدة… أول مرة تُبنى من السيرفيات فتأخذ وقتاً أطول.</span>}</div></div>;
+      : <span className="cr-muted">جاري تحميل القاعدة… أول مرة تُبنى من كل السيرفيات فتأخذ وقتاً أطول.</span>}</div></div>;
   }
   return (
     <RegistryCtx.Provider value={ctx}>
@@ -160,7 +166,7 @@ export default function ClientRegistryView({ base, headers, query = '' }: Props)
           <button className="cr-btn" disabled={loading} onClick={() => load(true)}>{loading ? 'جاري التحديث…' : 'تحديث'}</button>
           {msg && <span className="cr-toast" role="status">✓ {msg}</span>}
           <span className="cr-grow" />
-          <span className="cr-muted">{data.account ? `المبيعات من الملفات المفعّلة في ${data.account.own ? 'حسابك' : `حساب ${data.account.name}`}` : 'لا ملفات مبيعات مفعّلة في المكتب — فعّلها من صفحة الرفع'}</span>
+          <span className="cr-muted">{data.accounts.length ? `المبيعات من الملفات المفعّلة في ${data.accounts[0].own ? 'حسابك' : `حساب ${data.accounts.map(a => a.name).join('، ')}`}` : 'لا ملفات مبيعات مفعّلة — تُفعَّل من صفحة الرفع'}</span>
         </div>
         {err && <div className="cr-err" role="alert">{err}</div>}
 
@@ -177,14 +183,14 @@ export default function ClientRegistryView({ base, headers, query = '' }: Props)
               </select>
               <span className="cr-grow" />
               <button className="cr-btn" disabled={!rows.length} onClick={exportXlsx}>تصدير إكسل</button>
-              <button className="cr-btn primary" onClick={() => setAdding(true)}>+ زبون جديد</button>
+              <button className="cr-btn primary" onClick={() => setAdding(true)}>+ صيدلية</button>
             </div>
             <div className="cr-row" style={{ marginBottom: 10 }}>
               {STATES.map(([id, label]) => <button key={id} className={`cr-btn${state === id ? ' on' : ''}`} onClick={() => { setState(id); setLimit(PAGE); }}>{label} <small>{num(scoped.filter(matches[id]).length)}</small></button>)}
             </div>
             <div className="cr-table-wrap">
               <table className="cr-table">
-                <thead><tr><th>الزبون</th><th>المنطقة</th><th>صافي المبيعات</th><th>آخر مبيع</th><th>الزيارات</th><th className="cr-hide-m">الموقع</th></tr></thead>
+                <thead><tr><th>الزبون</th><th>المنطقة</th><th>صافي المبيعات</th><th>آخر مبيع</th><th>الزيارات</th><th className="cr-hide-m">الأطباء</th><th className="cr-hide-m">الموقع</th></tr></thead>
                 <tbody>
                   {rows.slice(0, limit).map(c => (
                     <tr key={c.id}>
@@ -196,10 +202,11 @@ export default function ClientRegistryView({ base, headers, query = '' }: Props)
                         {c.ch && <div className="cr-sub">{(Object.keys(CHANNEL_LABEL) as Channel[]).filter(k => c.ch?.[k]).map(k => CHANNEL_LABEL[k]).join(' · ')}</div>}</td>
                       <td className="n">{day(c.last)}</td>
                       <td className="n">{c.visits ? <>{num(c.visits)}<div className="cr-sub">{day(c.lastVisit)}</div></> : '—'}</td>
+                      <td className="cr-hide-m n">{c.doctors || '—'}</td>
                       <td className="cr-hide-m">{c.lat != null ? 'محدد' : <span className="cr-muted">بلا موقع</span>}</td>
                     </tr>
                   ))}
-                  {!rows.length && <tr><td colSpan={6} className="cr-muted">لا زبائن بهذا الاختيار.</td></tr>}
+                  {!rows.length && <tr><td colSpan={7} className="cr-muted">لا زبائن بهذا الاختيار.</td></tr>}
                 </tbody>
               </table>
             </div>
@@ -207,6 +214,9 @@ export default function ClientRegistryView({ base, headers, query = '' }: Props)
           </div>
         )}
         {tab === 'coverage' && <CoverageTab data={data} province={province} setProvince={setProvince} goTo={goTo} />}
+        {tab === 'doctors' && <DoctorsTab province={province} />}
+        {tab === 'sources' && <SourcesTab goToReview={() => setTab('unlinked')} />}
+        {tab === 'history' && <HistoryTab />}
         {tab === 'map' && <ClientsMap rows={inPlace} />}
         {tab === 'unlinked' && <UnlinkedTab />}
         {tab === 'duplicates' && <DuplicatesTab />}

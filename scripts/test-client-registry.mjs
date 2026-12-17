@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   buildClientIndex, findDuplicatePairs, looksLikeHospital, nameScore, planSeed, resolveClient, suggestClients,
 } from '../server/lib/clientMatch.js';
+import { buildDoctorIndex, findDoctorDuplicates, planDoctors } from '../server/lib/doctorRegistryMatch.js';
 import { normalizeAreaName } from '../server/lib/itemResolver.js';
 
 const AREAS = { 'الحارثية': 'بغداد', 'المنصور': 'بغداد', 'الدورة': 'بغداد', 'الطعمة': 'بغداد', 'الزبير': 'البصرة' };
@@ -76,12 +77,43 @@ assert.deepEqual(plan.creates.map(c => c.refs.map(r => r.refId)), [[10, 20], [11
 
 // 8) التكرار: متشابهان في نفس المنطقة، لا متباعدان، ولا من قيل إنهما مختلفان
 const dup = [client(1, 'ابن سينا', 'المنصور'), client(2, 'ابن سيناء', 'المنصور'), client(3, 'ابن سينا', 'الحارثية'), client(4, 'بابل', 'المنصور')];
-const pairs = (list, distance) => findDuplicatePairs(buildClientIndex(list, [], refOf), list, refOf, { distance }).map(p => [p.a, p.b].sort().join('-'));
-assert.deepEqual(pairs(dup), ['1-2']);
+const pairs = async (list, distance) => (await findDuplicatePairs(buildClientIndex(list, [], refOf), list, refOf, { distance })).map(p => [p.a, p.b].sort().join('-'));
+assert.deepEqual(await pairs(dup), ['1-2']);
 const near = [client(1, 'زهرة بغداد', 'المنصور'), client(2, 'زهراء بغداد', 'المنصور')];
-assert.deepEqual([pairs(near), pairs(near, () => 5000)], [['1-2'], []], 'اسمان متشابهان بموقعين متباعدين = صيدليتان');
-assert.deepEqual(pairs(dup, (a, b) => (a.id + b.id === 4 ? 40 : null)).sort(), ['1-2', '1-3'], 'نفس الاسم بموقعين متقاربين');
-assert.deepEqual(pairs([{ ...dup[0], notSameIds: [2] }, dup[1]]), []);
+assert.deepEqual([await pairs(near), await pairs(near, () => 5000)], [['1-2'], []], 'اسمان متشابهان بموقعين متباعدين = صيدليتان');
+assert.deepEqual((await pairs(dup, (a, b) => (a.id + b.id === 4 ? 40 : null))).sort(), ['1-2', '1-3'], 'نفس الاسم بموقعين متقاربين');
+assert.deepEqual(await pairs([{ ...dup[0], notSameIds: [2] }, dup[1]]), []);
 
 assert.ok(looksLikeHospital('مستشفى اليرموك') && !looksLikeHospital('صيدلية المركزية'));
+// 9) قرار المكتب يخصه وحده، والقرار العام لكل المكاتب، والمحذوف مُتجاهَل لا مجهول
+const scoped = buildClientIndex([...clients, client(9, 'المحذوفة', 'المنصور', { status: 'removed' })], [
+  { rawName: 'النور', areaName: 'بغداد', clientId: 2, officeId: 1 },
+  { rawName: 'النور', areaName: 'بغداد', clientId: 3, officeId: 2 },
+  { rawName: 'صاحبنا', areaName: 'الدورة', clientId: 4, officeId: 0 },
+  { rawName: 'صاحبنا', areaName: 'الدورة', clientId: null, officeId: 2 },
+], refOf);
+const at = (n, a, office) => idOf(resolveClient(scoped, n, refOf(a), office));
+assert.deepEqual([at('النور', 'بغداد', 1), at('النور', 'بغداد', 2), at('النور', 'بغداد', 3)], [2, 3, 'unknown']);
+assert.deepEqual([at('صاحبنا', 'الدورة', 1), at('صاحبنا', 'الدورة', 2)], [4, 'ignored']);
+assert.equal(at('المحذوفة', 'المنصور'), 'ignored');
+
+// 10) المؤكد في التكرار: هاتف أو موقع واحد؛ ومحافظتان مختلفتان لا تُقترحان
+const pairOf = async (list, opt) => findDuplicatePairs(buildClientIndex(list, [], refOf), list, refOf, opt);
+assert.equal((await pairOf(near))[0].sure, false);
+assert.equal((await pairOf(near, { phonesOf: () => ['1'] }))[0].sure, true);
+assert.equal((await pairOf(near, { distance: () => 20 }))[0].sure, true);
+assert.equal((await pairOf([client(1, 'زهرة بغداد', 'المنصور'), client(2, 'زهراء بغداد', 'الحارثية')], { phonesOf: () => ['1'] })).length, 1, 'هاتف واحد ومنطقتان');
+assert.equal((await pairOf([client(1, 'ابن سينا', 'المنصور'), client(2, 'ابن سينا', 'الزبير')], { phonesOf: () => ['1'] })).length, 0);
+
+// 11) الأطباء: الاسم + المنطقة أو الصيدلية + اختصاص لا يتعارض
+const doc = (refId, name, specialty, areaName, cl = []) => ({ source: 'survey', refId, name, specialty, areaName, ref: refOf(areaName), clients: cl });
+const dp = planDoctors(buildDoctorIndex([]), [
+  doc(1, 'د. احمد علي', 'باطنية', 'المنصور'), doc(2, 'أحمد علي', null, 'منصور'), doc(3, 'احمد علي', 'اسنان', 'المنصور'),
+  doc(4, 'احمد علي', 'باطنية', 'الزبير'), doc(5, 'منى كريم', 'جلدية', 'الدورة', [7]), doc(6, 'د منى كريم', 'جلدية', 'المنصور', [7]), doc(7, 'د.', null, 'الدورة'),
+]);
+assert.deepEqual(dp.creates.map(c => c.refs.map(r => r.refId)), [[1, 2], [3], [4], [5, 6]]);
+const view = (id, name, specialty, clientIds) => ({ id, name, specialty, ref: refOf('المنصور'), clientIds, notSameIds: [] });
+const dd = findDoctorDuplicates([view(1, 'اياد داود سلمان', 'جلدية', [1]), view(2, 'اياد داوود سلمان', 'جلدية', [1]), view(3, 'احمد علي', 'اسنان', []), view(4, 'احمد علي', 'باطنية', [])]);
+assert.deepEqual(dd.map(p => [p.a, p.b, p.sure, p.clash]), [[1, 2, true, false], [3, 4, false, true]]);
+
 console.log('test-client-registry: OK');

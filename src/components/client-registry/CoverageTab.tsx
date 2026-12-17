@@ -53,7 +53,7 @@ export default function CoverageTab({ data, province, setProvince, goTo }: {
   return (
     <>
       <div className="cr-tiles four">
-        <button className="cr-tile" onClick={() => goTo('all')}><span>الصيدليات في {province || 'العراق'}</span><b>{num(all.total)}</b><span>حسب السيرفي وما أُضيف</span></button>
+        <button className="cr-tile" onClick={() => goTo('all')}><span>الصيدليات في {province || 'العراق'}</span><b>{num(all.total)}</b><span>المسجلة في القاعدة</span></button>
         <button className="cr-tile" onClick={() => goTo('sold')}><span>تم البيع لها</span><b>{num(all.sold)}</b><span>{pct(all.sold, all.total)} تغطية المبيعات</span></button>
         <button className="cr-tile" onClick={() => goTo('unsold')}><span>متبقٍّ بلا مبيع</span><b>{num(all.total - all.sold)}</b><span>{pct(all.total - all.sold, all.total)}</span></button>
         <button className="cr-tile" onClick={() => goTo('visited')}><span>تمت زيارتها</span><b>{num(all.visited)}</b><span>{pct(all.visited, all.total)} تغطية الزيارات</span></button>

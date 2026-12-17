@@ -65,7 +65,7 @@ export default function ClientsMap({ rows }: { rows: Client[] }) {
         <span className="cr-muted">{num(located.length)} صيدلية محددة الموقع من {num(base.length)} — بلا موقع: {num(base.length - located.length)}</span>
       </div>
       <div className="cr-map" ref={div} />
-      <div className="cr-muted">المواقع من سيرفي المندوبين أو ما حُدِّد يدوياً. اضغط أي نقطة لفتح ملف الصيدلية.</div>
+      <div className="cr-muted">المواقع من سيرفي المندوبين والملفات المرفوعة وما حُدِّد يدوياً. اضغط أي نقطة لفتح ملف الصيدلية.</div>
     </div>
   );
 }

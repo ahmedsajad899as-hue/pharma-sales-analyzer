@@ -4177,14 +4177,15 @@ model RepSurveyCampaign {
 }
 
 // ════════════════════════════════════════════════════════════════════════════
-// قاعدة الزبائن الموحدة — سجل ثابت لكل صيدلية في المكتب (lib/clientRegistry.js).
+// قاعدة الزبائن الموحدة — سجل ثابت واحد للتطبيق كله (مثل أسماء المناطق) لكل صيدلية
+// وكل طبيب مرتبط بصيدلية (lib/clientRegistry.js). تعتمدها كل المكاتب، وتضيف عليها
+// المكاتب والشركات، والسوبر أدمن يدمج ويتراجع عن أي تغيير (RegisteredClientLog).
 // لا يُكتب شيء في المبيعات/الزيارات/السيرفي: الربط بالاسم + المنطقة وقت القراءة.
-// الموقع والهاتف والعنوان الفارغة هنا تُقرأ من السيرفيات المرتبطة (RegisteredClientRef)،
-// وما يُكتب هنا يغلبها. المذاخر ليست هنا — سجلها OrderWarehouse («قاعدة المذاخر»).
+// الموقع والهاتف والعنوان الفارغة هنا تُقرأ من المصادر المرتبطة (السيرفي، سيرفي
+// المندوب، الملفات المستوردة)، وما يُكتب هنا يغلبها. المذاخر ليست هنا — OrderWarehouse.
 // ════════════════════════════════════════════════════════════════════════════
 model RegisteredClient {
   id           Int      @id @default(autoincrement())
-  officeId     Int
   kind         String   @default("pharmacy") // pharmacy | hospital | other
   name         String
   areaName     String?
@@ -4195,10 +4196,11 @@ model RegisteredClient {
   notes        String?
   latitude     Float?
   longitude    Float?
-  status       String   @default("active") // active | closed
+  status       String   @default("active") // active | closed | removed (ليس زبوناً — يبقى الصف للتراجع)
   mergedIntoId Int? // دُمج في سجل آخر — الصف يبقى فيُفك الدمج بإفراغه
   notSameIds   Int[]    @default([]) // «ليسا نفس الصيدلية» — لا يُقترح دمجهما ثانيةً
-  source       String   @default("manual") // survey | field | files | manual
+  source       String   @default("manual") // survey | field | files | import | manual
+  importId     Int? // الملف المستورد الذي أنشأه
   createdById  Int?
   updatedById  Int?
   createdAt    DateTime @default(now())
@@ -4207,30 +4209,30 @@ model RegisteredClient {
   refs  RegisteredClientRef[]
   names RegisteredClientName[]
 
-  @@index([officeId])
   @@index([mergedIntoId])
+  @@index([importId])
   @@map("registered_clients")
 }
 
 // صف السيرفي الذي يخص هذا الزبون: survey = MasterSurveyPharmacy.id، field = RepFieldSurveyEntry.id
 model RegisteredClientRef {
   id       Int    @id @default(autoincrement())
-  officeId Int
   source   String // survey | field
   refId    Int
   clientId Int
 
   client RegisteredClient @relation(fields: [clientId], references: [id], onDelete: Cascade)
 
-  @@unique([officeId, source, refId])
+  @@unique([source, refId])
   @@index([clientId])
   @@map("registered_client_refs")
 }
 
-// قرار مؤكَّد: هذا الاسم بهذه المنطقة (كما يرد في الملفات) = هذا الزبون. clientId فارغ = ليس صيدلية، لا يُسأل عنه.
+// قرار مؤكَّد: هذا الاسم بهذه المنطقة (كما يرد في الملفات) = هذا الزبون. clientId فارغ = ليس زبوناً.
+// officeId = 0 لكل المكاتب؛ رقم مكتب حين لا تحدد المنطقة مكاناً («النور — بغداد») أو استثناه المكتب لنفسه.
 model RegisteredClientName {
   id          Int      @id @default(autoincrement())
-  officeId    Int
+  officeId    Int      @default(0)
   nameKey     String // pharmacyKey(rawName)
   areaKey     String   @default("")
   rawName     String
@@ -4244,4 +4246,96 @@ model RegisteredClientName {
   @@unique([officeId, nameKey, areaKey])
   @@index([clientId])
   @@map("registered_client_names")
+}
+
+// طبيب مرتبط بصيدلية. صيدلياته تُستنتج من مصادره (RegisteredDoctorRef) وقت القراءة، وclientId اختيار يدوي.
+model RegisteredDoctor {
+  id           Int      @id @default(autoincrement())
+  name         String
+  specialty    String?
+  areaName     String?
+  phone        String?
+  notes        String?
+  clientId     Int?
+  status       String   @default("active") // active | removed
+  mergedIntoId Int?
+  notSameIds   Int[]    @default([])
+  source       String   @default("manual") // survey | field | account | import | manual
+  createdById  Int?
+  updatedById  Int?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  refs RegisteredDoctorRef[]
+
+  @@index([clientId])
+  @@index([mergedIntoId])
+  @@map("registered_doctors")
+}
+
+// survey = MasterSurveyDoctor، field = RepFieldSurveyEntry، account = Doctor، import = RegisteredImportRow
+model RegisteredDoctorRef {
+  id       Int    @id @default(autoincrement())
+  source   String
+  refId    Int
+  doctorId Int
+
+  doctor RegisteredDoctor @relation(fields: [doctorId], references: [id], onDelete: Cascade)
+
+  @@unique([source, refId])
+  @@index([doctorId])
+  @@map("registered_doctor_refs")
+}
+
+// ملف أسماء رفعه السوبر أدمن (صيدليات و/أو أطباء). صفوفه مصدر يُربط وقت القراءة؛ حذف الملف يزيل أثره.
+model RegisteredImport {
+  id        Int      @id @default(autoincrement())
+  fileName  String
+  rowCount  Int      @default(0)
+  createdAt DateTime @default(now())
+
+  rows RegisteredImportRow[]
+
+  @@map("registered_imports")
+}
+
+model RegisteredImportRow {
+  id          Int     @id @default(autoincrement())
+  importId    Int
+  name        String? // الصيدلية — فارغ = صف طبيب فقط
+  areaName    String?
+  province    String?
+  address     String?
+  phone       String?
+  ownerName   String?
+  notes       String?
+  latitude    Float?
+  longitude   Float?
+  doctorName  String?
+  specialty   String?
+  doctorPhone String?
+  clientId    Int? // قرار لهذا الصف وحده (منطقته لا تحدد مكاناً فلا يصلح قراراً عاماً)
+  skipped     Boolean @default(false)
+
+  import RegisteredImport @relation(fields: [importId], references: [id], onDelete: Cascade)
+
+  @@index([importId])
+  @@map("registered_import_rows")
+}
+
+// كل تغيير على القاعدة المشتركة: من ومتى وماذا كان — والسوبر أدمن يتراجع عنه.
+model RegisteredClientLog {
+  id        Int       @id @default(autoincrement())
+  kind      String // client | doctor
+  action    String // create | update | merge | link | ingest
+  title     String
+  targetId  Int?
+  before    Json?
+  after     Json?
+  userId    Int? // فارغ = السوبر أدمن
+  createdAt DateTime  @default(now())
+  undoneAt  DateTime?
+
+  @@index([createdAt])
+  @@map("registered_client_logs")
 }

@@ -1,9 +1,9 @@
-/** «قاعدة الزبائن» في لوحة السوبر أدمن — أي مكتب. */
+/** «قاعدة الزبائن» في لوحة السوبر أدمن — القاعدة واحدة، واختيار المكتب يحدد مبيعات وزيارات من تُعرض. */
 import { useCallback, useEffect, useState } from 'react';
 import { useSuperAdmin } from '../../context/SuperAdminContext';
 import ClientRegistryView from '../../components/client-registry/ClientRegistryView';
 
-const KEY = 'sa_client_registry_office';
+const KEY = 'sa_client_registry_scope';
 
 export default function ClientRegistrySaPage() {
   const { token } = useSuperAdmin();
@@ -15,7 +15,7 @@ export default function ClientRegistrySaPage() {
       .then(j => {
         const list: { id: number; name: string }[] = j.offices ?? [];
         setOffices(list);
-        setOfficeId(o => (list.some(x => x.id === o) ? o : list.length === 1 ? list[0].id : ''));
+        setOfficeId(o => (list.some(x => x.id === o) ? o : ''));
       }).catch(() => setOffices([]));
   }, [headers]);
   return (
@@ -24,11 +24,11 @@ export default function ClientRegistrySaPage() {
         <strong>قاعدة الزبائن</strong>
         <select value={officeId} onChange={e => { const v = e.target.value ? Number(e.target.value) : ''; setOfficeId(v); localStorage.setItem(KEY, String(v)); }}
           style={{ padding: '6px 10px', borderRadius: 8, border: '1px solid #d1d5db' }}>
-          <option value="">اختر المكتب…</option>
+          <option value="">مبيعات كل المكاتب</option>
           {offices.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
         </select>
       </div>
-      {officeId !== '' && <ClientRegistryView key={officeId} base="/api/sa/client-registry" headers={headers} query={`officeId=${officeId}`} />}
+      <ClientRegistryView key={officeId} base="/api/sa/client-registry" headers={headers} query={officeId === '' ? '' : `officeId=${officeId}`} />
     </div>
   );
 }

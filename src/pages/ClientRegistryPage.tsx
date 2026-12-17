@@ -1,4 +1,4 @@
-/** «قاعدة الزبائن» — موظف المكتب (مكتبه). ميزة اشتراك client_registry. */
+/** «قاعدة الزبائن» — القاعدة المشتركة لكل المكاتب، بمبيعات وزيارات من يفتحها. ميزة اشتراك client_registry. */
 import ClientRegistryView from '../components/client-registry/ClientRegistryView';
 import { getAuthToken } from '../lib/authStorage';
 

@@ -6,13 +6,15 @@ export interface Client {
   id: number; kind: 'pharmacy' | 'hospital' | 'other'; name: string;
   areaName: string | null; areaLabel: string | null; province: string | null;
   address: string | null; phone: string | null; ownerName: string | null;
-  lat: number | null; lng: number | null; locSource: 'manual' | 'field' | null;
-  inSurvey: boolean; inField: boolean; status: 'active' | 'closed'; closedReason: string | null;
+  lat: number | null; lng: number | null; locSource: 'manual' | 'field' | 'import' | null;
+  inSurvey: boolean; inField: boolean; inImport: boolean; doctors: number; status: 'active' | 'closed'; closedReason: string | null;
   source: string; hasNotes: boolean; aka: string[];
   ch?: Partial<Record<Channel, Stat>>; last?: number; visits?: number; lastVisit?: number; orders?: number;
 }
 export interface Overview {
-  account: { id: number; name: string; own: boolean } | null;
+  caps: { manage: boolean; warehouses: boolean };
+  accounts: { id: number; name: string; own: boolean }[];
+  doctorsTotal: number;
   months: string[]; clients: Client[];
   totals: Record<'linked' | 'unlinked' | 'warehouses' | 'ignored' | 'noName', Stat> & { undatedRows: number };
   unlinkedNames: number; visitsLinked: number; visitsUnlinked: number;
@@ -25,6 +27,8 @@ interface Ctx {
   period: string;
   clients: Client[];
   provinces: string[];
+  /** السوبر أدمن: دمج وحذف ومصادر وسجل */
+  manage: boolean;
   open: (id: number) => void;
   /** بعد أي حفظ: يعيد تحميل القائمة في الخلفية */
   changed: (msg?: string) => void;
@@ -34,7 +38,7 @@ export const RegistryCtx = createContext<Ctx>(null as unknown as Ctx);
 export const useRegistry = () => useContext(RegistryCtx);
 
 export const CHANNEL_LABEL: Record<Channel, string> = { office: 'المكتب', mercato: 'ميركاتو', condition: 'اللكوديشن', returns: 'إرجاع' };
-export const SOURCE_LABEL: Record<string, string> = { ...CHANNEL_LABEL, visits: 'زيارات', orders: 'طلبيات' };
+export const SOURCE_LABEL: Record<string, string> = { ...CHANNEL_LABEL, visits: 'زيارات', orders: 'طلبيات', doctors: 'صيدليات الأطباء', import: 'ملفات مرفوعة' };
 export const KIND_LABEL: Record<Client['kind'], string> = { pharmacy: 'صيدلية', hospital: 'مستشفى / مركز', other: 'أخرى' };
 
 export const soldRows = (c: Client) => (c.ch?.office?.n ?? 0) + (c.ch?.mercato?.n ?? 0) + (c.ch?.condition?.n ?? 0);

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { LocationEditor, PointMap } from './ClientsMap';
+import { DoctorForm } from './DoctorsTab';
 import { Channel, CHANNEL_LABEL, Client, ClientPicker, day, KIND_LABEL, Modal, money, num, Stat, useRegistry } from './shared';
 
 interface ProfileData {
@@ -12,15 +13,17 @@ interface ProfileData {
   recent: { id: number; day: string; item: string; qty: number; iqd: number; ch: Channel; rep: string | null }[];
   visits: { id: number; date: string; notes: string | null; rep: string | null; items: string[] }[];
   orders: { id: string; type: 'order' | 'repSale'; date: string; warehouse: string | null; status: string; by: string | null; lines: { itemName: string; quantity: number }[] }[];
-  field: { id: number; name: string; areaName: string; lat: number; lng: number; accuracy: number | null; notes: string | null; closedReason: string | null; createdAt: string; confirmedAt: string | null; photoUrl: string | null; by: string | null }[];
+  field: { id: number; name: string; areaName: string; notes: string | null; closedReason: string | null; createdAt: string; confirmedAt: string | null; photoUrl: string | null; by: string | null }[];
   survey: { id: number; name: string; areaName: string | null; notes: string | null; isActive: boolean }[];
-  doctors: { name: string; specialty: string | null }[];
+  files: { id: number; name: string | null; areaName: string | null; notes: string | null }[];
+  doctors: { id: number; name: string; specialty: string | null; phone: string | null }[];
 }
 const ORDER_STATUS: Record<string, string> = { pending: 'معلّقة', prepared: 'مجهّزة', confirmed: 'مؤكدة', cancelled: 'ملغاة' };
 const place = (x: { areaName: string | null; province?: string | null }) => [x.areaName, x.province !== x.areaName ? x.province : null].filter(Boolean).join(' — ') || 'بلا منطقة';
 
 export default function ClientProfile({ id, onClose }: { id: number; onClose: () => void }) {
-  const { call, period, changed, fail } = useRegistry();
+  const { call, period, changed, fail, manage } = useRegistry();
+  const [addDoctor, setAddDoctor] = useState(false);
   const [p, setP] = useState<ProfileData | null>(null);
   const [err, setErr] = useState('');
   const [mode, setMode] = useState<'view' | 'edit' | 'merge'>('view');
@@ -37,6 +40,7 @@ export default function ClientProfile({ id, onClose }: { id: number; onClose: ()
   const notes = [
     ...(c.notes ? [{ k: 'n', t: c.notes, by: 'القاعدة' }] : []),
     ...p.survey.filter(s => s.notes).map(s => ({ k: `s${s.id}`, t: s.notes!, by: 'السيرفي' })),
+    ...p.files.filter(f => f.notes).map(f => ({ k: `i${f.id}`, t: f.notes!, by: 'ملف مرفوع' })),
     ...p.field.filter(f => f.notes).map(f => ({ k: `f${f.id}`, t: f.notes!, by: f.by ?? 'مندوب' })),
   ];
   return (
@@ -51,7 +55,8 @@ export default function ClientProfile({ id, onClose }: { id: number; onClose: ()
           {c.inField && <span className="cr-tag">سجّلها المندوبون ميدانياً</span>}
           <span className="cr-grow" />
           <button className={`cr-btn${mode === 'edit' ? ' on' : ''}`} onClick={() => setMode(m => (m === 'edit' ? 'view' : 'edit'))}>تعديل</button>
-          <button className={`cr-btn${mode === 'merge' ? ' on' : ''}`} onClick={() => setMode(m => (m === 'merge' ? 'view' : 'merge'))}>دمج زبون آخر فيه</button>
+          {manage && <button className={`cr-btn${mode === 'merge' ? ' on' : ''}`} onClick={() => setMode(m => (m === 'merge' ? 'view' : 'merge'))}>دمج زبون آخر فيه</button>}
+          {manage && <button className="cr-btn danger" onClick={() => { if (confirm(`حذف «${c.name}» من القاعدة عند كل المكاتب؟ مبيعاته تبقى في المجموع، ويُتراجع عنه من السجل.`)) call(`/${c.id}`, 'PUT', { status: 'removed' }).then(() => { changed('حُذف'); onClose(); }).catch(e => setErr(e.message)); }}>حذف</button>}
         </div>
         <div className="cr-muted" style={{ marginTop: 6 }}>
           {[c.ownerName && `صاحبها: ${c.ownerName}`, c.phone && `هاتف: ${c.phone}`, c.address && `العنوان: ${c.address}`].filter(Boolean).join(' · ') || 'لا هاتف ولا عنوان مسجّل'}
@@ -81,7 +86,7 @@ export default function ClientProfile({ id, onClose }: { id: number; onClose: ()
             <PointMap lat={c.lat} lng={c.lng} />
             <div className="cr-row" style={{ marginTop: 8 }}>
               <a className="cr-btn" style={{ textDecoration: 'none' }} href={`https://www.google.com/maps?q=${c.lat},${c.lng}`} target="_blank" rel="noreferrer">خرائط Google</a>
-              <span className="cr-muted">{c.locSource === 'manual' ? 'حُدِّد يدوياً' : 'من سيرفي المندوب'}</span>
+              <span className="cr-muted">{c.locSource === 'manual' ? 'حُدِّد يدوياً' : c.locSource === 'import' ? 'من ملف مرفوع' : 'من سيرفي المندوب'}</span>
             </div>
           </> : <div className="cr-muted">لا موقع بعد. يُحدَّد من «تعديل»، أو تلقائياً حين يسجّلها مندوب في السيرفي.</div>}
         </div>
@@ -140,13 +145,15 @@ export default function ClientProfile({ id, onClose }: { id: number; onClose: ()
             {p.seenAs.map(s => <span key={`${s.name}|${s.areaName}`} className="cr-tag">{s.name}{s.areaName ? ` · ${s.areaName}` : ''}</span>)}
             {!p.seenAs.length && <span className="cr-muted">لم يرد في ملف أو زيارة ضمن الفترة.</span>}
           </div>
-          {p.saved.length > 0 && <><div className="cr-muted" style={{ margin: '10px 0 6px' }}>ربطتها أنت (✕ يفكّ الربط):</div>
+          {p.saved.length > 0 && <><div className="cr-muted" style={{ margin: '10px 0 6px' }}>ربطها المستخدمون (✕ يفكّ الربط):</div>
             <div className="cr-row">{p.saved.map(s => <span key={s.id} className="cr-tag x">{s.name}{s.areaName ? ` · ${s.areaName}` : ''}<button aria-label={`فك ربط ${s.name}`} onClick={() => act(() => call(`/names/${s.id}`, 'DELETE'), 'فُكّ الربط')}>✕</button></span>)}</div></>}
-          {c.merged.length > 0 && <><div className="cr-muted" style={{ margin: '10px 0 6px' }}>زبائن مدموجون فيه (✕ يفكّ الدمج):</div>
-            <div className="cr-row">{c.merged.map(m => <span key={m.id} className="cr-tag x">{m.name}{m.areaName ? ` · ${m.areaName}` : ''}<button aria-label={`فك دمج ${m.name}`} onClick={() => act(() => call(`/${m.id}/unmerge`, 'POST'), 'فُكّ الدمج')}>✕</button></span>)}</div></>}
+          {c.merged.length > 0 && <><div className="cr-muted" style={{ margin: '10px 0 6px' }}>زبائن مدموجون فيه{manage ? ' (✕ يفكّ الدمج)' : ''}:</div>
+            <div className="cr-row">{c.merged.map(m => <span key={m.id} className="cr-tag x">{m.name}{m.areaName ? ` · ${m.areaName}` : ''}{manage && <button aria-label={`فك دمج ${m.name}`} onClick={() => act(() => call(`/${m.id}/unmerge`, 'POST'), 'فُكّ الدمج')}>✕</button>}</span>)}</div></>}
         </div>
         <div className="cr-card">
-          <h4>السيرفي والأطباء القريبون</h4>
+          <div className="cr-row" style={{ marginBottom: 8 }}><h4 style={{ margin: 0 }}>الأطباء المرتبطون ({p.doctors.length})</h4><span className="cr-grow" /><button className="cr-btn" onClick={() => setAddDoctor(true)}>+ طبيب</button></div>
+          <div className="cr-row" style={{ marginBottom: 10 }}>{p.doctors.map(d => <span key={d.id} className="cr-tag" title={d.phone ?? ''}>{d.name}{d.specialty ? ` · ${d.specialty}` : ''}</span>)}{!p.doctors.length && <span className="cr-muted">لا طبيب مرتبط بها.</span>}</div>
+          <h4>السيرفي</h4>
           {p.field.map(f => (
             <div key={f.id} style={{ fontSize: 12.5, marginBottom: 6 }}>
               {f.by ?? 'مندوب'} سجّلها «{f.name}» في {f.areaName} بتاريخ {day(f.createdAt)}{f.confirmedAt ? ` · أُكّدت ${day(f.confirmedAt)}` : ''}{f.closedReason ? ` · ${f.closedReason}` : ''}
@@ -154,9 +161,9 @@ export default function ClientProfile({ id, onClose }: { id: number; onClose: ()
             </div>
           ))}
           {!p.field.length && <div className="cr-muted" style={{ marginBottom: 6 }}>لم يسجّلها مندوب ميدانياً بعد.</div>}
-          <div className="cr-row">{p.doctors.map((d, i) => <span key={i} className="cr-tag">{d.name}{d.specialty ? ` · ${d.specialty}` : ''}</span>)}</div>
         </div>
       </div>
+      {addDoctor && <DoctorForm doctor={null} client={c} onClose={() => setAddDoctor(false)} onSaved={m => { setAddDoctor(false); changed(m); load(); }} />}
     </Modal>
   );
 }
