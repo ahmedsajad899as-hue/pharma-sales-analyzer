@@ -35,6 +35,8 @@ for (const [k, a, b] of [same[0], same[1], same[2], same[4], same[19], same[20],
 for (const i of [11, 12, 13, 18]) assert.notEqual(await level(D(same[i][1]), D(same[i][2])), 'sure', same[i].join(' / '));
 assert.notEqual(await level(D('احمد علي', 'الدورة', { specialty: 'اسنان' }), D('احمد علي', 'الدورة', { specialty: 'باطنية' })), 'sure');
 
+assert.equal(await level(D('سعد كريم', 'الدورة', { specialty: 'اسنان' }), D('سعد كريم حسن', 'الدورة', { specialty: 'اسنان' })), 'likely', 'الاختصاص لا يجعل الاسم الناقص مؤكداً');
+
 // 3) يجب ألا يظهر
 for (const [k, a, b] of [
   ['doctor', 'احمد علي', 'احمد كاظم'], ['doctor', 'احمد علي حسن', 'حيدر سعد كريم'], ['doctor', 'زينب محمد', 'علي محمد'], ['doctor', 'سارة كريم', 'حيدر كريم'],

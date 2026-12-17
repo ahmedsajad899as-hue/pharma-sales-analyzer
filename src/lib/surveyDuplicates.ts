@@ -6,7 +6,7 @@
  * الدرجة = تشابه الاسم، يرفعها الهاتف أو الصيدلية المشتركة أو قرب الموقع، ويخفضها اختلاف الاختصاص أو المنطقة.
  */
 import { areaKey } from './areaTree';
-import { normName } from './surveyFormat';
+import { metersBetween, normName } from './surveyFormat';
 
 export type DupLevel = 'sure' | 'likely' | 'weak';
 export interface DupEntry {
@@ -188,8 +188,6 @@ interface Row { e: DupEntry; n: Name; norm: string; area: string; root: string; 
 const phoneKey = (p?: string | null) => { const d = fold(p ?? '').replace(/\D/g, ''); return d.length >= 8 ? d.slice(-10) : ''; };
 const M_PER_DEG = 111195, RAD = Math.PI / 180;
 const GRID_COS = Math.cos(33 * RAD); // شبكة المربعات: مقياس واحد لكل العراق، وإلا انزاح الشرق بتغيّر الشمال
-const metersBetween = (a: DupEntry, b: DupEntry) =>
-  Math.round(Math.hypot((a.longitude - b.longitude) * Math.cos(((a.latitude + b.latitude) / 2) * RAD), a.latitude - b.latitude) * M_PER_DEG);
 
 const rowMemo = new WeakMap<DupEntry, { links: Record<string, DupAreaLink>; row: Row }>();
 function toRow(e: DupEntry, links: Record<string, DupAreaLink>): Row {
@@ -244,7 +242,7 @@ function compare(a: Row, b: Row): DupPair | null {
   if (!doctor && meters <= 60) score += 0.08; else if (!doctor && meters <= 150) score += 0.04;
   if (sameSpec) score += 0.04;
   if (specialtyClash) score -= 0.15;
-  if (raw < 0.9) score = Math.min(score, 0.92); // القرائن وحدها لا تجعل اسمين مختلفين «شبه مؤكد»
+  if (raw <= 0.9) score = Math.min(score, 0.92); // القرائن وحدها لا تجعل اسمين مختلفين «شبه مؤكد»
   score = Math.min(1, score);
   if (score < WEAK) return null;
   return {

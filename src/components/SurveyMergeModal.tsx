@@ -1,12 +1,10 @@
 /** دمج عدة سجلات من سيرفي المندوب في اسم واحد: يختار المستخدم الاسم والمنطقة والموقع، والباقي يُجمع. */
 import { useMemo, useState } from 'react';
 import type { Entry } from '../pages/RepFieldSurveyPage';
+import { fmtMeters, metersBetween } from '../lib/surveyFormat';
+import SurveyDistances from './SurveyDistances';
 import SurveyDoctorGroups, { doctorMerges, type DoctorGroup, type DoctorMerge } from './SurveyDoctorGroups';
 
-const metersBetween = (a: Entry, b: Entry) => {
-  const r = Math.PI / 180, x = (b.longitude - a.longitude) * r * Math.cos(((a.latitude + b.latitude) / 2) * r), y = (b.latitude - a.latitude) * r;
-  return Math.round(Math.hypot(x, y) * 6371000);
-};
 const FAR_M = 300;
 const uniq = (l: (string | null | undefined)[]) => [...new Set(l.map(x => x?.trim()).filter(Boolean) as string[])];
 
@@ -36,6 +34,7 @@ export default function SurveyMergeModal({ rows, doctorsOf, pharmaciesOf, onRemo
   const phRows = pharmacies.filter(p => phPicked.has(p.key));
   const phName = phTyped ?? phRows.reduce((a, p) => (p.name.length > a.length ? p.name : a), ''); // الأكمل هو الافتراضي
   const phEntries = phRows.flatMap(p => p.entry ?? []);
+  const phShown = phEntries.length > 1 ? phEntries : pharmacies.flatMap(p => p.entry ?? []);
   const phSpread = phEntries.length > 1 ? Math.max(...phEntries.map(e => metersBetween(phEntries[0], e))) : 0;
   const phAreas = uniq(phEntries.map(e => e.areaName));
   const togglePh = (key: string) => setPhPicked(s => { const n = new Set(s); if (!n.delete(key)) n.add(key); return n; });
@@ -77,12 +76,13 @@ export default function SurveyMergeModal({ rows, doctorsOf, pharmaciesOf, onRemo
                   <b>{r.name}</b>
                   <small>{[r.areaName, r.specialty, r.repName, !isDoctor && `${doctorsOf(r.id).length} طبيب`, r.notes].filter(Boolean).join(' · ')}</small>
                 </button>
-                <label className="rfs-merge-loc"><input type="radio" name="rfs-merge-loc" checked={locationId === r.id} onChange={() => setLocation(r.id)} /> موقعه{r.id !== place.id && <small> ({metersBetween(place, r).toLocaleString('en-US')} م)</small>}</label>
+                <label className="rfs-merge-loc"><input type="radio" name="rfs-merge-loc" checked={locationId === r.id} onChange={() => setLocation(r.id)} /> موقعه{r.id !== place.id && <small> (يبعد {fmtMeters(metersBetween(place, r))})</small>}</label>
                 <a href={`https://www.google.com/maps?q=${r.latitude},${r.longitude}`} target="_blank" rel="noreferrer">عرض</a>
                 {rows.length > 2 && <button type="button" className="btn btn--secondary btn--sm" onClick={() => onRemove(r.id)}>استبعاد</button>}
               </div>
             ))}
           </div>
+          <SurveyDistances entries={rows} label={rows.length === 2 ? 'البعد بين الاسمين' : 'البعد بين الأسماء'} />
           <div className="rfs-form-grid">
             <label>الاسم النهائي<input className="form-input" value={name} maxLength={200} onChange={e => setName(e.target.value)} /></label>
             <label>المنطقة<select className="form-input" value={areaName} onChange={e => setArea(e.target.value)}>{areas.map(a => <option key={a}>{a}</option>)}</select></label>
@@ -101,6 +101,7 @@ export default function SurveyMergeModal({ rows, doctorsOf, pharmaciesOf, onRemo
                   {p.entry && <a href={`https://www.google.com/maps?q=${p.entry.latitude},${p.entry.longitude}`} target="_blank" rel="noreferrer">عرض</a>}
                 </div>
               ))}
+              <SurveyDistances entries={phShown} label={phShown.length === 2 ? 'البعد بين الصيدليتين' : phEntries.length > 1 ? 'البعد بين الصيدليات المحددة' : 'البعد بين الصيدليات'} />
               {phRows.length > 1 && <label>الاسم النهائي للصيدلية<input className="form-input" value={phName} maxLength={200} onChange={e => setPhTyped(e.target.value)} /></label>}
             </div>
           )}

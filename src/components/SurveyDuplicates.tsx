@@ -5,8 +5,9 @@
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type { Entry } from '../pages/RepFieldSurveyPage';
 import { areaKey, compareAreaNames } from '../lib/areaTree';
-import { fmtShortDate, mapsUrl, normName } from '../lib/surveyFormat';
+import { fmtMeters, fmtShortDate, mapsUrl, normName } from '../lib/surveyFormat';
 import { findSurveyPairs, groupPairs, pairId, type DupAreaLink, type DupGroup, type DupLevel, type DupPair, type DupScan } from '../lib/surveyDuplicates';
+import SurveyDistances from './SurveyDistances';
 import { SurveyDetail, SurveyName } from './SurveyListRow';
 
 interface Ignored { a: number; b: number; by: string | null; at: string }
@@ -20,7 +21,6 @@ interface Props {
 const LEVELS: [DupLevel, string, string][] = [['sure', 'شبه مؤكد', 'badge--green'], ['likely', 'محتمل', 'badge--blue'], ['weak', 'ضعيف', 'badge--gray']];
 const levelOf = (l: DupLevel) => LEVELS.find(x => x[0] === l)!;
 const STEP = 40;
-const fmtM = (m: number) => (m < 1000 ? `${m} م` : `${(m / 1000).toFixed(1)} كم`);
 const pause = () => new Promise<void>(r => window.setTimeout(r, 0));
 
 /** لماذا ظهرت البطاقة، وما يدعو للحذر */
@@ -32,7 +32,7 @@ function reasons(g: DupGroup): { text: string; warn?: boolean }[] {
     { text: ps.every(p => p.exact) ? 'الاسم نفسه' : 'الاسم متقارب' },
     ...(some(p => p.phone) ? [{ text: 'الهاتف نفسه' }] : []),
     ...(some(p => p.pharmacy) ? [{ text: 'صيدلية مشتركة' }] : []),
-    { text: far <= 5 ? 'الموقع نفسه' : `بينهما ${fmtM(far)}`, warn: far > 1000 },
+    { text: far === 0 ? 'الموقع نفسه' : `بينهما ${fmtMeters(far)}`, warn: far > 1000 },
     ...(some(p => p.areaDiffers) ? [{ text: 'منطقتان مختلفتان', warn: true }] : []),
     ...(some(p => p.specialtyClash) ? [{ text: 'اختصاص مختلف', warn: true }] : []),
   ];
@@ -170,6 +170,7 @@ export default function SurveyDuplicates({ entries, links, loading, saving, head
             </div>
           );
         })}
+        <SurveyDistances entries={g.ids.map(id => byId.get(id)!)} label="البعد بين الأسماء" mapOnly={g.ids.length === 2} />
         <div className="rfs-dupe-foot">
           <button type="button" className="btn btn--primary btn--sm" disabled={picked.length < 2} onClick={merge}>دمج المحدد ({picked.length})…</button>
           <button type="button" className="btn btn--secondary btn--sm" onClick={() => ignore(g.pairs.map(p => [p.a, p.b]), `تُجوهلت «${g.ids.slice(0, 3).map(id => byId.get(id)!.name).join('»، «')}»`)}>

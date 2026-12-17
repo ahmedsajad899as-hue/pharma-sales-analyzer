@@ -10,6 +10,12 @@ export const fmtShortTime = (iso: string) => {
   return `${d.getUTCHours() % 12 || 12}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
 };
 
+interface Place { latitude: number; longitude: number }
+const M_PER_DEG = 111195, RAD = Math.PI / 180;
+export const metersBetween = (a: Place, b: Place) =>
+  Math.round(Math.hypot((a.longitude - b.longitude) * Math.cos(((a.latitude + b.latitude) / 2) * RAD), a.latitude - b.latitude) * M_PER_DEG);
+export const fmtMeters = (m: number) => (m < 1000 ? `${m} متر` : `${(m / 1000).toFixed(1)} كم`);
+
 export const mapsUrl = (lat: number, lng: number) => `https://www.google.com/maps?q=${lat},${lng}`;
 
 // تطبيع عربي بسيط: بلا «د./دكتور/صيدلية»، توحيد الألف والتاء المربوطة والياء،
