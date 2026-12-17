@@ -4368,7 +4368,7 @@ button.rfs-link-tag:hover { border-color: var(--c-accent); color: var(--c-accent
 .rfs-prov-tabs button.is-off { border-color: #fcd34d; background: #fffbeb; color: #92400e; }
 .rfs-prov-tabs button.is-on { border-color: var(--c-accent); background: var(--c-accent); color: #fff; }
 .rfs-prov-tabs small { opacity: .75; }
-.rfs-link-modes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.rfs-link-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
 .rfs-link-modes button { display: flex; flex-direction: column; gap: 2px; padding: 9px 11px; border: 1px solid var(--c-border); border-radius: 9px; background: transparent; color: var(--c-text-primary); font: inherit; text-align: start; cursor: pointer; }
 .rfs-link-modes b { font-size: 13px; }
 .rfs-link-modes small { font-size: 11px; color: var(--c-text-secondary); }
