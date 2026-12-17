@@ -3904,11 +3904,7 @@ tr.rfs-area-head td, div.rfs-area-head { padding: 8px 12px; background: var(--c-
 .rfs-merge-warn { padding: 8px 12px; border-radius: 8px; background: #fffbeb; color: #92400e; font-size: 13.5px; }
 .rfs-dist { display: flex; flex-direction: column; gap: 8px; font-size: 13.5px; }
 .rfs-dist-head { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 14px; }
-.rfs-dist ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 6px; }
-.rfs-dist li { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; }
-.rfs-dist-name { display: inline-flex; align-items: center; gap: 6px; overflow-wrap: anywhere; }
-.rfs-dist-name i, .rfs-dist-pin { display: grid; place-items: center; flex-shrink: 0; border-radius: 50%; color: #fff; font-style: normal; font-weight: 700; }
-.rfs-dist-name i { width: 20px; height: 20px; font-size: 12px; }
+.rfs-dist-pin { display: grid; place-items: center; flex-shrink: 0; border-radius: 50%; color: #fff; font-style: normal; font-weight: 700; }
 .rfs-dist-pin { width: 26px; height: 26px; border: 2px solid #fff; box-shadow: 0 2px 6px rgba(15, 23, 42, 0.45); font-size: 13px; }
 /* Leaflet يحسب المواضع من اليسار */
 .rfs-dist-map { direction: ltr; position: relative; z-index: 0; height: 320px; border: 1px solid var(--c-border); border-radius: 10px; overflow: hidden; }

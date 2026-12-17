@@ -1,4 +1,4 @@
-/** البعد بين كل اسمين حسب الموقع المسجَّل لكل منهما، مع خريطة داخل التطبيق تعرض نقاطهما. */
+/** خريطة داخل التطبيق لمواقع الأسماء. البعد يُكتب لاسمين فقط: قائمة كل الأزواج أُلغيت بطلب المستخدم. */
 import { useEffect, useRef, useState } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
@@ -7,7 +7,6 @@ import { fmtMeters, metersBetween } from '../lib/surveyFormat';
 
 const COLORS = ['#2a78d6', '#eb6834', '#1baf7a', '#8b5cf6', '#c026d3', '#64748b'];
 const colorOf = (i: number) => COLORS[Math.min(i, COLORS.length - 1)];
-const PAIRS_MAX = 5; // أكثر من 5 أسماء: الأقرب والأبعد لكل اسم بدل كل الأزواج
 
 function textBox(title: string, sub = '') {
   const d = document.createElement('div');
@@ -54,21 +53,12 @@ function PointsMap({ entries }: { entries: Entry[] }) {
 export default function SurveyDistances({ entries, label = 'البعد بين الاسمين', mapOnly = false }: { entries: Entry[]; label?: string; mapOnly?: boolean }) {
   const [open, setOpen] = useState(false);
   if (entries.length < 2) return null;
-  const tag = (i: number) => <span className="rfs-dist-name"><i style={{ background: colorOf(i) }}>{i + 1}</i>{entries[i].name}</span>;
-  const m = (i: number, j: number) => metersBetween(entries[i], entries[j]);
-  const idx = entries.map((_, i) => i);
   return (
     <div className="rfs-dist">
       <div className="rfs-dist-head">
-        {!mapOnly && <b>{label}{entries.length === 2 && `: ${fmtMeters(m(0, 1))}`}</b>}
+        {!mapOnly && entries.length === 2 && <b>{label}: {fmtMeters(metersBetween(entries[0], entries[1]))}</b>}
         <button type="button" className="btn btn--secondary btn--sm" aria-expanded={open} onClick={() => setOpen(o => !o)}>🗺️ {open ? 'إخفاء الخريطة' : 'عرض على الخريطة'}</button>
       </div>
-      {entries.length > 2 && (entries.length <= PAIRS_MAX
-        ? <ul>{idx.flatMap(i => idx.slice(i + 1).map(j => <li key={`${i}-${j}`}>{tag(i)} ↔ {tag(j)} <b>{fmtMeters(m(i, j))}</b></li>))}</ul>
-        : <ul>{idx.map(i => {
-          const rest = idx.filter(j => j !== i).sort((a, b) => m(i, a) - m(i, b)), far = rest[rest.length - 1];
-          return <li key={i}>{tag(i)} الأقرب {tag(rest[0])} <b>{fmtMeters(m(i, rest[0]))}</b>، الأبعد {tag(far)} <b>{fmtMeters(m(i, far))}</b></li>;
-        })}</ul>)}
       {open && <PointsMap entries={entries} />}
     </div>
   );

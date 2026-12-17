@@ -82,7 +82,7 @@ export default function SurveyMergeModal({ rows, doctorsOf, pharmaciesOf, onRemo
               </div>
             ))}
           </div>
-          <SurveyDistances entries={rows} label={rows.length === 2 ? 'البعد بين الاسمين' : 'البعد بين الأسماء'} />
+          <SurveyDistances entries={rows} />
           <div className="rfs-form-grid">
             <label>الاسم النهائي<input className="form-input" value={name} maxLength={200} onChange={e => setName(e.target.value)} /></label>
             <label>المنطقة<select className="form-input" value={areaName} onChange={e => setArea(e.target.value)}>{areas.map(a => <option key={a}>{a}</option>)}</select></label>
@@ -101,7 +101,7 @@ export default function SurveyMergeModal({ rows, doctorsOf, pharmaciesOf, onRemo
                   {p.entry && <a href={`https://www.google.com/maps?q=${p.entry.latitude},${p.entry.longitude}`} target="_blank" rel="noreferrer">عرض</a>}
                 </div>
               ))}
-              <SurveyDistances entries={phShown} label={phShown.length === 2 ? 'البعد بين الصيدليتين' : phEntries.length > 1 ? 'البعد بين الصيدليات المحددة' : 'البعد بين الصيدليات'} />
+              <SurveyDistances entries={phShown} label="البعد بين الصيدليتين" />
               {phRows.length > 1 && <label>الاسم النهائي للصيدلية<input className="form-input" value={phName} maxLength={200} onChange={e => setPhTyped(e.target.value)} /></label>}
             </div>
           )}

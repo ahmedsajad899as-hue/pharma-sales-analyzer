@@ -57,7 +57,7 @@ export default function SurveyDoctorGroups({ doctors, groups, onChange }: { doct
         </div>
       ))}
       {current.length > 1 && <>
-        <SurveyDistances entries={current} label={current.length === 2 ? 'البعد بين الطبيبين المحددين' : 'البعد بين الأطباء المحددين'} />
+        <SurveyDistances entries={current} label="البعد بين الطبيبين المحددين" />
         <label>الاسم النهائي للطبيب<input className="form-input" value={nameOf(active, current)} maxLength={200} onChange={e => onChange([...closed, { ...active, name: e.target.value }])} /></label>
         {specs.length > 1 && <div className="rfs-merge-warn">⚠ اختصاصات المحددين مختلفة: {specs.join('، ')} — تأكد أنه طبيب واحد.</div>}
         {free.length - current.length > 1 && <button type="button" className="btn btn--secondary btn--sm rfs-merge-add" onClick={() => onChange([...groups, { ids: [], name: null }])}>+ طبيب مكرر آخر</button>}

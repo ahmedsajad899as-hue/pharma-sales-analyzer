@@ -170,7 +170,7 @@ export default function SurveyDuplicates({ entries, links, loading, saving, head
             </div>
           );
         })}
-        <SurveyDistances entries={g.ids.map(id => byId.get(id)!)} label="البعد بين الأسماء" mapOnly={g.ids.length === 2} />
+        <SurveyDistances entries={g.ids.map(id => byId.get(id)!)} mapOnly />
         <div className="rfs-dupe-foot">
           <button type="button" className="btn btn--primary btn--sm" disabled={picked.length < 2} onClick={merge}>دمج المحدد ({picked.length})…</button>
           <button type="button" className="btn btn--secondary btn--sm" onClick={() => ignore(g.pairs.map(p => [p.a, p.b]), `تُجوهلت «${g.ids.slice(0, 3).map(id => byId.get(id)!.name).join('»، «')}»`)}>
