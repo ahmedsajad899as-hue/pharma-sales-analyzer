@@ -45,7 +45,7 @@ function showToast(msg: string, color: string = '#16a34a') {
 const USAGE_LABELS: Record<string, string> = {
   sales: 'مبيعات', plans: 'خطط شهرية', doctors: 'أطباء', pharmacies: 'صيدليات',
   pharmacyVisits: 'زيارات صيدليات', sciReps: 'مناديب علميون', reps: 'مناديب',
-  assignments: 'مستخدمون معيّنون', surveyDoctors: 'سجلات سيرفي',
+  assignments: 'مستخدمون معيّنون', surveyDoctors: 'سجلات سيرفي', fieldSurvey: 'سجلات سيرفي المندوب',
 };
 
 // البحث يتجاهل الهمزات والتاء المربوطة و«ال» — فـ«كراده» تجد «الكرادة».
@@ -67,14 +67,14 @@ const ORIGIN_COLORS: Record<string, [string, string]> = {
   returns: ['#b91c1c', '#fef2f2'], manual: ['#475569', '#f1f5f9'],
   dofied: ['#6d28d9', '#f5f3ff'], excel: ['#0f766e', '#f0fdfa'], merged: ['#0f766e', '#f0fdfa'],
   telegram: ['#0369a1', '#f0f9ff'], app: ['#15803d', '#f0fdf4'],
-  doctor: ['#7e22ce', '#faf5ff'], pharmacy: ['#047857', '#ecfdf5'], survey: ['#a16207', '#fefce8'],
+  doctor: ['#7e22ce', '#faf5ff'], pharmacy: ['#047857', '#ecfdf5'], survey: ['#a16207', '#fefce8'], field_survey: ['#a16207', '#fefce8'],
 };
 const originColor = (kind: string) => ORIGIN_COLORS[kind] ?? ['#475569', '#f1f5f9'];
 // «ملف ميركاتو» للمبيعات؛ «دوفايد · زيارة طبيب» للزيارات — نوع الزيارة يفرق عند الدمج.
 const originTitle = (o: { label: string; target: string; targetLabel: string }) =>
   o.target === 'doctorVisit' || o.target === 'pharmacyVisit' ? `${o.label} · ${o.targetLabel}` : o.label;
 const placeWord = (target: string, kind: string) =>
-  target === 'doctorVisit' || kind === 'doctor' ? 'الطبيب' : target === 'record' && kind === 'survey' ? '' : 'الصيدلية';
+  target === 'doctorVisit' || kind === 'doctor' ? 'الطبيب' : target === 'record' && (kind === 'survey' || kind === 'field_survey') ? '' : 'الصيدلية';
 const fmtDay = (d: string | null) => (d ? new Date(d).toLocaleDateString('ar-IQ', { year: 'numeric', month: 'short', day: 'numeric' }) : '');
 
 function originTooltip(o: OriginSummary): string {

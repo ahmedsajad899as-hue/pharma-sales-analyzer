@@ -6,6 +6,7 @@ import RepSurveyCompareModal from '../components/RepSurveyCompareModal';
 import RepSurveyConfirmations from '../components/RepSurveyConfirmations';
 import SurveyAreaGroupModal from '../components/SurveyAreaGroupModal';
 import SurveyAreaPlacesModal from '../components/SurveyAreaPlacesModal';
+import SurveyAreaLinkModal, { type AreaCatalog, type AreaLink, type LinkBody } from '../components/SurveyAreaLinkModal';
 import SurveyLocationPreview from '../components/SurveyLocationPreview';
 import { areaKey, compareAreaNames } from '../lib/areaTree';
 import {
@@ -399,8 +400,8 @@ export default function RepFieldSurveyPage() {
   // حملة السيرفي الشامل الجارية (يحددها السوبر أدمن) — «المنجز» يُحسب من بدايتها
   const [campaign, setCampaign]   = useState<{ name: string; startsAt: string; endsAt: string } | null>(null);
   const [specialtyGroups, setSpecialtyGroups] = useState<SpecialtyGroup[]>([]);
-  // اسم المنطقة كما في السجل → منطقتها الرئيسية («الطعمة» → «الدورة»)
-  const [areaParents, setAreaParents] = useState<Record<string, string>>({});
+  // اسم المنطقة كما في السجل → مكانه في مناطق التطبيق (المحافظة والمنطقة الرئيسية)
+  const [areaLinks, setAreaLinks] = useState<Record<string, AreaLink>>({});
   const [areaGrouping, setAreaGrouping] = useState<{ can: boolean; seeds: { parents: string[]; children: string[] }[] }>({ can: false, seeds: [] });
   const [compareOpen, setCompareOpen] = useState(false);
   // «السيرفي» أو «التأكيدات» (كل من أكّد اسماً موجوداً + مراجعة التعديلات)
@@ -418,7 +419,7 @@ export default function RepFieldSurveyPage() {
       setReps(j.data.reps);
       setMode(j.data.mode === 'independent' ? 'independent' : 'shared');
       if (Array.isArray(j.data.specialtyGroups)) setSpecialtyGroups(j.data.specialtyGroups);
-      setAreaParents(j.data.areaParents ?? {});
+      setAreaLinks(j.data.areaLinks ?? {});
       setAreaGrouping({ can: !!j.data.canGroupAreas, seeds: j.data.areaSeeds ?? [] });
       setCampaign(j.data.campaign ?? null);
     } catch (e: any) {
@@ -483,20 +484,22 @@ export default function RepFieldSurveyPage() {
   const [areaSummaryOpen, setAreaSummaryOpen] = useState(false);
   const areaSummary = useMemo(() => {
     // صيغ الاسم الواحد (الحارثيه/الحارثية/حارثية) سطر واحد باسم أكثرها استعمالاً
-    const map = new Map<string, { key: string; area: string; doctors: number; pharmacies: number; parent: string | null; forms: Map<string, number> }>();
+    const map = new Map<string, { key: string; area: string; doctors: number; pharmacies: number; parent: string | null; link: AreaLink | null; forms: Map<string, number> }>();
     for (const e of shown) {
       const name = normArea(e.areaName);
       const key = areaKey(name) || name;
-      const row = map.get(key) ?? { key, area: name, doctors: 0, pharmacies: 0, parent: null, forms: new Map<string, number>() };
+      const row = map.get(key) ?? { key, area: name, doctors: 0, pharmacies: 0, parent: null, link: null, forms: new Map<string, number>() };
       if (e.kind === 'doctor') row.doctors++; else row.pharmacies++;
       row.forms.set(name, (row.forms.get(name) ?? 0) + 1);
-      row.parent ??= areaParents[e.areaName] ?? null;
+      row.link ??= areaLinks[e.areaName] ?? null;
+      row.parent ??= areaLinks[e.areaName]?.parent ?? null;
       map.set(key, row);
     }
     return [...map.values()]
-      .map(r => ({ ...r, area: [...r.forms].sort((a, b) => b[1] - a[1])[0][0] }))
+      // كتابة التطبيق أولاً، وإلا أكثر الصيغ استعمالاً
+      .map(r => ({ ...r, area: r.link && areaKey(r.link.name) === r.key ? r.link.name : [...r.forms].sort((a, b) => b[1] - a[1])[0][0] }))
       .sort((a, b) => (b.doctors + b.pharmacies) - (a.doctors + a.pharmacies));
-  }, [shown, areaParents]);
+  }, [shown, areaLinks]);
 
   // ── الترتيب + الشجرة: الرئيسية سطر بمجموع ما داخلها، يُفتح لعرض الفرعيات ──
   type SummarySort = 'name' | 'doctors' | 'pharmacies' | 'total';
@@ -517,18 +520,29 @@ export default function RepFieldSurveyPage() {
   }, [summarySort]);
   const areaTree = useMemo(() => {
     type Row = (typeof areaSummary)[number];
-    const nodes = new Map<string, { key: string; area: string; own: Row | null; kids: Row[]; doctors: number; pharmacies: number }>();
+    const nodes = new Map<string, { key: string; area: string; province: string | null; own: Row | null; kids: Row[]; doctors: number; pharmacies: number }>();
     const node = (key: string, area: string) => {
-      if (!nodes.has(key)) nodes.set(key, { key, area, own: null, kids: [], doctors: 0, pharmacies: 0 });
+      if (!nodes.has(key)) nodes.set(key, { key, area, province: null, own: null, kids: [], doctors: 0, pharmacies: 0 });
       return nodes.get(key)!;
     };
     for (const r of areaSummary) {
       const n = r.parent ? node(areaKey(r.parent), r.parent) : node(r.key, r.area);
       if (r.parent) n.kids.push(r); else { n.own = r; n.area = r.area; }
+      n.province ??= r.link?.province ?? null;
       n.doctors += r.doctors; n.pharmacies += r.pharmacies;
     }
     return [...nodes.values()].map(n => ({ ...n, kids: [...n.kids].sort(summaryCmp) })).sort(summaryCmp);
   }, [areaSummary, summaryCmp]);
+  // نفس مجاميع التطبيق: المحافظات، و«غير مربوطة» لما لا محافظة له
+  const UNLINKED = '—';
+  const [provinceTab, setProvinceTab] = useState('');
+  const provinceTabs = useMemo(() => {
+    const m = new Map<string, number>();
+    for (const n of areaTree) m.set(n.province ?? UNLINKED, (m.get(n.province ?? UNLINKED) ?? 0) + Math.max(1, n.kids.length + (n.own && n.kids.length ? 1 : 0)));
+    return [...m].sort(([a, x], [b, y]) => Number(a === UNLINKED) - Number(b === UNLINKED) || y - x);
+  }, [areaTree]);
+  const activeProvince = provinceTabs.some(([p]) => p === provinceTab) ? provinceTab : '';
+  const visibleTree = useMemo(() => (activeProvince ? areaTree.filter(n => (n.province ?? UNLINKED) === activeProvince) : areaTree), [areaTree, activeProvince]);
 
   // ── تصحيح اسم منطقة / اختصاص طبيب (موظف المكتب والمدراء): يُعمَّم على كل
   // السجلات بالاسم القديم عند الكل، ويُعتمد لما يُكتب لاحقاً — الخادم يتحقق.
@@ -548,7 +562,24 @@ export default function RepFieldSurveyPage() {
     return [...map.entries()].map(([name, doctors]) => ({ name, doctors })).sort((a, b) =>
       summaryCmp({ area: a.name, doctors: a.doctors, pharmacies: 0 }, { area: b.name, doctors: b.doctors, pharmacies: 0 }));
   }, [shown, summaryCmp]);
-  const knownAreas = useMemo(() => areaSummary.map(a => a.area), [areaSummary]);
+  // مناطق التطبيق: للاختيار منها عند الربط وتصحيح الاسم
+  const [catalog, setCatalog] = useState<AreaCatalog | null>(null);
+  const [linking, setLinking] = useState<{ name: string; records: number; link: AreaLink | null } | null>(null);
+  const closeLinking = useCallback(() => setLinking(null), []);
+  const loadCatalog = useCallback(async () => {
+    const r = await fetch('/api/rep-field-survey/areas/catalog', { headers: H() });
+    const j = await r.json();
+    if (r.ok && j.success) setCatalog(j.data);
+  }, [H]);
+  useEffect(() => { if (canRenameArea && areaSummaryOpen) loadCatalog().catch(() => {}); }, [canRenameArea, areaSummaryOpen, loadCatalog]);
+  const saveLink = async (body: LinkBody) => {
+    const r = await fetch('/api/rep-field-survey/areas/link', { method: 'POST', headers: H(), body: JSON.stringify(body) });
+    const j = await r.json();
+    if (!r.ok || !j.success) throw new Error(j.message || 'تعذّر ربط المنطقة');
+    setLinking(null);
+    await Promise.all([load(), loadCatalog().catch(() => {})]);
+  };
+  const knownAreas = useMemo(() => [...new Set([...(catalog?.areas.map(a => a.name) ?? []), ...(catalog && !areaGrouping.can ? [] : areaSummary.map(a => a.area))])].sort(compareAreaNames), [areaSummary, catalog, areaGrouping.can]);
   const specialtySet = useMemo(() => new Set(specialtyGroups.flatMap(g => g.items)), [specialtyGroups]);
   // حقل الاختصاص: قائمة منسدلة فقط. قيمة قديمة خارج القائمة تبقى ظاهرة «(قديم)»
   // حتى يُختار بديلها — لا كتابة حرّة.
@@ -605,10 +636,14 @@ export default function RepFieldSurveyPage() {
     const target = isArea ? areaSummary.find(a => a !== row && a.key === areaKey(to)) : null;
     const exists = isArea ? !!target : specialtySummary.some(x => x.name === to);
     const label = isArea ? 'المنطقة' : 'الاختصاص';
+    const appArea = isArea && !target ? catalog?.areas.find(a => areaKey(a.name) === areaKey(to) && a.id !== row?.link?.id) : null;
+    const appNote = !isArea ? '' : areaGrouping.can
+      ? (target || appArea ? '\n\nويُدمج الاسمان في التطبيق كله (المبيعات والزيارات ومناطق المندوبين). لا يمكن التراجع.' : '\n\nويتغيّر الاسم في التطبيق كله.')
+      : '';
     const merge = target
       ? `\n\n«${target.area}» منطقة موجودة (${target.doctors + target.pharmacies} سجل) — ستُدمج المنطقتان تحت «${to}» بمجموع ${n + target.doctors + target.pharmacies} سجل.`
       : exists ? `\n(«${to}» موجود أصلاً — ستُدمج السجلات معه)` : '';
-    if (!window.confirm(`تعديل ${label} «${from}» إلى «${to}»؟\nسيُطبَّق على ${n} سجل لكل المندوبين، وأي إدخال لاحق باسم «${from}» يُصحَّح تلقائياً.${merge}`)) return;
+    if (!window.confirm(`تعديل ${label} «${from}» إلى «${to}»؟\nسيُطبَّق على ${n} سجل لكل المندوبين، وأي إدخال لاحق باسم «${from}» يُصحَّح تلقائياً.${merge}${appNote}`)) return;
     setRenameBusy(true);
     try {
       const r = await fetch('/api/rep-field-survey/areas/rename', { method: 'POST', headers: H(), body: JSON.stringify({ field, from, to }) });
@@ -616,7 +651,7 @@ export default function RepFieldSurveyPage() {
       if (!r.ok || !j.success) throw new Error(j.message || `تعذّر تعديل ${label}`);
       setRenaming(null);
       setPlaces(null);
-      await load();
+      await Promise.all([load(), isArea ? loadCatalog().catch(() => {}) : null]);
     } catch (err: any) {
       window.alert(err.message);
     } finally {
@@ -629,7 +664,7 @@ export default function RepFieldSurveyPage() {
     if (!r.ok || !j.success) throw new Error(j.message || 'تعذّر حفظ المناطق الفرعية');
     setGroupModal(null);
     setOpenAreas(s => new Set(s).add(areaKey(j.data.parent)));
-    await load();
+    await Promise.all([load(), loadCatalog().catch(() => {})]);
   };
   // خلية الاسم: نص + ✏️، أو حقل تعديل عند الضغط
   const renameCell = (field: RenameField, value: string, editable = true, onOpen?: () => void) => (
@@ -666,6 +701,22 @@ export default function RepFieldSurveyPage() {
       </>
     )
   );
+
+  // مكان الاسم في التطبيق + زر ربطه/نقله
+  const linkTag = (row: (typeof areaSummary)[number] | null, showPlace: boolean) => {
+    if (!row) return null;
+    const where = row.link?.province ?? null;
+    // اسم لم يُدمج بعد لكنه يُقرأ كمنطقة أخرى («الحارثية القديمة» ← الحارثية)
+    const readAs = row.link && areaKey(row.link.name) !== row.key && !row.parent ? row.link.name : null;
+    const text = where ? [showPlace && where, readAs].filter(Boolean).join(' ‹ ') : 'غير مربوطة';
+    if (!areaGrouping.can) return text && canRenameArea ? <span className={`rfs-link-tag${where ? '' : ' is-off'}`}>{text}</span> : null;
+    return (
+      <button type="button" className={`rfs-link-tag${where ? '' : ' is-off'}`} title="ربط بمناطق التطبيق"
+        onClick={() => setLinking({ name: row.area, records: row.doctors + row.pharmacies, link: row.link })}>{text ? `🔗 ${text}` : '🔗'}</button>
+    );
+  };
+
+  const placesRow = places ? areaSummary.find(a => a.key === (places.keys.length === 1 ? places.keys[0] : areaKey(places.title))) ?? null : null;
 
   const totals = useMemo(() => ({
     all:        shown.length,
@@ -1831,6 +1882,15 @@ export default function RepFieldSurveyPage() {
               <button type="button" className="btn btn--secondary btn--sm" style={{ marginInlineStart: 'auto' }} onClick={() => setGroupModal('')}>🌳 مناطق رئيسية وفرعية</button>
             )}
           </div>
+          {canRenameArea && provinceTabs.length > 1 && (
+            <div className="rfs-prov-tabs" role="group" aria-label="المحافظة">
+              {[['', areaSummary.length] as [string, number], ...provinceTabs].map(([p, n]) => (
+                <button key={p} type="button" aria-pressed={activeProvince === p} className={`${activeProvince === p ? 'is-on' : ''}${p === UNLINKED ? ' is-off' : ''}`} onClick={() => setProvinceTab(p)}>
+                  {p === '' ? 'الكل' : p === UNLINKED ? 'غير مربوطة' : p} <small>{n}</small>
+                </button>
+              ))}
+            </div>
+          )}
           <div className="table-wrapper" style={{ marginTop: 10 }}>
             <table className="rfs-area-table">
               <thead>
@@ -1842,7 +1902,7 @@ export default function RepFieldSurveyPage() {
                 </tr>
               </thead>
               <tbody>
-                {areaTree.map(a => {
+                {visibleTree.map(a => {
                   const open = openAreas.has(a.key);
                   return (
                     <Fragment key={a.key}>
@@ -1854,6 +1914,7 @@ export default function RepFieldSurveyPage() {
                           )}
                           {renameCell('area', a.area, !!a.own, () => setPlaces({ title: a.area, keys: [...(a.own ? [a.own.key] : []), ...a.kids.map(k => k.key)] }))}
                           {a.kids.length > 0 && <span className="rfs-tree-count">{a.kids.length} فرعية</span>}
+                          {linkTag(a.own, !activeProvince)}
                           {areaGrouping.can && a.kids.length > 0 && (
                             <button type="button" className="rfs-tree-edit" title="تعديل المناطق الفرعية" onClick={() => setGroupModal(a.area)}>🌳</button>
                           )}
@@ -1872,7 +1933,7 @@ export default function RepFieldSurveyPage() {
                       )}
                       {open && a.kids.map(k => (
                         <tr key={k.key} className="rfs-child-row">
-                          <td className="rfs-tree-child">{renameCell('area', k.area, true, () => setPlaces({ title: k.area, keys: [k.key] }))}</td>
+                          <td className="rfs-tree-child">{renameCell('area', k.area, true, () => setPlaces({ title: k.area, keys: [k.key] }))}{linkTag(k, false)}</td>
                           {!isMarketer && <td>{k.doctors}</td>}
                           <td>{k.pharmacies}</td>
                           <td>{k.doctors + k.pharmacies}</td>
@@ -1883,9 +1944,9 @@ export default function RepFieldSurveyPage() {
                 })}
                 <tr className="rfs-total-row">
                   <td>المجموع</td>
-                  {!isMarketer && <td>{totals.doctors}</td>}
-                  <td>{totals.pharmacies}</td>
-                  <td>{totals.all}</td>
+                  {!isMarketer && <td>{visibleTree.reduce((n, a) => n + a.doctors, 0)}</td>}
+                  <td>{visibleTree.reduce((n, a) => n + a.pharmacies, 0)}</td>
+                  <td>{visibleTree.reduce((n, a) => n + a.doctors + a.pharmacies, 0)}</td>
                 </tr>
               </tbody>
             </table>
@@ -1897,8 +1958,17 @@ export default function RepFieldSurveyPage() {
         <SurveyAreaGroupModal rows={areaSummary} initialParent={groupModal} seeds={areaGrouping.seeds} onClose={() => setGroupModal(null)} onSave={saveAreaGroup} />
       )}
 
+      {linking && (
+        <SurveyAreaLinkModal name={linking.name} records={linking.records} link={linking.link} catalog={catalog} onSave={saveLink} onClose={closeLinking} />
+      )}
+
       {places && (
         <SurveyAreaPlacesModal title={places.title} keys={places.keys} entries={shown} areas={areaSummary}
+          place={[placesRow?.link?.province, placesRow?.parent].filter(Boolean).join(' ‹ ')}
+          onLink={areaGrouping.can && placesRow ? () => {
+            setPlaces(null);
+            setLinking({ name: placesRow.area, records: placesRow.doctors + placesRow.pharmacies, link: placesRow.link });
+          } : undefined}
           canMerge={canRenameArea} busy={renameBusy} covered={!!viewing} onClose={closePlaces} onDetails={setViewing}
           onMerge={(from, to) => submitRename({ field: 'area', from, to })} />
       )}

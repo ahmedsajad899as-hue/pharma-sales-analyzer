@@ -1,6 +1,7 @@
 import { normalizeAreaName } from './itemResolver.js';
 import { invalidateAreaSnapshot } from './areaResolver.js';
 import { materializeChildAreas } from './areaHierarchy.js';
+import { surveyNamesOf, pointSurveyNamesTo } from './surveyAreaSync.js';
 
 /**
  * Area-merge utilities.
@@ -42,6 +43,7 @@ export async function mergeAreaInto(prisma, oldId, canonicalId, { skipAlias = fa
     prisma.area.findUnique({ where: { id: canonicalId }, select: { userId: true, provinceId: true, parentId: true, _count: { select: { children: true } } } }),
   ]);
   if (!oldOwner || !canonicalOwner) throw new Error('منطقة غير موجودة');
+  const surveyNames = skipAlias ? [] : await surveyNamesOf(oldId);
 
   // المناطق الرئيسية/الفرعية: فرعيات الممتصّة تنتقل للباقية (أو لرئيسيتها — مستوى
   // واحد فقط)، والباقية المستقلة ترث رئيسية الممتصّة.
@@ -144,6 +146,11 @@ export async function mergeAreaInto(prisma, oldId, canonicalId, { skipAlias = fa
   invalidateAreaSnapshot();
   // من كان عنده الممتصّة صار عنده الباقية ⇒ وفرعياتها
   await materializeChildAreas([kidsTarget]);
+  // سيرفي المندوب يكتب الاسم نصّاً: سجلات الممتصّة تأخذ اسم الباقية
+  if (!shadowsOther) {
+    try { await pointSurveyNamesTo(surveyNames, canonicalId); }
+    catch (e) { console.warn('[merge-areas] survey names:', e.message); }
+  }
 }
 
 /**

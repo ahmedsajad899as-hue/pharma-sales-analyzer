@@ -243,23 +243,32 @@ export async function loadHierarchySuggestions() {
 }
 
 /**
- * اسم منطقة خام (كما كُتب في السيرفي) → اسم منطقته الرئيسية، لما له رئيسية فقط.
- * اسم سبق دمجه في منطقة رئيسية يُعدّ من فرعياتها.
- * @returns {Promise<Record<string,string>>}
+ * مكان كل اسم مكتوب في السيرفي داخل كتالوج المناطق. اسم سبق دمجه في منطقة رئيسية
+ * يُعدّ من فرعياتها. الاسم غير المعروف لا يرد في الناتج.
+ * @returns {Promise<Record<string,{id:number,name:string,province:string|null,subProvince:string|null,parent:string|null,parentId:number|null}>>}
  */
-export async function parentNamesFor(rawNames) {
-  const parents = new Map((await prisma.area.findMany({
-    where: { children: { some: {} } }, select: { id: true, name: true },
-  })).map(p => [p.id, p.name]));
+export async function areaLinksFor(rawNames) {
+  const names = [...new Set(rawNames)];
   const out = {};
-  if (!parents.size) return out;
-  const lookup = await buildKnownAreaLookup();
-  for (const raw of new Set(rawNames)) {
-    const area = lookup(raw);
+  if (!names.length) return out;
+  const [lookup, rows] = await Promise.all([
+    buildKnownAreaLookup(),
+    prisma.area.findMany({
+      select: { id: true, name: true, parentId: true, province: { select: { name: true } }, subProvince: { select: { name: true } }, _count: { select: { children: true } } },
+    }),
+  ]);
+  const byId = new Map(rows.map(a => [a.id, a]));
+  for (const raw of names) {
+    const area = byId.get(lookup(raw)?.id);
     if (!area) continue;
-    const parent = parents.get(area.parentId)
-      ?? (normalizeAreaName(raw) !== normalizeAreaName(area.name) ? parents.get(area.id) : null);
-    if (parent) out[raw] = parent;
+    const parent = byId.get(area.parentId)
+      ?? (area._count.children > 0 && normalizeAreaName(raw) !== normalizeAreaName(area.name) ? area : null);
+    out[raw] = { id: area.id, name: area.name, province: area.province?.name ?? null, subProvince: area.subProvince?.name ?? null, parent: parent?.name ?? null, parentId: parent?.id ?? null };
   }
   return out;
+}
+
+/** اسم خام → اسم منطقته الرئيسية، لما له رئيسية فقط. @returns {Promise<Record<string,string>>} */
+export async function parentNamesFor(rawNames) {
+  return Object.fromEntries(Object.entries(await areaLinksFor(rawNames)).filter(([, l]) => l.parent).map(([raw, l]) => [raw, l.parent]));
 }

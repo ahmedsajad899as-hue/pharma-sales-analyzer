@@ -29,6 +29,9 @@ interface Props {
   covered: boolean;
   onMerge: (from: string, to: string) => void;
   onDetails: (e: Entry) => void;
+  /** مكانها في مناطق التطبيق + فتح نافذة الربط (لحسابات المكتب) */
+  place: string;
+  onLink?: () => void;
   onClose: () => void;
 }
 
@@ -51,7 +54,7 @@ function tip(lines: string[]) {
   return d;
 }
 
-export default function SurveyAreaPlacesModal({ title, keys, entries, areas, canMerge, busy, covered, onMerge, onDetails, onClose }: Props) {
+export default function SurveyAreaPlacesModal({ title, keys, entries, areas, canMerge, busy, covered, onMerge, onDetails, place, onLink, onClose }: Props) {
   const div = useRef<HTMLDivElement>(null);
   const map = useRef<L.Map | null>(null);
   const layer = useRef<L.LayerGroup | null>(null);
@@ -165,6 +168,7 @@ export default function SurveyAreaPlacesModal({ title, keys, entries, areas, can
       <div className="modal rfs-modal rfs-places-modal" role="dialog" aria-label={`أسماء ومواقع ${title}`} onClick={e => e.stopPropagation()}>
         <div className="modal-header">
           <h2>📍 {title} <small className="rfs-muted">{count(main)}</small></h2>
+          {onLink && <button type="button" className={`rfs-link-tag${place ? '' : ' is-off'}`} style={{ marginInline: 'auto 10px', flexShrink: 0 }} disabled={busy} onClick={onLink}>🔗 {place || 'غير مربوطة'}</button>}
           <button className="modal-close" onClick={onClose} disabled={busy} aria-label="إغلاق">✕</button>
         </div>
         <div className="modal-body">

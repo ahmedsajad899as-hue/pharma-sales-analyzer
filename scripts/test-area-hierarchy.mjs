@@ -101,13 +101,13 @@ await assert.rejects(S.setSurveySubAreas(part, { parent: 'الدورة', add: ['
 // دمج رئيسية في أخرى: الفرعيات تنتقل ولا يفقد أحد نطاقه
 const dora2 = await area('الدورة الكبرى', { provinceId: bg.id });
 await mergeAreaInto(prisma, dora.id, dora2.id);
-assert.equal(await prisma.area.count({ where: { parentId: dora2.id } }), 5); // الصحة، الطعمة، المهدية، شارع 60، ابو طيارة
-assert.equal((await names(whole.id)).length, 7); // الكبرى + 5 فرعية + «شارع ابو طيارة» (كانت عنده قبل الفكّ)
+assert.equal(await prisma.area.count({ where: { parentId: dora2.id } }), 4); // الصحة، الطعمة، المهدية، شارع 60
+assert.equal((await names(whole.id)).length, 6); // الكبرى + 4 فرعية + «شارع ابو طيارة» (كانت عنده قبل الفكّ)
 // دمج الرئيسية في فرعيتها
 await mergeAreaInto(prisma, dora2.id, tuma.id);
 const after = await prisma.area.findUnique({ where: { id: tuma.id }, include: { children: true } });
-assert.deepEqual([after.parentId, after.children.length], [null, 4]);
-assert.equal(await H.detachSubAreas(after.children.map(c => c.id)), 4);
+assert.deepEqual([after.parentId, after.children.length], [null, 3]);
+assert.equal(await H.detachSubAreas(after.children.map(c => c.id)), 3);
 
 console.log('✅ area hierarchy: all passed');
 await prisma.$disconnect(); process.exit(0);

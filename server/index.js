@@ -35,6 +35,8 @@ import { activityMiddleware } from './lib/activityLogger.js';
 import { buildNormalizationMap, areSimilar, normalizeStr, similarity } from './lib/fuzzyMatch.js';
 import { normalizeItemKey, normalizeAreaName, loadCompanyContext, resolveItemName } from './lib/itemResolver.js';
 import { mergeAreaInto, mergeDuplicateAreasByName } from './lib/mergeAreas.js';
+import { renameArea } from './lib/areaUnify.js';
+import { surveyNamesOf } from './lib/surveyAreaSync.js';
 import { invalidateAreaSnapshot, buildKnownAreaLookup } from './lib/areaResolver.js';
 import { addSubAreas, detachSubAreas, detachMismatched, idsWithChildren, loadHierarchySuggestions } from './lib/areaHierarchy.js';
 import { getAreaOrigins, summarizeOrigins } from './lib/areaOrigins.js';
@@ -1141,7 +1143,7 @@ app.get('/api/sa/areas/:id/usage', requireSuperAdmin, async (req, res) => {
     const area = await prisma.area.findUnique({ where: { id }, select: { id: true, name: true } });
     if (!area) return res.status(404).json({ success: false, error: 'منطقة غير موجودة' });
 
-    const [sales, plans, doctors, pharmacies, pharmacyVisits, sciReps, reps, assignments, surveyDoctors] = await Promise.all([
+    const [sales, plans, doctors, pharmacies, pharmacyVisits, sciReps, reps, assignments, surveyDoctors, fieldSurvey] = await Promise.all([
       prisma.sale.count({ where: { areaId: id } }),
       prisma.planArea.count({ where: { areaId: id } }),
       prisma.doctor.count({ where: { areaId: id } }),
@@ -1153,8 +1155,9 @@ app.get('/api/sa/areas/:id/usage', requireSuperAdmin, async (req, res) => {
       // MasterSurveyDoctor يخزّن اسم المنطقة نصاً (areaName) ولا يملك areaId —
       // الاستعلام بـ areaId كان يرمي Unknown arg ويكسر هذه النقطة بالكامل.
       countSurveyDoctorsByAreaName(id),
+      surveyNamesOf(id).then(names => (names.length ? prisma.repFieldSurveyEntry.count({ where: { areaName: { in: names } } }) : 0)),
     ]);
-    const usage = { sales, plans, doctors, pharmacies, pharmacyVisits, sciReps, reps, assignments, surveyDoctors };
+    const usage = { sales, plans, doctors, pharmacies, pharmacyVisits, sciReps, reps, assignments, surveyDoctors, fieldSurvey };
     const total = Object.values(usage).reduce((a, b) => a + b, 0);
     // sales (required FK) cannot be nulled → only a transfer can free the area.
     const blocking = sales > 0;
@@ -1262,7 +1265,8 @@ app.put('/api/sa/areas/:id', requireSuperAdmin, async (req, res) => {
       // existing: الواجهة تعرض دمج المنطقتين بدل رفض التسمية
       return res.status(409).json({ success: false, error: 'توجد منطقة أخرى بنفس الاسم', existing: clash });
     }
-    await prisma.area.update({ where: { id }, data: { name } });
+    // + سجلات سيرفي المندوب المكتوبة بالاسم القديم
+    await renameArea(id, name);
     const finalAreas = await prisma.area.findMany({ select: AREA_SA_SELECT, orderBy: { name: 'asc' } });
     res.json({ success: true, data: finalAreas, count: finalAreas.length });
   } catch (err) {

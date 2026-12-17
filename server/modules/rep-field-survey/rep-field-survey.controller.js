@@ -106,6 +106,20 @@ export async function reviewConfirmation(req, res, next) {
   } catch (err) { next(err); }
 }
 
+// GET /api/rep-field-survey/areas/catalog
+export async function areaCatalog(req, res, next) {
+  try {
+    res.json({ success: true, data: await svc.listAreaCatalog(req.user) });
+  } catch (err) { next(err); }
+}
+
+// POST /api/rep-field-survey/areas/link { name, sameAsId | parentId | provinceId, subProvinceId? }
+export async function linkArea(req, res, next) {
+  try {
+    res.json({ success: true, data: await svc.linkSurveyArea(req.user, req.body) });
+  } catch (err) { next(err); }
+}
+
 // POST /api/rep-field-survey/areas/rename  { from, to }
 export async function renameArea(req, res, next) {
   try {

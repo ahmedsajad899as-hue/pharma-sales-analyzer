@@ -16,6 +16,7 @@ import { Prisma } from '@prisma/client';
 import prisma from './prisma.js';
 import { normalizeAreaName } from './itemResolver.js';
 import { CONDITION_VARIANT } from './saleFingerprint.js';
+import { buildKnownAreaLookup } from './areaResolver.js';
 
 const TOP = 5;
 
@@ -23,7 +24,7 @@ const LABELS = {
   mercato: 'ملف ميركاتو', office: 'ملف مكتب', condition: 'ملف الكونديشن',
   returns: 'ملف ارجاع', manual: 'مبيعات يدوية',
   dofied: 'دوفايد', excel: 'ملف زيارات', merged: 'ملف زيارات', telegram: 'تيليجرام', app: 'التطبيق',
-  doctor: 'طبيب مسجّل', pharmacy: 'صيدلية مسجّلة', survey: 'السيرفي',
+  doctor: 'طبيب مسجّل', pharmacy: 'صيدلية مسجّلة', survey: 'السيرفي', field_survey: 'سيرفي المندوب',
 };
 const TARGET_LABELS = { sale: 'مبيعات', doctorVisit: 'زيارة طبيب', pharmacyVisit: 'زيارة صيدلية', record: 'سجل' };
 
@@ -76,7 +77,7 @@ export async function getAreaOrigins(areaIds) {
   const out = new Map();
   if (ids.length === 0) return out;
 
-  const [sales, docVisits, phVisits, doctors, pharmacies, areas, surveyRows] = await Promise.all([
+  const [sales, docVisits, phVisits, doctors, pharmacies, areas, surveyRows, fieldRows] = await Promise.all([
     prisma.$queryRaw`
       SELECT s."areaId" AS "areaId",
         CASE WHEN s."recordType" = 'return' OR f."fileType" = 'returns' THEN 'returns'
@@ -143,6 +144,12 @@ export async function getAreaOrigins(areaIds) {
     prisma.masterSurveyDoctor.groupBy({
       by: ['areaName'], where: { areaName: { not: null }, isActive: true }, _count: { _all: true },
     }),
+    prisma.$queryRaw`
+      SELECT e."areaName" AS "areaName", ${userLabel} AS rep,
+        COUNT(*)::int AS n, MIN(e."createdAt") AS first, MAX(e."createdAt") AS last
+      FROM rep_field_survey_entries e
+      LEFT JOIN users u ON u.id = e."userId"
+      GROUP BY 1, 2`,
   ]);
 
   fold(sales, 'sale', out);
@@ -150,6 +157,12 @@ export async function getAreaOrigins(areaIds) {
   fold(phVisits, 'pharmacyVisit', out);
   fold(doctors, 'record', out);
   fold(pharmacies, 'record', out);
+
+  if (fieldRows.length) {
+    const lookup = await buildKnownAreaLookup();
+    const wanted = new Set(ids);
+    fold(fieldRows.map(r => ({ ...r, areaId: lookup(r.areaName)?.id, kind: 'field_survey' })).filter(r => wanted.has(r.areaId)), 'record', out);
+  }
 
   const surveyByKey = new Map();
   for (const r of surveyRows) {
