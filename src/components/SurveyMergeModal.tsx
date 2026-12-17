@@ -37,6 +37,9 @@ export default function SurveyMergeModal({ rows, doctorsOf, pharmaciesOf, onRemo
   const phShown = phEntries.length > 1 ? phEntries : pharmacies.flatMap(p => p.entry ?? []);
   const phSpread = phEntries.length > 1 ? Math.max(...phEntries.map(e => metersBetween(phEntries[0], e))) : 0;
   const phAreas = uniq(phEntries.map(e => e.areaName));
+  const [phAreaPick, setPhArea] = useState<string | null>(null);
+  const phNamed = phEntries.find(e => e.name === phName.trim()) ?? phEntries[0];
+  const phArea = phAreaPick && phAreas.includes(phAreaPick) ? phAreaPick : phNamed?.areaName;
   const togglePh = (key: string) => setPhPicked(s => { const n = new Set(s); if (!n.delete(key)) n.add(key); return n; });
   // وبالعكس: أطباء الصيدليات المدموجة، ومنهم المكرر
   const doctors = isDoctor ? [] : [...new Map(rows.flatMap(r => doctorsOf(r.id)).map(d => [d.id, d])).values()];
@@ -55,10 +58,10 @@ export default function SurveyMergeModal({ rows, doctorsOf, pharmaciesOf, onRemo
     if (!name.trim()) { setErr('اكتب الاسم النهائي.'); return; }
     if (phRows.length > 1 && !phName.trim()) { setErr('اكتب الاسم النهائي للصيدلية.'); return; }
     if (docMerges.some(g => !g.name)) { setErr('اكتب الاسم النهائي للطبيب.'); return; }
-    const phKeep = phEntries.find(e => e.name === phName.trim()) ?? phEntries[0];
+    const phKeep = phEntries.find(e => e.name === phName.trim() && e.areaName === phArea) ?? phNamed;
     const keepId = (rows.find(r => r.name === name && r.areaName === areaName) ?? rows.find(r => r.name === name) ?? rows[0]).id;
     onMerge({ ids: rows.map(x => x.id), keepId, name: name.trim(), areaName, locationId, ...(isDoctor && specialty ? { specialty } : {}),
-      ...(phRows.length > 1 ? { pharmacies: { name: phName.trim(), names: phRows.map(p => p.name), ids: phEntries.map(e => e.id), keepId: phKeep?.id, areaName: phKeep?.areaName } } : {}),
+      ...(phRows.length > 1 ? { pharmacies: { name: phName.trim(), names: phRows.map(p => p.name), ids: phEntries.map(e => e.id), keepId: phKeep?.id, areaName: phArea } } : {}),
       ...(docMerges.length ? { doctors: docMerges } : {}),
     });
   };
@@ -102,7 +105,10 @@ export default function SurveyMergeModal({ rows, doctorsOf, pharmaciesOf, onRemo
                 </div>
               ))}
               <SurveyDistances entries={phShown} label="البعد بين الصيدليتين" />
-              {phRows.length > 1 && <label>الاسم النهائي للصيدلية<input className="form-input" value={phName} maxLength={200} onChange={e => setPhTyped(e.target.value)} /></label>}
+              {phRows.length > 1 && <div className="rfs-form-grid">
+                <label>الاسم النهائي للصيدلية<input className="form-input" value={phName} maxLength={200} onChange={e => setPhTyped(e.target.value)} /></label>
+                {phAreas.length > 1 && <label>منطقة الصيدلية<select className="form-input" value={phArea} onChange={e => setPhArea(e.target.value)}>{phAreas.map(a => <option key={a}>{a}</option>)}</select></label>}
+              </div>}
             </div>
           )}
           {doctors.length > 1 && <SurveyDoctorGroups doctors={doctors} groups={groups} onChange={setGroups} />}
