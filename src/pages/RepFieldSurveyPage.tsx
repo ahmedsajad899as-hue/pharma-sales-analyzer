@@ -1,4 +1,5 @@
-import { Fragment, useCallback, useEffect, useMemo, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import * as XLSX from 'xlsx';
 import { useAuth, isMarketerUser } from '../context/AuthContext';
 import RepFieldSurveyMap from '../components/RepFieldSurveyMap';
@@ -6,10 +7,13 @@ import RepSurveyCompareModal from '../components/RepSurveyCompareModal';
 import RepSurveyConfirmations from '../components/RepSurveyConfirmations';
 import SurveyAreaGroupModal from '../components/SurveyAreaGroupModal';
 import SurveyAreaPlacesModal from '../components/SurveyAreaPlacesModal';
-import SurveyMergeModal from '../components/SurveyMergeModal';
+import SurveyMergeModal, { type MergeChoice } from '../components/SurveyMergeModal';
+import SurveyListRow, { SurveyDetail, type RowActions, type RowFlags } from '../components/SurveyListRow';
+import { useIsMobile } from '../hooks/useIsMobile';
 import SurveyAreaLinkModal, { type AreaCatalog, type AreaLink, type LinkBody } from '../components/SurveyAreaLinkModal';
 import SurveyLocationPreview from '../components/SurveyLocationPreview';
 import { areaKey, compareAreaNames } from '../lib/areaTree';
+import { fmtShortDate, fmtShortTime, mapsUrl } from '../lib/surveyFormat';
 import {
   sendOrQueue, outboxList, outboxFlush, outboxRemove, outboxRetry, compressPhoto, uploadPhoto,
   type OutboxItem,
@@ -80,19 +84,6 @@ const fmtDateTime = (iso: string) =>
     hour: '2-digit', minute: '2-digit',
   });
 
-// تاريخ مختصر للقوائم: 2026/12/8 (بتوقيت بغداد) — الوقت الكامل يبقى في «تفاصيل»
-const fmtShortDate = (iso: string) => {
-  const d = new Date(new Date(iso).getTime() + 3 * 3600 * 1000);
-  return `${d.getUTCFullYear()}/${d.getUTCMonth() + 1}/${d.getUTCDate()}`;
-};
-
-// وقت مختصر خفيف: 9:30 (12 ساعة، بلا ص/م)
-const fmtShortTime = (iso: string) => {
-  const d = new Date(new Date(iso).getTime() + 3 * 3600 * 1000);
-  return `${d.getUTCHours() % 12 || 12}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
-};
-
-const mapsUrl = (lat: number, lng: number) => `https://www.google.com/maps?q=${lat},${lng}`;
 const normArea = (s: string) => s.trim().replace(/\s+/g, ' ');
 
 const EMPTY_FORM = { name: '', specialty: '', className: '', areaName: '', notes: '', phone: '' };
@@ -408,10 +399,15 @@ export default function RepFieldSurveyPage() {
   // «السيرفي» أو «التأكيدات» (كل من أكّد اسماً موجوداً + مراجعة التعديلات)
   const [pageTab, setPageTab] = useState<'survey' | 'confirmations'>('survey');
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  // تعديلات الأسماء والدمج تظهر فوراً وتُحفظ بالتتابع في الخلفية
+  const saveChain = useRef<Promise<unknown>>(Promise.resolve());
+  const [queued, setQueued] = useState(0);
+  // full = أول فتح أو تغيير الفلتر؛ وإلا تبقى القائمة معروضة (ومكان المستخدم فيها) حتى يصل الجديد
+  const load = useCallback(async (full: unknown = false) => {
+    if (full === true) setLoading(true);
     setLoadError('');
     try {
+      await saveChain.current;
       const qs = repFilter ? `?repUserId=${repFilter}` : '';
       const r = await fetch(`/api/rep-field-survey/entries${qs}`, { headers: H() });
       const j = await r.json();
@@ -430,7 +426,7 @@ export default function RepFieldSurveyPage() {
     }
   }, [H, repFilter, isMarketer]);
 
-  useEffect(() => { load(); }, [load]);
+  useEffect(() => { load(true); }, [load]);
 
   // ── حذف سجل — لمدير الشركة فقط (الخادم يتحقق أيضاً أن السجل لمندوب من فريقه) ──
   const canDelete = user?.role === 'company_manager';
@@ -467,7 +463,12 @@ export default function RepFieldSurveyPage() {
   }, [canRecord, H]);
 
   const repCompany = useMemo(() => new Map(reps.map(r => [r.userId, r.company])), [reps]);
-  const nearbyOf = (pharmacyId: number) => entries.filter(x => x.kind === 'doctor' && x.pharmacyIds.includes(pharmacyId));
+  const doctorsByPharmacy = useMemo(() => {
+    const m = new Map<number, Entry[]>();
+    for (const x of entries) if (x.kind === 'doctor') for (const id of x.pharmacyIds) { const l = m.get(id); if (l) l.push(x); else m.set(id, [x]); }
+    return m;
+  }, [entries]);
+  const nearbyOf = (pharmacyId: number) => doctorsByPharmacy.get(pharmacyId) ?? [];
 
   // أسماء الأطباء/الصيدليات المسجَّلة فعلاً — تُقترح أثناء الكتابة في أي حقل
   // اسم (مباشر أو "قريب من") لمنع اسم قريب إملائياً من إنشاء سجل مكرر بدل
@@ -771,51 +772,98 @@ export default function RepFieldSurveyPage() {
 
   // ── تعديل الاسم من مكانه + تحديد عدة أسماء لدمجها (الإدارة) ──
   const canMerge = canRenameArea && !isRep;
-  const [naming, setNaming] = useState<{ id: number; value: string; busy?: boolean; error?: string } | null>(null);
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [merging, setMerging] = useState(false);
-  const [listMsg, setListMsg] = useState('');
-  const pickedRows = useMemo(() => shown.filter(e => picked.has(e.id)), [shown, picked]);
+  const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
+  useEffect(() => {
+    if (!toast || toast.bad) return; // الخطأ يبقى حتى يُغلقه
+    const t = window.setTimeout(() => setToast(null), 5000);
+    return () => window.clearTimeout(t);
+  }, [toast]);
+  useEffect(() => {
+    if (!queued) return;
+    const warn = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = ''; };
+    window.addEventListener('beforeunload', warn);
+    return () => window.removeEventListener('beforeunload', warn);
+  }, [queued > 0]); // eslint-disable-line react-hooks/exhaustive-deps
+  const pickedRows = useMemo(() => (picked.size ? shown.filter(e => picked.has(e.id)) : []), [shown, picked]);
   const pickedKind = pickedRows[0]?.kind;
-  const togglePick = (e: Entry) => setPicked(p => { const n = new Set(p); if (!n.delete(e.id)) n.add(e.id); return n; });
-  const saveName = async (e: Entry) => {
-    if (!naming || naming.busy) return;
-    const name = naming.value.trim();
-    if (!name || name === e.name) { setNaming(null); return; }
-    setNaming({ ...naming, busy: true, error: undefined });
-    try {
-      const r = await fetch(`/api/rep-field-survey/entries/${e.id}`, { method: 'PATCH', headers: H(), body: JSON.stringify({ name }) });
-      const j = await r.json();
-      if (!r.ok || !j.success) throw new Error(j.message || 'تعذّر حفظ الاسم');
-      const saved = j.data.entry.name as string;
-      // بلا إعادة تحميل: القائمة تبقى في مكانها ليُكمل التصحيح
-      setEntries(list => list.map(x => (x.id === e.id ? { ...x, name: saved, editedAt: j.data.entry.editedAt }
-        : e.kind === 'pharmacy' && x.kind === 'doctor' && x.pharmacyIds.includes(e.id)
-          ? { ...x, nearPharmacies: x.nearPharmacies.map(p => (normName(p) === normName(e.name) ? saved : p)) } : x)));
-      setNaming(null);
-      setListMsg(`صار الاسم «${saved}»${j.data.published ? ' ونُشر في قاعدة الزبائن' : j.data.published === false ? ' — وتعذّر نشره في قاعدة الزبائن' : ''}`);
-    } catch (err: any) { setNaming({ id: e.id, value: naming.value, error: err.message }); }
+  /** يرسل الحفظ بعد ما سبقه، ويتراجع عمّا ظهر على الشاشة إن رفضه الخادم */
+  const saveLater = (method: string, path: string, body: unknown, onOk: (data: any) => void, onFail: (msg: string) => void) => {
+    setQueued(n => n + 1);
+    saveChain.current = saveChain.current.then(async () => {
+      try {
+        const r = await fetch(`/api/rep-field-survey/entries/${path}`, { method, headers: H(), body: JSON.stringify(body) });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok || !j.success) throw new Error(j.message || 'لم يصل رد من الخادم');
+        onOk(j.data);
+      } catch (err: any) { onFail(err.message); } finally { setQueued(n => n - 1); }
+    });
   };
-  const nameCell = (e: Entry) => {
-    if (!canMerge || !e.canEdit) return <>{e.name}</>;
-    if (naming?.id !== e.id) return <button type="button" className="rfs-name-edit" title="اضغط لتعديل الاسم" onClick={() => { setListMsg(''); setNaming({ id: e.id, value: e.name }); }}>{e.name}</button>;
-    return (
-      <span className="rfs-name-form">
-        <input className="form-input" autoFocus aria-label="الاسم الجديد" value={naming.value} disabled={naming.busy} maxLength={200}
-          onChange={x => setNaming({ ...naming, value: x.target.value })}
-          onKeyDown={x => { if (x.key === 'Enter') saveName(e); if (x.key === 'Escape') setNaming(null); }} />
-        <button className="btn btn--primary btn--sm" disabled={naming.busy} onClick={() => saveName(e)}>{naming.busy ? '…' : 'حفظ'}</button>
-        <button className="btn btn--secondary btn--sm" disabled={naming.busy} onClick={() => setNaming(null)}>إلغاء</button>
-        {naming.error && <small className="rfs-name-err" role="alert">{naming.error}</small>}
-      </span>
-    );
+  const renameLocal = (id: number, kind: Kind, from: string, to: string, editedAt: string | null) =>
+    setEntries(list => list.map(x => (x.id === id ? { ...x, name: to, editedAt }
+      : kind === 'pharmacy' && x.kind === 'doctor' && x.pharmacyIds.includes(id)
+        ? { ...x, nearPharmacies: x.nearPharmacies.map(p => (normName(p) === normName(from) ? to : p)) } : x)));
+  const saveName = (e: Entry, name: string) => {
+    renameLocal(e.id, e.kind, e.name, name, new Date().toISOString());
+    setToast(null);
+    saveLater('PATCH', String(e.id), { name }, d => {
+      const saved = d.entry.name as string;
+      if (saved !== name) renameLocal(e.id, e.kind, name, saved, d.entry.editedAt);
+      setToast(d.published === false ? { bad: true, text: `حُفظ «${saved}» في السيرفي، وتعذّر نشره في قاعدة الزبائن` } : { text: `حُفظ «${saved}»${d.published ? ' ونُشر في قاعدة الزبائن' : ''}` });
+    }, msg => {
+      renameLocal(e.id, e.kind, name, e.name, e.editedAt);
+      setToast({ bad: true, text: `لم يُحفظ «${name}» وعاد الاسم «${e.name}»: ${msg}` });
+    });
   };
-  const pickBox = (e: Entry) => (
-    <input type="checkbox" className="rfs-pick" aria-label={`تحديد ${e.name}`} checked={picked.has(e.id)}
-      disabled={!!pickedKind && pickedKind !== e.kind} title={pickedKind && pickedKind !== e.kind ? 'لا يُدمج طبيب مع صيدلية' : undefined} onChange={() => togglePick(e)} />
-  );
+  const mergeNow = (c: MergeChoice) => {
+    const rows = entries.filter(e => c.ids.includes(e.id));
+    const keep = rows.find(r => r.id === c.keepId)!, place = rows.find(r => r.id === c.locationId) ?? keep;
+    const ordered = [keep, ...rows.filter(r => r !== keep)];
+    const first = <K extends keyof Entry>(k: K) => (ordered.find(r => r[k])?.[k] ?? keep[k]) as Entry[K];
+    const uniq = <T,>(l: T[]) => [...new Set(l)];
+    const keys = new Set(rows.map(r => normName(r.name)));
+    const touched = new Map([...rows, ...(keep.kind === 'pharmacy' ? rows.flatMap(r => nearbyOf(r.id)) : [])].map(e => [e.id, e]));
+    const merged: Entry = {
+      ...keep, name: c.name, areaName: c.areaName, specialty: c.specialty ?? first('specialty'), className: first('className'),
+      latitude: place.latitude, longitude: place.longitude, accuracy: place.accuracy,
+      notes: uniq(ordered.map(r => r.notes?.trim()).filter(Boolean)).join(' · ') || null, phone: first('phone'), photoUrl: first('photoUrl'),
+      ...(rows.some(r => !r.closedReason) ? { closedReason: null, closedAt: null } : {}),
+      nearPharmacies: [...new Map(ordered.flatMap(r => r.nearPharmacies).reverse().map(p => [normName(p), p])).values()].reverse(), pharmacyIds: uniq(ordered.flatMap(r => r.pharmacyIds)),
+      confirmedByNames: uniq([...ordered.flatMap(r => r.confirmedByNames ?? []), ...ordered.filter(r => r.userId !== keep.userId).map(r => r.repName ?? '—')]),
+      editedAt: new Date().toISOString(),
+    };
+    setEntries(list => list.flatMap(x => {
+      if (x.id === keep.id) return [merged];
+      if (c.ids.includes(x.id)) return [];
+      if (!touched.has(x.id)) return [x];
+      return [{ ...x, pharmacyIds: uniq(x.pharmacyIds.map(id => (c.ids.includes(id) ? keep.id : id))), nearPharmacies: uniq(x.nearPharmacies.map(p => (keys.has(normName(p)) ? c.name : p))) }];
+    }));
+    setMerging(false); setPicked(new Set()); setToast(null);
+    saveLater('POST', 'merge', c, d => {
+      const { name, areaName, specialty, notes } = d.entry as Entry;
+      setEntries(list => list.map(x => (x.id === keep.id ? { ...x, name, areaName, specialty, notes } : x)));
+      setToast(d.published ? { text: `دُمج ${rows.length} سجلات في «${name}» ونُشر في قاعدة الزبائن` } : { bad: true, text: `دُمج «${name}» في السيرفي، وتعذّر نشره في قاعدة الزبائن` });
+    }, msg => {
+      setEntries(list => [...list.filter(x => !touched.has(x.id)), ...touched.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+      setToast({ bad: true, text: `لم يتم دمج «${c.name}» وعادت الأسماء كما كانت: ${msg}` });
+    });
+  };
   // عنوان كل منطقة حين تُرتَّب حسب المناطق
   const areaHead = (e: Entry, i: number) => (listSort === 'area' && (i === 0 || areaKey(visible[i - 1].areaName) !== areaKey(e.areaName)) ? (e.areaName?.trim() || 'بلا منطقة') : null);
+  // القائمة آلاف الأسماء: يُرسم جزء منها ويُكمَّل كلما اقترب التمرير من آخره
+  const LIST_STEP = 120;
+  const [limit, setLimit] = useState(LIST_STEP);
+  useEffect(() => { setLimit(LIST_STEP); }, [kindFilter, search, groupUserIds, listSort, repFilter]);
+  const more = useRef<HTMLDivElement>(null);
+  const hasMore = visible.length > limit;
+  useEffect(() => {
+    if (!more.current) return;
+    const io = new IntersectionObserver(es => { if (es.some(x => x.isIntersecting)) setLimit(n => n + LIST_STEP); }, { rootMargin: '1500px' });
+    io.observe(more.current);
+    return () => io.disconnect();
+  }, [limit, hasMore, viewMode, loading, pageTab]);
+  const phone = useIsMobile('(max-width: 640px)');
   const areaCounts = useMemo(() => {
     const m = new Map<string, number>();
     if (listSort === 'area') for (const e of visible) m.set(areaKey(e.areaName), (m.get(areaKey(e.areaName)) ?? 0) + 1);
@@ -1371,14 +1419,22 @@ export default function RepFieldSurveyPage() {
 
   // ── عرض ────────────────────────────────────────────────────────────────
   const nameLabel = kind === 'doctor' ? 'اسم الطبيب' : 'اسم الصيدلية';
-  // الاختصاص / الكلاس / الصيدلية — فاصلة «/» حمراء بين الأجزاء
-  const doctorParts = (e: Entry) => [e.specialty, e.className, e.nearPharmacies.length ? `ص: ${e.nearPharmacies.join('، ')}` : ''].filter(Boolean) as string[];
-  const withSlashes = (parts: string[]) => parts.length
-    ? parts.map((p, i) => <span key={i}>{i > 0 && <span className="rfs-sep"> / </span>}{p}</span>)
-    : '—';
-  const detailText = (e: Entry) => isMarketer ? (e.notes || '—') : e.kind === 'doctor'
-    ? withSlashes(doctorParts(e))
-    : `${nearbyOf(e.id).length} طبيب قريب${e.notes ? ` · ${e.notes}` : ''}`;
+  const rowFlags: RowFlags = useMemo(() => ({ canMerge, canDelete, isRep, isMarketer, phone, userId: user?.id }), [canMerge, canDelete, isRep, isMarketer, phone, user?.id]);
+  // مقبض ثابت: الصفوف لا تُرسم من جديد إلا حين يتغيّر سجلها
+  const actions = useRef<RowActions>(null!);
+  actions.current = {
+    view: setViewing, edit: openEdit, remove: deleteEntry, rename: saveName,
+    pick: e => setPicked(p => { const n = new Set(p); if (!n.delete(e.id)) n.add(e.id); return n; }),
+  };
+
+  const listRows = viewMode === 'list' && !loading ? visible.slice(0, limit).map((e, i) => {
+    const head = areaHead(e, i);
+    return (
+      <SurveyListRow key={e.id} e={e} near={e.kind === 'pharmacy' ? nearbyOf(e.id).length : 0} flags={rowFlags} actions={actions}
+        picked={picked.has(e.id)} pickOff={!!pickedKind && pickedKind !== e.kind} deleting={deletingId === e.id}
+        head={head} headCount={head ? areaCounts.get(areaKey(e.areaName)) : undefined} />
+    );
+  }) : null;
 
   const statsGrid = (
     <div className="stats-grid stats-grid--4">
@@ -1567,7 +1623,7 @@ export default function RepFieldSurveyPage() {
                         {e.closedReason && <span className="badge badge--red" style={{ marginInlineStart: 6 }}>{e.closedReason}</span>}
                         <div className="rfs-muted">
                           {e.kind === 'doctor'
-                            ? withSlashes(doctorParts(e))
+                            ? <SurveyDetail e={e} />
                             : `${nearbyOf(e.id).length} طبيب قريب`}
                           {dist != null && <> · <span className={dist > 300 ? 'rfs-compare-far' : ''}>{dist < 1000 ? `${dist} م` : `${(dist / 1000).toFixed(1)} كم`}</span></>}
                           {' · '}<a href={mapsUrl(e.latitude, e.longitude)} target="_blank" rel="noreferrer">الخريطة</a>
@@ -2099,20 +2155,28 @@ export default function RepFieldSurveyPage() {
             <input className="form-input" placeholder="بحث بالاسم أو المنطقة أو الصيدلية…" value={search} onChange={e => setSearch(e.target.value)} />
           </div>
         </div>
-        {canMerge && viewMode === 'list' && (
-          <div className={`rfs-pick-bar${pickedRows.length ? ' is-on' : ''}`}>
-            {pickedRows.length ? <>
-              <b>محدد: {pickedRows.length}</b>
-              <span className="rfs-pick-names">{pickedRows.map(e => e.name).join('، ')}</span>
-              <button className="btn btn--primary btn--sm" disabled={pickedRows.length < 2} onClick={() => setMerging(true)}>دمج في اسم واحد</button>
-              <button className="btn btn--secondary btn--sm" onClick={() => setPicked(new Set())}>إلغاء التحديد</button>
-            </> : <span className="rfs-muted">{listMsg ? `✓ ${listMsg}` : 'اضغط الاسم لتعديله، أو حدد اسمين أو أكثر لدمجها. التحديد يبقى إن غيّرت البحث.'}</span>}
-          </div>
-        )}
+        {canMerge && viewMode === 'list' && <div className="rfs-muted rfs-list-hint">اضغط الاسم لتعديله، أو حدد اسمين أو أكثر لدمجها. التحديد يبقى إن غيّرت البحث.</div>}
+        {/* على body: يبقى ظاهراً أسفل الشاشة أينما وصل التمرير */}
+        {canMerge && (pickedRows.length > 0 || toast || queued > 0) && createPortal(
+          <div className="rfs-dock" dir="rtl">
+            {(toast || queued > 0) && (
+              <div className={`rfs-dock-msg${toast?.bad ? ' is-bad' : ''}`} role={toast?.bad ? 'alert' : 'status'}>
+                <span>{toast ? toast.text : 'جارٍ الحفظ…'}{toast && queued > 0 ? ` · يُحفظ ${queued}` : ''}</span>
+                {toast?.bad && <button type="button" className="btn btn--secondary btn--sm" onClick={() => setToast(null)}>إغلاق</button>}
+              </div>
+            )}
+            {pickedRows.length > 0 && (
+              <div className="rfs-dock-bar">
+                <b>محدد: {pickedRows.length}</b>
+                <span className="rfs-pick-names">{pickedRows.map(e => e.name).join('، ')}</span>
+                <button type="button" className="btn btn--primary btn--sm" disabled={pickedRows.length < 2} onClick={() => setMerging(true)}>دمج في اسم واحد</button>
+                <button type="button" className="btn btn--secondary btn--sm" onClick={() => setPicked(new Set())}>إلغاء التحديد</button>
+              </div>
+            )}
+          </div>, document.body)}
         {merging && pickedRows.length > 1 && (
-          <SurveyMergeModal rows={pickedRows} doctorsOf={nearbyOf} headers={H} onClose={() => setMerging(false)}
-            onRemove={id => setPicked(p => { const n = new Set(p); n.delete(id); return n; })}
-            onDone={m => { setMerging(false); setPicked(new Set()); setListMsg(m); load(); }} />
+          <SurveyMergeModal rows={pickedRows} doctorsOf={nearbyOf} onClose={() => setMerging(false)} onMerge={mergeNow}
+            onRemove={id => setPicked(p => { const n = new Set(p); n.delete(id); return n; })} />
         )}
 
         {loading ? (
@@ -2124,110 +2188,28 @@ export default function RepFieldSurveyPage() {
         ) : (
           <>
           {/* الهاتف: بطاقة مضغوطة لكل اسم بدل جدول عريض يحتاج تمرير يمين/يسار */}
-          <div className="rfs-cards">
-            {visible.map((e, i) => (
-              <Fragment key={e.id}>
-              {areaHead(e, i) && <div className="rfs-area-head">{areaHead(e, i)} <small>{areaCounts.get(areaKey(e.areaName))}</small></div>}
-              <div className={`rfs-card-item ${e.closedReason ? 'rfs-card-item--closed' : ''}`}>
-                <div className="rfs-card-item-top">
-                  {canMerge && pickBox(e)}
-                  {!isMarketer && (
-                    <span className={`badge ${e.kind === 'doctor' ? 'badge--blue' : 'badge--gray'}`}>{e.kind === 'doctor' ? 'طبيب' : 'صيدلية'}</span>
-                  )}
-                  <strong className="rfs-card-item-name">{nameCell(e)}</strong>
-                  {e.closedReason && <span className="badge badge--red">{e.closedReason}</span>}
-                  <span className="rfs-card-item-area">{e.areaName}</span>
-                </div>
-                <div className="rfs-muted rfs-card-item-detail">{detailText(e)}</div>
-                <div className="rfs-card-item-foot">
-                  <span className="rfs-muted">
-                    {/* اسم المندوب كاتب السجل لا يظهر هنا لحساب المندوب — موجود في «تفاصيل» */}
-                    {!isRep && <>{e.userId === user?.id ? 'أنا' : (e.repName ?? '—')} · </>}
-                    {(e.confirmedByNames?.length ?? 0) > 0 && <>✔ {e.confirmedByNames!.length} · </>}
-                    <span dir="ltr">{fmtShortDate(e.createdAt)}</span> <span className="rfs-time" dir="ltr">{fmtShortTime(e.createdAt)}</span>
-                  </span>
-                  <span className="rfs-card-item-actions">
-                    <a href={mapsUrl(e.latitude, e.longitude)} target="_blank" rel="noreferrer">🗺</a>
-                    <button className="btn btn--secondary btn--sm" onClick={() => setViewing(e)}>تفاصيل</button>
-                    {e.canEdit && <button className="btn btn--secondary btn--sm" onClick={() => openEdit(e)}>تعديل</button>}
-                    {canDelete && (
-                      <button className="btn btn--danger btn--sm" disabled={deletingId === e.id} onClick={() => deleteEntry(e)}>
-                        {deletingId === e.id ? '…' : 'حذف'}
-                      </button>
-                    )}
-                  </span>
-                </div>
-              </div>
-              </Fragment>
-            ))}
-          </div>
-          <div className="table-wrapper rfs-table-desktop">
-            <table>
-              <thead>
-                <tr>
-                  {canMerge && <th aria-label="تحديد"></th>}
-                  {!isMarketer && <th>النوع</th>}
-                  <th>الاسم</th>
-                  <th>المنطقة</th>
-                  <th>التفاصيل</th>
-                  {!isRep && <th>المندوب</th>}
-                  <th>الموقع</th>
-                  <th>تاريخ ووقت التسجيل</th>
-                  <th></th>
-                </tr>
-              </thead>
-              <tbody>
-                {visible.map((e, i) => (
-                  <Fragment key={e.id}>
-                  {areaHead(e, i) && <tr className="rfs-area-head"><td colSpan={9}>{areaHead(e, i)} <small>{areaCounts.get(areaKey(e.areaName))}</small></td></tr>}
-                  <tr className={picked.has(e.id) ? 'is-picked' : undefined}>
-                    {canMerge && <td>{pickBox(e)}</td>}
-                    {!isMarketer && (
-                      <td>
-                        <span className={`badge ${e.kind === 'doctor' ? 'badge--blue' : 'badge--gray'}`}>
-                          {e.kind === 'doctor' ? 'طبيب' : 'صيدلية'}
-                        </span>
-                      </td>
-                    )}
-                    <td>
-                      {nameCell(e)}
-                      {e.closedReason && <span className="badge badge--red" style={{ marginInlineStart: 6 }}>{e.closedReason}</span>}
-                      {(e.phone || e.photoUrl) && <span className="rfs-muted" style={{ marginInlineStart: 6 }}>{e.phone ? '📞' : ''}{e.photoUrl ? '📷' : ''}</span>}
-                    </td>
-                    <td>{e.areaName}</td>
-                    <td className="rfs-muted">{detailText(e)}</td>
-                    {!isRep && (
-                      <td>
-                        {e.userId === user?.id ? 'أنا' : (e.repName ?? '—')}
-                        {(e.confirmedByNames?.length ?? 0) > 0 && (
-                          <div className="rfs-muted" title={`أكّده: ${e.confirmedByNames!.join('، ')}`}>✔ أكّده {e.confirmedByNames!.length}</div>
-                        )}
-                      </td>
-                    )}
-                    <td>
-                      <a href={mapsUrl(e.latitude, e.longitude)} target="_blank" rel="noreferrer">عرض</a>
-                    </td>
-                    <td className="rfs-muted">
-                      <span dir="ltr">{fmtShortDate(e.createdAt)}</span> <span className="rfs-time" dir="ltr">{fmtShortTime(e.createdAt)}</span>
-                      {e.editedAt && <div>معدّل: <span dir="ltr">{fmtShortDate(e.editedAt)}</span></div>}
-                    </td>
-                    <td><div className="rfs-actions-cell">
-                      <button className="btn btn--secondary btn--sm" onClick={() => setViewing(e)}>تفاصيل</button>
-                      {e.canEdit && (
-                        <button className="btn btn--secondary btn--sm" onClick={() => openEdit(e)}>تعديل</button>
-                      )}
-                      {canDelete && (
-                        <button className="btn btn--danger btn--sm" disabled={deletingId === e.id} onClick={() => deleteEntry(e)}>
-                          {deletingId === e.id ? 'جارٍ الحذف…' : 'حذف'}
-                        </button>
-                      )}
-                    </div></td>
+          {phone ? <div className="rfs-cards">{listRows}</div> : (
+            <div className="table-wrapper rfs-table-desktop">
+              <table>
+                <thead>
+                  <tr>
+                    {canMerge && <th aria-label="تحديد"></th>}
+                    {!isMarketer && <th>النوع</th>}
+                    <th>الاسم</th>
+                    <th>المنطقة</th>
+                    <th>التفاصيل</th>
+                    {!isRep && <th>المندوب</th>}
+                    <th>الموقع</th>
+                    <th>تاريخ ووقت التسجيل</th>
+                    <th></th>
                   </tr>
-                  </Fragment>
-                ))}
-              </tbody>
-            </table>
-          </div>
+                </thead>
+                <tbody>{listRows}</tbody>
+              </table>
+            </div>
+          )}
+          {hasMore && <div ref={more} className="empty-row">يُعرض {limit} من {visible.length}…</div>}
+          {pickedRows.length > 0 && <div style={{ height: 80 }} />}
           </>
         )}
       </section>

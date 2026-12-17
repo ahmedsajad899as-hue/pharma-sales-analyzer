@@ -4,14 +4,14 @@ import { useEffect, useState } from 'react';
 // تخطيطاً مختلفاً لا يكفيه CSS (بطاقات بدل جدول) — الشاشات الأعرض لا تتغيّر أبداً.
 const QUERY = '(max-width: 767px)';
 
-export function useIsMobile(): boolean {
-  const [mobile, setMobile] = useState(() => typeof window !== 'undefined' && window.matchMedia(QUERY).matches);
+export function useIsMobile(query = QUERY): boolean {
+  const [mobile, setMobile] = useState(() => typeof window !== 'undefined' && window.matchMedia(query).matches);
   useEffect(() => {
-    const mq = window.matchMedia(QUERY);
+    const mq = window.matchMedia(query);
     const on = () => setMobile(mq.matches);
     on();
     mq.addEventListener('change', on);
     return () => mq.removeEventListener('change', on);
-  }, []);
+  }, [query]);
   return mobile;
 }

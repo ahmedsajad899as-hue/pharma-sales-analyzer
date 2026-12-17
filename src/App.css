@@ -3872,12 +3872,19 @@ select.comm-input { cursor: pointer; }
 .rfs-name-edit:focus-visible, .rfs-merge-name:focus-visible { outline: 2px solid var(--c-accent); outline-offset: 2px; }
 .rfs-name-form { display: inline-flex; flex-wrap: wrap; gap: 6px; align-items: center; }
 .rfs-name-form .form-input { width: 220px; max-width: 100%; }
-.rfs-name-err { flex-basis: 100%; color: var(--c-danger, #b91c1c); }
 .rfs-pick { width: 18px; height: 18px; cursor: pointer; accent-color: var(--c-accent); flex-shrink: 0; }
 .rfs-pick:disabled { cursor: not-allowed; opacity: 0.35; }
 tr.is-picked td { background: var(--c-accent-light); }
-.rfs-pick-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 12px; }
-.rfs-pick-bar.is-on { position: sticky; top: 8px; z-index: 5; padding: 10px 14px; border: 1px solid var(--c-accent); border-radius: var(--radius-md); background: var(--c-surface, #fff); box-shadow: 0 4px 14px rgba(15, 23, 42, 0.12); }
+.rfs-list-hint { margin-bottom: 12px; }
+.rfs-dock { position: fixed; inset-inline: 12px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); z-index: 950; display: flex; flex-direction: column; align-items: center; gap: 8px; pointer-events: none; }
+.rfs-dock > * { pointer-events: auto; display: flex; align-items: center; gap: 10px; max-width: min(760px, 100%); padding: 10px 14px; border-radius: var(--radius-md); background: var(--c-surface, #fff); box-shadow: 0 8px 28px rgba(15, 23, 42, 0.22); }
+.rfs-dock-bar { border: 1px solid var(--c-accent); }
+.rfs-dock-bar > b, .rfs-dock-bar .btn { white-space: nowrap; flex-shrink: 0; }
+.rfs-dock-msg { border: 1px solid var(--c-border); font-size: 13.5px; }
+.rfs-dock-msg.is-bad { border-color: #fca5a5; color: var(--c-danger, #b91c1c); }
+/* فوق شريط التنقل السفلي للهاتف */
+@media (max-width: 767px) { .rfs-dock { bottom: calc(72px + env(safe-area-inset-bottom, 0px)); } }
+@media (max-width: 640px) { .rfs-dock-bar { flex-wrap: wrap; } .rfs-dock-bar .btn { flex: 1; } }
 .rfs-pick-names { flex: 1 1 160px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--c-text-muted); font-size: 13px; }
 tr.rfs-area-head td, div.rfs-area-head { padding: 8px 12px; background: var(--c-bg); font-weight: 700; }
 .rfs-area-head small { margin-inline-start: 6px; color: var(--c-text-muted); font-weight: 500; }

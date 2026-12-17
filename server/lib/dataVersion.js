@@ -23,6 +23,9 @@ const IGNORED = new Set([
   'PendingBotOrder', 'TelegramChatMember',
   'PharmacyAlertLog', 'RepFollowupDigestLog', 'RepScorecardSnapshot',
   'VisitLike', 'VisitComment', 'PharmacyVisitLike', 'DailyPlanComment',
+  // سيرفي المندوب وقاعدة الزبائن: لا يقرأهما أي تقرير مخبّأ — وكان كل تصحيح اسم يعيد حساب التقارير كلها
+  'RepFieldSurveyEntry', 'RepFieldSurveyConfirmation', 'RegisteredClient', 'RegisteredClientRef', 'RegisteredClientName',
+  'RegisteredClientLog', 'RegisteredDoctor', 'RegisteredDoctorRef',
   'SurveyAIAnalysis', 'SurveyExport', 'FilterPreset', 'YazenMatchRun', 'AiModelSetting',
 ]);
 const WRITE_ACTIONS = new Set([

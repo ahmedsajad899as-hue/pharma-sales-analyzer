@@ -9,9 +9,11 @@ const metersBetween = (a: Entry, b: Entry) => {
 const FAR_M = 300;
 const uniq = (l: (string | null | undefined)[]) => [...new Set(l.map(x => x?.trim()).filter(Boolean) as string[])];
 
-export default function SurveyMergeModal({ rows, doctorsOf, headers, onRemove, onClose, onDone }: {
-  rows: Entry[]; doctorsOf: (pharmacyId: number) => Entry[]; headers: () => Record<string, string>;
-  onRemove: (id: number) => void; onClose: () => void; onDone: (msg: string) => void;
+export interface MergeChoice { ids: number[]; keepId: number; name: string; areaName: string; locationId: number; specialty?: string }
+
+export default function SurveyMergeModal({ rows, doctorsOf, onRemove, onClose, onMerge }: {
+  rows: Entry[]; doctorsOf: (pharmacyId: number) => Entry[];
+  onRemove: (id: number) => void; onClose: () => void; onMerge: (choice: MergeChoice) => void;
 }) {
   const isDoctor = rows[0].kind === 'doctor';
   // الأدق موقعاً هو الافتراضي
@@ -21,7 +23,6 @@ export default function SurveyMergeModal({ rows, doctorsOf, headers, onRemove, o
   const [locationId, setLocation] = useState(best.id);
   const specialties = uniq(rows.map(r => r.specialty));
   const [specialty, setSpecialty] = useState(specialties[0] ?? '');
-  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const place = rows.find(r => r.id === locationId) ?? best;
   const areas = uniq(rows.map(r => r.areaName));
@@ -34,25 +35,16 @@ export default function SurveyMergeModal({ rows, doctorsOf, headers, onRemove, o
     specialties.length > 1 && `الاختصاصات مختلفة: ${specialties.join('، ')}.`,
   ].filter(Boolean) as string[];
 
-  const save = async () => {
+  const save = () => {
     if (!name.trim()) { setErr('اكتب الاسم النهائي.'); return; }
-    setBusy(true); setErr('');
-    try {
-      const keepId = (rows.find(r => r.name === name && r.areaName === areaName) ?? rows.find(r => r.name === name) ?? rows[0]).id;
-      const r = await fetch('/api/rep-field-survey/entries/merge', {
-        method: 'POST', headers: headers(),
-        body: JSON.stringify({ ids: rows.map(x => x.id), keepId, name: name.trim(), areaName, locationId, ...(isDoctor && specialty ? { specialty } : {}) }),
-      });
-      const j = await r.json();
-      if (!r.ok || !j.success) throw new Error(j.message || 'تعذّر الدمج');
-      onDone(`دُمج ${rows.length} سجلات في «${j.data.entry.name}»${j.data.published ? ' ونُشر في قاعدة الزبائن' : ' — حُفظ في السيرفي، وتعذّر نشره في قاعدة الزبائن'}`);
-    } catch (e: any) { setErr(e.message); setBusy(false); }
+    const keepId = (rows.find(r => r.name === name && r.areaName === areaName) ?? rows.find(r => r.name === name) ?? rows[0]).id;
+    onMerge({ ids: rows.map(x => x.id), keepId, name: name.trim(), areaName, locationId, ...(isDoctor && specialty ? { specialty } : {}) });
   };
 
   return (
-    <div className="modal-overlay rfs-modal-overlay" onClick={busy ? undefined : onClose}>
+    <div className="modal-overlay rfs-modal-overlay" onClick={onClose}>
       <div className="modal rfs-modal rfs-merge-modal" role="dialog" aria-label="دمج السجلات" onClick={e => e.stopPropagation()}>
-        <div className="modal-header"><h2>دمج {rows.length} سجلات في {isDoctor ? 'طبيب واحد' : 'صيدلية واحدة'}</h2><button className="modal-close" disabled={busy} onClick={onClose}>✕</button></div>
+        <div className="modal-header"><h2>دمج {rows.length} سجلات في {isDoctor ? 'طبيب واحد' : 'صيدلية واحدة'}</h2><button className="modal-close" onClick={onClose}>✕</button></div>
         <div className="modal-body">
           <div className="rfs-muted">اضغط الاسم الصحيح لاعتماده، واختر الموقع الأصح.</div>
           <div className="rfs-merge-rows">
@@ -64,7 +56,7 @@ export default function SurveyMergeModal({ rows, doctorsOf, headers, onRemove, o
                 </button>
                 <label className="rfs-merge-loc"><input type="radio" name="rfs-merge-loc" checked={locationId === r.id} onChange={() => setLocation(r.id)} /> موقعه{r.id !== place.id && <small> ({metersBetween(place, r).toLocaleString('en-US')} م)</small>}</label>
                 <a href={`https://www.google.com/maps?q=${r.latitude},${r.longitude}`} target="_blank" rel="noreferrer">عرض</a>
-                {rows.length > 2 && <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={() => onRemove(r.id)}>استبعاد</button>}
+                {rows.length > 2 && <button type="button" className="btn btn--secondary btn--sm" onClick={() => onRemove(r.id)}>استبعاد</button>}
               </div>
             ))}
           </div>
@@ -82,8 +74,8 @@ export default function SurveyMergeModal({ rows, doctorsOf, headers, onRemove, o
         </div>
         <div className="modal-footer">
           <span className="rfs-muted" style={{ marginInlineEnd: 'auto' }}>يظهر للمندوبين وفي قاعدة الزبائن. التراجع من السوبر أدمن.</span>
-          <button className="btn btn--secondary" disabled={busy} onClick={onClose}>إلغاء</button>
-          <button className="btn btn--primary" disabled={busy} onClick={save}>{busy ? 'جارٍ الدمج…' : 'دمج ونشر'}</button>
+          <button className="btn btn--secondary" onClick={onClose}>إلغاء</button>
+          <button className="btn btn--primary" autoFocus onClick={save}>دمج ونشر</button>
         </div>
       </div>
     </div>
