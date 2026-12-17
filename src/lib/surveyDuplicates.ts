@@ -56,10 +56,10 @@ function token(t: string): Token {
   if (v) return v;
   const latin = /[a-z]/.test(t);
   // حروف تُخلط في الكتابة: ذ/ز/ظ، ث/س/ص، ط/ت، ق/ك، ونهاية «ى/ا/ه»
-  const loose = undouble(t.replace(/[ذظ]/g, 'ز').replace(/[ثص]/g, 'س').replace(/ط/g, 'ت').replace(/ق/g, 'ك').replace(/(?<=..)[هاي]$/, ''));
+  const loose = undouble(t.replace(/[ذظ]/g, 'ز').replace(/[ثص]/g, 'س').replace(/ط/g, 'ت').replace(/ق/g, 'ك').replace(/(..)[هاي]$/, '$1'));
   const bones = undouble(loose.replace(/[اوي]/g, '')) || loose;
   const spelled = latin ? LATIN.reduce((s, [re, to]) => s.replace(re, to), t) : bones.replace(/ح/g, 'ه').replace(/ع/g, '');
-  v = { t, loose, bones, cross: undouble(spelled).replace(/(?<=.)ه$/, ''), latin };
+  v = { t, loose, bones, cross: undouble(spelled).replace(/(.)ه$/, '$1'), latin };
   if (tokenMemo.size > 60000) tokenMemo.clear();
   tokenMemo.set(t, v);
   return v;
