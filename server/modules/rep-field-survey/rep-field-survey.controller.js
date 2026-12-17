@@ -81,7 +81,7 @@ export async function compare(req, res, next) {
 // POST /api/rep-field-survey/compare/merge { keepId, dropId, useName, useLocation }
 export async function mergeEntries(req, res, next) {
   try {
-    res.json({ success: true, data: await svc.mergeEntries(req.user, req.body ?? {}) });
+    res.json({ success: true, data: await svc.mergeEntries(req.user, { ...req.body, renameNear: undefined }) });
   } catch (err) { next(err); }
 }
 

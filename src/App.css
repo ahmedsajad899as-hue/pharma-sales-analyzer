@@ -3896,6 +3896,8 @@ tr.rfs-area-head td, div.rfs-area-head { padding: 8px 12px; background: var(--c-
 .rfs-merge-row.is-on { border-color: var(--c-accent); background: var(--c-accent-light); }
 .rfs-merge-name { all: unset; flex: 1 1 220px; min-width: 0; cursor: pointer; overflow-wrap: anywhere; }
 .rfs-merge-name small { display: block; color: var(--c-text-muted); font-size: 12.5px; }
+.rfs-merge-ph { display: flex; align-items: center; gap: 10px; flex: 1 1 220px; min-width: 0; cursor: pointer; overflow-wrap: anywhere; }
+.rfs-merge-ph small { display: block; color: var(--c-text-muted); font-size: 12.5px; }
 .rfs-merge-loc { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; cursor: pointer; }
 .rfs-merge-sum { display: grid; gap: 4px; font-size: 13.5px; overflow-wrap: anywhere; }
 .rfs-merge-warn { padding: 8px 12px; border-radius: 8px; background: #fffbeb; color: #92400e; font-size: 13.5px; }

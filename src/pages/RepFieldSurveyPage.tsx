@@ -103,6 +103,30 @@ function normName(s: string): string {
     .toLowerCase().replace(/\s+/g, ' ').trim()
     .split(' ').map(w => w.replace(/^ال(?=..)/, '')).join(' ');
 }
+const uniq = <T,>(l: T[]) => [...new Set(l)];
+/** أثر الدمج على القائمة المعروضة قبل رد الخادم (يطابق mergeEntries هناك) */
+function mergeLocal(list: Entry[], c: MergeChoice): Entry[] {
+  const ids = new Set(c.ids), rows = list.filter(e => ids.has(e.id));
+  const keep = rows.find(r => r.id === c.keepId) ?? rows[0], place = rows.find(r => r.id === c.locationId) ?? keep;
+  const ordered = [keep, ...rows.filter(r => r !== keep)];
+  const first = <K extends keyof Entry>(k: K) => (ordered.find(r => r[k])?.[k] ?? keep[k]) as Entry[K];
+  const keys = new Set(rows.map(r => normName(r.name)));
+  const merged: Entry = {
+    ...keep, name: c.name, areaName: c.areaName, specialty: c.specialty ?? first('specialty'), className: first('className'),
+    latitude: place.latitude, longitude: place.longitude, accuracy: place.accuracy,
+    notes: uniq(ordered.map(r => r.notes?.trim()).filter(Boolean)).join(' · ') || null, phone: first('phone'), photoUrl: first('photoUrl'),
+    ...(rows.some(r => !r.closedReason) ? { closedReason: null, closedAt: null } : {}),
+    nearPharmacies: [...new Map(ordered.flatMap(r => r.nearPharmacies).reverse().map(p => [normName(p), p])).values()].reverse(), pharmacyIds: uniq(ordered.flatMap(r => r.pharmacyIds)),
+    confirmedByNames: uniq([...ordered.flatMap(r => r.confirmedByNames ?? []), ...ordered.filter(r => r.userId !== keep.userId).map(r => r.repName ?? '—')]),
+    editedAt: new Date().toISOString(),
+  };
+  return list.flatMap(x => {
+    if (x.id === keep.id) return [merged];
+    if (ids.has(x.id)) return [];
+    if (keep.kind !== 'pharmacy' || !x.pharmacyIds.some(id => ids.has(id))) return [x];
+    return [{ ...x, pharmacyIds: uniq(x.pharmacyIds.map(id => (ids.has(id) ? keep.id : id))), nearPharmacies: uniq(x.nearPharmacies.map(p => (keys.has(normName(p)) ? c.name : p))) }];
+  });
+}
 function lev(a: string, b: string): number {
   if (a === b) return 0;
   let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
@@ -816,37 +840,38 @@ export default function RepFieldSurveyPage() {
       setToast({ bad: true, text: `لم يُحفظ «${name}» وعاد الاسم «${e.name}»: ${msg}` });
     });
   };
+  const pharmaciesOf = (doctors: Entry[]) => {
+    const ids = new Set(doctors.flatMap(d => d.pharmacyIds));
+    const linked = entries.filter(x => ids.has(x.id)).map(entry => ({ name: entry.name, entry: entry as Entry | undefined }));
+    const have = new Set(linked.map(p => normName(p.name)));
+    const bare = new Map(doctors.flatMap(d => d.nearPharmacies).filter(n => !have.has(normName(n))).map(n => [normName(n), { name: n, entry: undefined }]));
+    return [...linked, ...bare.values()].sort((x, y) => x.name.localeCompare(y.name, 'ar'));
+  };
   const mergeNow = (c: MergeChoice) => {
-    const rows = entries.filter(e => c.ids.includes(e.id));
-    const keep = rows.find(r => r.id === c.keepId)!, place = rows.find(r => r.id === c.locationId) ?? keep;
-    const ordered = [keep, ...rows.filter(r => r !== keep)];
-    const first = <K extends keyof Entry>(k: K) => (ordered.find(r => r[k])?.[k] ?? keep[k]) as Entry[K];
-    const uniq = <T,>(l: T[]) => [...new Set(l)];
-    const keys = new Set(rows.map(r => normName(r.name)));
-    const touched = new Map([...rows, ...(keep.kind === 'pharmacy' ? rows.flatMap(r => nearbyOf(r.id)) : [])].map(e => [e.id, e]));
-    const merged: Entry = {
-      ...keep, name: c.name, areaName: c.areaName, specialty: c.specialty ?? first('specialty'), className: first('className'),
-      latitude: place.latitude, longitude: place.longitude, accuracy: place.accuracy,
-      notes: uniq(ordered.map(r => r.notes?.trim()).filter(Boolean)).join(' · ') || null, phone: first('phone'), photoUrl: first('photoUrl'),
-      ...(rows.some(r => !r.closedReason) ? { closedReason: null, closedAt: null } : {}),
-      nearPharmacies: [...new Map(ordered.flatMap(r => r.nearPharmacies).reverse().map(p => [normName(p), p])).values()].reverse(), pharmacyIds: uniq(ordered.flatMap(r => r.pharmacyIds)),
-      confirmedByNames: uniq([...ordered.flatMap(r => r.confirmedByNames ?? []), ...ordered.filter(r => r.userId !== keep.userId).map(r => r.repName ?? '—')]),
-      editedAt: new Date().toISOString(),
-    };
-    setEntries(list => list.flatMap(x => {
-      if (x.id === keep.id) return [merged];
-      if (c.ids.includes(x.id)) return [];
-      if (!touched.has(x.id)) return [x];
-      return [{ ...x, pharmacyIds: uniq(x.pharmacyIds.map(id => (c.ids.includes(id) ? keep.id : id))), nearPharmacies: uniq(x.nearPharmacies.map(p => (keys.has(normName(p)) ? c.name : p))) }];
-    }));
+    const ph = c.pharmacies;
+    let next = entries;
+    if (ph) {
+      if (ph.ids.length > 1) {
+        const at = entries.filter(e => ph.ids.includes(e.id)).sort((a, b) => (a.accuracy || 999) - (b.accuracy || 999))[0];
+        next = mergeLocal(next, { ids: ph.ids, keepId: ph.keepId!, name: ph.name, areaName: ph.areaName!, locationId: at.id });
+      } else next = next.map(x => (ph.ids.includes(x.id) ? { ...x, name: ph.name } : x));
+      const keys = new Set(ph.names.map(normName));
+      next = next.map(x => (c.ids.includes(x.id) ? { ...x, nearPharmacies: x.nearPharmacies.map(p => (keys.has(normName(p)) ? ph.name : p)) } : x));
+    }
+    next = mergeLocal(next, c);
+    const now = new Map(next.map(e => [e.id, e]));
+    const touched = entries.filter(e => now.get(e.id) !== e), ids = new Set(touched.map(e => e.id));
+    setEntries(next);
     setMerging(false); setPicked(new Set()); setToast(null);
     saveLater('POST', 'merge', c, d => {
-      const { name, areaName, specialty, notes } = d.entry as Entry;
-      setEntries(list => list.map(x => (x.id === keep.id ? { ...x, name, areaName, specialty, notes } : x)));
-      setToast(d.published ? { text: `دُمج ${rows.length} سجلات في «${name}» ونُشر في قاعدة الزبائن` } : { bad: true, text: `دُمج «${name}» في السيرفي، وتعذّر نشره في قاعدة الزبائن` });
+      const fix = new Map([d.entry, d.pharmacy].filter(Boolean).map(({ id, name, areaName, specialty, notes }: Entry) => [id, { name, areaName, specialty, notes }]));
+      setEntries(list => list.map(x => (fix.has(x.id) ? { ...x, ...fix.get(x.id) } : x)));
+      const text = `دُمج ${c.ids.length} سجلات في «${d.entry.name}»${ph ? ` وصيدلياتهم في «${ph.name}»` : ''}`;
+      setToast(d.published ? { text: `${text} ونُشر في قاعدة الزبائن` } : { bad: true, text: `${text} في السيرفي، وتعذّر النشر في قاعدة الزبائن` });
     }, msg => {
-      setEntries(list => [...list.filter(x => !touched.has(x.id)), ...touched.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
-      setToast({ bad: true, text: `لم يتم دمج «${c.name}» وعادت الأسماء كما كانت: ${msg}` });
+      setEntries(list => [...list.filter(x => !ids.has(x.id)), ...touched].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+      setToast({ bad: true, text: `لم يكتمل دمج «${c.name}»: ${msg}` });
+      if (ph) load(); // قد تكون الصيدليات دُمجت قبل الخطأ
     });
   };
   // عنوان كل منطقة حين تُرتَّب حسب المناطق
@@ -2175,7 +2200,7 @@ export default function RepFieldSurveyPage() {
             )}
           </div>, document.body)}
         {merging && pickedRows.length > 1 && (
-          <SurveyMergeModal rows={pickedRows} doctorsOf={nearbyOf} onClose={() => setMerging(false)} onMerge={mergeNow}
+          <SurveyMergeModal rows={pickedRows} doctorsOf={nearbyOf} pharmaciesOf={pharmaciesOf} onClose={() => setMerging(false)} onMerge={mergeNow}
             onRemove={id => setPicked(p => { const n = new Set(p); n.delete(id); return n; })} />
         )}
 

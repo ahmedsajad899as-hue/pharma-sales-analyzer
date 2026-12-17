@@ -1045,7 +1045,8 @@ export async function listEntries(user, { repUserId = null, kind = null } = {}) 
       const nearPharmacies = isDoctor ? dedupeNames([...r.nearPharmacies, r.parent?.name]) : [];
       const pharmacyIds = isDoctor ? [...new Set([
         ...(r.parentId ? [r.parentId] : []),
-        ...nearPharmacies.flatMap(p => pharmaIdsByKey.get(`${r.userId}|${plainKey(p)}`) ?? []),
+        // + صيدليات المندوبين الذين دُمجت سجلاتهم في هذا الطبيب
+        ...nearPharmacies.flatMap(p => [r.userId, ...(r.confirmedByIds ?? [])].flatMap(u => pharmaIdsByKey.get(`${u}|${plainKey(p)}`) ?? [])),
       ])] : [];
       return {
         id:           r.id,
@@ -1843,9 +1844,11 @@ async function publishToRegistry(user, { action, title, keep, dropIds, before })
 /**
  * يجمع سجلات اسم واحد (لمندوب أو أكثر) في سجل واحد: الأطباء والصيدليات والملاحظات والهاتف والصورة،
  * والاسم والمنطقة والموقع كما اختارها المستخدم. أصحاب السجلات الأخرى يُسجَّلون «مؤكِّدين».
- * @param body { ids, keepId?, name?, areaName?, locationId?, specialty? }
+ * @param body { ids, keepId?, name?, areaName?, locationId?, specialty?, pharmacies? }
+ *   pharmacies (مع دمج الأطباء فقط) = { name, names, ids, areaName? }: صيدلياتهم التي هي صيدلية واحدة، تُدمج معهم
  */
 export async function mergeEntries(user, body, { allowed = null } = {}) {
+  if (body?.pharmacies && !allowed) return mergeWithPharmacies(user, body);
   if (!allowed && !canRenameAreas(user)) throw new AppError('دمج السجلات لموظف المكتب والمدراء', 403, 'FORBIDDEN');
   const ids = [...new Set((Array.isArray(body?.ids) ? body.ids : []).map(Number))].filter(n => Number.isInteger(n) && n > 0);
   if (ids.length < 2) throw new AppError('اختر اسمين أو أكثر للدمج', 400, 'VALIDATION_ERROR');
@@ -1875,7 +1878,8 @@ export async function mergeEntries(user, body, { allowed = null } = {}) {
   };
   if (isDoctor) {
     const full = await Promise.all(ordered.map(migrateLegacyParent));
-    data.nearPharmacies = dedupeNames(full.flatMap(r => r.nearPharmacies));
+    const { from, to } = body.renameNear ?? {};
+    data.nearPharmacies = dedupeNames(full.flatMap(r => r.nearPharmacies).map(p => (from?.has(plainKey(p)) ? to : p)));
     if (data.nearPharmacies.length > MAX_NEAR_PHARMACIES) throw new AppError(`مجموع صيدليات الطبيب يتجاوز ${MAX_NEAR_PHARMACIES}`, 400, 'VALIDATION_ERROR');
     data.parentId = null;
     // اختصاص قديم غير موحّد لا يُنقل كما هو، بل باسمه الموحّد إن عُرف
@@ -1915,6 +1919,35 @@ export async function mergeEntries(user, body, { allowed = null } = {}) {
     before: { entries: rows, doctors: doctorPatches.map(({ id, before }) => ({ id, ...before })) },
   });
   return { entry, merged: drops.length, published };
+}
+
+/** الصيدليات أولاً (يتبعها كل طبيب يذكرها)، ثم الأطباء بالاسم الجديد لها. كل دمج يُسجَّل وحده في «السجل». */
+async function mergeWithPharmacies(user, { pharmacies: ph, ...body }) {
+  if (!canRenameAreas(user)) throw new AppError('دمج السجلات لموظف المكتب والمدراء', 403, 'FORBIDDEN');
+  const to = requirePharmacyName(ph.name);
+  const from = new Set((Array.isArray(ph.names) ? ph.names : []).map(plainKey).filter(Boolean));
+  const ids = [...new Set((Array.isArray(ph.ids) ? ph.ids : []).map(Number))];
+  const intIds = list => (Array.isArray(list) ? list : []).map(Number).filter(Number.isInteger);
+  // يُفحص الطرفان قبل أي حفظ: لا تُدمج الصيدليات ثم يُرفض دمج الأطباء
+  const rows = await prisma.repFieldSurveyEntry.findMany({ where: { id: { in: [...intIds(body.ids), ...intIds(ids)] } }, select: { id: true, kind: true, userId: true } });
+  const kindOf = new Map(rows.map(r => [r.id, r.kind]));
+  if (intIds(body.ids).some(id => kindOf.get(id) === 'pharmacy') || ids.some(id => kindOf.get(id) === 'doctor')) {
+    throw new AppError('لا يمكن دمج طبيب مع صيدلية', 400, 'VALIDATION_ERROR');
+  }
+  const scope = user.role === 'admin' ? null : (await viewerOwnerIds(user)).ids.add(user.id);
+  if ([...intIds(body.ids), ...ids].some(id => !kindOf.has(id)) || (scope && rows.some(r => !scope.has(r.userId)))) {
+    throw new AppError('أحد السجلات غير موجود أو ليس ضمن فريقك — حدّث الصفحة', 404, 'NOT_FOUND');
+  }
+  let first = null;
+  if (ids.length > 1) first = await mergeEntries(user, { ids, keepId: ph.keepId, name: to, areaName: ph.areaName });
+  else if (ids.length) first = await updateEntry(user, ids[0], { name: to });
+  let result;
+  try { result = await mergeEntries(user, { ...body, pharmacies: undefined, renameNear: { from, to } }); }
+  catch (err) {
+    if (first) err.message = `دُمجت الصيدليات في «${to}»، وتعذّر دمج الأطباء: ${err.message}`;
+    throw err;
+  }
+  return { ...result, published: result.published && first?.published !== false, pharmacy: first?.entry ?? null };
 }
 
 /** تراجع السوبر أدمن عن دمج أو تعديل نُشر من السيرفي (سجل «قاعدة الزبائن») */
