@@ -26,6 +26,7 @@ const MANUAL_REFS = [
   ['RegisteredDoctor', 'createdById', 'user'],
   ['RegisteredDoctor', 'updatedById', 'user'],
   ['RegisteredClientLog', 'userId', 'user'],
+  ['RepSurveyNotSame', 'userId', 'user'],
   ['SciRepNameHistory', 'createdById', 'user'],
   ['VisitImportFile', 'ownerUserId', 'user'],
   ['VisitImportBatch', 'userId', 'user'],

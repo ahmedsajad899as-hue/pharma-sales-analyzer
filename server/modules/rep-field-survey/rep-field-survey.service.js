@@ -305,7 +305,7 @@ async function officeSurveyOwnerIds(user) {
 }
 
 /** من يرى المدير سجلاتهم: فريقه (getManagerRoster) + لموظف المكتب كل مكتبه. */
-async function viewerOwnerIds(user) {
+export async function viewerOwnerIds(user) {
   const roster = await getManagerRoster(user);
   const ids = new Set(roster.reps.map(r => r.userId));
   if (OFFICE_WIDE_ROLES.has(user.role)) for (const id of await officeSurveyOwnerIds(user)) ids.add(id);
@@ -1908,7 +1908,9 @@ export async function mergeEntries(user, body, { allowed = null } = {}) {
       doctorPatches.push({ id: d.id, before: { nearPharmacies: d.nearPharmacies, parentId: d.parentId }, data: { nearPharmacies: near, ...(child ? { parentId: null } : {}) } });
     }
   }
+  const notSame = await inheritedNotSame(keep.id, drops.map(r => r.id));
   const entry = await prisma.$transaction(async tx => {
+    if (notSame.length) await tx.repSurveyNotSame.createMany({ data: notSame.map(p => ({ ...p, userId: user?.id ?? null })), skipDuplicates: true });
     for (const d of doctorPatches) await tx.repFieldSurveyEntry.update({ where: { id: d.id }, data: d.data });
     await tx.repFieldSurveyEntry.deleteMany({ where: { id: { in: drops.map(r => r.id) } } });
     return tx.repFieldSurveyEntry.update({ where: { id: keep.id }, data });
@@ -1918,9 +1920,18 @@ export async function mergeEntries(user, body, { allowed = null } = {}) {
   const published = await publishToRegistry(user, {
     action: 'survey-merge', keep: entry, dropIds: drops.map(r => r.id),
     title: `سيرفي المندوب: دُمج ${rows.length} سجلات (${names.slice(0, 6).join('، ')}${names.length > 6 ? '…' : ''}) في «${name}»`,
-    before: { entries: rows, doctors: doctorPatches.map(({ id, before }) => ({ id, ...before })) },
+    before: { entries: rows, doctors: doctorPatches.map(({ id, before }) => ({ id, ...before })), notSame },
   });
   return { entry, merged: drops.length, published };
+}
+
+/** «ليس هو» المحفوظ للسجلات المدموجة يسري على السجل الباقي، وإلا عاد الزوج المتجاهَل إلى «الأسماء المتشابهة» */
+async function inheritedNotSame(keepId, dropIds) {
+  const gone = new Set(dropIds);
+  const rows = await prisma.repSurveyNotSame.findMany({ where: { OR: [{ a: { in: [keepId, ...dropIds] } }, { b: { in: [keepId, ...dropIds] } }] }, select: { a: true, b: true } });
+  const have = new Set(rows.filter(p => p.a === keepId || p.b === keepId).map(p => (p.a === keepId ? p.b : p.a)));
+  const others = new Set(rows.filter(p => gone.has(p.a) !== gone.has(p.b)).map(p => (gone.has(p.a) ? p.b : p.a)));
+  return [...others].filter(id => id !== keepId && !have.has(id)).map(id => ({ a: Math.min(id, keepId), b: Math.max(id, keepId) }));
 }
 
 const intIds = (list) => (Array.isArray(list) ? list : []).map(Number);
@@ -1985,7 +1996,7 @@ export async function undoSurveyChange(log) {
   if (current.editedAt && current.editedAt.getTime() > new Date(log.createdAt).getTime() + 2000) {
     throw new AppError('عُدّل السجل بعد هذا التغيير — تراجع عن الأحدث أولاً', 409, 'CHANGED');
   }
-  const { entries, doctors, fields, registry } = log.before ?? {};
+  const { entries, doctors, fields, registry, notSame } = log.before ?? {};
   if (entries) {
     await prisma.$transaction(async tx => {
       for (const { id, ...e } of entries) {
@@ -1993,6 +2004,7 @@ export async function undoSurveyChange(log) {
         else await tx.repFieldSurveyEntry.create({ data: { id, ...e } });
       }
       for (const { id, ...d } of doctors) await tx.repFieldSurveyEntry.updateMany({ where: { id }, data: d });
+      if (notSame?.length) await tx.repSurveyNotSame.deleteMany({ where: { OR: notSame.map(({ a, b }) => ({ a, b })) } });
     }, { timeout: 30_000 });
   } else if (fields) await updateEntry(SA_EDITOR, log.targetId, fields, { skipLog: true });
   await restoreSnapshot(registry);

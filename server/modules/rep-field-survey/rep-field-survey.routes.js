@@ -5,6 +5,7 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import multer from 'multer';
 import * as ctrl from './rep-field-survey.controller.js';
+import * as dup from './rep-field-survey.duplicates.js';
 
 // صور الواجهة: تُضغط في المتصفح (~150KB)، والحدّ هنا حارس فقط — القرص ضيّق.
 // الاسم عشوائي لأن /uploads يُخدم بلا مصادقة.
@@ -36,6 +37,10 @@ router.get('/areas/catalog', ctrl.areaCatalog);
 router.post('/areas/link', ctrl.linkArea);
 router.post('/areas/sub-areas', ctrl.setSubAreas);
 router.post('/specialties/auto-merge', ctrl.autoMergeSpecialties);
+const send = (fn) => async (req, res, next) => { try { res.json({ success: true, data: await fn(req.user, req.body ?? {}) }); } catch (err) { next(err); } };
+router.get('/not-same',          send(dup.listNotSame));
+router.post('/not-same',         send(dup.addNotSame));
+router.post('/not-same/restore', send(dup.removeNotSame));
 router.get('/compare',        ctrl.compare);
 router.post('/compare/merge', ctrl.compareMerge);
 

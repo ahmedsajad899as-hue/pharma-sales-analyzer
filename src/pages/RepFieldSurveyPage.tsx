@@ -8,6 +8,8 @@ import RepSurveyConfirmations from '../components/RepSurveyConfirmations';
 import SurveyAreaGroupModal from '../components/SurveyAreaGroupModal';
 import SurveyAreaPlacesModal from '../components/SurveyAreaPlacesModal';
 import SurveyMergeModal, { type MergeChoice } from '../components/SurveyMergeModal';
+import SurveyDuplicates, { type DupToast } from '../components/SurveyDuplicates';
+import type { DupScan } from '../lib/surveyDuplicates';
 import SurveyListRow, { SurveyDetail, type RowActions, type RowFlags } from '../components/SurveyListRow';
 import { useIsMobile } from '../hooks/useIsMobile';
 import SurveyAreaLinkModal, { type AreaCatalog, type AreaLink, type LinkBody } from '../components/SurveyAreaLinkModal';
@@ -409,7 +411,7 @@ export default function RepFieldSurveyPage() {
   const [areaGrouping, setAreaGrouping] = useState<{ can: boolean; seeds: { parents: string[]; children: string[] }[] }>({ can: false, seeds: [] });
   const [compareOpen, setCompareOpen] = useState(false);
   // «السيرفي» أو «التأكيدات» (كل من أكّد اسماً موجوداً + مراجعة التعديلات)
-  const [pageTab, setPageTab] = useState<'survey' | 'confirmations'>('survey');
+  const [pageTab, setPageTab] = useState<'survey' | 'similar' | 'confirmations'>('survey');
 
   // تعديلات الأسماء والدمج تظهر فوراً وتُحفظ بالتتابع في الخلفية
   const saveChain = useRef<Promise<unknown>>(Promise.resolve());
@@ -785,11 +787,12 @@ export default function RepFieldSurveyPage() {
   // ── تعديل الاسم من مكانه + تحديد عدة أسماء لدمجها (الإدارة) ──
   const canMerge = canRenameArea && !isRep;
   const [picked, setPicked] = useState<Set<number>>(new Set());
-  const [merging, setMerging] = useState(false);
-  const [toast, setToast] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [mergeIds, setMergeIds] = useState<number[]>([]); // ما تعرضه نافذة الدمج، بترتيبه
+  const [toast, setToast] = useState<DupToast | null>(null);
+  const dupScan = useRef<DupScan | null>(null); // نتيجة المقارنة تبقى عند التنقل بين التبويبات
   useEffect(() => {
     if (!toast || toast.bad) return; // الخطأ يبقى حتى يُغلقه
-    const t = window.setTimeout(() => setToast(null), 5000);
+    const t = window.setTimeout(() => setToast(null), toast.undo ? 9000 : 5000);
     return () => window.clearTimeout(t);
   }, [toast]);
   useEffect(() => {
@@ -800,6 +803,7 @@ export default function RepFieldSurveyPage() {
   }, [queued > 0]); // eslint-disable-line react-hooks/exhaustive-deps
   const pickedRows = useMemo(() => (picked.size ? shown.filter(e => picked.has(e.id)) : []), [shown, picked]);
   const pickedKind = pickedRows[0]?.kind;
+  const mergeRows = useMemo(() => mergeIds.flatMap(id => shown.find(e => e.id === id) ?? []), [shown, mergeIds]);
   /** يرسل الحفظ بعد ما سبقه، ويتراجع عمّا ظهر على الشاشة إن رفضه الخادم */
   const saveLater = (method: string, path: string, body: unknown, onOk: (data: any) => void, onFail: (msg: string) => void) => {
     setQueued(n => n + 1);
@@ -854,7 +858,7 @@ export default function RepFieldSurveyPage() {
     const now = new Map(next.map(e => [e.id, e]));
     const touched = entries.filter(e => now.get(e.id) !== e), ids = new Set(touched.map(e => e.id));
     setEntries(next);
-    setMerging(false); setPicked(new Set()); setToast(null);
+    setMergeIds([]); setPicked(p => new Set([...p].filter(id => !c.ids.includes(id)))); setToast(null);
     saveLater('POST', 'merge', c, d => {
       const fix = new Map([d.entry, d.pharmacy, ...(d.doctors ?? [])].filter(Boolean).map(({ id, name, areaName, specialty, notes }: Entry) => [id, { name, areaName, specialty, notes }]));
       setEntries(list => list.map(x => (fix.has(x.id) ? { ...x, ...fix.get(x.id) } : x)));
@@ -1527,8 +1531,15 @@ export default function RepFieldSurveyPage() {
 
       <div className="tabs rfs-page-tabs">
         <button className={`tab ${pageTab === 'survey' ? 'tab--active' : ''}`} onClick={() => setPageTab('survey')}>📋 السيرفي</button>
+        {canMerge && <button className={`tab ${pageTab === 'similar' ? 'tab--active' : ''}`} onClick={() => setPageTab('similar')}>🔍 الأسماء المتشابهة</button>}
         <button className={`tab ${pageTab === 'confirmations' ? 'tab--active' : ''}`} onClick={() => setPageTab('confirmations')}>✔ التأكيدات</button>
       </div>
+
+      {pageTab === 'similar' && canMerge && (
+        <SurveyDuplicates entries={shown} links={areaLinks} loading={loading} saving={queued > 0} headers={H} scan={dupScan} nearCount={id => nearbyOf(id).length}
+          onlyRep={repFilter ? reps.find(r => r.userId === repFilter)?.name ?? 'مندوب واحد' : null} onAllReps={() => setRepFilter('')}
+          onMerge={setMergeIds} onRename={saveName} onView={setViewing} onEdit={openEdit} notify={setToast} />
+      )}
 
       {pageTab === 'confirmations' && (
         <section className="card rfs-card">
@@ -2173,28 +2184,6 @@ export default function RepFieldSurveyPage() {
           </div>
         </div>
         {canMerge && viewMode === 'list' && <div className="rfs-muted rfs-list-hint">اضغط الاسم لتعديله، أو حدد اسمين أو أكثر لدمجها. التحديد يبقى إن غيّرت البحث.</div>}
-        {/* على body: يبقى ظاهراً أسفل الشاشة أينما وصل التمرير */}
-        {canMerge && (pickedRows.length > 0 || toast || queued > 0) && createPortal(
-          <div className="rfs-dock" dir="rtl">
-            {(toast || queued > 0) && (
-              <div className={`rfs-dock-msg${toast?.bad ? ' is-bad' : ''}`} role={toast?.bad ? 'alert' : 'status'}>
-                <span>{toast ? toast.text : 'جارٍ الحفظ…'}{toast && queued > 0 ? ` · يُحفظ ${queued}` : ''}</span>
-                {toast?.bad && <button type="button" className="btn btn--secondary btn--sm" onClick={() => setToast(null)}>إغلاق</button>}
-              </div>
-            )}
-            {pickedRows.length > 0 && (
-              <div className="rfs-dock-bar">
-                <b>محدد: {pickedRows.length}</b>
-                <span className="rfs-pick-names">{pickedRows.map(e => e.name).join('، ')}</span>
-                <button type="button" className="btn btn--primary btn--sm" disabled={pickedRows.length < 2} onClick={() => setMerging(true)}>دمج في اسم واحد</button>
-                <button type="button" className="btn btn--secondary btn--sm" onClick={() => setPicked(new Set())}>إلغاء التحديد</button>
-              </div>
-            )}
-          </div>, document.body)}
-        {merging && pickedRows.length > 1 && (
-          <SurveyMergeModal rows={pickedRows} doctorsOf={nearbyOf} pharmaciesOf={pharmaciesOf} onClose={() => setMerging(false)} onMerge={mergeNow}
-            onRemove={id => setPicked(p => { const n = new Set(p); n.delete(id); return n; })} />
-        )}
 
         {loading ? (
           <div className="empty-row">جارٍ التحميل…</div>
@@ -2230,6 +2219,32 @@ export default function RepFieldSurveyPage() {
           </>
         )}
       </section>
+
+      </>}
+
+      {/* على body: يبقى ظاهراً أسفل الشاشة أينما وصل التمرير */}
+      {canMerge && ((pageTab === 'survey' && pickedRows.length > 0) || toast || queued > 0) && createPortal(
+        <div className="rfs-dock" dir="rtl">
+          {(toast || queued > 0) && (
+            <div className={`rfs-dock-msg${toast?.bad ? ' is-bad' : ''}`} role={toast?.bad ? 'alert' : 'status'}>
+              <span>{toast ? toast.text : 'جارٍ الحفظ…'}{toast && queued > 0 ? ` · يُحفظ ${queued}` : ''}</span>
+              {toast?.undo && <button type="button" className="btn btn--secondary btn--sm" onClick={toast.undo}>تراجع</button>}
+              {toast?.bad && <button type="button" className="btn btn--secondary btn--sm" onClick={() => setToast(null)}>إغلاق</button>}
+            </div>
+          )}
+          {pageTab === 'survey' && pickedRows.length > 0 && (
+            <div className="rfs-dock-bar">
+              <b>محدد: {pickedRows.length}</b>
+              <span className="rfs-pick-names">{pickedRows.map(e => e.name).join('، ')}</span>
+              <button type="button" className="btn btn--primary btn--sm" disabled={pickedRows.length < 2} onClick={() => setMergeIds(pickedRows.map(e => e.id))}>دمج في اسم واحد</button>
+              <button type="button" className="btn btn--secondary btn--sm" onClick={() => setPicked(new Set())}>إلغاء التحديد</button>
+            </div>
+          )}
+        </div>, document.body)}
+      {mergeRows.length > 1 && (
+        <SurveyMergeModal rows={mergeRows} doctorsOf={nearbyOf} pharmaciesOf={pharmaciesOf} onClose={() => setMergeIds([])} onMerge={mergeNow}
+          onRemove={id => { setMergeIds(l => l.filter(x => x !== id)); setPicked(p => { const n = new Set(p); n.delete(id); return n; }); }} />
+      )}
 
       {/* ── نافذة التفاصيل (للقراءة) ── */}
       {viewing && (
@@ -2303,8 +2318,6 @@ export default function RepFieldSurveyPage() {
           </div>
         </div>
       )}
-
-      </>}
 
       {compareOpen && (
         <RepSurveyCompareModal

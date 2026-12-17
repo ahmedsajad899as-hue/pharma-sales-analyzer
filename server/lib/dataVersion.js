@@ -24,7 +24,7 @@ const IGNORED = new Set([
   'PharmacyAlertLog', 'RepFollowupDigestLog', 'RepScorecardSnapshot',
   'VisitLike', 'VisitComment', 'PharmacyVisitLike', 'DailyPlanComment',
   // سيرفي المندوب وقاعدة الزبائن: لا يقرأهما أي تقرير مخبّأ — وكان كل تصحيح اسم يعيد حساب التقارير كلها
-  'RepFieldSurveyEntry', 'RepFieldSurveyConfirmation', 'RegisteredClient', 'RegisteredClientRef', 'RegisteredClientName',
+  'RepFieldSurveyEntry', 'RepFieldSurveyConfirmation', 'RepSurveyNotSame', 'RegisteredClient', 'RegisteredClientRef', 'RegisteredClientName',
   'RegisteredClientLog', 'RegisteredDoctor', 'RegisteredDoctorRef',
   'SurveyAIAnalysis', 'SurveyExport', 'FilterPreset', 'YazenMatchRun', 'AiModelSetting',
 ]);

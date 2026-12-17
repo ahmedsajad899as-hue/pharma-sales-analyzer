@@ -17,7 +17,7 @@ export function SurveyDetail({ e }: { e: Entry }) {
   return <>{parts.length ? parts.map((p, i) => <span key={i}>{i > 0 && <span className="rfs-sep"> / </span>}{p}</span>) : '—'}</>;
 }
 
-function Name({ e, onSave }: { e: Entry; onSave: (name: string) => void }) {
+export function SurveyName({ e, onSave }: { e: Entry; onSave: (name: string) => void }) {
   const [value, setValue] = useState<string | null>(null);
   if (value === null) return <button type="button" className="rfs-name-edit" title="اضغط لتعديل الاسم" onClick={() => setValue(e.name)}>{e.name}</button>;
   const save = () => {
@@ -40,7 +40,7 @@ function SurveyListRow({ e, near, flags, actions, picked, pickOff, deleting, hea
   picked: boolean; pickOff: boolean; deleting: boolean; head: string | null; headCount?: number;
 }) {
   const { canMerge, canDelete, isRep, isMarketer, phone, userId } = flags;
-  const name = canMerge && e.canEdit ? <Name e={e} onSave={n => actions.current.rename(e, n)} /> : e.name;
+  const name = canMerge && e.canEdit ? <SurveyName e={e} onSave={n => actions.current.rename(e, n)} /> : e.name;
   const box = canMerge && (
     <input type="checkbox" className="rfs-pick" aria-label={`تحديد ${e.name}`} checked={picked} disabled={pickOff}
       title={pickOff ? 'لا يُدمج طبيب مع صيدلية' : undefined} onChange={() => actions.current.pick(e)} />
