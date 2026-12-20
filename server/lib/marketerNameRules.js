@@ -34,7 +34,9 @@ export function applyRulesToRows(rows, rules) {
     const get = (kind, name) => (String(name ?? '').trim() ? map.get(idOf(kind, ruleProvince(kind, r.province), nameKey(kind, name))) : undefined);
     const n = { ...r };
     n.pharmacy = get('pharmacy', r.pharmacy) ?? r.pharmacy;
-    n.area = get('pharmacy_area', n.pharmacy) ?? get('area', r.area) ?? r.area;
+    const ruleArea = get('pharmacy_area', n.pharmacy) ?? get('area', r.area);
+    n.area = ruleArea ?? r.area;
+    if (ruleArea) n.areaLocked = true; // provinceAreaMatch لا يغيّرها
     n.warehouse = get('warehouse', r.warehouse) ?? r.warehouse;
     n.company = get('company', r.company) ?? r.company;
     if (['pharmacy', 'area', 'warehouse', 'company'].every(k => n[k] === r[k])) return r;

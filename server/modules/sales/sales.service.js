@@ -45,6 +45,7 @@ import {
 } from '../../lib/cumulativeFile.js';
 import { CONDITION_VARIANT } from '../../lib/saleFingerprint.js';
 import { loadMarketerRules, applyRulesToRows } from '../../lib/marketerNameRules.js';
+import { loadProvinceAreaIndex, applyProvinceAreas } from '../../lib/provinceAreaMatch.js';
 import { UNDATED_SENTINEL } from '../../lib/salesMonths.js';
 import { resolveLedgerScope } from '../../lib/stockLedgerScope.js';
 import { getWarehouses } from '../stock-ledger/stock-ledger.repository.js';
@@ -2812,8 +2813,10 @@ export async function parseWarehouseGapFile(buffer, userId = null) {
   if (format === 'tasks' && parsed.rows.length) await attachTaskProvinces(parsed.rows, warnings);
   if (parsed.rows.length === 0 || !userId) return { rows: parsed.rows, warnings, format };
   // أسماء اعتمدها المستخدم بالتعديل من «لكوديشن المسوق» (صفوف المحافظات فقط)
-  const { rows, changed } = applyRulesToRows(parsed.rows, await loadMarketerRules(userId));
-  if (changed) warnings.push(`طُبّقت الأسماء المعتمدة على ${changed} صف.`);
+  const ruled = applyRulesToRows(parsed.rows, await loadMarketerRules(userId));
+  if (ruled.changed) warnings.push(`طُبّقت الأسماء المعتمدة على ${ruled.changed} صف.`);
+  // منطقة الطلبية: منطقة من مناطق محافظتها إن ذُكرت في عمود المنطقة، وإلا اسم المحافظة (provinceAreaMatch.js)
+  const rows = applyProvinceAreas(ruled.rows, await loadProvinceAreaIndex()).map(({ areaLocked, ...r }) => r);
 
   const needsPrice   = rows.some(r => !r.unitPrice && !r.totalValue);
   const needsCompany = rows.some(r => !r.company);

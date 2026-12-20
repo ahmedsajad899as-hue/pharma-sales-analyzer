@@ -17,7 +17,7 @@ const { rows, changed } = applyRulesToRows([
   { province: 'ميسان', pharmacy: 'اخرى', area: 'العسكرى' },
   { pharmacy: 'سهى عباس', area: 'العسكري', warehouse: 'مذخر الجنوب' },
 ], rules);
-assert.deepEqual(rows[0], { province: 'ميسان', pharmacy: 'صيدلية سهى عباس كشكول', area: 'حي الحسين', warehouse: 'الجنوب', company: 'c' });
+assert.deepEqual(rows[0], { province: 'ميسان', pharmacy: 'صيدلية سهى عباس كشكول', area: 'حي الحسين', warehouse: 'الجنوب', company: 'c', areaLocked: true });
 assert.equal(rows[1].pharmacy, 'سهى عباس');
 assert.equal(rows[1].area, 'العسكري');
 assert.equal(rows[2].area, 'حي العسكري');
