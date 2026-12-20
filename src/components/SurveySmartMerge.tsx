@@ -45,7 +45,7 @@ export default function SurveySmartMerge({ pairs, byId, different, fits, saving,
 
   const cards = useMemo(() => smartCards(pairs, id => byId.get(id)!.kind), [pairs, byId]);
   const [verdicts, setVerdicts] = useState<Map<string, Verdict>>(new Map());
-  const { proposals, denied } = useMemo(() => combine(cards.sure, cards.ask, verdicts, different), [cards, verdicts, different]);
+  const { proposals, denied } = useMemo(() => combine(cards.sure, cards.ask, verdicts, different, cards.named, id => byId.get(id)!.kind), [cards, verdicts, different, byId]);
   const visible = proposals.filter(p => fits(p.ids));
   const toAsk = cards.ask.filter(c => fits(c.ids) && !verdicts.has(c.key));
   const deniedShown = denied.filter(p => fits(p));
@@ -182,7 +182,7 @@ export default function SurveySmartMerge({ pairs, byId, different, fits, saving,
 
   const [limit, setLimit] = useState(STEP);
   const busy = !!work || saving;
-  const sureCount = visible.filter(p => p.by === 'sure').length, aiCount = visible.length - sureCount;
+  const sureCount = visible.filter(p => p.by === 'sure').length, aiCount = visible.filter(p => p.by === 'ai').length, namedCount = visible.length - sureCount - aiCount;
 
   const card = (p: Proposal): ReactNode => {
     const f = finals.get(p.key), rows = p.ids.flatMap(id => byId.get(id) ?? []), on = isOn(p);
@@ -195,7 +195,7 @@ export default function SurveySmartMerge({ pairs, byId, different, fits, saving,
         <label className="rfs-dupe-head rfs-smart-head">
           <input type="checkbox" className="rfs-pick" checked={on} disabled={busy || f?.gone} onChange={() => setChoice(c => ({ ...c, [p.key]: !on }))} />
           <b className="rfs-smart-name">{p.name ?? f?.name ?? rows[0]?.name}</b>
-          <span className={`badge ${p.by === 'sure' ? 'badge--green' : p.on ? 'badge--blue' : 'badge--gray'}`}>{p.by === 'sure' ? 'مؤكد' : `الذكاء ${p.confidence}%`}</span>
+          <span className={`badge ${p.by === 'sure' ? 'badge--green' : p.on ? 'badge--blue' : 'badge--gray'}`}>{p.by === 'sure' ? 'مؤكد' : p.by === 'ai' ? `الذكاء ${p.confidence}%` : 'الاسم نفسه، راجعه'}</span>
           <span className="badge badge--gray">{p.kind === 'doctor' ? 'طبيب' : 'صيدلية'}</span>
           {why(p.ids).map(r => <span key={r.text} className={`rfs-dupe-why${r.warn ? ' is-warn' : ''}`}>{r.warn ? '⚠ ' : ''}{r.text}</span>)}
         </label>
@@ -228,8 +228,8 @@ export default function SurveySmartMerge({ pairs, byId, different, fits, saving,
   return (
     <div>
       <div className="rfs-smart-bar">
-        <div><b>{visible.length} اقتراح دمج</b> <span className="rfs-muted">({sureCount} مؤكد{aiCount ? `، ${aiCount} من الذكاء` : ''})</span></div>
-        <div className="rfs-muted">المؤكد: الاسم الصريح نفسه ومعه الموقع أو الهاتف أو الصيدلية أو الاختصاص والمنطقة. عند الدمج يُعتمد الموقع والهاتف الأحدث، وتُجمع الملاحظات والأطباء.</div>
+        <div><b>{visible.length} اقتراح دمج</b> <span className="rfs-muted">({sureCount} مؤكد{aiCount ? `، ${aiCount} من الذكاء` : ''}{namedCount ? `، ${namedCount} بالاسم نفسه تحتاج قرارك` : ''})</span></div>
+        <div className="rfs-muted">المؤكد: الاسم الصريح نفسه ومعه الموقع أو الهاتف أو الصيدلية أو الاختصاص والمنطقة. «الاسم نفسه، راجعه»: الاسم متطابق لكن الاختصاص أو المكان مختلف، فحدده بنفسك إن كان واحداً. عند الدمج يُعتمد الموقع والهاتف الأحدث، وتُجمع الملاحظات والأطباء.</div>
         <div className="rfs-dupe-foot">
           <button type="button" className="btn btn--primary btn--sm" disabled={busy || !chosen.length} onClick={save}>دمج المحدد ({chosen.length})</button>
           {toAsk.length > 0 && <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={askAi}>✨ راجع الباقي بالذكاء ({toAsk.length} مجموعة)</button>}

@@ -37,6 +37,7 @@ function reasons(g: Pick<DupGroup, 'pairs' | 'core'>): { text: string; warn?: bo
     { text: far === 0 ? 'الموقع نفسه' : `بينهما ${fmtMeters(far)}`, warn: far > 1000 },
     ...(some(p => p.areaDiffers) ? [{ text: 'منطقتان مختلفتان', warn: true }] : []),
     ...(some(p => p.specialtyClash) ? [{ text: 'اختصاص مختلف', warn: true }] : []),
+    ...(some(p => p.closedDiffers) ? [{ text: 'أحدهما مغلق', warn: true }] : []),
   ];
 }
 

@@ -142,6 +142,7 @@ export async function callAI(parts, opts = {}) {
 // رسالة عربية مفهومة للمستخدم من خطأ النداء.
 export function friendlyAiError(err) {
   if (err?.kind === '429') return '⚠️ تم تجاوز حدّ طلبات الذكاء الاصطناعي مؤقتاً. حاول بعد دقيقة.';
+  if (err?.status === 402) return '⚠️ انتهى رصيد خدمة الذكاء (Gemini). يلزم شحنه حتى تعود ميزات الذكاء للعمل.';
   if (err?.kind === 'timeout') return '⚠️ تأخّر رد الذكاء الاصطناعي. حاول مجدداً.';
   return `AI Error: ${String(err?.message || 'خطأ غير متوقع').slice(0, 400)}`;
 }

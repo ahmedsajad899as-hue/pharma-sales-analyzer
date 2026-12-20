@@ -1,5 +1,6 @@
 /**
- * اقتراحات «إلغاء التكرار الذكي» (حساب صِرف): المؤكد من الأزواج الآمنة، ثم ما حسمه الذكاء من الباقي.
+ * اقتراحات «إلغاء التكرار الذكي» (حساب صِرف): المؤكد من الأزواج الآمنة، ثم ما حسمه الذكاء من الباقي،
+ * ثم كل ما بقي باسمه الصريح نفسه (name) بلا تحديد ولو نفاه الذكاء: القرار للمستخدم.
  * السجل الواحد لا يكون في اقتراحين، ولا يجتمع في اقتراح اسمان قال المستخدم إنهما مختلفان.
  */
 import { groupPairs, pairId, type DupPair } from './surveyDuplicates';
@@ -7,7 +8,7 @@ import { groupPairs, pairId, type DupPair } from './surveyDuplicates';
 type Kind = 'doctor' | 'pharmacy';
 export interface SmartCard { key: string; kind: Kind; ids: number[] }
 export interface Verdict { ids: number[]; failed?: boolean; sets?: number[][]; confidence?: number; name?: string | null; why?: string }
-export interface Proposal { key: string; kind: Kind; ids: number[]; by: 'sure' | 'ai'; confidence: number; name: string | null; why: string; on: boolean }
+export interface Proposal { key: string; kind: Kind; ids: number[]; by: 'sure' | 'ai' | 'name'; confidence: number; name: string | null; why: string; on: boolean }
 
 const CARD_MAX = 8;        // ما يُعرض على الذكاء في بطاقة واحدة
 const PROPOSAL_MAX = 20;
@@ -17,7 +18,7 @@ export const idsKey = (ids: number[]) => [...ids].sort((a, b) => a - b).join('-'
 const allPairs = (ids: number[]) => ids.flatMap((a, i) => ids.slice(i + 1).map(b => [a, b] as [number, number]));
 
 /** pairs: بلا المتجاهَل */
-export function smartCards(pairs: DupPair[], kindOf: (id: number) => Kind): { sure: SmartCard[]; ask: SmartCard[] } {
+export function smartCards(pairs: DupPair[], kindOf: (id: number) => Kind): { sure: SmartCard[]; ask: SmartCard[]; named: DupPair[] } {
   const home = new Map<number, string>(), sure: SmartCard[] = [];
   for (const g of groupPairs(pairs.filter(p => p.safe), kindOf)) {
     if (g.ids.some(id => home.has(id)) || g.ids.length > PROPOSAL_MAX) continue;
@@ -30,14 +31,14 @@ export function smartCards(pairs: DupPair[], kindOf: (id: number) => Kind): { su
     if (first && ids.every(id => home.get(id) === first)) return [];
     return [{ key: idsKey(ids), kind: g.kind, ids }];
   });
-  return { sure, ask: [...new Map(ask.map(c => [c.key, c])).values()] };
+  return { sure, named: pairs.filter(p => p.named), ask: [...new Map(ask.map(c => [c.key, c])).values()] };
 }
 
 /**
  * @param different pairId لما تجاهله المستخدم
  * @returns proposals، وما نفاه الذكاء بثقة (different) ليُتجاهل بضغطة واحدة
  */
-export function combine(sure: SmartCard[], ask: SmartCard[], verdicts: Map<string, Verdict>, different: Set<string>): { proposals: Proposal[]; denied: [number, number][] } {
+export function combine(sure: SmartCard[], ask: SmartCard[], verdicts: Map<string, Verdict>, different: Set<string>, named: DupPair[] = [], kindOf: (id: number) => Kind = () => 'doctor'): { proposals: Proposal[]; denied: [number, number][] } {
   const list: Proposal[] = sure.map(c => ({ ...c, by: 'sure', confidence: 100, name: null, why: '', on: true }));
   const answered = ask.flatMap(c => { const v = verdicts.get(c.key); return v && !v.failed ? [{ c, v, confidence: v.confidence ?? 0 }] : []; });
   const sets = answered.flatMap(({ c, v, confidence }) => (v.sets ?? []).map(ids => ({ kind: c.kind, ids, confidence, v }))).filter(s => s.confidence >= AI_SHOW)
@@ -51,6 +52,13 @@ export function combine(sure: SmartCard[], ask: SmartCard[], verdicts: Map<strin
     if (ids.length > PROPOSAL_MAX || allPairs(ids).some(([a, b]) => different.has(pairId(a, b)))) continue;
     for (const p of touch) list.splice(list.indexOf(p), 1);
     list.push({ key: idsKey(ids), kind: s.kind, ids, by: 'ai', confidence: s.confidence, name: touch.length ? null : s.v.name ?? null, why: s.v.why ?? '', on: s.confidence >= AI_SURE });
+  }
+  // ما يشترك مع اقتراح آخر يظهر بعد دمجه: الاقتراحات تُحسب من جديد
+  const used = new Set(list.flatMap(p => p.ids));
+  for (const g of groupPairs(named.filter(p => !used.has(p.a) && !used.has(p.b)), kindOf)) {
+    if (g.ids.some(id => used.has(id)) || g.ids.length > PROPOSAL_MAX) continue;
+    g.ids.forEach(id => used.add(id));
+    list.push({ key: idsKey(g.ids), kind: g.kind, ids: g.ids, by: 'name', confidence: 0, name: null, why: '', on: false });
   }
   const together = new Set(list.flatMap(p => allPairs(p.ids).map(([a, b]) => pairId(a, b))));
   const denied = new Map<string, [number, number]>();

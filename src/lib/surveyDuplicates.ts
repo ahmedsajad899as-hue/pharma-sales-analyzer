@@ -19,6 +19,10 @@ export interface DupPair {
   exact: boolean; phone: boolean; pharmacy: boolean; specialtyClash: boolean; areaDiffers: boolean;
   /** يُقترح دمجه في «إلغاء التكرار الذكي» بلا سؤال الذكاء (isSafe) */
   safe: boolean;
+  /** الاسم الصريح نفسه ومعه قرينة أضعف: يُعرض في «إلغاء التكرار الذكي» بلا تحديد */
+  named: boolean;
+  /** أحدهما «مغلق» والآخر لا */
+  closedDiffers: boolean;
 }
 /** ids: الأشبه أولاً. core: من تبلغ أزواجهم كلها درجة البطاقة، والباقون أضعف منها فلا يُحددون تلقائياً. */
 export interface DupGroup { key: string; kind: 'doctor' | 'pharmacy'; level: DupLevel; score: number; ids: number[]; core: number[]; pairs: DupPair[] }
@@ -210,17 +214,28 @@ function makeRow(e: DupEntry, links: Record<string, DupAreaLink>): Row {
 }
 const shares = (a: Set<string>, b: Set<string>) => { for (const v of a) if (b.has(v)) return true; return false; };
 
+// اختصاصات يكتبها مندوبان لطبيب واحد: طبيب المسالك يعالج العقم، والباطنية تُكتب بدل فرعها
+const RELATED = new Map<string, Set<string>>();
+for (const [center, ...rest] of [
+  ['جراحة المسالك البولية', 'عقم وأطفال أنابيب', 'أمراض الكلى'], ['نسائية وتوليد', 'عقم وأطفال أنابيب'],
+  ['باطنية', 'قلبية', 'صدرية وتنفسية', 'جهاز هضمي وكبد', 'أمراض الكلى', 'غدد صماء وسكري', 'مفاصل وروماتيزم', 'أمراض الدم', 'أمراض معدية', 'حساسية ومناعة', 'طب عام', 'طب الأسرة'],
+  ['جراحة عامة', 'جراحة الجهاز الهضمي', 'جراحة أورام', 'جراحة أوعية دموية', 'جراحة تجميل وحروق', 'جراحة أطفال', 'جراحة المسالك البولية', 'جراحة قلب وصدر'],
+  ['أطفال', 'حديثي الولادة', 'أطفال - أعصاب', 'أطفال - قلبية', 'جراحة أطفال'], ['أعصاب', 'جراحة أعصاب وعمود فقري', 'نفسية', 'أطفال - أعصاب'], ['جراحة قلب وصدر', 'قلبية', 'صدرية وتنفسية'],
+  ['كسور ومفاصل', 'مفاصل وروماتيزم', 'علاج طبيعي وتأهيل', 'جراحة أعصاب وعمود فقري'], ['مفاصل وروماتيزم', 'علاج طبيعي وتأهيل'], ['جهاز هضمي وكبد', 'جراحة الجهاز الهضمي'], ['أورام', 'جراحة أورام', 'أمراض الدم'],
+  ['جلدية', 'جراحة تجميل وحروق'], ['أسنان', 'جراحة الوجه والفكين'], ['طب عام', 'طب الأسرة', 'طب طوارئ'], ['صدرية وتنفسية', 'حساسية ومناعة'],
+]) for (const r of rest) for (const [x, y] of [[center, r], [r, center]]) { const k = normName(x); RELATED.set(k, (RELATED.get(k) ?? new Set()).add(normName(y))); }
+
 /**
  * مؤكد بلا ذكاء: الاسم الصريح نفسه (لا يختلف إلا إملاءً أو مسافة) ومعه دليل ثانٍ، ولا شيء يناقضه.
  * «علي/علا» و«قاسم/كاسم» واسم ناقص كلمة ليست منه. والمندوب الذي سجّل الاسمين بنفسه نُبّه عند الحفظ واختار سجلاً جديداً.
  */
-function isSafe(a: Row, b: Row, f: { same: boolean; phone: boolean; pharmacy: boolean; sameSpec: boolean; specialtyClash: boolean; sameArea: boolean; meters: number }): boolean {
+function isSafe(a: Row, b: Row, f: { same: boolean; phone: boolean; pharmacy: boolean; specFits: boolean; specialtyClash: boolean; sameArea: boolean; meters: number }): boolean {
   if (!f.same || f.specialtyClash || !a.e.closedReason !== !b.e.closedReason) return false;
   if (a.e.userId != null && a.e.userId === b.e.userId) return f.phone || f.meters <= 60;
   if (a.phone && b.phone && !f.phone && f.meters > 60) return false;
   const size = Math.min(a.n.tokens.length, b.n.tokens.length);
   if (a.e.kind === 'pharmacy') return f.phone || f.meters <= 150 || (f.sameArea && size > 1 && f.meters <= 500);
-  return size > 1 && (f.phone || f.pharmacy || f.meters <= 150 || (f.sameArea && (f.sameSpec || size > 2)));
+  return size > 1 && (f.phone || f.pharmacy || f.meters <= 150 || (f.sameArea && (f.specFits || size > 2)) || (size > 2 && f.specFits && f.meters <= 3000));
 }
 
 function compare(a: Row, b: Row): DupPair | null {
@@ -235,9 +250,11 @@ function compare(a: Row, b: Row): DupPair | null {
   // هاتف واحد باسمين مختلفين: يُعرض للمراجعة ولو لم يتشابها
   if (score < 0.45 && !phone) return null;
   const meters = metersBetween(a.e, b.e);
-  const specialtyClash = doctor && !!a.spec && !!b.spec && a.spec !== b.spec;
+  const specFits = sameSpec || (doctor && !!RELATED.get(a.spec)?.has(b.spec));
+  const specialtyClash = doctor && !!a.spec && !!b.spec && !specFits;
   const size = Math.min(a.n.tokens.length, b.n.tokens.length);
   const raw = score;
+  const same = a.n.key.replace(/ /g, '') === b.n.key.replace(/ /g, '');
 
   if (!sameArea && !phone && !pharmacy) {
     if (a.province && b.province && a.province !== b.province) {
@@ -263,7 +280,9 @@ function compare(a: Row, b: Row): DupPair | null {
   return {
     a: Math.min(a.e.id, b.e.id), b: Math.max(a.e.id, b.e.id), score, level: score >= SURE ? 'sure' : score >= LIKELY ? 'likely' : 'weak', meters,
     exact: a.norm === b.norm, phone, pharmacy, specialtyClash, areaDiffers: a.area !== b.area,
-    safe: isSafe(a, b, { same: a.n.key.replace(/ /g, '') === b.n.key.replace(/ /g, ''), phone, pharmacy, sameSpec, specialtyClash, sameArea, meters }),
+    safe: isSafe(a, b, { same, phone, pharmacy, specFits, specialtyClash, sameArea, meters }),
+    named: same && (doctor ? size > 2 || (size > 1 && (specFits || meters <= 500)) : size > 1 || meters <= 500),
+    closedDiffers: !a.e.closedReason !== !b.e.closedReason,
   };
 }
 

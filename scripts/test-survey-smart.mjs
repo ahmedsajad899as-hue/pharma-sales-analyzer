@@ -74,6 +74,17 @@ for (const [why, a, b] of [
   ['صيدلية مشتركة', D('سعد كريم', { nearPharmacies: ['النور'] }), D('سعد كريم', { nearPharmacies: ['صيدلية النور'], ...M(800) })], ['قريبة', P('ص. النور'), P('صيدلية نور', M(120))],
 ]) assert.equal(await safe(a, b), true, why);
 
+// طلب المستخدم 2026-12-20: الاسم الرباعي نفسه، واختصاصان متقاربان، ومنطقتان متجاورتان
+{
+  const N = 'احمد حبيب سيف الله', U = 'جراحة المسالك البولية', I = 'عقم وأطفال أنابيب';
+  assert.equal(await safe(D(N, { specialty: I, areaName: 'ساحه الواثق' }), D(N, { specialty: U, areaName: 'كرادة داخل', ...M(900) })), true);
+  const one = async (a, b) => { const l = [a, b].map(iso), { pairs } = await findSurveyPairs(l, {}), c = smartCards(pairs, () => l[0].kind); return combine(c.sure, c.ask, new Map(), new Set(), c.named, () => l[0].kind).proposals.map(p => [p.by, p.on]); };
+  assert.deepEqual(await one(D(N, { specialty: I, areaName: 'أ' }), D(N, { specialty: 'عيون', areaName: 'ب', ...M(9000) })), [['name', false]], 'الاسم الكامل نفسه يظهر دائماً بلا تحديد');
+  assert.deepEqual(await one(P('شمس الحياة', { closedReason: 'مغلق' }), P('شمس الحياة')), [['name', false]]);
+  assert.deepEqual(await one(D('علي حسن', { specialty: 'عيون' }), D('علا حسن', { specialty: 'عيون' })), []);
+  assert.equal(await safe(D('احمد علي', { specialty: U }), D('احمد علي', { specialty: I, areaName: 'ب', ...M(900) })), false, 'الثنائي الشائع في منطقتين ليس مؤكداً');
+}
+
 // 5) جمع المؤكد مع حكم الذكاء
 {
   const [a, b, c, d, e] = [P('شمس الحياة'), P('شمس الحياه', M(20)), P('شمس الحياة الجديدة', M(30)), D('رنا خالد'), D('رنى خالد كريم')].map(iso);
