@@ -13,7 +13,7 @@ interface Final {
   ids: number[]; gone?: boolean; name: string; areaName: string; specialty: string | null; phone: string | null; phones: string[]; notes: string | null; noteParts: number;
   location: { id: number; latitude: number; longitude: number; at: string; spread: number };
 }
-interface Run { run: string; groups: number; at: string }
+interface Run { run: string; groups: number; removed: number; at: string }
 interface Props {
   pairs: DupPair[]; byId: Map<number, Entry>; different: Set<string>; fits: (ids: number[]) => boolean; saving: boolean; headers: () => Record<string, string>;
   doctorsOf: (pharmacyId: number) => Entry[]; why: (ids: number[]) => { text: string; warn?: boolean }[];
@@ -156,16 +156,16 @@ export default function SurveySmartMerge({ pairs, byId, different, fits, saving,
     const run = runId(), label = 'يُدمج:';
     // الصيدليات أولاً: أطباؤها ينتقلون إلى اسمها النهائي قبل دمجهم
     const list = [...chosen].sort((a, b) => Number(a.kind === 'doctor') - Number(b.kind === 'doctor'));
-    let done = 0, ok = 0, unpublished = 0, broke = '';
+    let done = 0, ok = 0, removed = 0, unpublished = 0, broke = '';
     const bad: string[] = [];
     setWork({ label, done, total: list.length });
     for (const part of chunks(list, SAVE_CHUNK)) {
       if (stop.current) break;
       try {
         const d = await post('apply', { run, groups: part.map(p => ({ ids: p.ids, name: p.name ?? undefined, notes: notesOf(p) })) });
-        d.results.forEach((r: { error?: string; published?: boolean }, i: number) => {
+        d.results.forEach((r: { error?: string; merged?: number; published?: boolean }, i: number) => {
           if (r.error) bad.push(`${byId.get(part[i].ids[0])?.name ?? ''}: ${r.error}`);
-          else { ok++; if (!r.published) unpublished++; }
+          else { ok++; removed += r.merged ?? 0; if (!r.published) unpublished++; }
         });
       } catch (e: any) { broke = e.message; break; }
       done += part.length;
@@ -173,7 +173,8 @@ export default function SurveySmartMerge({ pairs, byId, different, fits, saving,
     }
     setWork(null);
     setErrors(bad);
-    const text = `دُمج ${ok} من ${list.length}${unpublished ? `، وتعذّر نشر ${unpublished} في قاعدة الزبائن` : ''}${bad.length ? `، ولم يُدمج ${bad.length}` : ''}`;
+    const was = byId.size;
+    const text = `دُمج ${ok} من ${list.length}، وأُلغي ${removed} سجلاً مكرراً: كان العدد ${was} وصار ${was - removed}${unpublished ? `، وتعذّر نشر ${unpublished} في قاعدة الزبائن` : ''}${bad.length ? `، ولم يُدمج ${bad.length}` : ''}`;
     notify({ text: broke ? `${text}. توقف الحفظ: ${broke}` : text, bad: !!broke || bad.length > 0 || unpublished > 0, undo: ok ? () => undoRun(run, ok) : undefined });
     loadRuns();
     onSaved();
@@ -242,9 +243,9 @@ export default function SurveySmartMerge({ pairs, byId, different, fits, saving,
         {finalsError && <div className="alert alert--error" role="alert">تعذّر تجهيز النتائج: {finalsError} <button type="button" className="btn btn--secondary btn--sm" onClick={() => setAttempt(n => n + 1)}>إعادة المحاولة</button></div>}
         {errors.length > 0 && <details className="rfs-merge-warn" open><summary>لم يكتمل ({errors.length})</summary>{errors.map((e, i) => <div key={i}>{e}</div>)}</details>}
         {runs.length > 0 && (
-          <details className="rfs-smart-runs"><summary>آخر العمليات ({runs.length})</summary>
+          <details className="rfs-smart-runs" open><summary>آخر العمليات ({runs.length})</summary>
             {runs.map(r => (
-              <div key={r.run} className="rfs-dupe-foot"><span><span dir="ltr">{fmtShortDate(r.at)} {fmtShortTime(r.at)}</span> · {r.groups} دمج</span>
+              <div key={r.run} className="rfs-dupe-foot"><span><span dir="ltr">{fmtShortDate(r.at)} {fmtShortTime(r.at)}</span> · {r.groups} دمج، أُلغي بها <b>{r.removed}</b> سجلاً مكرراً</span>
                 <button type="button" className="btn btn--secondary btn--sm" disabled={busy} onClick={() => { if (window.confirm(`التراجع عن ${r.groups} دمج وإعادة السجلات كما كانت؟`)) undoRun(r.run, r.groups); }}>تراجع</button></div>
             ))}
           </details>

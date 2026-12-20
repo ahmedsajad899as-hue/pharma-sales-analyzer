@@ -136,7 +136,7 @@ export async function applyMerge(user, body) {
 export async function listRuns(user) {
   await scopeOf(user);
   const rows = await prisma.$queryRaw`
-    SELECT before->>'run' AS run, COUNT(*)::int AS groups, MIN("createdAt") AS at
+    SELECT before->>'run' AS run, COUNT(*)::int AS groups, SUM(jsonb_array_length(before->'entries') - 1)::int AS removed, MIN("createdAt") AS at
     FROM registered_client_logs
     WHERE kind = 'survey' AND action = 'survey-merge' AND "undoneAt" IS NULL AND "userId" = ${user.id ?? 0}
       AND "createdAt" > NOW() - INTERVAL '30 days' AND before->>'run' IS NOT NULL
