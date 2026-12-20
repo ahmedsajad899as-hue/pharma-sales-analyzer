@@ -1,7 +1,8 @@
 // ════════════════════════════════════════════════════════════════════════════
 // provinceAreaFix.js — تطبيق قاعدة provinceAreaMatch على صفوف ملف المسوقين المحفوظة سابقاً (مرة واحدة،
 // 2026-12-20). لكل صف: نص المنطقة كما ورد في الملف ← منطقة من مناطق محافظته، وإلا اسم المحافظة.
-// النص القديم يُحفظ في rawData._areaBefore. تشغيل على السيرفر:
+// النص القديم يُحفظ في rawData._areaBefore ويبقى المصدر عند إعادة التشغيل (بعد اعتماد مناطق جديدة
+// في صفحة المناطق يُعاد التشغيل فتنتقل الطلبيات من اسم المحافظة إلى منطقتها). تشغيل على السيرفر:
 //   node -e "import('./server/lib/provinceAreaFix.js').then(m=>m.fixSavedProvinceAreas({dryRun:true})).then(r=>{console.log(JSON.stringify(r,null,1));process.exit(0)})"
 // ════════════════════════════════════════════════════════════════════════════
 import prisma from './prisma.js';
@@ -37,10 +38,8 @@ export async function fixSavedProvinceAreas({ dryRun = true } = {}) {
         scanned++;
         const ctx = index.areasOf(raw.province);
         if (!ctx) continue;
-        const text = String(raw[AREA_HEADER] ?? s.area?.name ?? '').trim();
+        const text = String(raw._areaBefore ?? raw[AREA_HEADER] ?? s.area?.name ?? '').trim();
         const cur = s.area?.name ?? '';
-        // المنطقة الحالية من مناطق المحافظة أصلاً (أو عُدّلت من النافذة إلى واحدة منها) ← تبقى
-        if (ctx.areas.some(a => a.keys.includes(normalizeAreaName(cur)))) continue;
         const target = matchProvinceArea(text === 'غير محدد' ? '' : text, ctx.areas) ?? ctx.province;
         if (normalizeAreaName(target) === normalizeAreaName(cur)) continue;
         changes.push({ id: s.id, fileId: f.id, ownerId: f.userId, province: ctx.province, from: cur, text, to: target, raw });
@@ -56,7 +55,7 @@ export async function fixSavedProvinceAreas({ dryRun = true } = {}) {
   for (const c of changes) {
     const key = `${c.ownerId}|${c.province}|${c.to}`;
     if (!areaCache.has(key)) areaCache.set(key, (await findOrCreateArea(c.to, c.ownerId, provId.get(c.province) ?? null)).id);
-    const raw = { ...c.raw, _areaBefore: c.text, [AREA_HEADER]: c.to };
+    const raw = { ...c.raw, _areaBefore: c.raw._areaBefore ?? c.text, [AREA_HEADER]: c.to };
     await prisma.sale.update({ where: { id: c.id }, data: { areaId: areaCache.get(key), rawData: JSON.stringify(raw) } });
     done++;
   }

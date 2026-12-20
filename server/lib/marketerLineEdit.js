@@ -171,7 +171,8 @@ export async function editMarketerLine(user, saleId, { field, value, scope = 'ro
       if (text) saved = a.name; // الاسم المعتمد في التطبيق قد يختلف إملاءً عن المكتوب
     }
     patch.area = saved;
-    build = (s, raw, h) => { if (h) raw[h.area] = saved; return { areaId: ids.get(s.uploadedFileId) }; };
+    // اختيار يدوي: لا يعيده provinceAreaFix إلى نص الملف القديم
+    build = (s, raw, h) => { if (h) raw[h.area] = saved; delete raw._areaBefore; return { areaId: ids.get(s.uploadedFileId) }; };
   }
 
   // معاملة واحدة: إما يُعمَّم الاسم على كل السطور أو لا شيء
