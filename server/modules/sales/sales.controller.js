@@ -6,6 +6,7 @@
 
 import { matchInvoiceCustomers } from '../../lib/invoiceCustomerMatch.js';
 import { consumePendingOrder, enrichRowsFromCatalog, attachScientificRepGuess, loadOrderOrigins, claimPendingOrders } from '../orders/orders.service.js';
+import { resolveConditionAreas } from '../../lib/conditionAreaGuard.js';
 import { processUploadedFile, extractInvoiceRows, filterRowsToAssignedItems, insertManualSales,
   checkManualNames, buildWarehouseGapTemplateForUser, parseWarehouseGapFile, getWarehouseGapScope,
   resolveSharedConditionOwner, moveConditionFileToShared } from './sales.service.js';
@@ -281,6 +282,22 @@ export async function addManualSales(req, res, next) {
     const orderIds = [...new Set([...(Array.isArray(pendingOrderIds) ? pendingOrderIds : []), pendingOrderId]
       .map(Number).filter(n => Number.isFinite(n) && n > 0))];
     const tgt = target || {};
+
+    // لكوديشن: لا منطقة جديدة — منطقة موجودة أو اسم المحافظة، ومندوب بغداد بلا تطابق
+    // يجب أن تُختار منطقته من مناطقه (conditionAreaGuard.js). يُفحص قبل أي حفظ.
+    if (tgt.condition) {
+      const res = await resolveConditionAreas(rows, req.user?.id ?? null);
+      const pick = res.map((x, i) => x.status === 'need_pick' ? i + 1 : 0).filter(Boolean);
+      if (pick.length) {
+        throw new AppError(`اختر منطقة الطلبية من مناطق المندوب للصفوف: ${pick.join('، ')} — الاسم المكتوب ليس من مناطق بغداد.`, 422, 'AREA_PICK_REQUIRED');
+      }
+      res.forEach((x, i) => {
+        if (x.skipped || !rows[i]) return;
+        if (x.area && String(rows[i].area ?? '').trim() !== x.area) rows[i].areaRaw = rows[i].area ?? null;
+        rows[i].area = x.area;
+        if (x.province && x.province !== 'بغداد' && !String(rows[i].province ?? '').trim()) rows[i].province = x.province;
+      });
+    }
 
     // الطلبية يراها مدير الشركة وموظف المكتب معاً: من يحفظ أولاً يحجزها، والثاني
     // يُرفَض بـ409 بدل أن تُحفَظ مرتين. الحجز يُحرَّر إن فشل الحفظ.
@@ -608,4 +625,17 @@ export async function getSalesDateRange(req, res, next) {
     }
     res.json({ success: true, data: { first, last, bySource } });
   } catch (err) { next(err); }
+}
+
+
+/**
+ * POST /api/sales/manual/area-check — نفس فحص المنطقة في الحفظ، للواجهة قبل الحفظ.
+ * Body: { rows: [{ area, province?, scientificRep?, repName? }] }
+ * Response: { data: [{ status, area, province, options? }] }
+ */
+export async function checkManualAreas(req, res, next) {
+  try {
+    const rows = Array.isArray(req.body?.rows) ? req.body.rows.slice(0, 2000) : [];
+    res.json({ success: true, data: await resolveConditionAreas(rows, req.user?.id ?? null) });
+  } catch (e) { next(e); }
 }

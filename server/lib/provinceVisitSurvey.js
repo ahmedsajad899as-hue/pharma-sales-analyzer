@@ -20,6 +20,7 @@
 import prisma from './prisma.js';
 import { normalizeAreaName } from './itemResolver.js';
 import { invalidateAreaSnapshot } from './areaResolver.js';
+import { pickProvinceArea } from './provinceAreaMatch.js';
 import { BAGHDAD_PROVINCE } from './pharmacyRep.js';
 import { buildProvinceLookup, matchProvinceName } from './provinces.js';
 import { findOrCreateProvinceCenter, provinceNameKeys } from './provinceNameCollision.js';
@@ -248,6 +249,18 @@ async function buildAreaCatalog(ctx) {
     if (!centers.has(province.id)) centers.set(province.id, await centerOf(province));
     return centers.get(province.id);
   };
+  // مناطق المحافظة المعتمدة (لا needsReview) بصيغة provinceAreaMatch — منطقة الزيارة (طلب 2026-12-21)
+  const aliasKeys = new Map();
+  for (const al of aliases) { if (!aliasKeys.has(al.areaId)) aliasKeys.set(al.areaId, []); aliasKeys.get(al.areaId).push(al.fromKey); }
+  const approved = new Map();
+  catalog.approvedOf = (provinceId) => {
+    if (!approved.has(provinceId)) {
+      approved.set(provinceId, areas
+        .filter(a => a.provinceId === provinceId && !a.needsReview && a.name.trim() !== 'غير محدد')
+        .map(a => ({ name: a.name, area: a, keys: [normalizeAreaName(a.name), ...(aliasKeys.get(a.id) ?? [])].filter(Boolean) })));
+    }
+    return approved.get(provinceId);
+  };
   catalog.anyByKey = anyByKey;
   catalog.knownNames = () => new Set(areas.map(a => normalizeAreaName(a.name)));
   catalog.stats = stats;
@@ -400,6 +413,7 @@ export async function prepareProvinceVisitRows({ doctorRows = [], pharmacyRows =
   const surveyId = await getProvinceSurveyId();
   const catalog  = await buildAreaCatalog(ctx);
   const knownNames = catalog.knownNames();
+  const provinceById0 = new Map(ctx.provinces.map(p => [p.id, p]));
   const surveys = await prisma.masterSurvey.findMany({ where: { isActive: true }, select: { id: true } });
   const surveyIds = [...new Set([...surveys.map(s => s.id), surveyId])];
   const errors = [];
@@ -423,7 +437,9 @@ export async function prepareProvinceVisitRows({ doctorRows = [], pharmacyRows =
     const text = rowAreaText(r);
     const province = provinceForRow(r, text, rep, ctx, catalog);
     if (!province) return null;
-    const area = await catalog.center(province);
+    // قاعدة المستخدم (2026-12-21): منطقة معتمدة من مناطق محافظة الصف إن ذكرها النص، وإلا مركز
+    // المحافظة. لا تُنشأ منطقة جديدة في المحافظات (المركز وحده إن لم يوجد بعد). الحيّ للزون/العنوان.
+    const area = pickProvinceArea(text, catalog.approvedOf(province.id))?.area ?? await catalog.center(province);
     knownNames.add(normalizeAreaName(area.name));
     if (!rep?.provinceIds.has(province.id)) {
       const repUserId = rep?.userId ?? await repUserIdOf(r.repId);
@@ -588,6 +604,17 @@ export async function prepareProvinceVisitRows({ doctorRows = [], pharmacyRows =
           await fillDoctorBlanks(hit.sd, { pharmacyName: near?.name, zoneName: subArea });
         }
 
+        // طبيب سُجّل سابقاً بمركز المحافظة وزيارته الآن بمنطقة معتمدة محددة ⇒ يُنقل لها
+        const center = await catalog.center(provinceById0.get(area.provinceId));
+        if (hit.sd.surveyId === surveyId && area.id !== center.id) {
+          const cur = areaOf(hit.sd);
+          if (cur && cur.id === center.id) {
+            await prisma.masterSurveyDoctor.update({ where: { id: hit.sd.id }, data: { areaName: area.name } });
+            await prisma.doctor.updateMany({ where: { masterSurveyDoctorId: hit.sd.id, areaId: cur.id }, data: { areaId: area.id } });
+            hit.sd.areaName = area.name;
+          }
+        }
+
         r.doctorId = hit.doctorId;
         r.doctorName = hit.sd.name;
         r.surveyDoctorId = null;
@@ -647,6 +674,8 @@ export async function migrateProvinceSurveyToProvinceAreas() {
     const old = catalog.anyByKey.get(areaKeyOf(areaName));
     const province = old?.provinceId != null ? provinceById.get(old.provinceId) : null;
     if (!province || province.name === BAGHDAD_PROVINCE) return null;
+    // منطقة معتمدة (اختارتها قاعدة 2026-12-21) تبقى — يُنقل فقط ما سُجّل بحيّ غير معتمد
+    if (!old.needsReview) return null;
     const center = await catalog.center(province);
     return center.id === old.id ? null : { old, center, province };
   };

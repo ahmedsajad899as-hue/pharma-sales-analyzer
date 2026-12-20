@@ -5,6 +5,7 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import multer from 'multer';
 import * as ctrl from './rep-field-survey.controller.js';
+import * as svc from './rep-field-survey.service.js';
 import * as dup from './rep-field-survey.duplicates.js';
 import * as smart from './rep-field-survey.smart.js';
 
@@ -39,6 +40,9 @@ router.post('/areas/link', ctrl.linkArea);
 router.post('/areas/sub-areas', ctrl.setSubAreas);
 router.post('/specialties/auto-merge', ctrl.autoMergeSpecialties);
 const send = (fn) => async (req, res, next) => { try { res.json({ success: true, data: await fn(req.user, req.body ?? {}) }); } catch (err) { next(err); } };
+router.get('/areas/mine',          send(svc.mySurveyAreas));
+router.post('/areas/extra',        send(svc.addExtraSurveyArea));
+router.post('/areas/extra/remove', send(svc.removeExtraSurveyArea));
 router.get('/not-same',          send(dup.listNotSame));
 router.post('/not-same',         send(dup.addNotSame));
 router.post('/not-same/restore', send(dup.removeNotSame));

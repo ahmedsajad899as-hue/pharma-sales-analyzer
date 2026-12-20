@@ -472,6 +472,58 @@ export default function RepFieldSurveyPage() {
     () => (isRep ? areaOptions : [...new Set([...areaOptions, ...entries.map(e => e.areaName.trim())].filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ar'))),
     [isRep, areaOptions, entries],
   );
+  // المندوب العلمي: المنطقة اختيار لا كتابة (طلب المستخدم 2026-12-21) — مناطقه المعيّنة +
+  // مناطق «للسيرفي فقط» أضافها بزر «🗺️ منطقة أخرى» (لا تعيين ولا مبيعات).
+  const [myAreas, setMyAreas] = useState<{ assigned: string[]; extra: string[]; all: { name: string; province: string | null; mine: boolean }[] } | null>(null);
+  const [otherAreaOpen, setOtherAreaOpen] = useState(false);
+  const [otherAreaQ, setOtherAreaQ] = useState('');
+  const [otherAreaBusy, setOtherAreaBusy] = useState(false);
+  useEffect(() => {
+    if (!isRep) return;
+    fetch('/api/rep-field-survey/areas/mine', { headers: H() })
+      .then(r => r.json())
+      .then(j => { if (j?.data) setMyAreas(j.data); })
+      .catch(() => {});
+  }, [isRep, H]);
+  const repAreaList = useMemo(() => (myAreas ? [...new Set([...myAreas.assigned, ...myAreas.extra])] : null), [myAreas]);
+  const repAreaSelect = (value: string, onChange: (v: string) => void) => {
+    const list = repAreaList ?? [];
+    const has = !value || list.includes(value);
+    return (
+      <div className="rfs-area-pick" style={{ display: 'flex', gap: 6 }}>
+        <select className="form-input" style={{ flex: 1 }} value={value} onChange={e => onChange(e.target.value)}>
+          <option value="">اختر المنطقة…</option>
+          {!has && <option value={value}>{value} (ليست من مناطقك)</option>}
+          {myAreas && myAreas.assigned.length > 0 && (
+            <optgroup label="مناطقي">{myAreas.assigned.map(a => <option key={a} value={a}>{a}</option>)}</optgroup>
+          )}
+          {myAreas && myAreas.extra.length > 0 && (
+            <optgroup label="للسيرفي فقط">{myAreas.extra.map(a => <option key={a} value={a}>{a} 🗺️</option>)}</optgroup>
+          )}
+        </select>
+        <button type="button" className="btn btn--secondary btn--sm" title="اختيار منطقة ليست معيّنة لك — للسيرفي فقط" onClick={() => setOtherAreaOpen(true)}>🗺️</button>
+      </div>
+    );
+  };
+  const addOtherArea = async (name: string) => {
+    setOtherAreaBusy(true);
+    try {
+      const r = await fetch('/api/rep-field-survey/areas/extra', { method: 'POST', headers: H(), body: JSON.stringify({ name }) });
+      const j = await r.json();
+      if (!r.ok || !j.success) throw new Error(j.message || 'تعذّرت الإضافة');
+      setMyAreas(j.data);
+      setForm(f => ({ ...f, areaName: name }));
+      setOtherAreaOpen(false); setOtherAreaQ('');
+      load(); // أسماء الزملاء في المنطقة الجديدة تظهر الآن قبل إضافة اسم جديد
+    } catch (e: any) { window.alert(e.message); } finally { setOtherAreaBusy(false); }
+  };
+  const removeOtherArea = async (name: string) => {
+    if (!window.confirm(`إزالة «${name}» من مناطق السيرفي الإضافية؟ (سجلاتك فيها تبقى)`)) return;
+    const r = await fetch('/api/rep-field-survey/areas/extra/remove', { method: 'POST', headers: H(), body: JSON.stringify({ name }) });
+    const j = await r.json().catch(() => null);
+    if (r.ok && j?.data) { setMyAreas(j.data); load(); }
+  };
+
   useEffect(() => {
     if (!canRecord) return;
     fetch('/api/scientific-reps/my-areas', { headers: H() })
@@ -1740,7 +1792,9 @@ export default function RepFieldSurveyPage() {
             </div>
             <div className="form-group rfs-m-full">
               <label className="form-label">المنطقة *</label>
-              <input className="form-input" list="rfs-area-options" value={form.areaName} onChange={e => { setField('areaName', e.target.value); if (areaOptions.includes(e.target.value)) rememberArea(e.target.value); }} placeholder="اختر أو اكتب اسم المنطقة" />
+              {isRep && repAreaList
+                ? repAreaSelect(form.areaName, v => { setField('areaName', v); if (v) rememberArea(v); })
+                : <input className="form-input" list="rfs-area-options" value={form.areaName} onChange={e => { setField('areaName', e.target.value); if (areaOptions.includes(e.target.value)) rememberArea(e.target.value); }} placeholder="اختر أو اكتب اسم المنطقة" />}
             </div>
             {kind === 'doctor' && (
               <>
@@ -2202,6 +2256,9 @@ export default function RepFieldSurveyPage() {
               </div>
             )}
             <input className="form-input" placeholder="بحث بالاسم أو المنطقة أو الصيدلية…" value={search} onChange={e => setSearch(e.target.value)} />
+            {isRep && (
+              <button type="button" className="btn btn--secondary btn--sm" title="اختيار منطقة ليست معيّنة لك لتسجيل السيرفي فيها فقط — لا تُعيَّن لك ولا تُحسب مبيعاً" onClick={() => setOtherAreaOpen(true)}>🗺️ منطقة أخرى</button>
+            )}
           </div>
         </div>
         {canMerge && viewMode === 'list' && <div className="rfs-muted rfs-list-hint">اضغط الاسم لتعديله، أو حدد اسمين أو أكثر لدمجها. التحديد يبقى إن غيّرت البحث.</div>}
@@ -2351,6 +2408,49 @@ export default function RepFieldSurveyPage() {
         />
       )}
 
+      {otherAreaOpen && myAreas && (
+        <div className="modal-overlay rfs-modal-overlay" onClick={() => !otherAreaBusy && setOtherAreaOpen(false)}>
+          <div className="modal rfs-modal" style={{ maxWidth: 460, width: '94vw' }} onClick={e => e.stopPropagation()}>
+            <div className="modal-header">
+              <h2>🗺️ منطقة أخرى — للسيرفي فقط</h2>
+              <button className="modal-close" onClick={() => setOtherAreaOpen(false)}>✕</button>
+            </div>
+            <div className="modal-body" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div className="rfs-muted" style={{ fontSize: 12 }}>
+                تظهر لك أسماء الأطباء والصيدليات الموجودة في المنطقة كي لا تكرّر اسماً موجوداً. لا تُعيَّن لك ولا تُحسب لك مبيعاتها أو تفاصيلها.
+              </div>
+              {myAreas.extra.length > 0 && (
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  {myAreas.extra.map(a => (
+                    <span key={a} className="badge" style={{ display: 'inline-flex', gap: 4, alignItems: 'center' }}>
+                      {a}
+                      <button type="button" className="btn btn--ghost btn--sm" style={{ padding: '0 4px' }} title="إزالة" onClick={() => removeOtherArea(a)}>✕</button>
+                    </span>
+                  ))}
+                </div>
+              )}
+              <input className="form-input" autoFocus placeholder="ابحث عن اسم المنطقة…" value={otherAreaQ} onChange={e => setOtherAreaQ(e.target.value)} />
+              <div style={{ maxHeight: '50vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
+                {(() => {
+                  const q = otherAreaQ.trim().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه');
+                  const norm = (x: string) => x.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه');
+                  const taken = new Set(repAreaList ?? []);
+                  const list = myAreas.all.filter(a => !a.mine && !taken.has(a.name) && (!q || norm(a.name).includes(q) || norm(a.province ?? '').includes(q)));
+                  if (!q && list.length > 60) return <div className="rfs-muted">اكتب جزءاً من اسم المنطقة ({list.length} منطقة).</div>;
+                  if (!list.length) return <div className="rfs-muted">لا توجد منطقة بهذا الاسم — اختر من المناطق الموجودة فقط.</div>;
+                  return list.slice(0, 80).map(a => (
+                    <button key={a.name} type="button" className="btn btn--secondary btn--sm" disabled={otherAreaBusy}
+                      style={{ justifyContent: 'space-between', display: 'flex' }} onClick={() => addOtherArea(a.name)}>
+                      <span>{a.name}</span>{a.province && <span className="rfs-muted">{a.province}</span>}
+                    </button>
+                  ));
+                })()}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* اقتراحات الحقول — على مستوى الصفحة لتخدم نموذج التسجيل (المندوب)
           ونافذة التعديل (المندوب والمدير) معاً */}
       <datalist id="rfs-area-options">
@@ -2387,7 +2487,9 @@ export default function RepFieldSurveyPage() {
                 </div>
                 <div className="form-group">
                   <label className="form-label">المنطقة *</label>
-                  <input className="form-input" list="rfs-area-options" value={editForm.areaName} onChange={e => setEditForm({ ...editForm, areaName: e.target.value })} />
+                  {isRep && repAreaList
+                    ? repAreaSelect(editForm.areaName, v => setEditForm({ ...editForm, areaName: v }))
+                    : <input className="form-input" list="rfs-area-options" value={editForm.areaName} onChange={e => setEditForm({ ...editForm, areaName: e.target.value })} />}
                 </div>
                 {editing.kind === 'doctor' && (
                   <>

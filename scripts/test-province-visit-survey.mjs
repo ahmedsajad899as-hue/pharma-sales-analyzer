@@ -30,6 +30,7 @@ const db = {
 let nextId = 1000;
 
 globalThis.prisma = {
+  $use: () => {},
   province: { findMany: async () => db.provinces },
   provinceTeam: { findMany: async () => [{ leaderUserId: 10, provinceId: 2 }] },
   provinceRepAssignment: {
@@ -350,6 +351,24 @@ await t('ترحيل السيرفي القديم: الحيّ ⇒ المحافظة
 
   const again = await migrateProvinceSurveyToProvinceAreas();
   assert.deepEqual(again, { doctors: 0, pharmacies: 0 }, 'idempotent');
+});
+
+await t('طلب المستخدم 2026-12-21: منطقة معتمدة في المحافظة يذكرها العنوان ⇒ تلك المنطقة؛ غير المعتمدة ⇒ المحافظة، ولا منطقة جديدة', async () => {
+  db.areas.push({ id: 50, name: 'حي العباس', provinceId: 2, needsReview: false }, { id: 51, name: 'سيف سعد', provinceId: 2, needsReview: true });
+  const before = db.areas.length;
+  const a = doc(REP_A, 'مرتضى مسلم جميل', 'صيدليه الشفاء | حي العباس', 'جلدية');
+  const b = doc(REP_A, 'نادر كاظم', 'سيف سعد', 'عيون');
+  const p = ph(REP_A, 'صيدلية الهدى', 'قرب حي العباس');
+  await run([a, b], [p]);
+  assert.equal(a.areaId, 50);
+  assert.equal(p.areaId, 50);
+  assert.equal(db.areas.find(x => x.id === b.areaId).name, 'كربلاء');
+  assert.equal(db.areas.length, before);
+  // طبيب سُجّل سابقاً بمركز المحافظة يُنقل لمنطقته المعتمدة حين تذكرها زيارة لاحقة
+  const old = doc(REP_A, 'قحطان علي العبيدي', 'حي العباس', 'اطفال');
+  await run([old], []);
+  assert.equal(karbalaDocs('قحطان علي العبيدي')[0].areaName, 'حي العباس');
+  assert.equal(old.areaId, 50);
 });
 
 const { resolveAreaScope, isForeignAreaVisit } = await import('../server/lib/surveyDoctors.js');

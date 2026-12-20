@@ -17,12 +17,17 @@ const tokens = (s) => normalizeArabic(String(s ?? '').replace(/[|()[\]{}.:;+]/g,
  * @returns {string|null} اسم المنطقة المطابقة، أو null
  */
 export function matchProvinceArea(text, areas) {
+  return pickProvinceArea(text, areas)?.name ?? null;
+}
+
+/** مثل matchProvinceArea لكن يُرجع عنصر areas نفسه (بحقوله الإضافية) أو null. */
+export function pickProvinceArea(text, areas) {
   const raw = String(text ?? '').trim();
   if (!raw) return null;
   const whole = normalizeAreaName(raw);
   const segs = raw.split(/[|/\\،,\-–—]+/).map(s => normalizeAreaName(s)).filter(Boolean);
-  for (const a of areas) if (a.keys.includes(whole)) return a.name;
-  for (const a of areas) if (a.keys.some(k => segs.includes(k))) return a.name;
+  for (const a of areas) if (a.keys.includes(whole)) return a;
+  for (const a of areas) if (a.keys.some(k => segs.includes(k))) return a;
   // احتواء كلمات كاملة متتالية
   const t = tokens(raw);
   const joined = ` ${t.join(' ')} `;
@@ -34,8 +39,8 @@ export function matchProvinceArea(text, areas) {
       if (kt.length === 1 && ['حي', 'مركز', 'شارع', 'قضاء', 'ناحيه', 'محله'].includes(kt[0])) continue;
       if (!joined.includes(` ${kt.join(' ')} `)) continue;
       const len = kt.join(' ').length;
-      if (len > bestLen) { best = a.name; bestLen = len; tie = false; }
-      else if (len === bestLen && best !== a.name) tie = true;
+      if (len > bestLen) { best = a; bestLen = len; tie = false; }
+      else if (len === bestLen && best !== a) tie = true;
     }
   }
   return best && !tie ? best : null;

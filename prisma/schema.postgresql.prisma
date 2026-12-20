@@ -4378,3 +4378,17 @@ model MarketerNameRule {
   @@unique([officeId, kind, province, fromKey])
   @@map("marketer_name_rules")
 }
+
+// ════════════════════════════════════════════════════════════════════════════
+// منطقة اختارها المندوب العلمي من خارج مناطقه **للسيرفي فقط** (طلب المستخدم 2026-12-21):
+// يرى فيها أسماء الأطباء/الصيدليات ويسجّل — لا تُعيَّن له ولا تدخل نطاق مبيعاته/تقاريره
+// (UserAreaAssignment لا يُمسّ). بلا علاقات: المنطقة المحذوفة تترك صفاً لا يُقرأ.
+// ════════════════════════════════════════════════════════════════════════════
+model RepSurveyExtraArea {
+  userId    Int
+  areaId    Int
+  createdAt DateTime @default(now())
+
+  @@id([userId, areaId])
+  @@map("rep_survey_extra_areas")
+}

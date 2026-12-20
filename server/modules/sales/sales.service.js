@@ -3064,6 +3064,8 @@ export async function insertManualSales({ rows, target = {}, userId = null, uplo
       // المندوب العلمي صاحب الطلبية (من طلبيات البوت) — لا عمود مُهيكَل له في
       // Sale، فيُحفَظ في rawData كبقية حقول الفاتورة (المذخر/البونص/رقم الفاتورة).
       scientificRep: r.scientificRep ?? null,
+      // نص المنطقة الأصلي حين استُبدل بمنطقة موجودة/اسم المحافظة (conditionAreaGuard.js).
+      ...(r.areaRaw && String(r.areaRaw).trim() !== String(r.area ?? '').trim() ? { _areaBefore: String(r.areaRaw).trim() } : {}),
       // محافظة الصف (كوديشن «مندوبين المحافظات») — التقارير تقرأ مفتاح province حين
       // لا محافظة لمنطقة الصف (resolveRawProvinceName / loadProvinceResolver).
       province:      String(r.province ?? '').trim() || null,

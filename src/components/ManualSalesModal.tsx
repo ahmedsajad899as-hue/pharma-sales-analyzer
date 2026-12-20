@@ -314,6 +314,11 @@ export default function ManualSalesModal({ token, files, onClose, onSaved, initi
   const [choice, setChoice]     = useState<Record<string, string>>({});
   const [error, setError]       = useState('');
   const [info, setInfo]         = useState('');
+  // لكوديشن: صفوف مندوب بغداد لم يطابق نصُّ منطقتها منطقةً موجودة — يجب اختيار منطقة من
+  // مناطق المندوب (server/lib/conditionAreaGuard.js). مفتاح = رقم الصف في rows.
+  const [areaPick, setAreaPick] = useState<Record<number, string[]>>({});
+  // حذف/إضافة صف يُزيح الأرقام — الفحص يُعاد عند الحفظ التالي.
+  useEffect(() => { setAreaPick({}); }, [rows.length]);
   const imgInputRef = useRef<HTMLInputElement>(null);
   const imagesRef = useRef<string[]>([]);
   imagesRef.current = images;
@@ -636,6 +641,38 @@ export default function ManualSalesModal({ token, files, onClose, onSaved, initi
     if (!repName.trim()) { setError('اختر أو اكتب اسم المندوب المسؤول عن هذه المبيعات.'); return; }
     if (destMode === 'existing' && !destFileId) { setError('اختر ملفاً للدمج فيه.'); return; }
     if (destMode === 'new' && !newFileName.trim()) { setError('اكتب اسماً للملف الجديد.'); return; }
+
+    // ── لكوديشن: المنطقة من المناطق الموجودة فقط (لا تُنشأ منطقة جديدة) ──
+    // مندوب محافظة ← منطقة من مناطق محافظته أو اسم المحافظة؛ مندوب بغداد بلا تطابق ← اختيار.
+    if (destMode === 'condition') {
+      const keptIdx = rows.map((r, i) => (r.item.trim() && Number(r.quantity) > 0 ? i : -1)).filter(i => i >= 0);
+      try {
+        const res = await fetch(`${API}/api/sales/manual/area-check`, {
+          method: 'POST',
+          headers: { ...authH, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ rows: payloadRows.map(r => ({ area: r.area, scientificRep: r.scientificRep, repName: r.repName })) }),
+        });
+        const j = await res.json();
+        const out: { status: string; area: string | null; options?: string[]; skipped?: boolean }[] = res.ok && Array.isArray(j.data) ? j.data : [];
+        if (out.length === payloadRows.length) {
+          const pick: Record<number, string[]> = {};
+          const fixed = new Map<number, string>();
+          out.forEach((x, k) => {
+            const i = keptIdx[k];
+            if (x.status === 'need_pick') pick[i] = x.options || [];
+            else if (!x.skipped && x.area && x.area !== payloadRows[k].area) { fixed.set(i, x.area); payloadRows[k].area = x.area; }
+          });
+          if (fixed.size) setRows(rs => rs.map((r, i) => (fixed.has(i) ? { ...r, area: fixed.get(i)! } : r)));
+          setAreaPick(pick);
+          const n = Object.keys(pick).length;
+          if (n) {
+            setError(`🔴 ${n} صف: المنطقة المكتوبة ليست من مناطق بغداد ولا من الأسماء المدمجة — اختر منطقة الطلبية من مناطق المندوب (الخانة الحمراء) ثم احفظ.`);
+            return;
+          }
+          if (fixed.size) setInfo(`📍 ضُبطت منطقة ${fixed.size} صف على منطقة موجودة أو اسم المحافظة (لا تُنشأ مناطق جديدة).`);
+        }
+      } catch { /* الخادم يفحص مرة ثانية عند الحفظ */ }
+    }
 
     // ── فحص التكرار قبل الحفظ: نتيجة حديثة لهذا الجدول بالضبط، وإلا يُفحص الآن ──
     const dupRes = dupNow ?? await runDupCheck(dupSig);
@@ -1016,6 +1053,21 @@ export default function ManualSalesModal({ token, files, onClose, onSaved, initi
         title={r.company}
         style={{ ...cs, direction: 'ltr', textAlign: 'right' }}
       />
+    ) : c.key === 'area' && areaPick[i] ? (
+      <select
+        value=""
+        onChange={e => {
+          const v = e.target.value;
+          if (!v) return;
+          setCell(i, 'area', v);
+          setAreaPick(p => { const n = { ...p }; delete n[i]; return n; });
+        }}
+        title={`«${r.area || '—'}» ليست منطقة موجودة — اختر من مناطق المندوب`}
+        style={{ ...cs, border: '2px solid #dc2626', background: '#fef2f2' }}
+      >
+        <option value="">⚠ اختر منطقة ({r.area || '—'})</option>
+        {areaPick[i].map(o => <option key={o} value={o}>{o}</option>)}
+      </select>
     ) : c.key === 'area' ? (
       <ComboCell
         value={r.area}

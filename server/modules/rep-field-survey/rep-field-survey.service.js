@@ -13,6 +13,7 @@ import prisma from '../../lib/prisma.js';
 import { AppError } from '../../middleware/errorHandler.js';
 import { getManagerRoster } from '../../lib/managerRoster.js';
 import { resolveEffectiveAreaNames } from '../../lib/areaScope.js';
+import { provinceAreaIdsByUser } from '../../lib/provinceScope.js';
 import { resolveAreaByName, buildKnownAreaLookup } from '../../lib/areaResolver.js';
 import { addSubAreas, detachSubAreas, areaLinksFor } from '../../lib/areaHierarchy.js';
 import { linkArea, ownAreaRow, renameArea } from '../../lib/areaUnify.js';
@@ -398,7 +399,8 @@ export async function resolveRepSharedScope(user, { ignoreMode = false } = {}) {
   // 2026-12-09 (سيرفي 15-12): المشاركة لم تعد محصورة بالمكتب — المندوب يرى كل
   // الأسماء في مناطقه من أي مندوب/تيم ليدر/مكتب (المستخدم: «كل المكاتب متصلة»).
   // الحدّ الوحيد الباقي هو المنطقة: بلا مناطق مُعيَّنة → سجلاته وحدها.
-  const areaNames = await resolveEffectiveAreaNames(user.id);
+  // + مناطق «للسيرفي فقط» التي اختارها بنفسه (RepSurveyExtraArea) — يرى أسماءها قبل الإضافة.
+  const areaNames = [...new Set([...(await resolveEffectiveAreaNames(user.id)), ...(await extraSurveyAreaNames(user.id))])];
   if (!areaNames.length) return empty;
 
   const nameToId = await canonicalAreaIdMap(areaNames);
@@ -413,6 +415,105 @@ export async function resolveRepSharedScope(user, { ignoreMode = false } = {}) {
     select: { userId: true },
   });
   return { peerIds: new Set(peers.map(p => p.userId)), areaIds };
+}
+
+// ─── مناطق المندوب في السيرفي (طلب المستخدم 2026-12-21) ─────────────────────
+// المندوب العلمي لا يكتب اسم منطقة جديداً: يختار من مناطقه المعيّنة، أو من منطقة موجودة
+// أضافها «للسيرفي فقط» (RepSurveyExtraArea — لا تعيين ولا مبيعات).
+
+async function extraSurveyAreaNames(userId) {
+  const rows = await prisma.repSurveyExtraArea.findMany({ where: { userId }, select: { areaId: true } });
+  if (!rows.length) return [];
+  const areas = await prisma.area.findMany({ where: { id: { in: rows.map(r => r.areaId) } }, select: { name: true } });
+  return areas.map(a => a.name.trim()).filter(Boolean);
+}
+
+/** مناطق المندوب المعيّنة: التعيينات الفعلية + مناطق مندوبه العلمي + مناطق محافظته (فرق المحافظات). */
+async function assignedSurveyAreaNames(userId) {
+  const [eff, prov, me] = await Promise.all([
+    resolveEffectiveAreaNames(userId),
+    provinceAreaIdsByUser([userId]),
+    prisma.user.findUnique({ where: { id: userId }, select: { linkedRepId: true } }),
+  ]);
+  const provIds = prov.get(userId) ?? [];
+  const [provAreas, repAreas] = await Promise.all([
+    provIds.length ? prisma.area.findMany({ where: { id: { in: provIds }, needsReview: false }, select: { name: true } }) : [],
+    me?.linkedRepId ? prisma.scientificRepArea.findMany({ where: { scientificRepId: me.linkedRepId }, select: { area: { select: { name: true } } } }) : [],
+  ]);
+  return [...new Set([...eff, ...provAreas.map(a => a.name), ...repAreas.map(r => r.area?.name)]
+    .map(n => String(n ?? '').trim()).filter(n => n && n !== 'غير محدد'))];
+}
+
+/** GET /areas/mine — { assigned, extra, all: [{ name, province }] } لحقل المنطقة وزر «منطقة أخرى». */
+export async function mySurveyAreas(user) {
+  const sort = (l) => [...new Set(l)].sort((a, b) => a.localeCompare(b, 'ar'));
+  const [assigned, extra, all] = await Promise.all([
+    assignedSurveyAreaNames(user.id),
+    extraSurveyAreaNames(user.id),
+    prisma.area.findMany({
+      where: { needsReview: false, NOT: { name: 'غير محدد' } },
+      select: { name: true, province: { select: { name: true } } },
+      orderBy: { name: 'asc' },
+    }),
+  ]);
+  const own = new Set(assigned.map(n => normalizeAreaName(n)));
+  const seen = new Set();
+  const allList = [];
+  for (const a of all) {
+    const k = normalizeAreaName(a.name);
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    allList.push({ name: a.name.trim(), province: a.province?.name ?? null, mine: own.has(k) });
+  }
+  return { assigned: sort(assigned), extra: sort(extra.filter(n => !own.has(normalizeAreaName(n)))), all: allList };
+}
+
+async function existingAreaByName(name) {
+  const key = normalizeAreaName(String(name ?? '').trim());
+  if (!key) return null;
+  const areas = await prisma.area.findMany({ where: { NOT: { name: 'غير محدد' } }, select: { id: true, name: true, needsReview: true } });
+  const hits = areas.filter(a => normalizeAreaName(a.name) === key);
+  return hits.find(a => !a.needsReview) ?? hits[0] ?? null;
+}
+
+/** POST /areas/extra { name } — منطقة موجودة للسيرفي فقط. */
+export async function addExtraSurveyArea(user, body) {
+  if (user?.role !== FIELD_REP_ROLE) throw new AppError('متاح للمندوب العلمي فقط', 403, 'FORBIDDEN');
+  const area = await existingAreaByName(body?.name);
+  if (!area) throw new AppError('اختر منطقة موجودة من القائمة', 400, 'AREA_NOT_FOUND');
+  await prisma.repSurveyExtraArea.upsert({
+    where: { userId_areaId: { userId: user.id, areaId: area.id } },
+    create: { userId: user.id, areaId: area.id },
+    update: {},
+  });
+  console.log(`[survey-extra-area] user=${user.id} +«${area.name}» (id ${area.id}) — للسيرفي فقط`);
+  return mySurveyAreas(user);
+}
+
+/** POST /areas/extra/remove { name } */
+export async function removeExtraSurveyArea(user, body) {
+  if (user?.role !== FIELD_REP_ROLE) throw new AppError('متاح للمندوب العلمي فقط', 403, 'FORBIDDEN');
+  const key = normalizeAreaName(String(body?.name ?? '').trim());
+  const rows = await prisma.repSurveyExtraArea.findMany({ where: { userId: user.id }, select: { areaId: true } });
+  const areas = rows.length ? await prisma.area.findMany({ where: { id: { in: rows.map(r => r.areaId) } }, select: { id: true, name: true } }) : [];
+  const ids = areas.filter(a => normalizeAreaName(a.name) === key).map(a => a.id);
+  if (ids.length) await prisma.repSurveyExtraArea.deleteMany({ where: { userId: user.id, areaId: { in: ids } } });
+  return mySurveyAreas(user);
+}
+
+/**
+ * المندوب العلمي: اسم المنطقة يجب أن يكون من مناطقه أو من مناطق «للسيرفي فقط». يُرجع الكتابة
+ * المعتمدة للمنطقة. غير المندوب (التيم ليدر/المدير) لا يُقيَّد هنا.
+ */
+async function assertRepSurveyArea(user, areaName) {
+  if (user?.role !== FIELD_REP_ROLE) return areaName;
+  const key = normalizeAreaName(String(areaName ?? '').trim());
+  const allowed = [...(await assignedSurveyAreaNames(user.id)), ...(await extraSurveyAreaNames(user.id))];
+  const hit = allowed.find(n => normalizeAreaName(n) === key);
+  if (!hit) {
+    throw new AppError(`«${String(areaName ?? '').trim()}» ليست من مناطقك — اختر منطقة من القائمة، أو اضغط «🗺️ منطقة أخرى» لإضافة منطقة موجودة للسيرفي فقط.`, 400, 'AREA_NOT_ALLOWED');
+  }
+  return hit;
 }
 
 /** هل معرّف منطقة معيَّن يقع ضمن نطاق مناطق المندوب؟ */
@@ -549,7 +650,7 @@ async function findNameMatches(user, kind, name, areaName, scope) {
 export async function createDoctorEntry(user, body) {
   assertFieldRep(user);
   const name = requireDoctorName(body?.name);
-  const areaName = await surveyAreaName(body?.areaName);
+  const areaName = await surveyAreaName(await assertRepSurveyArea(user, body?.areaName));
   const coords = requireCoords(body);
   const nearPharmacies = cleanNearPharmacies([
     ...(Array.isArray(body?.nearPharmacies) ? body.nearPharmacies : []),
@@ -616,7 +717,7 @@ export async function createDoctorEntry(user, body) {
 export async function createPharmacyEntry(user, body) {
   assertFieldRep(user);
   const name = requirePharmacyName(body?.name);
-  const areaName = await surveyAreaName(body?.areaName);
+  const areaName = await surveyAreaName(await assertRepSurveyArea(user, body?.areaName));
   const notes = optionalText(body?.notes, 1000);
   const coords = requireCoords(body);
 
@@ -791,7 +892,7 @@ export async function updateEntry(user, entryId, body, { skipLog = false, at = n
   }
   if (body?.areaName !== undefined) {
     // النموذج يرسل الاسم كما هو: لا يُعدّ توحيد كتابته تعديلاً يحتاج مراجعة
-    data.areaName = normAreaText(body.areaName) === normAreaText(current.areaName) ? current.areaName : await surveyAreaName(body.areaName);
+    data.areaName = normAreaText(body.areaName) === normAreaText(current.areaName) ? current.areaName : await surveyAreaName(await assertRepSurveyArea(user, body.areaName));
   }
   if (body?.notes !== undefined) data.notes = optionalText(body.notes, 1000);
   if (body?.phone !== undefined) data.phone = optionalPhone(body.phone);
