@@ -8,6 +8,7 @@ import prisma from '../../lib/prisma.js';
 import { AppError } from '../../middleware/errorHandler.js';
 import { areaLinksFor } from '../../lib/areaHierarchy.js';
 import { callAI, friendlyAiError } from '../../lib/geminiAi.js';
+import { AI_MODELS } from '../../lib/aiModelSettings.js';
 import { canRenameAreas, latestFor, mergeEntries, viewerOwnerIds } from './rep-field-survey.service.js';
 import { fieldAt, metersBetweenRows, noteParts } from './survey-latest.js';
 import { buildJudgePrompt, buildNotesPrompt, readNotes, readVerdicts } from './survey-smart-ai.js';
@@ -61,8 +62,12 @@ function remember(key, value) {
   memo.set(key, value);
 }
 async function askAi(prompt) {
-  try { return await callAI([{ text: prompt }], { feature: 'survey-dedupe', timeoutMs: 100_000 }); }
-  catch (err) { throw new AppError(err?.status >= 500 ? 'خدمة الذكاء مزدحمة الآن. أعد المحاولة بعد دقيقة.' : friendlyAiError(err), 502, 'AI_ERROR'); }
+  const feature = 'survey-dedupe';
+  try {
+    // النموذج الخفيف أولاً، وإن تعذّر فالأقوى — كله ضمن مهلة Nginx
+    try { return await callAI([{ text: prompt }], { feature, timeoutMs: 45_000, maxTotalMs: 95_000 }); }
+    catch { return await callAI([{ text: prompt }], { feature, timeoutMs: 100_000, maxTotalMs: 100_000, model: AI_MODELS.strong }); }
+  } catch (err) { throw new AppError(err?.status >= 500 ? 'خدمة الذكاء مزدحمة الآن. أعد المحاولة بعد دقيقة.' : friendlyAiError(err), 502, 'AI_ERROR'); }
 }
 
 export async function judge(user, body) {
