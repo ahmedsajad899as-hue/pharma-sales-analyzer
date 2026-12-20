@@ -35,7 +35,7 @@ import { activityMiddleware } from './lib/activityLogger.js';
 import { buildNormalizationMap, areSimilar, normalizeStr, similarity } from './lib/fuzzyMatch.js';
 import { normalizeItemKey, normalizeAreaName, loadCompanyContext, resolveItemName } from './lib/itemResolver.js';
 import { mergeAreaInto, mergeDuplicateAreasByName } from './lib/mergeAreas.js';
-import { renameArea } from './lib/areaUnify.js';
+import { renameArea, linkArea, ownAreaRow } from './lib/areaUnify.js';
 import { surveyNamesOf } from './lib/surveyAreaSync.js';
 import { invalidateAreaSnapshot, buildKnownAreaLookup } from './lib/areaResolver.js';
 import { addSubAreas, detachSubAreas, detachMismatched, idsWithChildren, loadHierarchySuggestions } from './lib/areaHierarchy.js';
@@ -766,10 +766,10 @@ app.post('/api/sa/areas/reset-from-survey', requireSuperAdmin, async (req, res) 
 
     // 5. Delete areas NOT in survey AND having no sales/plan_areas (orphans)
     const surveySet = new Set(surveyNames);
-    const allFinal = await prisma.area.findMany({ select: AREA_SA_SELECT });
-    // الرئيسية والفرعية تأسيس يدوي — لا تُحذف لمجرد غيابها عن السيرفي
+    const allFinal = await prisma.area.findMany({ select: { ...AREA_SA_SELECT, addedManually: true } });
+    // الرئيسية والفرعية والمضافة يدوياً تأسيس يدوي — لا تُحذف لمجرد غيابها عن السيرفي
     const parentIds = new Set(allFinal.map(a => a.parentId).filter(Boolean));
-    const areasNotInSurvey = allFinal.filter(a => !surveySet.has(a.name.trim()) && !a.parentId && !parentIds.has(a.id));
+    const areasNotInSurvey = allFinal.filter(a => !a.addedManually && !surveySet.has(a.name.trim()) && !a.parentId && !parentIds.has(a.id));
     for (const area of areasNotInSurvey) {
       const [saleCount, planCount] = await Promise.all([
         prisma.sale.count({ where: { areaId: area.id } }),
@@ -1228,23 +1228,61 @@ app.get('/api/sa/areas/:id/origin', requireSuperAdmin, async (req, res) => {
   }
 });
 
-// POST /api/sa/areas — create a new area manually { name }. Rejects a name that
-// already exists after Arabic normalisation to avoid spelling-variant duplicates.
+// POST /api/sa/areas — create a new area manually { name, provinceId?, subProvinceId?, adopt? }.
+// Rejects a name that already exists after Arabic normalisation to avoid
+// spelling-variant duplicates. مع محافظة: تُضاف معتمدة داخلها مباشرة. الاسم الموجود
+// في المحافظة نفسها بانتظار المراجعة يُعتمد؛ والموجود خارجها يُرجع existing لتسأل
+// الواجهة، و adopt=true ينقله إلى هنا.
 app.post('/api/sa/areas', requireSuperAdmin, async (req, res) => {
   try {
     const name = String(req.body?.name ?? '').trim();
     if (!name) return res.status(400).json({ success: false, error: 'اسم المنطقة مطلوب' });
     const norm = normalizeArabic(name);
-    const existing = await prisma.area.findMany({ select: AREA_SA_SELECT });
-    if (existing.some(a => normalizeArabic(a.name) === norm)) {
-      return res.status(409).json({ success: false, error: 'توجد منطقة بنفس الاسم بالفعل' });
+    const provinceId = req.body?.provinceId == null ? null : Number(req.body.provinceId);
+    const subProvinceId = req.body?.subProvinceId == null ? null : Number(req.body.subProvinceId);
+    if ((provinceId != null && !Number.isInteger(provinceId)) || (subProvinceId != null && !Number.isInteger(subProvinceId))) {
+      return res.status(400).json({ success: false, error: 'معرّف محافظة غير صالح' });
     }
-    await prisma.area.create({ data: { name } });
+    if (subProvinceId != null && !await prisma.subProvince.findFirst({ where: { id: subProvinceId, provinceId: provinceId ?? -1 }, select: { id: true } })) {
+      return res.status(400).json({ success: false, error: 'القسم لا يتبع هذه المحافظة' });
+    }
+    const all = await prisma.area.findMany({ select: AREA_SA_SELECT });
+    const ownId = (await ownAreaRow(name))?.id;
+    // نسخة المحافظة المطلوبة أولاً إن تكرر الاسم في أكثر من محافظة
+    const sameName = all.filter(a => a.id === ownId || normalizeArabic(a.name) === norm);
+    const existing = sameName.find(a => provinceId != null && a.provinceId === provinceId) ?? sameName[0];
+    let areaId, adopted = false;
+    if (existing) {
+      const here = provinceId != null && existing.provinceId === provinceId;
+      const approve = here && existing.needsReview;
+      const move = provinceId != null && !here && !existing.parentId && req.body?.adopt === true;
+      if (!approve && !move) {
+        return res.status(409).json({
+          success: false,
+          error: 'توجد منطقة بنفس الاسم بالفعل',
+          existing: { id: existing.id, name: existing.name, provinceId: existing.provinceId, parentId: existing.parentId },
+        });
+      }
+      if (move) await linkArea({ name: existing.name, provinceId, subProvinceId });
+      await prisma.area.update({
+        where: { id: existing.id },
+        data: { needsReview: false, addedManually: true, ...(approve && subProvinceId != null ? { subProvinceId } : {}) },
+      });
+      invalidateAreaSnapshot();
+      areaId = existing.id;
+      adopted = true;
+    } else if (provinceId != null) {
+      ({ areaId } = await linkArea({ name, provinceId, subProvinceId }));
+      await prisma.area.update({ where: { id: areaId }, data: { addedManually: true } });
+    } else {
+      areaId = (await prisma.area.create({ data: { name, addedManually: true } })).id;
+      invalidateAreaSnapshot();
+    }
     const finalAreas = await prisma.area.findMany({ select: AREA_SA_SELECT, orderBy: { name: 'asc' } });
-    res.json({ success: true, data: finalAreas, count: finalAreas.length });
+    res.json({ success: true, data: finalAreas, count: finalAreas.length, areaId, adopted });
   } catch (err) {
     console.error('[area-create]', err);
-    res.status(500).json({ success: false, error: err.message });
+    res.status(err.status || 500).json({ success: false, error: err.message });
   }
 });
 

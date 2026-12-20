@@ -241,6 +241,8 @@ const CSS = `
 .ar-check.is-on { background: #4f46e5; border-color: #4f46e5; opacity: 1; }
 
 .ar-add { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; margin-bottom: 14px; border: 1.5px dashed #86efac; border-radius: 11px; background: #f0fdf4; font-size: 13px; color: #166534; }
+.ar-add .ar-input { flex: 1 1 200px; width: auto; min-width: 0; color: #0f172a; background: #fff; }
+.ar-add-note { flex-basis: 100%; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12.5px; color: #92400e; }
 .ar-select { height: 32px; padding: 0 8px; border-radius: 8px; border: 1px solid #cbd5e1; background: #fff; font-size: 12.5px; direction: rtl; color: #1e293b; max-width: 190px; }
 .ar-empty { padding: 34px 16px; text-align: center; font-size: 13px; color: #94a3b8; border: 1.5px dashed #e2e8f0; border-radius: 12px; }
 
@@ -327,6 +329,50 @@ const parseTarget = (val: string): { provinceId: number | null; subProvinceId: n
   const [p, s] = val.split(':').map(Number);
   return { provinceId: p, subProvinceId: s ?? null };
 };
+
+// ── إضافة منطقة داخل المحافظة المفتوحة — تُحفظ معتمدة، والنموذج يبقى مفتوحاً لإضافة غيرها ──
+type AddResult = { ok: boolean; existing?: { id: number; name: string; provinceId: number | null; parentId: number | null } };
+function AddAreaForm({ province, provinces, subs, defaultSub, busy, onAdd, onOpen, onClose }: {
+  province: Province; provinces: Province[]; subs: SubProvince[]; defaultSub: number | ''; busy: boolean;
+  onAdd: (name: string, subProvinceId: number | null, adopt: boolean) => Promise<AddResult>; onOpen: (id: number) => void; onClose: () => void;
+}) {
+  const [name, setName] = useState('');
+  const [sub, setSub] = useState<number | ''>(defaultSub);
+  const [clash, setClash] = useState<AddResult['existing'] | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+  const submit = async (value: string, adopt = false) => {
+    if (!value.trim() || busy) return;
+    const r = await onAdd(value.trim(), sub === '' ? null : sub, adopt);
+    setClash(r.existing ?? null);
+    if (r.ok) { setName(''); inputRef.current?.focus(); }
+  };
+  const clashHere = clash?.provinceId === province.id;
+  const clashPlace = provinces.find(p => p.id === clash?.provinceId)?.name;
+  const ownName = `${name.trim()} - ${province.name}`;
+  return (
+    <div className="ar-add">
+      <input ref={inputRef} autoFocus className="ar-input" value={name} placeholder={`اسم المنطقة الجديدة في ${province.name}`} aria-label="اسم المنطقة الجديدة"
+        onChange={e => { setName(e.target.value); setClash(null); }}
+        onKeyDown={e => { if (e.key === 'Enter') submit(name); if (e.key === 'Escape') onClose(); }} />
+      {subs.length > 0 && (
+        <select className="ar-select" value={sub} disabled={busy} aria-label="القسم" onChange={e => setSub(e.target.value === '' ? '' : Number(e.target.value))}>
+          <option value="">بلا قسم</option>
+          {subs.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+        </select>
+      )}
+      <button className="ar-btn is-primary" disabled={busy || !name.trim()} onClick={() => submit(name)}>إضافة</button>
+      <button className="ar-btn" onClick={onClose}>إغلاق</button>
+      {clash && (
+        <div className="ar-add-note">
+          <span>{clashHere ? `«${clash.name}» موجودة أصلاً في ${province.name}.` : `«${clash.name}» موجودة ${clashPlace ? `في ${clashPlace}` : 'بلا محافظة'}.`}</span>
+          {!clashHere && !clash.parentId && <button className="ar-btn" disabled={busy} onClick={() => submit(name, true)}>نقلها إلى {province.name}</button>}
+          {!clashHere && clashPlace && <button className="ar-btn" disabled={busy} title="منطقة أخرى تحمل الاسم نفسه" onClick={() => submit(ownName)}>إضافة باسم «{ownName}»</button>}
+          <button className="ar-link" onClick={() => onOpen(clash.id)}>فتحها</button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 const Caret = () => (
   <svg className="ar-caret" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" /></svg>
@@ -895,6 +941,7 @@ export default function AreasPage() {
   const selInit = useRef(false);
 
   const [newAreaProvince, setNewAreaProvince] = useState<number | ''>('');
+  const [addOpen, setAddOpen]         = useState(false);
   const [flashId, setFlashId]         = useState<number | null>(null);
   const [pulseKey, setPulseKey]       = useState<string | null>(null);
 
@@ -1046,19 +1093,36 @@ export default function AreasPage() {
     if (!name) return;
     setBusy(true);
     try {
-      const r = await fetch('/api/sa/areas', { method: 'POST', headers: H(), body: JSON.stringify({ name }) });
+      const r = await fetch('/api/sa/areas', { method: 'POST', headers: H(), body: JSON.stringify({ name, provinceId: newAreaProvince === '' ? null : newAreaProvince }) });
       if (handleAuthError(r)) return;
       const j = await r.json();
       if (!j.success) { showToast('❌ ' + j.error, '#dc2626'); return; }
       setAreas(j.data);
-      const created = j.data.find((a: Area) => a.name === name);
-      // إن اختار المدير محافظة عند الإنشاء، أسندها فوراً بدل ترك المنطقة «غير محدد»
-      if (newAreaProvince !== '' && created) await moveAreas([created.id], Number(newAreaProvince), null, { quiet: true });
       const dest: Sel = newAreaProvince !== '' ? Number(newAreaProvince) : 'none';
       setSearch(''); setFlag(null); pickSelection(dest);
-      if (created) setFlashId(created.id);
+      setFlashId(j.areaId);
       showToast('✅ تمت إضافة المنطقة');
     } catch { showToast('❌ تعذّر الاتصال بالخادم', '#dc2626'); }
+    finally { setBusy(false); }
+  };
+
+  const addToProvince = async (province: Province, name: string, subProvinceId: number | null, adopt: boolean): Promise<AddResult> => {
+    setBusy(true);
+    try {
+      const r = await fetch('/api/sa/areas', { method: 'POST', headers: H(), body: JSON.stringify({ name, provinceId: province.id, subProvinceId, adopt }) });
+      if (handleAuthError(r)) return { ok: false };
+      const j = await r.json();
+      if (!j.success) {
+        if (!j.existing) showToast('❌ ' + j.error, '#dc2626');
+        return { ok: false, existing: j.existing };
+      }
+      setAreas(j.data);
+      setReviewQueue(prev => prev.filter(x => x.id !== j.areaId));
+      setFlashId(j.areaId);
+      setPulseKey(String(province.id));
+      showToast(j.adopted ? `✅ «${name}» معتمدة الآن في ${province.name}` : `✅ أُضيفت «${name}» إلى ${province.name}`);
+      return { ok: true };
+    } catch { showToast('❌ تعذّر الاتصال بالخادم', '#dc2626'); return { ok: false }; }
     finally { setBusy(false); }
   };
 
@@ -1647,6 +1711,7 @@ export default function AreasPage() {
               {panelTitle} <span style={{ fontSize: 12.5, fontWeight: 500, color: UI.muted }}>({visibleIds.length})</span>
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            {selectedProvince && !narrowed && !addOpen && <button className="ar-btn is-primary" onClick={() => setAddOpen(true)}>+ إضافة منطقة</button>}
             {flag === 'review' && reviewQueue.length > 0 && <button className="ar-btn" onClick={() => setReviewOpen(true)}>مراجعة واحدة واحدة</button>}
             {asList && !flag && visibleIds.length > 0 && <button className="ar-btn" disabled={anyBusy} title="يسند محافظة لكل منطقة بلا محافظة من المبيعات أو الاسم" onClick={autoMatchProvinces}>مطابقة تلقائية</button>}
             {visibleIds.length > 0 && (
@@ -1658,6 +1723,11 @@ export default function AreasPage() {
             )}
             </div>
           </div>
+
+          {selectedProvince && !narrowed && addOpen && (
+            <AddAreaForm key={`${selectedProvince.id}:${subTab}`} province={selectedProvince} provinces={provinces} subs={panelSubs} defaultSub={typeof subTab === 'number' ? subTab : ''}
+              busy={anyBusy} onAdd={(name, s, adopt) => addToProvince(selectedProvince, name, s, adopt)} onOpen={setInspectId} onClose={() => setAddOpen(false)} />
+          )}
 
           {panelSubs.length > 0 && flag !== 'review' && (
             <div className="ar-tabs">
@@ -1691,7 +1761,7 @@ export default function AreasPage() {
             <div className="ar-empty">
               {narrowed ? 'لا توجد مناطق مطابقة.'
                 : subTab !== 'all' ? 'لا توجد مناطق في هذا القسم بعد — اسحب مناطق إلى تبويبه.'
-                : 'لا توجد مناطق هنا بعد — اسحب منطقة إلى هذه المحافظة، أو اكتب اسماً في البحث لإضافته.'}
+                : 'لا توجد مناطق هنا بعد — اضغط «إضافة منطقة»، أو اسحب منطقة إلى هذه المحافظة.'}
             </div>
           )}
 

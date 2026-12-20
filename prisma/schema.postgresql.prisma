@@ -238,6 +238,8 @@ model Area {
   // منطقة أُنشئت تلقائياً بلا تطابق تام/ذاكرة/ثقة عالية (راجع areaResolver.js) —
   // تظهر في طابور "بانتظار المراجعة" حتى يقرر السوبر أدمن دمجها أو تأكيدها.
   needsReview      Boolean           @default(false)
+  // أضافها السوبر أدمن بنفسه داخل محافظة — «تحديث من السيرفي» لا يحذفها وإن بقيت بلا بيانات
+  addedManually    Boolean           @default(false)
   // المنطقة الرئيسية التي تقع هذه داخلها (الطعمة ← الدورة). مستوى واحد — areaHierarchy.js
   parentId         Int?
   parent           Area?             @relation("AreaParent", fields: [parentId], references: [id], onDelete: SetNull)
