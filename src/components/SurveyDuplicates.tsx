@@ -1,6 +1,6 @@
 /**
  * «الأسماء المتشابهة» في سيرفي المندوب: بطاقة لكل مجموعة أسماء قد تكون لطبيب أو صيدلية واحدة،
- * يدمجها الموظف أو يعدّل أسماءها أو يتجاهلها. لا شيء يُدمج من تلقاء نفسه.
+ * يدمجها الموظف أو يعدّل أسماءها أو يتجاهلها، أو يدمج المكرر دفعة واحدة (SurveySmartMerge). لا شيء يُدمج بلا موافقته.
  */
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type { Entry } from '../pages/RepFieldSurveyPage';
@@ -8,13 +8,14 @@ import { areaKey, compareAreaNames } from '../lib/areaTree';
 import { fmtMeters, fmtShortDate, mapsUrl, normName } from '../lib/surveyFormat';
 import { findSurveyPairs, groupPairs, pairId, type DupAreaLink, type DupGroup, type DupLevel, type DupPair, type DupScan } from '../lib/surveyDuplicates';
 import SurveyDistances from './SurveyDistances';
+import SurveySmartMerge from './SurveySmartMerge';
 import { SurveyDetail, SurveyName } from './SurveyListRow';
 
 interface Ignored { a: number; b: number; by: string | null; at: string }
 export interface DupToast { text: string; bad?: boolean; undo?: () => void }
 interface Props {
   entries: Entry[]; links: Record<string, DupAreaLink>; loading: boolean; saving: boolean; headers: () => Record<string, string>; scan: MutableRefObject<DupScan | null>;
-  nearCount: (pharmacyId: number) => number; onlyRep: string | null; onAllReps: () => void;
+  doctorsOf: (pharmacyId: number) => Entry[]; onSaved: () => void; onlyRep: string | null; onAllReps: () => void;
   onMerge: (ids: number[]) => void; onRename: (e: Entry, name: string) => void; onView: (e: Entry) => void; onEdit: (e: Entry) => void; notify: (t: DupToast | null) => void;
 }
 
@@ -24,8 +25,9 @@ const STEP = 40;
 const pause = () => new Promise<void>(r => window.setTimeout(r, 0));
 
 /** لماذا ظهرت البطاقة، وما يدعو للحذر */
-function reasons(g: DupGroup): { text: string; warn?: boolean }[] {
+function reasons(g: Pick<DupGroup, 'pairs' | 'core'>): { text: string; warn?: boolean }[] {
   const ps = g.pairs.filter(p => g.core.includes(p.a) && g.core.includes(p.b));
+  if (!ps.length) return [];
   const some = (f: (p: DupPair) => boolean) => ps.some(f);
   const far = Math.max(...ps.map(p => p.meters));
   return [
@@ -38,7 +40,7 @@ function reasons(g: DupGroup): { text: string; warn?: boolean }[] {
   ];
 }
 
-export default function SurveyDuplicates({ entries, links, loading, saving, headers, scan, nearCount, onlyRep, onAllReps, onMerge, onRename, onView, onEdit, notify }: Props) {
+export default function SurveyDuplicates({ entries, links, loading, saving, headers, scan, doctorsOf, onSaved, onlyRep, onAllReps, onMerge, onRename, onView, onEdit, notify }: Props) {
   const [pairs, setPairs] = useState<DupPair[] | null>(scan.current?.pairs ?? null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -101,12 +103,16 @@ export default function SurveyDuplicates({ entries, links, loading, saving, head
 
   // ── البطاقات ──
   const byId = useMemo(() => new Map(entries.map(e => [e.id, e])), [entries]);
-  const groups = useMemo(() => {
+  const off = useMemo(() => new Set((ignored ?? []).map(p => pairId(p.a, p.b))), [ignored]);
+  const live = useMemo(() => {
     if (!pairs || (!ignored && !ignoredError)) return null;
-    const off = new Set((ignored ?? []).map(p => pairId(p.a, p.b)));
     // ما دُمج أو حُذف يختفي فوراً قبل انتهاء الحساب الجديد
-    return groupPairs(pairs.filter(p => byId.has(p.a) && byId.has(p.b) && !off.has(pairId(p.a, p.b))), id => byId.get(id)!.kind);
-  }, [pairs, ignored, ignoredError, byId]);
+    return pairs.filter(p => byId.has(p.a) && byId.has(p.b) && !off.has(pairId(p.a, p.b)));
+  }, [pairs, ignored, ignoredError, byId, off]);
+  const groups = useMemo(() => live && groupPairs(live, id => byId.get(id)!.kind), [live, byId]);
+  const pairOf = useMemo(() => new Map((live ?? []).map(p => [pairId(p.a, p.b), p])), [live]);
+  const whyOf = (ids: number[]) => reasons({ core: ids, pairs: ids.flatMap((a, i) => ids.slice(i + 1).flatMap(b => pairOf.get(pairId(a, b)) ?? [])) });
+  const [smart, setSmart] = useState(false);
 
   const [level, setLevel] = useState<DupLevel | 'all' | 'ignored'>('all');
   const [kind, setKind] = useState<'all' | Entry['kind']>('all');
@@ -118,8 +124,8 @@ export default function SurveyDuplicates({ entries, links, loading, saving, head
 
   const q = normName(search);
   const fits = (ids: number[]) => {
-    const list = ids.map(id => byId.get(id)!);
-    return (kind === 'all' || list[0].kind === kind) && (!area || list.some(e => areaKey(e.areaName) === area))
+    const list = ids.flatMap(id => byId.get(id) ?? []);
+    return list.length === ids.length && (kind === 'all' || list[0].kind === kind) && (!area || list.some(e => areaKey(e.areaName) === area))
       && (!q || list.some(e => [e.name, e.areaName, e.repName, e.specialty].some(v => v && normName(v).includes(q))));
   };
   const inFilter = (groups ?? []).filter(g => fits(g.ids));
@@ -160,7 +166,7 @@ export default function SurveyDuplicates({ entries, links, loading, saving, head
               <div className="rfs-dupe-name">
                 <b>{e.canEdit ? <SurveyName e={e} onSave={n => onRename(e, n)} /> : e.name}</b>
                 {weaker && <span className="rfs-dupe-why">تشابهه {weaker}</span>}
-                <small>{place(e)} · {e.kind === 'doctor' ? <SurveyDetail e={e} /> : `${nearCount(id)} طبيب قريب`} · {e.repName ?? '—'} · <span dir="ltr">{fmtShortDate(e.createdAt)}</span>{e.phone && <> · <span dir="ltr">{e.phone}</span></>}{e.closedReason && ` · ${e.closedReason}`}</small>
+                <small>{place(e)} · {e.kind === 'doctor' ? <SurveyDetail e={e} /> : `${doctorsOf(id).length} طبيب قريب`} · {e.repName ?? '—'} · <span dir="ltr">{fmtShortDate(e.createdAt)}</span>{e.phone && <> · <span dir="ltr">{e.phone}</span></>}{e.closedReason && ` · ${e.closedReason}`}</small>
               </div>
               <a href={mapsUrl(e.latitude, e.longitude)} target="_blank" rel="noreferrer">الموقع</a>
               <button type="button" className="btn btn--secondary btn--sm" onClick={() => onView(e)}>تفاصيل</button>
@@ -189,12 +195,16 @@ export default function SurveyDuplicates({ entries, links, loading, saving, head
       </div>
       {onlyRep && <div className="rfs-merge-warn rfs-dupe-note">المقارنة الآن بين أسماء {onlyRep} فقط. <button type="button" className="btn btn--secondary btn--sm" onClick={onAllReps}>قارن كل المندوبين</button></div>}
       {ignoredError && <div className="alert alert--error rfs-dupe-note">تعذّر تحميل المتجاهَل، فقد تظهر أسماء سبق تجاهلها: {ignoredError} <button type="button" className="btn btn--secondary btn--sm" onClick={() => setAttempt(n => n + 1)}>إعادة المحاولة</button></div>}
+      <div className="tabs rfs-smart-switch" role="group" aria-label="طريقة المراجعة">
+        <button type="button" className={`tab ${smart ? '' : 'tab--active'}`} aria-pressed={!smart} onClick={() => setSmart(false)}>مراجعة يدوية</button>
+        <button type="button" className={`tab ${smart ? 'tab--active' : ''}`} aria-pressed={smart} disabled={!!ignoredError} title={ignoredError ? 'يحتاج قائمة المتجاهَل أولاً' : undefined} onClick={() => setSmart(true)}>✨ إلغاء التكرار الذكي</button>
+      </div>
       <div className="rfs-filters rfs-dupe-filters">
-        <div className="tabs" role="group" aria-label="درجة التشابه">
+        {!smart && <div className="tabs" role="group" aria-label="درجة التشابه">
           {([['all', 'الكل', inFilter.length], ...LEVELS.map(([k, l]) => [k, l, inFilter.filter(g => g.level === k).length]), ['ignored', 'المتجاهَلة', ignoredShown.length]] as [typeof level, string, number][]).map(([k, l, n]) => (
             <button key={k} type="button" className={`tab ${level === k ? 'tab--active' : ''}`} aria-pressed={level === k} onClick={() => setLevel(k)}>{l} ({n})</button>
           ))}
-        </div>
+        </div>}
         <div className="tabs" role="group" aria-label="النوع">
           {([['all', 'الكل'], ['doctor', 'أطباء'], ['pharmacy', 'صيدليات']] as const).map(([k, l]) => (
             <button key={k} type="button" className={`tab ${kind === k ? 'tab--active' : ''}`} aria-pressed={kind === k} onClick={() => setKind(k)}>{l}</button>
@@ -210,6 +220,8 @@ export default function SurveyDuplicates({ entries, links, loading, saving, head
 
       {!groups ? <div className="empty-row" role="status">جارٍ مقارنة الأسماء…</div> : <>
         {busy && <div className="rfs-muted" role="status">جارٍ تحديث المقارنة…</div>}
+        {smart && !ignoredError ? <SurveySmartMerge pairs={live!} byId={byId} different={off} fits={fits} saving={saving || busy} headers={headers} doctorsOf={doctorsOf} why={whyOf}
+          onSaved={onSaved} onMerge={onMerge} onIgnore={ignore} notify={notify} /> : <>
         {level === 'ignored'
           ? ignoredShown.slice(0, limit).map(p => (
             <div key={pairId(p.a, p.b)} className="rfs-merge-row rfs-dupe-ignored">
@@ -223,6 +235,7 @@ export default function SurveyDuplicates({ entries, links, loading, saving, head
           : shown.slice(0, limit).map(card)}
         {total === 0 && !busy && <div className="empty-row">{level === 'ignored' ? 'لا توجد أسماء متجاهَلة.' : groups.length ? 'لا توجد نتائج بهذا الفلتر.' : 'لا توجد أسماء متشابهة.'}</div>}
         {total > limit && <button type="button" className="btn btn--secondary rfs-dupe-more" onClick={() => setLimit(n => n + STEP)}>عرض المزيد (بقي {total - limit})</button>}
+        </>}
       </>}
     </section>
   );

@@ -8,6 +8,7 @@
 // ودقة محددة.
 // ════════════════════════════════════════════════════════════════════════════
 
+import { Prisma } from '@prisma/client';
 import prisma from '../../lib/prisma.js';
 import { AppError } from '../../middleware/errorHandler.js';
 import { getManagerRoster } from '../../lib/managerRoster.js';
@@ -24,6 +25,7 @@ import { similarity } from '../../lib/fuzzyMatch.js';
 import { distanceMeters } from '../../lib/geo.js';
 import { publishSurvey, restoreSnapshot } from '../client-registry/client-registry.survey.js';
 import { userFeatureOn } from '../../lib/userFeatures.js';
+import { borrowedPlaces, CONFIRM_NEAR_M, datesFromLogs, fieldAt, resolveLatest, withOtherPhones } from './survey-latest.js';
 import { SPECIALTY_GROUPS, SPECIALTY_SET, canonicalSpecialty } from '../../lib/doctorSpecialties.js';
 
 export const FIELD_REP_ROLE = 'scientific_rep';
@@ -757,7 +759,7 @@ const editTitle = (old, changes) => `سيرفي المندوب: «${old.name}» 
  * - تغيير اسم الصيدلية يُحدِّث الأطباء الذين يذكرونها.
  * - تعديل منطقة الصيدلية أو موقعها يسري إلى الأطباء المرتبطين بها بالطريقة القديمة فقط.
  */
-export async function updateEntry(user, entryId, body, { skipLog = false } = {}) {
+export async function updateEntry(user, entryId, body, { skipLog = false, at = null } = {}) {
   const isManager = user?.role !== FIELD_REP_ROLE && VIEWER_ROLES.has(user?.role);
   if (!isManager) assertFieldRep(user);
   const current = await prisma.repFieldSurveyEntry.findUnique({ where: { id: entryId } });
@@ -813,6 +815,8 @@ export async function updateEntry(user, entryId, body, { skipLog = false } = {})
 
   // ما تغيّر فعلاً (قبل/بعد) — يُسجَّل للمراجعة إن كان المُعدِّل مندوباً
   const changes = diffEntry(current, data);
+  const dated = Object.keys(changes).filter(k => k !== 'nearPharmacies' && k !== 'closedReason');
+  if (dated.length) data.fieldDates = { ...current.fieldDates, ...Object.fromEntries(dated.map(k => [k, (at ?? new Date()).toISOString()])) };
 
   const row = await prisma.$transaction(async tx => {
     const updated = await tx.repFieldSurveyEntry.update({ where: { id: entryId }, data });
@@ -1065,6 +1069,7 @@ export async function listEntries(user, { repUserId = null, kind = null } = {}) 
         latitude:     r.latitude,
         longitude:    r.longitude,
         accuracy:     r.accuracy,
+        locationAt:   new Date(fieldAt(r, 'location')).toISOString(),
         nearPharmacies,
         pharmacyIds,
         createdAt:    r.createdAt,
@@ -1474,15 +1479,19 @@ export async function confirmEntry(user, entryId, body) {
   if (current.closedReason) patch.closedReason = null;
 
   let result = { entry: current, pharmaciesCreated: 0, nearby: null, changes: {} };
-  if (Object.keys(patch).length) result = await updateEntry(user, entryId, patch, { skipLog: true });
+  if (Object.keys(patch).length) result = await updateEntry(user, entryId, patch, { skipLog: true, at: clientTime(body?.capturedAt) });
   await logConfirmation({ entry: current, userId: user.id, source: 'confirm', changes: result.changes, coords: confirmer, at: clientTime(body?.capturedAt) });
 
   const ids = current.confirmedByIds ?? [];
+  // أكّده وهو عنده: موقعه المسجل ما زال صحيحاً حتى الآن
+  const near = distanceMeters(confirmer.latitude, confirmer.longitude, result.entry.latitude, result.entry.longitude);
+  const seenAt = (clientTime(body?.capturedAt) ?? new Date()).toISOString();
   const entry = await prisma.repFieldSurveyEntry.update({
     where: { id: entryId },
     data: {
       confirmedByIds: ids.includes(user.id) || current.userId === user.id ? ids : [...ids, user.id],
       confirmedAt: clientTime(body?.capturedAt) ?? new Date(),
+      ...(near != null && near <= CONFIRM_NEAR_M ? { fieldDates: { ...result.entry.fieldDates, location: seenAt } } : {}),
     },
   });
   return { ...result, entry, locationUpdated: patch.latitude !== undefined, flagged: Object.keys(result.changes ?? {}).length > 0 };
@@ -1827,8 +1836,6 @@ export async function compareRepSurvey(viewer, repUserId) {
 // دمج عدة سجلات في سجل واحد + نشر تعديلات الإدارة إلى «قاعدة الزبائن»
 // ════════════════════════════════════════════════════════════════════════════
 const MERGE_MAX = 50;
-const joinNotes = (list) => [...new Set(list.map(n => n?.trim()).filter(Boolean))].join(' · ').slice(0, 1000) || null;
-const firstValue = (rows, f) => rows.find(r => r[f] != null && String(r[f]).trim())?.[f] ?? null;
 
 /** القرار نفسه يُطبَّق في «قاعدة الزبائن» ويُسجَّل هناك ليُتراجع عنه. فشله لا يُلغي ما حُفظ في السيرفي. */
 async function publishToRegistry(user, { action, title, keep, dropIds, before }) {
@@ -1841,20 +1848,53 @@ async function publishToRegistry(user, { action, title, keep, dropIds, before })
   return published;
 }
 
+// ─── تواريخ الحقول (fieldDates) ──────────────────────────────
+const DATES_FLAG = 'rep-survey:field-dates';
+let datesReady = null;
+/** مرة واحدة: تواريخ التعديلات السابقة لإضافة الحقل تُقرأ من سجل التأكيدات */
+export function ensureFieldDates() {
+  datesReady ??= (async () => {
+    if (await prisma.migrationFlag.findUnique({ where: { key: DATES_FLAG } })) return;
+    const logs = await prisma.repFieldSurveyConfirmation.findMany({ select: { entryId: true, source: true, changes: true, distanceM: true, reviewStatus: true, createdAt: true } });
+    const dates = datesFromLogs(logs);
+    const rows = await prisma.repFieldSurveyEntry.findMany({ where: { id: { in: [...dates.keys()] } }, select: { id: true, fieldDates: true } });
+    for (const r of rows) await prisma.repFieldSurveyEntry.update({ where: { id: r.id }, data: { fieldDates: { ...dates.get(r.id), ...r.fieldDates } } });
+    await prisma.migrationFlag.upsert({ where: { key: DATES_FLAG }, update: {}, create: { key: DATES_FLAG } });
+    console.log(`[rep-field-survey] field dates filled for ${rows.length} entries`);
+  })().catch(err => { datesReady = null; console.error('[rep-field-survey] field dates', err?.message); });
+  return datesReady;
+}
+
+/** القيم النهائية لمجموعات من السجلات (resolveLatest) مع ما تحتاجه من قاعدة البيانات */
+export async function latestFor(groups) {
+  await ensureFieldDates();
+  const all = groups.flat(), pharmacies = all.filter(r => r.kind === 'pharmacy');
+  const [links, doctors] = await Promise.all([
+    areaLinksFor(all.map(r => r.areaName)),
+    pharmacies.length ? prisma.repFieldSurveyEntry.findMany({
+      where: { kind: 'doctor', userId: { in: [...new Set(pharmacies.map(p => p.userId))] }, latitude: { in: [...new Set(pharmacies.map(p => p.latitude))] } },
+      select: { id: true, userId: true, latitude: true, longitude: true },
+    }) : [],
+  ]);
+  const borrowed = borrowedPlaces(pharmacies, doctors);
+  return groups.map(rows => resolveLatest(rows, { links, borrowed }));
+}
+
 /**
  * يجمع سجلات اسم واحد (لمندوب أو أكثر) في سجل واحد: الأطباء والصيدليات والملاحظات والهاتف والصورة،
- * والاسم والمنطقة والموقع كما اختارها المستخدم. أصحاب السجلات الأخرى يُسجَّلون «مؤكِّدين».
- * @param body { ids, keepId?, name?, areaName?, locationId?, specialty?, pharmacies? }
+ * والاسم والمنطقة والموقع كما اختارها المستخدم، وما لم يختره فالأحدث (survey-latest.js). أصحاب السجلات الأخرى يُسجَّلون «مؤكِّدين».
+ * @param body { ids, keepId?, name?, areaName?, locationId?, specialty?, notes?, pharmacies? }
  *   pharmacies (مع دمج الأطباء فقط) = { name, names, ids, areaName? }: صيدلياتهم التي هي صيدلية واحدة، تُدمج معهم
  *   doctors (مع دمج الصيدليات فقط) = [{ ids, keepId?, name?, areaName?, specialty? }]: أطباؤها المكررون، كل مجموعة طبيب واحد
  */
-export async function mergeEntries(user, body, { allowed = null } = {}) {
+export async function mergeEntries(user, body, { allowed = null, run = null } = {}) {
   if (body?.pharmacies && !allowed) return mergeWithPharmacies(user, body);
   if (body?.doctors && !allowed) return mergeWithDoctors(user, body);
   if (!allowed && !canRenameAreas(user)) throw new AppError('دمج السجلات لموظف المكتب والمدراء', 403, 'FORBIDDEN');
   const ids = [...new Set((Array.isArray(body?.ids) ? body.ids : []).map(Number))].filter(n => Number.isInteger(n) && n > 0);
   if (ids.length < 2) throw new AppError('اختر اسمين أو أكثر للدمج', 400, 'VALIDATION_ERROR');
   if (ids.length > MERGE_MAX) throw new AppError(`لا يُدمج أكثر من ${MERGE_MAX} سجلاً دفعة واحدة`, 400, 'VALIDATION_ERROR');
+  await ensureFieldDates(); // قبل القراءة: لا تُكتب تواريخ ناقصة فوق ما يملؤه
   const rows = await prisma.repFieldSurveyEntry.findMany({ where: { id: { in: ids } }, orderBy: { createdAt: 'asc' } });
   const scope = allowed ?? (user.role === 'admin' ? null : (await viewerOwnerIds(user)).ids.add(user.id));
   if (rows.length !== ids.length || (scope && rows.some(r => !scope.has(r.userId)))) {
@@ -1866,17 +1906,21 @@ export async function mergeEntries(user, body, { allowed = null } = {}) {
   const keep = rows.find(r => r.id === Number(body.keepId)) ?? rows[0];
   const drops = rows.filter(r => r !== keep);
   const ordered = [keep, ...drops];
-  const name = body.name === undefined ? keep.name : isDoctor ? requireDoctorName(body.name) : requirePharmacyName(body.name);
-  const areaName = body.areaName === undefined || normAreaText(body.areaName) === normAreaText(keep.areaName) ? keep.areaName : await surveyAreaName(body.areaName);
-  const place = rows.find(r => r.id === Number(body.locationId))
-    ?? [...ordered].sort((a, b) => (a.accuracy || 999) - (b.accuracy || 999))[0];
+  const [latest] = await latestFor([rows]);
+  const name = body.name === undefined ? latest.name : isDoctor ? requireDoctorName(body.name) : requirePharmacyName(body.name);
+  const areaName = body.areaName === undefined ? latest.areaName : normAreaText(body.areaName) === normAreaText(keep.areaName) ? keep.areaName : await surveyAreaName(body.areaName);
+  const place = rows.find(r => r.id === Number(body.locationId)) ?? latest.place;
+  const now = new Date(), fieldDates = { ...latest.fieldDates };
+  // اختيار صريح يخالف الأحدث: هو القرار الأخير
+  if (place.id !== latest.place.id) fieldDates.location = now.toISOString();
+  if (name !== latest.name) fieldDates.name = now.toISOString();
   const open = rows.some(r => !r.closedReason);
   const data = {
     name, areaName, latitude: place.latitude, longitude: place.longitude, accuracy: place.accuracy,
-    notes: joinNotes(ordered.map(r => r.notes)), phone: firstValue(ordered, 'phone'), photoUrl: firstValue(ordered, 'photoUrl'),
+    notes: body.notes === undefined ? latest.notes : withOtherPhones(optionalText(body.notes, 1000), latest.phones), phone: latest.phone, photoUrl: latest.photoUrl, fieldDates,
     ...(open ? { closedReason: null, closedAt: null, closedById: null } : {}),
     confirmedByIds: [...new Set(rows.flatMap(r => [...(r.confirmedByIds ?? []), r.userId]))].filter(id => id !== keep.userId),
-    confirmedAt: new Date(), editedAt: new Date(), editedById: user?.id ?? null,
+    confirmedAt: now, editedAt: now, editedById: user?.id ?? null,
   };
   if (isDoctor) {
     const full = await Promise.all(ordered.map(migrateLegacyParent));
@@ -1885,9 +1929,9 @@ export async function mergeEntries(user, body, { allowed = null } = {}) {
     if (data.nearPharmacies.length > MAX_NEAR_PHARMACIES) throw new AppError(`مجموع صيدليات الطبيب يتجاوز ${MAX_NEAR_PHARMACIES}`, 400, 'VALIDATION_ERROR');
     data.parentId = null;
     // اختصاص قديم غير موحّد لا يُنقل كما هو، بل باسمه الموحّد إن عُرف
-    const spec = body.specialty || firstValue(ordered, 'specialty');
+    const spec = body.specialty || latest.specialty;
     data.specialty = spec ? (SPECIALTY_SET.has(spec) ? spec : canonicalSpecialty(spec) ?? keep.specialty) : null;
-    data.className = firstValue(ordered, 'className');
+    data.className = latest.className;
   }
 
   // الأطباء الذين يذكرون أي صيدلية من المدموجة (بالاسم عند صاحبها، أو بالربط القديم) ينتقلون إلى الاسم النهائي
@@ -1920,7 +1964,7 @@ export async function mergeEntries(user, body, { allowed = null } = {}) {
   const published = await publishToRegistry(user, {
     action: 'survey-merge', keep: entry, dropIds: drops.map(r => r.id),
     title: `سيرفي المندوب: دُمج ${rows.length} سجلات (${names.slice(0, 6).join('، ')}${names.length > 6 ? '…' : ''}) في «${name}»`,
-    before: { entries: rows, doctors: doctorPatches.map(({ id, before }) => ({ id, ...before })), notSame },
+    before: { ...(run ? { run } : {}), entries: rows, doctors: doctorPatches.map(({ id, before }) => ({ id, ...before })), notSame },
   });
   return { entry, merged: drops.length, published };
 }
@@ -1999,7 +2043,8 @@ export async function undoSurveyChange(log) {
   const { entries, doctors, fields, registry, notSame } = log.before ?? {};
   if (entries) {
     await prisma.$transaction(async tx => {
-      for (const { id, ...e } of entries) {
+      for (const { id, ...row } of entries) {
+        const e = { ...row, fieldDates: row.fieldDates ?? Prisma.DbNull };
         if (id === log.targetId) await tx.repFieldSurveyEntry.update({ where: { id }, data: e });
         else await tx.repFieldSurveyEntry.create({ data: { id, ...e } });
       }

@@ -3309,6 +3309,8 @@ model RepFieldSurveyEntry {
   closedReason String?
   closedAt     DateTime?
   closedById   Int?
+  // متى تغيّر كل حقل آخر مرة { location, phone, notes… } — عند دمج المكرر يُعتمد الأحدث (survey-latest.js)
+  fieldDates   Json?
 
   parent   RepFieldSurveyEntry?  @relation("RepFieldNearby", fields: [parentId], references: [id], onDelete: Cascade)
   children RepFieldSurveyEntry[] @relation("RepFieldNearby")

@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import multer from 'multer';
 import * as ctrl from './rep-field-survey.controller.js';
 import * as dup from './rep-field-survey.duplicates.js';
+import * as smart from './rep-field-survey.smart.js';
 
 // صور الواجهة: تُضغط في المتصفح (~150KB)، والحدّ هنا حارس فقط — القرص ضيّق.
 // الاسم عشوائي لأن /uploads يُخدم بلا مصادقة.
@@ -41,6 +42,13 @@ const send = (fn) => async (req, res, next) => { try { res.json({ success: true,
 router.get('/not-same',          send(dup.listNotSame));
 router.post('/not-same',         send(dup.addNotSame));
 router.post('/not-same/restore', send(dup.removeNotSame));
+// إلغاء التكرار الذكي: معاينة ← حكم الذكاء ← دمج دفعات ← تراجع
+router.post('/smart/plan',  send(smart.planMerge));
+router.post('/smart/judge', send(smart.judge));
+router.post('/smart/notes', send(smart.tidyNotes));
+router.post('/smart/apply', send(smart.applyMerge));
+router.get('/smart/runs',   send(smart.listRuns));
+router.post('/smart/undo',  send(smart.undoRun));
 router.get('/compare',        ctrl.compare);
 router.post('/compare/merge', ctrl.compareMerge);
 

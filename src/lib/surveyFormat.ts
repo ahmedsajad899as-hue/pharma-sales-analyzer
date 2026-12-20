@@ -30,3 +30,7 @@ export function normName(s: string): string {
     .toLowerCase().replace(/\s+/g, ' ').trim()
     .split(' ').map(w => w.replace(/^ال(?=..)/, '')).join(' ');
 }
+
+/** السجل الأحدث موقعاً: هو المعتمد عند الدمج */
+export const newestPlace = <T extends { id: number; createdAt: string; locationAt?: string }>(rows: T[]): T =>
+  [...rows].sort((a, b) => Date.parse(b.locationAt ?? b.createdAt) - Date.parse(a.locationAt ?? a.createdAt) || b.id - a.id)[0];

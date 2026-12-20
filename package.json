@@ -32,6 +32,7 @@
     "test:pharmacy-key": "node scripts/test-pharmacy-key.mjs",
     "test:client-registry": "node scripts/test-client-registry.mjs",
     "test:survey-duplicates": "node scripts/test-survey-duplicates.mjs",
+    "test:survey-smart": "node scripts/test-survey-smart.mjs",
     "test:rep-followup": "node scripts/test-rep-followup.mjs",
     "test:province-teams": "node scripts/test-province-teams.mjs",
     "test:province-survey": "node scripts/test-province-visit-survey.mjs",

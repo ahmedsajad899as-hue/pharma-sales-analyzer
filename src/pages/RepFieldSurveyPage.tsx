@@ -16,7 +16,7 @@ import { useIsMobile } from '../hooks/useIsMobile';
 import SurveyAreaLinkModal, { type AreaCatalog, type AreaLink, type LinkBody } from '../components/SurveyAreaLinkModal';
 import SurveyLocationPreview from '../components/SurveyLocationPreview';
 import { areaKey, compareAreaNames } from '../lib/areaTree';
-import { mapsUrl, normName } from '../lib/surveyFormat';
+import { mapsUrl, newestPlace, normName } from '../lib/surveyFormat';
 import {
   sendOrQueue, outboxList, outboxFlush, outboxRemove, outboxRetry, compressPhoto, uploadPhoto,
   type OutboxItem,
@@ -50,6 +50,7 @@ export interface Entry {
   latitude: number;
   longitude: number;
   accuracy: number | null;
+  locationAt?: string; // آخر تحديد أو تأكيد للموقع
   nearPharmacies: string[];
   pharmacyIds: number[];
   createdAt: string;
@@ -104,7 +105,7 @@ function mergeLocal(list: Entry[], c: MergeChoice): Entry[] {
   const keys = new Set(rows.map(r => normName(r.name)));
   const merged: Entry = {
     ...keep, name: c.name, areaName: c.areaName, specialty: c.specialty ?? first('specialty'), className: first('className'),
-    latitude: place.latitude, longitude: place.longitude, accuracy: place.accuracy,
+    latitude: place.latitude, longitude: place.longitude, accuracy: place.accuracy, locationAt: place.locationAt,
     notes: uniq(ordered.map(r => r.notes?.trim()).filter(Boolean)).join(' · ') || null, phone: first('phone'), photoUrl: first('photoUrl'),
     ...(rows.some(r => !r.closedReason) ? { closedReason: null, closedAt: null } : {}),
     nearPharmacies: [...new Map(ordered.flatMap(r => r.nearPharmacies).reverse().map(p => [normName(p), p])).values()].reverse(), pharmacyIds: uniq(ordered.flatMap(r => r.pharmacyIds)),
@@ -869,7 +870,7 @@ export default function RepFieldSurveyPage() {
     let next = entries;
     if (ph) {
       if (ph.ids.length > 1) {
-        const at = entries.filter(e => ph.ids.includes(e.id)).sort((a, b) => (a.accuracy || 999) - (b.accuracy || 999))[0];
+        const at = newestPlace(entries.filter(e => ph.ids.includes(e.id)));
         next = mergeLocal(next, { ids: ph.ids, keepId: ph.keepId!, name: ph.name, areaName: ph.areaName!, locationId: at.id });
       } else next = next.map(x => (ph.ids.includes(x.id) ? { ...x, name: ph.name } : x));
       const keys = new Set(ph.names.map(normName));
@@ -877,7 +878,7 @@ export default function RepFieldSurveyPage() {
     }
     next = mergeLocal(next, c);
     for (const g of c.doctors ?? []) {
-      const at = entries.filter(e => g.ids.includes(e.id)).sort((a, b) => (a.accuracy || 999) - (b.accuracy || 999))[0];
+      const at = newestPlace(entries.filter(e => g.ids.includes(e.id)));
       next = mergeLocal(next, { ...g, locationId: at.id });
     }
     const now = new Map(next.map(e => [e.id, e]));
@@ -885,7 +886,7 @@ export default function RepFieldSurveyPage() {
     setEntries(next);
     setMergeIds([]); setPicked(p => new Set([...p].filter(id => !c.ids.includes(id)))); setToast(null);
     saveLater('POST', 'merge', c, d => {
-      const fix = new Map([d.entry, d.pharmacy, ...(d.doctors ?? [])].filter(Boolean).map(({ id, name, areaName, specialty, notes }: Entry) => [id, { name, areaName, specialty, notes }]));
+      const fix = new Map([d.entry, d.pharmacy, ...(d.doctors ?? [])].filter(Boolean).map(({ id, name, areaName, specialty, notes, phone, latitude, longitude, accuracy }: Entry) => [id, { name, areaName, specialty, notes, phone, latitude, longitude, accuracy }]));
       setEntries(list => list.map(x => (fix.has(x.id) ? { ...x, ...fix.get(x.id) } : x)));
       const text = `دُمج ${c.ids.length} سجلات في «${d.entry.name}»${ph ? ` وصيدلياتهم في «${ph.name}»` : ''}${c.doctors ? ` ومعها ${c.doctors.map(g => `«${g.name}»`).join('، ')}` : ''}`;
       setToast(d.published ? { text: `${text} ونُشر في قاعدة الزبائن` } : { bad: true, text: `${text} في السيرفي، وتعذّر النشر في قاعدة الزبائن` });
@@ -1561,7 +1562,7 @@ export default function RepFieldSurveyPage() {
       </div>
 
       {pageTab === 'similar' && canMerge && (
-        <SurveyDuplicates entries={shown} links={areaLinks} loading={loading} saving={queued > 0} headers={H} scan={dupScan} nearCount={id => nearbyOf(id).length}
+        <SurveyDuplicates entries={shown} links={areaLinks} loading={loading} saving={queued > 0} headers={H} scan={dupScan} doctorsOf={nearbyOf} onSaved={load}
           onlyRep={repFilter ? reps.find(r => r.userId === repFilter)?.name ?? 'مندوب واحد' : null} onAllReps={() => setRepFilter('')}
           onMerge={setMergeIds} onRename={saveName} onView={setViewing} onEdit={openEdit} notify={setToast} />
       )}

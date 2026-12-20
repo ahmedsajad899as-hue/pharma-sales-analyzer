@@ -57,7 +57,7 @@ let writesInFlight = 0;
  * الملفات الصامتة، واستعلامات قراءة تُرسَل بـPOST لطول معاملاتها. عدُّها «حفظاً جارياً»
  * كان يُظهر «يوجد حفظ قيد التنفيذ» عند زر التحديث بلا أي حفظ فعلي.
  */
-const BACKGROUND_POST = /\/api\/(engagement\/|scientific-reps\/sync-commercials-by-file|reports\/baghdad-area-points)/;
+const BACKGROUND_POST = /\/api\/(engagement\/|scientific-reps\/sync-commercials-by-file|reports\/baghdad-area-points|rep-field-survey\/smart\/(plan|judge|notes))/;
 
 function urlOf(input: RequestInfo | URL): string {
   return typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;

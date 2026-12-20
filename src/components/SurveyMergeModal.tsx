@@ -1,7 +1,7 @@
 /** دمج عدة سجلات من سيرفي المندوب في اسم واحد: يختار المستخدم الاسم والمنطقة والموقع، والباقي يُجمع. */
 import { useMemo, useState } from 'react';
 import type { Entry } from '../pages/RepFieldSurveyPage';
-import { fmtMeters, metersBetween } from '../lib/surveyFormat';
+import { fmtMeters, fmtShortDate, metersBetween, newestPlace } from '../lib/surveyFormat';
 import SurveyDistances from './SurveyDistances';
 import SurveyDoctorGroups, { doctorMerges, type DoctorGroup, type DoctorMerge } from './SurveyDoctorGroups';
 
@@ -15,8 +15,8 @@ export default function SurveyMergeModal({ rows, doctorsOf, pharmaciesOf, onRemo
   onRemove: (id: number) => void; onClose: () => void; onMerge: (choice: MergeChoice) => void;
 }) {
   const isDoctor = rows[0].kind === 'doctor';
-  // الأدق موقعاً هو الافتراضي
-  const best = useMemo(() => [...rows].sort((a, b) => (a.accuracy || 999) - (b.accuracy || 999))[0], [rows]);
+  // الأحدث موقعاً هو الافتراضي
+  const best = useMemo(() => newestPlace(rows), [rows]);
   const [name, setName] = useState(rows[0].name);
   const [areaName, setArea] = useState(rows[0].areaName);
   const [locationId, setLocation] = useState(best.id);
@@ -71,7 +71,7 @@ export default function SurveyMergeModal({ rows, doctorsOf, pharmaciesOf, onRemo
       <div className="modal rfs-modal rfs-merge-modal" role="dialog" aria-label="دمج السجلات" onClick={e => e.stopPropagation()}>
         <div className="modal-header"><h2>دمج {rows.length} سجلات في {isDoctor ? 'طبيب واحد' : 'صيدلية واحدة'}</h2><button className="modal-close" onClick={onClose}>✕</button></div>
         <div className="modal-body">
-          <div className="rfs-muted">اضغط الاسم الصحيح لاعتماده، واختر الموقع الأصح.</div>
+          <div className="rfs-muted">اضغط الاسم الصحيح لاعتماده، واختر الموقع الأصح. الهاتف والاختصاص يؤخذان من الأحدث، والملاحظات والأرقام الأخرى تُجمع.</div>
           <div className="rfs-merge-rows">
             {rows.map(r => (
               <div key={r.id} className={`rfs-merge-row${r.name === name ? ' is-on' : ''}`}>
@@ -79,7 +79,7 @@ export default function SurveyMergeModal({ rows, doctorsOf, pharmaciesOf, onRemo
                   <b>{r.name}</b>
                   <small>{[r.areaName, r.specialty, r.repName, !isDoctor && `${doctorsOf(r.id).length} طبيب`, r.notes].filter(Boolean).join(' · ')}</small>
                 </button>
-                <label className="rfs-merge-loc"><input type="radio" name="rfs-merge-loc" checked={locationId === r.id} onChange={() => setLocation(r.id)} /> موقعه{r.id !== place.id && <small> (يبعد {fmtMeters(metersBetween(place, r))})</small>}</label>
+                <label className="rfs-merge-loc"><input type="radio" name="rfs-merge-loc" checked={locationId === r.id} onChange={() => setLocation(r.id)} /> موقعه{rows.length > 1 && r.id === best.id && <small> (الأحدث {fmtShortDate(r.locationAt ?? r.createdAt)})</small>}{r.id !== place.id && <small> (يبعد {fmtMeters(metersBetween(place, r))})</small>}</label>
                 <a href={`https://www.google.com/maps?q=${r.latitude},${r.longitude}`} target="_blank" rel="noreferrer">عرض</a>
                 {rows.length > 2 && <button type="button" className="btn btn--secondary btn--sm" onClick={() => onRemove(r.id)}>استبعاد</button>}
               </div>

@@ -3936,6 +3936,19 @@ tr.rfs-area-head td, div.rfs-area-head { padding: 8px 12px; background: var(--c-
 .rfs-dupe a { font-size: 13.5px; }
 .rfs-dupe-ignored { margin-top: 8px; }
 .rfs-dupe-more { display: block; margin: 14px auto 0; }
+.rfs-smart-switch { margin-bottom: 12px; }
+.rfs-smart-bar { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }
+.rfs-smart-progress { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; font-size: 13.5px; }
+.rfs-smart-progress progress { flex: 1 1 140px; height: 8px; accent-color: var(--c-accent); }
+.rfs-smart-runs summary { cursor: pointer; font-size: 13.5px; }
+.rfs-smart-runs > div { margin-top: 8px; font-size: 13.5px; }
+.rfs-smart { contain-intrinsic-size: auto 300px; }
+.rfs-smart.is-on { border-color: var(--c-accent); }
+.rfs-smart-head { cursor: pointer; }
+.rfs-smart-name { font-size: 16px; overflow-wrap: anywhere; }
+.rfs-smart-from { margin: 0; padding-inline-start: 20px; font-size: 13.5px; overflow-wrap: anywhere; }
+.rfs-smart-result { padding: 10px 12px; border-radius: 8px; background: var(--c-bg); }
+.rfs-smart-result textarea { display: block; width: 100%; margin-top: 4px; resize: vertical; }
 .rfs-pharmacy-fields { display: flex; flex-direction: column; gap: 8px; }
 .rfs-dup { border-right-color: var(--c-accent); background: var(--c-accent-light); color: var(--c-text-primary); border: 1px solid var(--c-purple-border); margin-top: 14px; }
 .rfs-dup-list { margin: 8px 0 10px; padding-inline-start: 18px; font-size: 13.5px; display: flex; flex-direction: column; gap: 4px; }

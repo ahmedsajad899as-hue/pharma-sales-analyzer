@@ -1,7 +1,7 @@
 /**
  * كشف الأسماء المكررة أو القريبة في «سيرفي المندوب» (حساب صِرف بلا شبكة ولا واجهة).
  *
- * التغطية واسعة عمداً: كل زوج فيه احتمال يظهر مصنَّفاً بدرجته، والقرار للموظف. لا شيء يُدمج تلقائياً.
+ * التغطية واسعة عمداً: كل زوج فيه احتمال يظهر مصنَّفاً بدرجته، والقرار للموظف. لا شيء يُدمج بلا موافقته.
  *   sure = شبه مؤكد · likely = محتمل · weak = ضعيف
  * الدرجة = تشابه الاسم، يرفعها الهاتف أو الصيدلية المشتركة أو قرب الموقع، ويخفضها اختلاف الاختصاص أو المنطقة.
  */
@@ -11,12 +11,14 @@ import { metersBetween, normName } from './surveyFormat';
 export type DupLevel = 'sure' | 'likely' | 'weak';
 export interface DupEntry {
   id: number; kind: 'doctor' | 'pharmacy'; name: string; areaName: string; specialty: string | null; phone?: string | null;
-  latitude: number; longitude: number; nearPharmacies: string[]; pharmacyIds: number[];
+  latitude: number; longitude: number; nearPharmacies: string[]; pharmacyIds: number[]; userId?: number; closedReason?: string | null;
 }
 export interface DupAreaLink { id: number; name: string; province: string | null; parent: string | null }
 export interface DupPair {
   a: number; b: number; score: number; level: DupLevel; meters: number;
   exact: boolean; phone: boolean; pharmacy: boolean; specialtyClash: boolean; areaDiffers: boolean;
+  /** يُقترح دمجه في «إلغاء التكرار الذكي» بلا سؤال الذكاء (isSafe) */
+  safe: boolean;
 }
 /** ids: الأشبه أولاً. core: من تبلغ أزواجهم كلها درجة البطاقة، والباقون أضعف منها فلا يُحددون تلقائياً. */
 export interface DupGroup { key: string; kind: 'doctor' | 'pharmacy'; level: DupLevel; score: number; ids: number[]; core: number[]; pairs: DupPair[] }
@@ -208,6 +210,19 @@ function makeRow(e: DupEntry, links: Record<string, DupAreaLink>): Row {
 }
 const shares = (a: Set<string>, b: Set<string>) => { for (const v of a) if (b.has(v)) return true; return false; };
 
+/**
+ * مؤكد بلا ذكاء: الاسم الصريح نفسه (لا يختلف إلا إملاءً أو مسافة) ومعه دليل ثانٍ، ولا شيء يناقضه.
+ * «علي/علا» و«قاسم/كاسم» واسم ناقص كلمة ليست منه. والمندوب الذي سجّل الاسمين بنفسه نُبّه عند الحفظ واختار سجلاً جديداً.
+ */
+function isSafe(a: Row, b: Row, f: { same: boolean; phone: boolean; pharmacy: boolean; sameSpec: boolean; specialtyClash: boolean; sameArea: boolean; meters: number }): boolean {
+  if (!f.same || f.specialtyClash || !a.e.closedReason !== !b.e.closedReason) return false;
+  if (a.e.userId != null && a.e.userId === b.e.userId) return f.phone || f.meters <= 60;
+  if (a.phone && b.phone && !f.phone && f.meters > 60) return false;
+  const size = Math.min(a.n.tokens.length, b.n.tokens.length);
+  if (a.e.kind === 'pharmacy') return f.phone || f.meters <= 150 || (f.sameArea && size > 1 && f.meters <= 500);
+  return size > 1 && (f.phone || f.pharmacy || f.meters <= 150 || (f.sameArea && (f.sameSpec || size > 2)));
+}
+
 function compare(a: Row, b: Row): DupPair | null {
   const doctor = a.e.kind === 'doctor';
   const sameArea = a.area === b.area || (a.root === b.root && (a.area === a.root || b.area === b.root)); // «الدورة» وفرعيتها
@@ -248,6 +263,7 @@ function compare(a: Row, b: Row): DupPair | null {
   return {
     a: Math.min(a.e.id, b.e.id), b: Math.max(a.e.id, b.e.id), score, level: score >= SURE ? 'sure' : score >= LIKELY ? 'likely' : 'weak', meters,
     exact: a.norm === b.norm, phone, pharmacy, specialtyClash, areaDiffers: a.area !== b.area,
+    safe: isSafe(a, b, { same: a.n.key.replace(/ /g, '') === b.n.key.replace(/ /g, ''), phone, pharmacy, sameSpec, specialtyClash, sameArea, meters }),
   };
 }
 

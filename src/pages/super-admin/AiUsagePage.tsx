@@ -37,6 +37,7 @@ const FEATURE_LABEL: Record<string, string> = {
   'visit-feedback': 'فيدباك الزيارات',
   'visit-pharmacy-match': 'مطابقة صيدليات الزيارات',
   'smart-plan-curator': 'الخطة الذكية: الأطباء',
+  'survey-dedupe': 'سيرفي المندوب: إلغاء التكرار',
   'smart-plan-names': 'الخطة الذكية: الأسماء',
   'plan-suggest-note': 'ملاحظة الخطة',
   'plan-voice-parse': 'إدخال الخطة نصاً',
