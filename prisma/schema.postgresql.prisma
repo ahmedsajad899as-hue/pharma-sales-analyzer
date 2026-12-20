@@ -4359,3 +4359,22 @@ model RegisteredClientLog {
   @@index([createdAt])
   @@map("registered_client_logs")
 }
+
+// الأسماء المعتمدة لملف مسوقي المحافظات (تعديل من «لكوديشن المسوق» مع التعميم) — تُطبَّق على كل
+// ملف مسوقين يُرفع لاحقاً. lib/marketerNameRules.js. province فارغة للأنواع العامة للمكتب.
+model MarketerNameRule {
+  id          Int      @id @default(autoincrement())
+  officeId    Int
+  kind        String // pharmacy | area | pharmacy_area | warehouse | company | item
+  province    String   @default("")
+  fromKey     String
+  fromName    String
+  toName      String
+  toItemId    Int?
+  createdById Int?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@unique([officeId, kind, province, fromKey])
+  @@map("marketer_name_rules")
+}

@@ -35,7 +35,7 @@ async function officeConditionFileIds(userId) {
   return files.map(f => f.id);
 }
 
-async function loadProvinceRows(userId) {
+export async function loadProvinceRows(userId) {
   const fileIds = await officeConditionFileIds(userId);
   if (!fileIds.length) return [];
   const out = [];
@@ -44,13 +44,15 @@ async function loadProvinceRows(userId) {
     const rows = await prisma.sale.findMany({
       where: { uploadedFileId: { in: fileIds }, id: { gt: cursor }, rawData: { contains: '"source":"warehouse-gap-template"' } },
       orderBy: { id: 'asc' }, take: 5000,
-      select: { id: true, uploadedFileId: true, mergeBatchId: true, saleDate: true, quantity: true, totalValue: true, rawData: true, representative: { select: { name: true } } },
+      select: { id: true, uploadedFileId: true, mergeBatchId: true, saleDate: true, quantity: true, totalValue: true, rawData: true,
+        itemId: true, representativeId: true, representative: { select: { name: true } },
+        area: { select: { name: true } }, customer: { select: { name: true } }, item: { select: { name: true } } },
     });
     if (!rows.length) break;
     cursor = rows[rows.length - 1].id;
     for (const r of rows) {
       const raw = parseRaw(r.rawData);
-      if (isProvinceUploadRow(raw, r.representative?.name)) out.push({ ...r, raw });
+      if (isProvinceUploadRow(raw, r.representative?.name)) out.push({ ...r, rawData: undefined, raw });
     }
   }
   return out;

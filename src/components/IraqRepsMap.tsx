@@ -1493,7 +1493,10 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
         {salesRep && token && (
           <MarketerSalesModal token={token} repId={salesRep.id} repName={salesRep.name} province={salesRep.province}
             params={salesParams} fmtVal={fmtVal} currencyLabel={currencyLabel}
-            onClose={() => setSalesRep(null)}
+            onClose={(edited) => {
+              setSalesRep(null);
+              if (edited) { window.dispatchEvent(new CustomEvent('report-data-changed')); setLinkRev(v => v + 1); }
+            }}
             onLink={() => setLinkRep({ id: salesRep.id, name: salesRep.name, province: salesRep.province })} />
         )}
         {linkRep && token && (

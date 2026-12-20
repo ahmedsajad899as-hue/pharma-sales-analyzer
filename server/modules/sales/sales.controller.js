@@ -10,6 +10,7 @@ import { processUploadedFile, extractInvoiceRows, filterRowsToAssignedItems, ins
   checkManualNames, buildWarehouseGapTemplateForUser, parseWarehouseGapFile, getWarehouseGapScope,
   resolveSharedConditionOwner, moveConditionFileToShared } from './sales.service.js';
 import { matchConditionNames } from '../../lib/conditionNameMatch.js';
+import { loadMarketerRules, applyItemRules } from '../../lib/marketerNameRules.js';
 import { scheduleYazenMatchForFiles, scheduleYazenMatchForUser } from '../../lib/yazenOfficeMatch.js';
 import { scheduleRepSaleReconcile } from '../../lib/repSaleReconcileTrigger.js';
 import { AppError } from '../../middleware/errorHandler.js';
@@ -427,7 +428,8 @@ export async function moveConditionToShared(req, res, next) {
 export async function conditionMatch(req, res, next) {
   try {
     const pairs = Array.isArray(req.body?.pairs) ? req.body.pairs.slice(0, 5000) : [];
-    const data = await matchConditionNames(req.user, pairs);
+    const [matched, rules] = await Promise.all([matchConditionNames(req.user, pairs), loadMarketerRules(req.user.id)]);
+    const data = applyItemRules(matched, rules);
     return res.json({ success: true, data });
   } catch (err) {
     next(err);

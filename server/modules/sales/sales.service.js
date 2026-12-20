@@ -44,6 +44,7 @@ import {
   appendRowsToCumulative, closeMergeBatch, refreshCumulativeFile,
 } from '../../lib/cumulativeFile.js';
 import { CONDITION_VARIANT } from '../../lib/saleFingerprint.js';
+import { loadMarketerRules, applyRulesToRows } from '../../lib/marketerNameRules.js';
 import { UNDATED_SENTINEL } from '../../lib/salesMonths.js';
 import { resolveLedgerScope } from '../../lib/stockLedgerScope.js';
 import { getWarehouses } from '../stock-ledger/stock-ledger.repository.js';
@@ -2806,9 +2807,13 @@ export async function buildWarehouseGapTemplateForUser(user, { withProvince = fa
  * @param {number|null} userId
  */
 export async function parseWarehouseGapFile(buffer, userId = null) {
-  const { rows, warnings, format = 'template' } = parseWarehouseGapWorkbook(buffer);
-  if (format === 'tasks' && rows.length) await attachTaskProvinces(rows, warnings);
-  if (rows.length === 0 || !userId) return { rows, warnings, format };
+  const parsed = parseWarehouseGapWorkbook(buffer);
+  const { warnings, format = 'template' } = parsed;
+  if (format === 'tasks' && parsed.rows.length) await attachTaskProvinces(parsed.rows, warnings);
+  if (parsed.rows.length === 0 || !userId) return { rows: parsed.rows, warnings, format };
+  // أسماء اعتمدها المستخدم بالتعديل من «لكوديشن المسوق» (صفوف المحافظات فقط)
+  const { rows, changed } = applyRulesToRows(parsed.rows, await loadMarketerRules(userId));
+  if (changed) warnings.push(`طُبّقت الأسماء المعتمدة على ${changed} صف.`);
 
   const needsPrice   = rows.some(r => !r.unitPrice && !r.totalValue);
   const needsCompany = rows.some(r => !r.company);

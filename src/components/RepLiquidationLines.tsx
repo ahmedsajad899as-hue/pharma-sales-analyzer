@@ -7,9 +7,12 @@
 import type React from 'react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import FitToWidth from './FitToWidth';
+import { useMarketerLineEdit, type EditField } from './MarketerLineEditor';
 import { useIsMobile } from '../hooks/useIsMobile';
 
 export interface LiquidationLine {
+  /** صف ملف المسوقين القابل للتعديل (marketer-lines) */
+  saleId?: number; editable?: boolean;
   date: string; invoice: string; pharmacy: string; area: string; province: string; warehouse: string;
   itemId: number | null; item: string; company: string; quantity: number; bonus: number; usd: number; source: string;
 }
@@ -27,6 +30,8 @@ interface Props {
   /** سطور جاهزة (نافذة المسوّق): بلا جلب من rep-lines */
   preloaded?: LiquidationLine[];
   subtitle?: string;
+  /** تعديل الخانات (لكوديشن المسوق): السطور التي تغيّرت وقيمها الجديدة */
+  onEdited?: (ids: number[], patch: Partial<LiquidationLine>) => void;
   /** company = «مبيع الشركة» في المحافظة لايتمات المندوب (طلبيات ملفات المكتب) بدل لكوديشنه */
   kind?: 'liquidation' | 'company';
 }
@@ -41,13 +46,15 @@ const SOURCE_STYLE: Record<string, React.CSSProperties> = {
 };
 const DEFAULT_SOURCE: React.CSSProperties = { background: '#e0f2fe', color: '#0369a1', borderColor: '#7dd3fc' };
 
-export default function RepLiquidationLines({ token, fileIds, applyMonth, fmtVal, currencyLabel, repUserId, repName, province, onClose, preloaded, subtitle, kind = 'liquidation' }: Props) {
+export default function RepLiquidationLines({ token, fileIds, applyMonth, fmtVal, currencyLabel, repUserId, repName, province, onClose, preloaded, subtitle, onEdited, kind = 'liquidation' }: Props) {
   const isCo = kind === 'company';
   const [rows, setRows] = useState<LiquidationLine[]>(preloaded ?? []);
   const [loading, setLoading] = useState(!preloaded);
   const [err, setErr] = useState('');
   const [q, setQ] = useState('');
   const isMobile = useIsMobile();
+  const editor = useMarketerLineEdit({ token, province, currencyLabel, fmtVal, onEdited: onEdited ?? (() => {}) });
+  useEffect(() => { if (preloaded) setRows(preloaded); }, [preloaded]);
 
   useEffect(() => {
     if (preloaded) return;
@@ -158,6 +165,7 @@ export default function RepLiquidationLines({ token, fileIds, applyMonth, fmtVal
   const td: React.CSSProperties = { padding: isMobile ? '6px 3px' : '6px 8px', fontSize: big ? 16 : isMobile ? 14.5 : 12.5, color: '#0f172a', borderBottom: '1px solid #eef2f7', whiteSpace: isMobile ? 'normal' : 'nowrap', ...(isMobile ? { fontWeight: 700 } : {}) };
   const num: React.CSSProperties = { ...td, textAlign: 'left', direction: 'ltr', fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap', ...(isMobile ? { fontWeight: 800 } : {}) };
   const dash = <span style={{ color: '#cbd5e1' }}>—</span>;
+  const cell = (r: LiquidationLine, f: EditField, shownAs: React.ReactNode) => (onEdited ? editor.cell(r, f, shownAs) : shownAs);
 
   return (
     <div dir="rtl" onClick={onClose} style={{ position: 'fixed', inset: 0, zIndex: 1100, background: 'rgba(15,23,42,.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 }}>
@@ -179,11 +187,13 @@ export default function RepLiquidationLines({ token, fileIds, applyMonth, fmtVal
               <button type="button" onClick={exportExcel} disabled={!!busy} style={{ ...expBtn, borderColor: '#86efac', color: '#15803d' }}>{busy === 'xlsx' ? '⏳' : '📊'} إكسل</button>
             </>
           )}
+          {onEdited && rows.some(r => r.editable) && editor.toggle}
           <input value={q} onChange={e => setQ(e.target.value)} placeholder="بحث: صيدلية / ايتم / منطقة / مذخر / فاتورة"
             style={{ minWidth: 220, border: '1px solid #cbd5e1', borderRadius: 999, padding: '7px 14px', fontSize: 13 }} />
           <button type="button" onClick={onClose} style={{ border: 'none', background: '#f1f5f9', borderRadius: 999, width: 32, height: 32, cursor: 'pointer', fontSize: 16 }} aria-label="إغلاق">✕</button>
         </div>
 
+        {onEdited && editor.bar}
         <div style={{ flex: 1, overflow: 'auto', padding: '0 12px 12px' }}>
           {loading && <div style={{ color: '#64748b', padding: 24, textAlign: 'center' }}>جاري التحميل…</div>}
           {err && <div style={{ color: '#be123c', padding: 12 }}>{err}</div>}
@@ -212,19 +222,19 @@ export default function RepLiquidationLines({ token, fileIds, applyMonth, fmtVal
               </thead>
               <tbody>
                 {shown.map((r, i) => (
-                  <tr key={i} style={{ background: i % 2 ? '#fbfcfe' : '#fff' }}>
-                    <td style={{ ...num, textAlign: 'right' }}>{r.date || dash}</td>
-                    {showInvoice && <td style={{ ...td, direction: 'ltr', textAlign: 'right' }}>{r.invoice || dash}</td>}
-                    <td style={{ ...td, whiteSpace: 'normal', minWidth: isMobile ? 80 : 140 }}>{r.pharmacy || dash}</td>
-                    <td style={td}>{r.area || dash}</td>
-                    {showProv && <td style={td}>{r.province || dash}</td>}
-                    {showWh && <td style={{ ...td, whiteSpace: 'normal' }}>{r.warehouse || dash}</td>}
-                    <td style={{ ...td, direction: 'ltr', textAlign: 'right', fontWeight: 600 }}>{r.item || dash}</td>
-                    <td style={{ ...td, color: '#475569' }}>{r.company || dash}</td>
-                    <td style={{ ...num, color: r.quantity < 0 ? '#be123c' : undefined }}>{nf(r.quantity)}</td>
-                    {showBonus && <td style={num}>{r.bonus ? nf(r.bonus) : dash}</td>}
-                    <td style={num}>{r.quantity ? fmtVal(r.usd / r.quantity) : dash}</td>
-                    <td style={{ ...num, fontWeight: 700, color: r.usd < 0 ? '#be123c' : undefined }}>{fmtVal(r.usd)}</td>
+                  <tr key={r.saleId ?? i} style={{ background: i % 2 ? '#fbfcfe' : '#fff' }}>
+                    <td style={{ ...num, textAlign: 'right' }}>{cell(r, 'date', r.date || dash)}</td>
+                    {showInvoice && <td style={{ ...td, direction: 'ltr', textAlign: 'right' }}>{cell(r, 'invoice', r.invoice || dash)}</td>}
+                    <td style={{ ...td, whiteSpace: 'normal', minWidth: isMobile ? 80 : 140 }}>{cell(r, 'pharmacy', r.pharmacy || dash)}</td>
+                    <td style={td}>{cell(r, 'area', r.area || dash)}</td>
+                    {showProv && <td style={td}>{cell(r, 'province', r.province || dash)}</td>}
+                    {showWh && <td style={{ ...td, whiteSpace: 'normal' }}>{cell(r, 'warehouse', r.warehouse || dash)}</td>}
+                    <td style={{ ...td, direction: 'ltr', textAlign: 'right', fontWeight: 600 }}>{cell(r, 'item', r.item || dash)}</td>
+                    <td style={{ ...td, color: '#475569' }}>{cell(r, 'company', r.company || dash)}</td>
+                    <td style={{ ...num, color: r.quantity < 0 ? '#be123c' : undefined }}>{cell(r, 'quantity', nf(r.quantity))}</td>
+                    {showBonus && <td style={num}>{cell(r, 'bonus', r.bonus ? nf(r.bonus) : dash)}</td>}
+                    <td style={num}>{cell(r, 'price', r.quantity ? fmtVal(r.usd / r.quantity) : dash)}</td>
+                    <td style={{ ...num, fontWeight: 700, color: r.usd < 0 ? '#be123c' : undefined }}>{cell(r, 'total', fmtVal(r.usd))}</td>
                     <td style={td}>
                       <span style={{ border: '1px solid', borderRadius: 6, padding: isMobile ? '1px 4px' : '1px 8px', fontSize: big ? 13 : isMobile ? 12 : 11.5, fontWeight: 700, whiteSpace: isMobile ? 'normal' : 'nowrap', display: 'inline-block', lineHeight: 1.3, ...(SOURCE_STYLE[r.source] ?? DEFAULT_SOURCE) }}>{r.source}</span>
                     </td>

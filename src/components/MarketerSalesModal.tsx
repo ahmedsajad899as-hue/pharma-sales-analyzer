@@ -6,9 +6,10 @@
 // ════════════════════════════════════════════════════════════════════════════
 
 import type React from 'react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import FitToWidth from './FitToWidth';
 import RepLiquidationLines, { type LiquidationLine } from './RepLiquidationLines';
+import { useAuth } from '../context/AuthContext';
 import { useIsMobile } from '../hooks/useIsMobile';
 
 interface Props {
@@ -20,14 +21,19 @@ interface Props {
   params: URLSearchParams;
   fmtVal: (n: number) => string;
   currencyLabel: string;
-  onClose: () => void;
+  /** edited: عُدّلت سطور من «لكوديشن المسوق» — أرقام الجدول تُجلب من جديد */
+  onClose: (edited?: boolean) => void;
   /** زر 🔗 ربط الاسم بملف المسوقين */
   onLink?: () => void;
 }
 
 const nf = (n: number) => Math.round(n).toLocaleString('en-US');
 
-export default function MarketerSalesModal({ token, repId, repName, province, params, fmtVal, currencyLabel, onClose, onLink }: Props) {
+export default function MarketerSalesModal({ token, repId, repName, province, params, fmtVal, currencyLabel, onClose: closeModal, onLink }: Props) {
+  const { user, hasFeature } = useAuth();
+  const canEdit = hasFeature('province_condition_import') && user?.role !== 'scientific_rep';
+  const edited = useRef(false);
+  const onClose = () => closeModal(edited.current);
   const [rows, setRows] = useState<LiquidationLine[] | null>(null);
   const [err, setErr] = useState('');
   const [linesOpen, setLinesOpen] = useState(false);
@@ -46,11 +52,19 @@ export default function MarketerSalesModal({ token, repId, repName, province, pa
     return () => ac.abort();
   }, [repId, province, token, params]);
 
+  // تعديل خانة (قد يشمل سطوراً كثيرة): نفس الأثر على السطور المعروضة بلا إعادة جلب
+  const onEdited = useCallback((ids: number[], patch: Partial<LiquidationLine>) => {
+    edited.current = true;
+    const set = new Set(ids);
+    setRows(rs => (rs ?? []).map(r => (r.saleId != null && set.has(r.saleId) ? { ...r, ...patch } : r))
+      .filter(r => !patch.province || r.province === province));
+  }, [province]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !linesOpen) onClose(); };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [onClose, linesOpen]);
+  });
 
   const items = useMemo(() => {
     const m = new Map<string, { item: string; company: string; qty: number; bonus: number; usd: number; pharmacies: Set<string> }>();
@@ -102,7 +116,7 @@ export default function MarketerSalesModal({ token, repId, repName, province, pa
         </div>
         {linesOpen && rows && (
           <RepLiquidationLines token={token} fileIds={[]} applyMonth={() => {}} fmtVal={fmtVal} currencyLabel={currencyLabel}
-            repUserId={0} repName={repName} province={province} preloaded={rows}
+            repUserId={0} repName={repName} province={province} preloaded={rows} onEdited={canEdit ? onEdited : undefined}
             subtitle="ملف المسوقين + لكوديشن التطبيق + ترانزيت صيدلياته، بلا تكرار" onClose={() => setLinesOpen(false)} />
         )}
 

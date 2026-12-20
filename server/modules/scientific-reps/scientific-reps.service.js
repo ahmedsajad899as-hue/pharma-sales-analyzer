@@ -1,3 +1,4 @@
+import { isProvinceUploadRow } from '../../lib/provinceConditionPurge.js';
 import * as repo from './scientific-reps.repository.js';
 import { findOrCreateArea, findOrCreateItem, aggregateSalesWithReps, getSalesForScientificRep, getReturnsForSciRepScope, normalizeArabic, saleValueUSD } from '../sales/sales.repository.js';
 import { AppError } from '../../middleware/errorHandler.js';
@@ -3196,7 +3197,7 @@ export async function getMarketerLines(id, query = {}, viewerId = null) {
   // المحافظة تُحصر هنا بمحافظة الصف (كرقم الجدول)، لا بمسار اللكوديشن
   const { province: _p, ...rest } = query;
   const q = { ...rest, liquidation: false, rowProvinces: true };
-  const resolved = await resolveReportSales(id, q, REPORT_SALES_SELECT, viewerId);
+  const resolved = await resolveReportSales(id, q, { ...REPORT_SALES_SELECT, id: true }, viewerId);
   const onlyItems = await managerItemsForProvinceRep(id, viewerId);
   const rows = resolved.rawSales.filter(s => !s.tierUncounted && (!onlyItems || onlyItems.has(s.itemId)));
   const ctx = await loadRowProvinceCtx();
@@ -3216,6 +3217,8 @@ export async function getMarketerLines(id, query = {}, viewerId = null) {
       : condition ? (ML_SOURCE_LABEL[raw.source] || 'ملف اللكوديشن')
       : s.uploadedFile?.sourceSystem === 'mercato' ? 'ميركاتو' : 'المكتب';
     lines.push({
+      // سطر من ملف المسوقين المرفوع: تُعدَّل خاناته من النافذة (marketerLineEdit.js)
+      saleId: s.id, editable: condition && !s.transit && sign > 0 && isProvinceUploadRow(raw, s.representative?.name),
       date: d && d.getUTCFullYear() > 1971 ? d.toISOString().slice(0, 10) : '',
       invoice: String(raw.invoiceNumber ?? mlCol(raw, ML_INVOICE_RE) ?? '').trim(),
       pharmacy: String(raw.pharmacy || s.customer?.name || '').trim(),

@@ -185,6 +185,24 @@ router.post('/sales/province-condition-uploads/delete', async (req, res) => {
 });
 
 /**
+ * تعديل خانات «لكوديشن المسوق» (lib/marketerLineEdit.js) — نفس صلاحية رفع ملف المسوقين.
+ * GET /options · GET /:saleId/scopes?field= · PATCH /:saleId { field, value, scope, currency } · DELETE /rules/:id
+ */
+const marketerEdit = (fn) => async (req, res) => {
+  try {
+    await provinceUploadsGate(req);
+    res.json({ success: true, data: await fn(await import('../../lib/marketerLineEdit.js'), req) });
+  } catch (e) {
+    if (!e?.status) console.error('[marketer-edit]', e?.message);
+    res.status(e?.status || 500).json({ success: false, error: e?.status ? e.message : 'تعذّر حفظ التعديل' });
+  }
+};
+router.get('/sales/marketer-lines/options', marketerEdit((m, req) => m.marketerEditOptions(req.user)));
+router.get('/sales/marketer-lines/:saleId/scopes', marketerEdit((m, req) => m.marketerLineScopes(req.user.id, +req.params.saleId, String(req.query.field))));
+router.patch('/sales/marketer-lines/:saleId', marketerEdit((m, req) => m.editMarketerLine(req.user, +req.params.saleId, req.body || {})));
+router.delete('/sales/marketer-lines/rules/:id', marketerEdit((m, req) => m.deleteMarketerRule(req.user, +req.params.id)));
+
+/**
  * PUT /api/active-files
  * JSON: { fileIds: number[] } — صورة «الملفات المفعّلة» بمتصفح هذا الحساب، كي
  * تستعملها الميزات التي تعمل بلا متصفح (بوت تلكرام) فتطابق أرقام التطبيق.
