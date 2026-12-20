@@ -201,7 +201,7 @@ export default function RepLiquidationLines({ token, fileIds, applyMonth, fmtVal
             <div style={{ color: '#94a3b8', padding: 24, textAlign: 'center' }}>{rows.length ? 'لا نتائج لهذا البحث.' : (isCo ? 'لا يوجد مبيع للشركة على ايتمات هذا المندوب في هذه المحافظة للفترة المختارة.' : 'لا يوجد لكوديشن لهذا المندوب في هذه المحافظة للفترة المختارة.')}</div>
           )}
           {!loading && !err && shown.length > 0 && (
-            <FitToWidth>
+            <FitToWidth force /* الحاسوب أيضاً: كل الأعمدة بشاشة واحدة — النصوص الطويلة تلتف ثم يُصغَّر ما بقي */>
             <table ref={tableRef} style={{ borderCollapse: 'collapse', width: '100%' }}>
               <thead>
                 <tr>
@@ -226,10 +226,10 @@ export default function RepLiquidationLines({ token, fileIds, applyMonth, fmtVal
                     <td style={{ ...num, textAlign: 'right' }}>{cell(r, 'date', r.date || dash)}</td>
                     {showInvoice && <td style={{ ...td, direction: 'ltr', textAlign: 'right' }}>{cell(r, 'invoice', r.invoice || dash)}</td>}
                     <td style={{ ...td, whiteSpace: 'normal', minWidth: isMobile ? 80 : 140 }}>{cell(r, 'pharmacy', r.pharmacy || dash)}</td>
-                    <td style={td}>{cell(r, 'area', r.area || dash)}</td>
+                    <td style={{ ...td, whiteSpace: 'normal', minWidth: 70 }}>{cell(r, 'area', r.area || dash)}</td>
                     {showProv && <td style={td}>{cell(r, 'province', r.province || dash)}</td>}
                     {showWh && <td style={{ ...td, whiteSpace: 'normal' }}>{cell(r, 'warehouse', r.warehouse || dash)}</td>}
-                    <td style={{ ...td, direction: 'ltr', textAlign: 'right', fontWeight: 600 }}>{cell(r, 'item', r.item || dash)}</td>
+                    <td style={{ ...td, direction: 'ltr', textAlign: 'right', fontWeight: 600, whiteSpace: 'normal', minWidth: isMobile ? 90 : 130 }}>{cell(r, 'item', r.item || dash)}</td>
                     <td style={{ ...td, color: '#475569' }}>{cell(r, 'company', r.company || dash)}</td>
                     <td style={{ ...num, color: r.quantity < 0 ? '#be123c' : undefined }}>{cell(r, 'quantity', nf(r.quantity))}</td>
                     {showBonus && <td style={num}>{cell(r, 'bonus', r.bonus ? nf(r.bonus) : dash)}</td>}
