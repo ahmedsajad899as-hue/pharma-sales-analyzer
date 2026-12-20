@@ -124,7 +124,8 @@ export async function assignGeneralArea({ key, areaId, pharmacyName = null, doct
 
 async function junkVisitAreas() {
   const areas = await prisma.area.findMany({
-    where: { needsReview: true, provinceId: null, NOT: { name: 'غير محدد' } },
+    // معتمدة أو لا: كثير منها اعتُمد قديماً بلا محافظة (صورة المستخدم 12-21: «شارع الكويتي»).
+    where: { provinceId: null, NOT: { name: 'غير محدد' } },
     select: { id: true, name: true, addedManually: true },
   });
   const cand = areas.filter(a => !a.addedManually);
@@ -142,15 +143,19 @@ async function junkVisitAreas() {
   ]);
   const surveyNames = new Set((await prisma.repFieldSurveyEntry.findMany({ select: { areaName: true }, distinct: ['areaName'] })).map(r => keyOf(r.areaName)));
   return cand
-    .filter(a => !sales.get(a.id) && !plans.get(a.id) && !pharmacies.get(a.id) && !sciReps.get(a.id) && !reps.get(a.id)
+    // ربط المندوب العلمي (ScientificRepArea) يُنشئه الاستيراد تلقائياً — لا يمنع النقل ويُحذف معها.
+    .filter(a => !sales.get(a.id) && !plans.get(a.id) && !pharmacies.get(a.id) && !reps.get(a.id)
       && !aliases.get(a.id) && !children.get(a.id) && !surveyNames.has(keyOf(a.name))
       && ((pVisits.get(a.id) ?? 0) + (docs.get(a.id) ?? 0)) > 0)
-    .map(a => ({ id: a.id, name: a.name, pharmacyVisits: pVisits.get(a.id) ?? 0, doctors: docs.get(a.id) ?? 0 }));
+    .map(a => ({ id: a.id, name: a.name, pharmacyVisits: pVisits.get(a.id) ?? 0, doctors: docs.get(a.id) ?? 0, sciReps: sciReps.get(a.id) ?? 0 }));
 }
 
 /** dryRun: القائمة فقط. وإلا: زياراتها وأطباؤها ← نص عام، والمنطقة تُحذف. */
-export async function moveJunkAreasToGeneral({ dryRun = true } = {}) {
-  const list = await junkVisitAreas();
+export async function moveJunkAreasToGeneral({ dryRun = true, ids = null } = {}) {
+  const all = await junkVisitAreas();
+  // ids: ما أشّر عليه السوبر أدمن من القائمة (يُقاطَع مع المؤهَّل فعلاً الآن).
+  const want = Array.isArray(ids) ? new Set(ids.map(Number)) : null;
+  const list = dryRun || !want ? all : all.filter(a => want.has(a.id));
   if (dryRun || !list.length) return { areas: list, moved: 0 };
   let moved = 0;
   const failed = [];
@@ -164,6 +169,7 @@ export async function moveJunkAreasToGeneral({ dryRun = true } = {}) {
       if (sdIds.length) await tx.masterSurveyDoctor.updateMany({ where: { id: { in: sdIds }, OR: [{ areaName: null }, { areaName: '' }] }, data: { areaName: a.name } });
       await tx.doctor.updateMany({ where: { areaId: a.id }, data: { areaId: null } });
       await tx.userAreaAssignment.deleteMany({ where: { areaId: a.id } });
+      await tx.scientificRepArea.deleteMany({ where: { areaId: a.id } });
       await tx.area.delete({ where: { id: a.id } });
     }); moved++; } catch (e) {
       // ارتباط آخر لم يُحسب (مفتاح أجنبي) — تبقى المنطقة كما هي.

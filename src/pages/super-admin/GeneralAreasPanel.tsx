@@ -12,7 +12,7 @@ interface GArea {
   reps: string[]; lastVisit: string | null;
 }
 interface AreaOpt { id: number; name: string; provinceId: number | null; needsReview?: boolean }
-interface Junk { id: number; name: string; pharmacyVisits: number; doctors: number }
+interface Junk { id: number; name: string; pharmacyVisits: number; doctors: number; sciReps: number }
 
 const norm = (s: string) => s.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/^ال/, '').trim();
 
@@ -53,6 +53,7 @@ export default function GeneralAreasPanel({ token, areas, provinceName, onClose,
   const [msg, setMsg] = useState('');
   const [q, setQ] = useState('');
   const [junk, setJunk] = useState<Junk[] | null>(null);
+  const [junkSel, setJunkSel] = useState<Set<number>>(new Set());
   const approved = useMemo(() => areas.filter(a => !a.needsReview && a.name.trim() !== 'غير محدد'), [areas]);
 
   const load = useCallback(async () => {
@@ -76,14 +77,15 @@ export default function GeneralAreasPanel({ token, areas, provinceName, onClose,
   };
 
   const junkCheck = async (apply: boolean) => {
-    if (apply && !window.confirm(`نقل ${junk?.length ?? 0} منطقة غير معتمدة أنشأتها ملفات الزيارات إلى «المناطق العامة» وحذفها من قائمة المناطق؟\n(زياراتها وأطباؤها تبقى، وتظهر هنا بنفس الاسم لتحديد منطقتها)`)) return;
+    if (apply && !junkSel.size) return;
+    if (apply && !window.confirm(`نقل ${junkSel.size} منطقة غير معتمدة أنشأتها ملفات الزيارات إلى «المناطق العامة» وحذفها من قائمة المناطق؟\n(زياراتها وأطباؤها تبقى، وتظهر هنا بنفس الاسم لتحديد منطقتها)`)) return;
     setBusy(true); setMsg('');
     try {
-      const r = await fetch('/api/sa/general-areas/junk', { method: 'POST', headers: H(), body: JSON.stringify({ apply }) });
+      const r = await fetch('/api/sa/general-areas/junk', { method: 'POST', headers: H(), body: JSON.stringify({ apply, ids: [...junkSel] }) });
       const j = await r.json();
       if (!r.ok || !j.success) throw new Error(j.error || 'تعذّر');
       if (apply) { setMsg(`✅ نُقلت ${j.data.moved} منطقة${j.data.failed?.length ? ` (بقيت ${j.data.failed.length} لارتباطات أخرى)` : ''}.`); setJunk(null); await load(); onChanged(); }
-      else setJunk(j.data.areas);
+      else { setJunk(j.data.areas); setJunkSel(new Set(j.data.areas.map((a: Junk) => a.id))); }
     } catch (e: any) { setMsg(`⚠️ ${e.message}`); } finally { setBusy(false); }
   };
 
@@ -111,9 +113,16 @@ export default function GeneralAreasPanel({ token, areas, provinceName, onClose,
       {junk && (
         <div style={{ border: '1px solid #fde68a', background: '#fffbeb', borderRadius: 10, padding: 10, marginBottom: 10, fontSize: 12.5 }}>
           {junk.length === 0 ? 'لا توجد مناطق وهمية قديمة قابلة للنقل.' : <>
-            <div style={{ marginBottom: 6 }}><b>{junk.length}</b> منطقة غير معتمدة بلا محافظة لا يرتبط بها إلا زيارات/أطباء:</div>
-            <div style={{ maxHeight: 120, overflowY: 'auto', color: UI.text }}>{junk.map(a => `${a.name} (${a.pharmacyVisits + a.doctors})`).join(' · ')}</div>
-            <button disabled={busy} onClick={() => junkCheck(true)} style={{ marginTop: 8, padding: '6px 12px', borderRadius: 8, border: 'none', background: '#d97706', color: '#fff', cursor: 'pointer' }}>نقلها إلى المناطق العامة</button>
+            <div style={{ marginBottom: 6 }}><b>{junk.length}</b> منطقة بلا محافظة أنشأتها ملفات الزيارات — لا مبيعات ولا صيدليات مسجّلة، فقط زيارات/أطباء. أزل العلامة عن أي منطقة حقيقية:</div>
+            <div style={{ maxHeight: 220, overflowY: 'auto', color: UI.text, display: 'grid', gridTemplateColumns: 'repeat(auto-fill,minmax(230px,1fr))', gap: 4 }}>
+              {junk.map(a => (
+                <label key={a.id} style={{ display: 'flex', gap: 6, alignItems: 'center', cursor: 'pointer' }}>
+                  <input type="checkbox" checked={junkSel.has(a.id)} onChange={() => setJunkSel(s => { const n = new Set(s); if (n.has(a.id)) n.delete(a.id); else n.add(a.id); return n; })} />
+                  <span>{a.name} <span style={{ color: UI.faint }}>({a.pharmacyVisits} ص · {a.doctors} ط)</span></span>
+                </label>
+              ))}
+            </div>
+            <button disabled={busy || !junkSel.size} onClick={() => junkCheck(true)} style={{ marginTop: 8, padding: '6px 12px', borderRadius: 8, border: 'none', background: '#d97706', color: '#fff', cursor: 'pointer' }}>نقل {junkSel.size} إلى المناطق العامة</button>
           </>}
         </div>
       )}

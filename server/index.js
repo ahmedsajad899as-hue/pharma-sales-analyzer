@@ -1149,7 +1149,7 @@ app.post('/api/sa/general-areas/assign', requireSuperAdmin, async (req, res) => 
 app.post('/api/sa/general-areas/junk', requireSuperAdmin, async (req, res) => {
   try {
     const { moveJunkAreasToGeneral } = await import('./lib/generalAreas.js');
-    res.json({ success: true, data: await moveJunkAreasToGeneral({ dryRun: req.body?.apply !== true }) });
+    res.json({ success: true, data: await moveJunkAreasToGeneral({ dryRun: req.body?.apply !== true, ids: Array.isArray(req.body?.ids) ? req.body.ids : null }) });
   } catch (e) { console.error('[general-areas junk]', e); res.status(500).json({ success: false, error: e.message }); }
 });
 
