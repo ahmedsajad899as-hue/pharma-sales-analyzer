@@ -3,6 +3,7 @@ import type { DragEvent, ReactNode } from 'react';
 import { useSuperAdmin } from '../../context/SuperAdminContext';
 import { Modal, Spinner, UI, btnStyle } from './OfficesPage';
 import { areaTreeInfo, compareAreaNames } from '../../lib/areaTree';
+import GeneralAreasPanel from './GeneralAreasPanel';
 
 interface Area { id: number; name: string; parentId?: number | null; provinceId: number | null; provinceConflict?: string | null; subProvinceId: number | null; userId: number | null; user?: { username: string } | null; needsReview?: boolean; }
 interface Province { id: number; name: string; sortOrder?: number; }
@@ -928,6 +929,9 @@ export default function AreasPage() {
   const H = () => ({ Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' });
 
   const [areas, setAreas]             = useState<Area[]>([]);
+  // «المناطق العامة» — أسماء مناطق زيارات لم تطابق منطقة موجودة (GeneralAreasPanel)
+  const [generalOpen, setGeneralOpen] = useState(false);
+  const [generalCount, setGeneralCount] = useState<number | null>(null);
   const [provinces, setProvinces]     = useState<Province[]>([]);
   const [subProvinces, setSubProvinces] = useState<SubProvince[]>([]);
   const [loading, setLoading]         = useState(true);
@@ -997,6 +1001,7 @@ export default function AreasPage() {
     } finally { setLoading(false); }
     loadReviewQueue();
     loadOrigins();
+    fetch('/api/sa/general-areas', { headers: H() }).then(r => r.json()).then(j => { if (j?.success) setGeneralCount(j.data.length); }).catch(() => {});
   };
 
   // مصدر المناطق الجديدة (ميركاتو/مكتب/ارجاع/دوفايد/زيارة + المندوب) — لا يؤخر عرض الصفحة.
@@ -1687,6 +1692,15 @@ export default function AreasPage() {
         ))}
       </div>
 
+      {generalOpen && (
+        <GeneralAreasPanel
+          token={token}
+          areas={areas}
+          provinceName={(id) => provinces.find(p => p.id === id)?.name ?? null}
+          onClose={() => setGeneralOpen(false)}
+          onChanged={() => { load(); }}
+        />
+      )}
       <div className="ar-layout">
         <div className="ar-rail">
           <div className="ar-tiles">
@@ -1697,6 +1711,11 @@ export default function AreasPage() {
             })}
             {tile('none', 'none', 'بلا محافظة', tileCounts.get('none') ?? 0, 'ar-tile-wide',
               { background: '#fffbeb', borderColor: '#fde68a', color: '#92400e' }, ids => moveAreas(ids, null, null))}
+            <button type="button" className="ar-tile ar-tile-wide" onClick={() => setGeneralOpen(true)}
+              title="أسماء مناطق وردت في الزيارات ولم تطابق أي منطقة — حدّد منطقتها الصحيحة"
+              style={{ background: '#f0fdf4', borderColor: '#bbf7d0', color: '#166534' }}>
+              <span>🧭 مناطق عامة</span><span className="ar-tile-n">{generalCount ?? '…'}</span>
+            </button>
           </div>
           <div className="ar-rail-hint">
             {dragCount > 0

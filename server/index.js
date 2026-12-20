@@ -1133,6 +1133,26 @@ app.post('/api/sa/areas/review-queue/:id/link', requireSuperAdmin, async (req, r
   }
 });
 
+// ─── «المناطق العامة» — أسماء مناطق زيارات لم تطابق منطقة موجودة (server/lib/generalAreas.js) ──
+app.get('/api/sa/general-areas', requireSuperAdmin, async (req, res) => {
+  try {
+    const { listGeneralAreas } = await import('./lib/generalAreas.js');
+    res.json({ success: true, data: await listGeneralAreas() });
+  } catch (e) { console.error('[general-areas]', e); res.status(500).json({ success: false, error: e.message }); }
+});
+app.post('/api/sa/general-areas/assign', requireSuperAdmin, async (req, res) => {
+  try {
+    const { assignGeneralArea } = await import('./lib/generalAreas.js');
+    res.json({ success: true, data: await assignGeneralArea(req.body || {}, `SA ${req.superAdmin?.username ?? req.user?.username ?? ''}`.trim()) });
+  } catch (e) { res.status(e.status || 500).json({ success: false, error: e.message }); }
+});
+app.post('/api/sa/general-areas/junk', requireSuperAdmin, async (req, res) => {
+  try {
+    const { moveJunkAreasToGeneral } = await import('./lib/generalAreas.js');
+    res.json({ success: true, data: await moveJunkAreasToGeneral({ dryRun: req.body?.apply !== true }) });
+  } catch (e) { console.error('[general-areas junk]', e); res.status(500).json({ success: false, error: e.message }); }
+});
+
 // GET /api/sa/areas/:id/usage — count every record that references this area so the
 // admin can be warned BEFORE deleting. `blocking` = refs that cannot be nulled out
 // (sales have a required areaId) → such areas must be TRANSFERRED, not zeroed.

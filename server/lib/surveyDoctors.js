@@ -735,8 +735,10 @@ export async function ensureGlobalArea(areaName, knownNames = null) {
 // editedById: userId للمندوب/المدير، أو null للسوبر أدمن.
 // areaCache: Set اختياري (من loadAreaNameIndex) لتفادي استعلام كامل جدول
 // المناطق عند كل صف في استيراد جماعي — commitDoctorImport يمرّره جاهزاً.
-export async function createSurveyDoctor(surveyId, fields, editedById, areaCache = null) {
-  if (fields.areaName) await ensureGlobalArea(fields.areaName, areaCache);
+export async function createSurveyDoctor(surveyId, fields, editedById, areaCache = null, { ensureArea = true } = {}) {
+  // ensureArea:false — استيراد الزيارات (2026-12-21): اسم منطقة غير معروف يبقى نصاً في
+  // «المناطق العامة» بدل إنشاء Area جديدة (server/lib/generalAreas.js).
+  if (fields.areaName && ensureArea) await ensureGlobalArea(fields.areaName, areaCache);
   const doc = await prisma.masterSurveyDoctor.create({
     data: {
       surveyId,

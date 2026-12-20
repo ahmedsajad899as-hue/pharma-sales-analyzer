@@ -1,0 +1,178 @@
+// ════════════════════════════════════════════════════════════════════════════
+// generalAreas.js — «المناطق العامة» (طلب المستخدم 2026-12-21).
+// زيارات بغداد (ملفات الزيارات/دوفايد) لا تُنشئ مناطق جديدة: نص منطقة لا يطابق منطقة معتمدة
+// ولا اسماً مدمجاً (AreaAlias) يُحفظ كما هو بلا areaId:
+//   • PharmacyVisit.areaId = null + areaName = النص الخام
+//   • Doctor.areaId = null، ونص منطقته في MasterSurveyDoctor.areaName
+// هنا تُعرض هذه الأسماء مجمَّعة، ويحدّد السوبر أدمن منطقتها الموجودة: الاسم كله (يُحفظ
+// AreaAlias فيُطابَق تلقائياً في كل رفع قادم وعند الجميع) أو صيدلية/طبيب بعينه فقط.
+// ════════════════════════════════════════════════════════════════════════════
+import prisma from './prisma.js';
+import { normalizeAreaName } from './itemResolver.js';
+import { invalidateAreaSnapshot } from './areaResolver.js';
+import { bumpDataVersion } from './dataVersion.js';
+
+const keyOf = (s) => normalizeAreaName(String(s ?? '').trim());
+
+async function generalPharmacyVisits() {
+  const rows = await prisma.pharmacyVisit.findMany({
+    where: { areaId: null, isActive: true, areaName: { not: null } },
+    select: { id: true, areaName: true, pharmacyName: true, visitDate: true, userId: true, scientificRep: { select: { name: true } } },
+  });
+  return rows.filter(r => keyOf(r.areaName));
+}
+
+async function generalDoctors() {
+  const rows = await prisma.doctor.findMany({
+    where: { areaId: null, isActive: true, masterSurveyDoctorId: { not: null } },
+    select: { id: true, name: true, userId: true, masterSurveyDoctor: { select: { id: true, areaName: true } }, _count: { select: { visits: true } } },
+  });
+  return rows.filter(d => keyOf(d.masterSurveyDoctor?.areaName));
+}
+
+/** قائمة «المناطق العامة»: كل نص منطقة غير معروف مع صيدلياته وأطبائه وزياراتهم. */
+export async function listGeneralAreas() {
+  const [visits, doctors] = await Promise.all([generalPharmacyVisits(), generalDoctors()]);
+  const groups = new Map();
+  const g = (raw) => {
+    const key = keyOf(raw);
+    if (!groups.has(key)) groups.set(key, { key, forms: new Map(), pharmacyVisits: 0, doctorVisits: 0, pharmacies: new Map(), doctors: [], reps: new Set(), lastVisit: null });
+    const x = groups.get(key);
+    const f = String(raw).trim();
+    x.forms.set(f, (x.forms.get(f) ?? 0) + 1);
+    return x;
+  };
+  for (const v of visits) {
+    const x = g(v.areaName);
+    x.pharmacyVisits++;
+    const p = String(v.pharmacyName ?? '').trim() || '(بلا اسم)';
+    x.pharmacies.set(p, (x.pharmacies.get(p) ?? 0) + 1);
+    if (v.scientificRep?.name) x.reps.add(v.scientificRep.name);
+    if (v.visitDate && (!x.lastVisit || v.visitDate > x.lastVisit)) x.lastVisit = v.visitDate;
+  }
+  for (const d of doctors) {
+    const x = g(d.masterSurveyDoctor.areaName);
+    x.doctorVisits += d._count.visits;
+    x.doctors.push({ id: d.id, name: d.name, visits: d._count.visits });
+  }
+  return [...groups.values()]
+    .map(x => ({
+      key: x.key,
+      name: [...x.forms].sort((a, b) => b[1] - a[1])[0][0],
+      pharmacyVisits: x.pharmacyVisits,
+      doctorVisits: x.doctorVisits,
+      pharmacies: [...x.pharmacies].map(([name, visits]) => ({ name, visits })).sort((a, b) => b.visits - a.visits),
+      doctors: x.doctors.sort((a, b) => b.visits - a.visits),
+      reps: [...x.reps].sort((a, b) => a.localeCompare(b, 'ar')),
+      lastVisit: x.lastVisit,
+    }))
+    .sort((a, b) => (b.pharmacyVisits + b.doctorVisits) - (a.pharmacyVisits + a.doctorVisits));
+}
+
+/**
+ * يحدّد منطقة موجودة لاسم عام. body: { key, areaId, pharmacyName?, doctorId? }
+ *   • بلا pharmacyName/doctorId: الاسم كله ← AreaAlias + كل زياراته وأطبائه.
+ *   • pharmacyName: زيارات تلك الصيدلية بهذا النص فقط (لا alias).
+ *   • doctorId: ذلك الطبيب فقط (لا alias).
+ */
+export async function assignGeneralArea({ key, areaId, pharmacyName = null, doctorId = null }, actorLabel = 'SA') {
+  const k = keyOf(key);
+  const area = await prisma.area.findUnique({ where: { id: Number(areaId) }, select: { id: true, name: true, needsReview: true } });
+  if (!k && !doctorId) throw Object.assign(new Error('اسم المنطقة مطلوب'), { status: 400 });
+  if (!area) throw Object.assign(new Error('اختر منطقة موجودة'), { status: 400 });
+  const whole = !pharmacyName && !doctorId;
+
+  const visits = doctorId ? [] : (await generalPharmacyVisits())
+    .filter(v => keyOf(v.areaName) === k && (!pharmacyName || String(v.pharmacyName ?? '').trim() === String(pharmacyName).trim()));
+  const doctors = pharmacyName ? [] : (await generalDoctors())
+    .filter(d => (doctorId ? d.id === Number(doctorId) : keyOf(d.masterSurveyDoctor.areaName) === k));
+
+  const sample = visits[0]?.areaName ?? doctors[0]?.masterSurveyDoctor?.areaName ?? key;
+  const ownerIds = [...new Set([...visits.map(v => v.userId), ...doctors.map(d => d.userId)].filter(Boolean))];
+
+  await prisma.$transaction(async (tx) => {
+    if (whole) {
+      await tx.areaAlias.upsert({
+        where: { fromKey: k },
+        update: { areaId: area.id, fromName: String(sample).trim(), confidence: 'confirmed' },
+        create: { fromKey: k, fromName: String(sample).trim(), areaId: area.id, confidence: 'confirmed' },
+      });
+    }
+    if (visits.length) {
+      await tx.pharmacyVisit.updateMany({ where: { id: { in: visits.map(v => v.id) } }, data: { areaId: area.id, areaName: null } });
+    }
+    if (doctors.length) {
+      await tx.doctor.updateMany({ where: { id: { in: doctors.map(d => d.id) } }, data: { areaId: area.id } });
+      // سجل السيرفي يحمل الاسم الخام — يأخذ اسم المنطقة المعتمد فيظهر الطبيب في منطقته عند الجميع.
+      const sdIds = [...new Set(doctors.map(d => d.masterSurveyDoctor?.id).filter(Boolean))];
+      if (sdIds.length) await tx.masterSurveyDoctor.updateMany({ where: { id: { in: sdIds } }, data: { areaName: area.name } });
+    }
+    if (ownerIds.length) {
+      await tx.userAreaAssignment.createMany({ data: ownerIds.map(userId => ({ userId, areaId: area.id })), skipDuplicates: true });
+    }
+  });
+  invalidateAreaSnapshot();
+  try { bumpDataVersion('general-area-assign'); } catch { /* best-effort */ }
+  console.log(`[general-areas] ${actorLabel}: «${sample}»${pharmacyName ? ` / صيدلية «${pharmacyName}»` : ''}${doctorId ? ` / طبيب ${doctorId}` : ''} → «${area.name}» (id ${area.id})${whole ? ' + alias' : ''} — زيارات صيدليات ${visits.length}، أطباء ${doctors.length}`);
+  return { area: { id: area.id, name: area.name }, pharmacyVisits: visits.length, doctors: doctors.length, alias: whole };
+}
+
+// ─── المناطق الوهمية القديمة ← المناطق العامة ─────────────────────────────────
+// مناطق أنشأتها ملفات الزيارات سابقاً (needsReview، بلا محافظة) ولا يرتبط بها إلا زيارات
+// صيدليات وأطباء وتعيينات حسابات تلقائية. تُعاد زياراتها وأطباؤها نصاً إلى «المناطق العامة»
+// وتُحذف المنطقة. أي ارتباط آخر (مبيعات، بلان، صيدلية مسجّلة، مندوب، alias، سيرفي ميداني) يُبقيها.
+
+async function junkVisitAreas() {
+  const areas = await prisma.area.findMany({
+    where: { needsReview: true, provinceId: null, NOT: { name: 'غير محدد' } },
+    select: { id: true, name: true, addedManually: true },
+  });
+  const cand = areas.filter(a => !a.addedManually);
+  if (!cand.length) return [];
+  const ids = cand.map(a => a.id);
+  const countBy = async (model, extra = {}) => {
+    const rows = await prisma[model].groupBy({ by: ['areaId'], where: { areaId: { in: ids }, ...extra }, _count: { _all: true } });
+    return new Map(rows.map(r => [r.areaId, r._count._all]));
+  };
+  const [sales, plans, pharmacies, sciReps, reps, aliases, children, pVisits, docs] = await Promise.all([
+    countBy('sale'), countBy('planArea'), countBy('pharmacy'), countBy('scientificRepArea'), countBy('representativeArea'),
+    countBy('areaAlias'),
+    prisma.area.groupBy({ by: ['parentId'], where: { parentId: { in: ids } }, _count: { _all: true } }).then(r => new Map(r.map(x => [x.parentId, x._count._all]))),
+    countBy('pharmacyVisit'), countBy('doctor'),
+  ]);
+  const surveyNames = new Set((await prisma.repFieldSurveyEntry.findMany({ select: { areaName: true }, distinct: ['areaName'] })).map(r => keyOf(r.areaName)));
+  return cand
+    .filter(a => !sales.get(a.id) && !plans.get(a.id) && !pharmacies.get(a.id) && !sciReps.get(a.id) && !reps.get(a.id)
+      && !aliases.get(a.id) && !children.get(a.id) && !surveyNames.has(keyOf(a.name))
+      && ((pVisits.get(a.id) ?? 0) + (docs.get(a.id) ?? 0)) > 0)
+    .map(a => ({ id: a.id, name: a.name, pharmacyVisits: pVisits.get(a.id) ?? 0, doctors: docs.get(a.id) ?? 0 }));
+}
+
+/** dryRun: القائمة فقط. وإلا: زياراتها وأطباؤها ← نص عام، والمنطقة تُحذف. */
+export async function moveJunkAreasToGeneral({ dryRun = true } = {}) {
+  const list = await junkVisitAreas();
+  if (dryRun || !list.length) return { areas: list, moved: 0 };
+  let moved = 0;
+  const failed = [];
+  for (const a of list) {
+    try { await prisma.$transaction(async (tx) => {
+      await tx.pharmacyVisit.updateMany({ where: { areaId: a.id, areaName: null }, data: { areaId: null, areaName: a.name } });
+      await tx.pharmacyVisit.updateMany({ where: { areaId: a.id }, data: { areaId: null } });
+      // نص الطبيب في السيرفي هو اسم المنطقة الوهمية أصلاً (منه أُنشئت)؛ يُكتب صراحةً إن غاب.
+      const docs = await tx.doctor.findMany({ where: { areaId: a.id }, select: { id: true, masterSurveyDoctorId: true } });
+      const sdIds = docs.map(d => d.masterSurveyDoctorId).filter(Boolean);
+      if (sdIds.length) await tx.masterSurveyDoctor.updateMany({ where: { id: { in: sdIds }, OR: [{ areaName: null }, { areaName: '' }] }, data: { areaName: a.name } });
+      await tx.doctor.updateMany({ where: { areaId: a.id }, data: { areaId: null } });
+      await tx.userAreaAssignment.deleteMany({ where: { areaId: a.id } });
+      await tx.area.delete({ where: { id: a.id } });
+    }); moved++; } catch (e) {
+      // ارتباط آخر لم يُحسب (مفتاح أجنبي) — تبقى المنطقة كما هي.
+      failed.push({ id: a.id, name: a.name, error: e.code || e.message });
+    }
+  }
+  invalidateAreaSnapshot();
+  try { bumpDataVersion('general-area-junk'); } catch { /* best-effort */ }
+  console.log(`[general-areas] نقل ${moved} منطقة وهمية من ملفات الزيارات إلى المناطق العامة: ${list.map(a => `${a.id}:${a.name}`).join('، ')}`);
+  if (failed.length) console.warn('[general-areas] لم تُنقل:', JSON.stringify(failed));
+  return { areas: list, moved, failed };
+}

@@ -343,6 +343,10 @@ function resolveAreaUncached(name, allAreas) {
  * لا يُخمَّن ولا يُنشئ منطقة مكرَّرة: الصف يُحفظ بلا منطقة محسومة، ويُصحَّح
  * يدوياً لاحقاً بدل ربطه بمنطقة خاطئة أو تكرار واحدة موجودة أصلاً.
  */
+// كتالوج مطابقة الزيارات: المناطق المعتمدة فقط — المعلَّمة للمراجعة منها أسماء صيدليات
+// وعناوين أُنشئت قديماً من ملفات الزيارات نفسها، فلا تُغذّى بزيارات جديدة.
+const APPROVED_AREA_WHERE = { needsReview: false, NOT: { name: 'غير محدد' } };
+
 async function resolveCommitAreaId(areaName, { allAreas, areaByNorm, linkedAreaIds, ownerUserId }) {
   if (!areaName) return { areaId: null, ambiguous: false };
   const norm = normalizeAreaName(areaName);
@@ -359,7 +363,11 @@ async function resolveCommitAreaId(areaName, { allAreas, areaByNorm, linkedAreaI
       // بدل صف خاص بهذا الحساب، فلا تتكرر إن ذكرها حساب آخر لاحقاً.
       // عبر المحرك الموحّد: اسم دُمج سابقاً (AreaAlias) يُربط بالمنطقة الباقية
       // بدل إعادة إنشائه؛ والجديد فعلاً يُعلَّم needsReview.
-      found = (await resolveAreaByName(areaName))?.area ?? null;
+      // 2026-12-21 (طلب المستخدم): لا منطقة جديدة من ملفات الزيارات. تطابق مع منطقة
+      // معتمدة أو اسم مدمج (AreaAlias) فقط؛ وإلا يُحفظ الصف بلا منطقة مع نصّه الخام
+      // فيظهر في «المناطق العامة» (server/lib/generalAreas.js) حتى يحدّده المدير.
+      const hit = (await resolveAreaByName(areaName, { create: false }))?.area ?? null;
+      found = hit && !hit.needsReview ? hit : null;
       if (found && !allAreas.some(a => a.id === found.id)) allAreas.push(found);
     }
     if (found) areaByNorm.set(normalizeAreaName(found.name), found);
@@ -1664,7 +1672,7 @@ async function extractVisitsFromExcelRaw(file, user) {
   const looseRepIndex = buildLooseRepIndex(repClassification.reps);
 
   const [allAreas, itemCtx, provinceCtx] = await Promise.all([
-    prisma.area.findMany({ select: { id: true, name: true } }),
+    prisma.area.findMany({ where: APPROVED_AREA_WHERE, select: { id: true, name: true } }),
     loadVisitItemCtx(user, ownerUserId),
     loadProvinceVisitContext(),
   ]);
@@ -1799,7 +1807,7 @@ async function extractVisitsFromExcelRaw(file, user) {
  * أولاً (createSurveyDoctor) لا كصف Doctor مستقل.
  */
 async function commitDoctorRows(rows, ownerUserId, user, importFileId, importBatchId = null) {
-  const allAreas = await prisma.area.findMany({ select: { id: true, name: true } });
+  const allAreas = await prisma.area.findMany({ where: APPROVED_AREA_WHERE, select: { id: true, name: true } });
   const areaByNorm = new Map(allAreas.map(a => [normalizeAreaName(a.name), a]));
   const linkedAreaIds = new Set(
     (await prisma.userAreaAssignment.findMany({ where: { userId: ownerUserId }, select: { areaId: true } }))
@@ -1972,7 +1980,7 @@ async function commitDoctorRows(rows, ownerUserId, user, importFileId, importBat
           sd = await createSurveyDoctor(hostSurvey.id, {
             name: appName, specialty: appCtx.specialty || null,
             areaName: appCtx.areaName, pharmacyName: appCtx.pharmacyName || null,
-          }, ownerUserId);
+          }, ownerUserId, null, { ensureArea: false });
           if (sd) sdLookup.push({
             id: sd.id, name: appName, areaName: appCtx.areaName,
             specialty: appCtx.specialty || null, pharmacyName: appCtx.pharmacyName || null,
@@ -2022,7 +2030,7 @@ async function commitDoctorRows(rows, ownerUserId, user, importFileId, importBat
             ? await createSurveyDoctor(hostSurvey.id, {
                 name: doctorName, specialty: r.specialty || null,
                 areaName: resolvedAreaName || null, pharmacyName: r.pharmacyName || null,
-              }, ownerUserId)
+              }, ownerUserId, null, { ensureArea: false })
             : null);
           if (!sd) unlinkedNote = true;
 
@@ -2118,7 +2126,7 @@ async function commitDoctorRows(rows, ownerUserId, user, importFileId, importBat
 
 /** نفس منطق commitDoctorRows لكن لِـ PharmacyVisit — pharmacyName نص حر بلا سجل رئيسي فيُحفظ كما هو. */
 async function commitPharmacyRows(rows, ownerUserId, user, importFileId, importBatchId = null) {
-  const allAreas = await prisma.area.findMany({ select: { id: true, name: true } });
+  const allAreas = await prisma.area.findMany({ where: APPROVED_AREA_WHERE, select: { id: true, name: true } });
   const areaByNorm = new Map(allAreas.map(a => [normalizeAreaName(a.name), a]));
   const linkedAreaIds = new Set(
     (await prisma.userAreaAssignment.findMany({ where: { userId: ownerUserId }, select: { areaId: true } }))

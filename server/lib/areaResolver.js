@@ -101,9 +101,9 @@ let gate = Promise.resolve();
  * @returns {Promise<{ area: {id:number,name:string,provinceId:number|null}, matched: 'exact'|'alias'|'fuzzy'|'new' }|null>}
  *          null إن كان الاسم فارغاً.
  */
-export function resolveAreaByName(rawName, { provinceId = null } = {}) {
+export function resolveAreaByName(rawName, { provinceId = null, create = true } = {}) {
   inFlight++;
-  const run = () => resolveAreaByNameSerial(rawName, provinceId);
+  const run = () => resolveAreaByNameSerial(rawName, provinceId, create);
   const result = gate.then(run, run);
   // فشل استدعاء واحد يجب ألا يوقف طابور الانتظار خلفه.
   gate = result.then(() => {}, () => {});
@@ -112,7 +112,7 @@ export function resolveAreaByName(rawName, { provinceId = null } = {}) {
   return result;
 }
 
-async function resolveAreaByNameSerial(rawName, provinceId = null) {
+async function resolveAreaByNameSerial(rawName, provinceId = null, create = true) {
   const trimmed = String(rawName ?? '').trim();
   if (!trimmed) return null;
   const norm = normalizeAreaName(trimmed);
@@ -186,7 +186,9 @@ async function resolveAreaByNameSerial(rawName, provinceId = null) {
     return { area: best, matched: 'fuzzy' };
   }
 
-  // 4) لا تطابق البتة — منطقة جديدة فعلاً، لكن بعلامة مراجعة بدل إضافة صامتة
+  // 4) لا تطابق البتة — منطقة جديدة فعلاً، لكن بعلامة مراجعة بدل إضافة صامتة.
+  // create:false (زيارات بغداد — «المناطق العامة» 2026-12-21) ⇒ لا إنشاء.
+  if (!create) return null;
   const created = await prisma.area.create({
     data: { name: trimmed, userId: null, needsReview: true },
     select: AREA_SELECT,
