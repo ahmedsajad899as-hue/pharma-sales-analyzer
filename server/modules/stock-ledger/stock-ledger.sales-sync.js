@@ -29,7 +29,7 @@ import { normalizeItemKey, resolveItemName } from '../../lib/itemResolver.js';
 import { isWarehouseSaleRow, warehouseNameFromRawData, pharmacyNameFromRawData } from '../../lib/orderKey.js';
 import { CONDITION_VARIANT } from '../../lib/saleFingerprint.js';
 import {
-  matchWarehouse, loadItemCtx, recomputeBalances,
+  matchWarehouse, loadItemCtx, recomputeBalances, separateMergedBaselines,
   MERCATO_SALE_STATUSES, MERCATO_EXCLUDED_ITEM_STATUSES,
 } from './stock-ledger.service.js';
 import * as repo from './stock-ledger.repository.js';
@@ -132,6 +132,7 @@ async function signatureOf(writeId, files, since) {
 }
 
 const lastSig = new Map();   // writeId → بصمة آخر مزامنة ناجحة
+const separatedOnce = new Set(); // دفاتر فُحص افتتاحيها المدموج منذ تشغيل الخادم
 const inflight = new Map();  // writeId → Promise (منع مزامنتين متوازيتين لنفس الدفتر)
 
 /**
@@ -141,6 +142,11 @@ const inflight = new Map();  // writeId → Promise (منع مزامنتين م�
 export async function ensureSalesFlowsSynced({ readIds, writeId }, { force = false } = {}) {
   if (inflight.has(writeId)) return inflight.get(writeId);
   const p = (async () => {
+    for (const id of new Set([writeId, ...readIds])) {
+      if (separatedOnce.has(id)) continue;
+      try { await separateMergedBaselines(id); separatedOnce.add(id); }
+      catch (err) { console.error('[stock-ledger] separate merged baselines failed', err); }
+    }
     const files = await scopeFiles(readIds, writeId);
     const since = await earliestBaseline(writeId);
     const sig = await signatureOf(writeId, files, since);

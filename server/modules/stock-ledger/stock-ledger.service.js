@@ -182,7 +182,15 @@ export function matchWarehouse(name, region, { linkByKey, existing, registry = n
   if (!nk) return { status: 'new', key };
 
   const link = linkByKey.get(key);
-  if (link?.warehouseId) return { status: 'linked', key, warehouseId: link.warehouseId };
+  if (link?.warehouseId) {
+    // رابط قديم إلى مذخر محافظة أخرى لا يغلب مذخراً قائماً بنفس الاسم والمنطقة حرفياً
+    const prov = provinceOfRegion(region);
+    const target = existing.find(w => w.id === link.warehouseId);
+    const own = !regionIsHint && prov && target && (provinceOfRegion(target.region) ?? 'بغداد') !== prov
+      ? existing.find(w => whKey(w.name) === nk && regKey(w.region) === regKey(region)) : null;
+    if (own) return { status: 'exact', key, warehouseId: own.id };
+    return { status: 'linked', key, warehouseId: link.warehouseId };
+  }
   if (link) {
     // «مذخر مختلف» (رابط بلا مذخر): الاستيعاب أنشأ له مذخراً بنفس الاسم+المنطقة — هو
     // المقصود. بلا هذا كان المتبقي والمبيع التلقائي يعدّانه غير مطابَق فيظهر «—».
@@ -322,6 +330,87 @@ export async function saveWarehouseNameLinks(userId, links) {
 }
 
 /**
+ * عمودان مختلفان (اسم+منطقة) في ملف ستوك واحد = مذخران مختلفان: «سنايا» الحارثية ح
+ * و«سنايا» الحلة. يُعيد الأعمدة التي يجب فصلها عن المذخر الذي التقت عليه مع غيرها.
+ * يبقى على المذخر: المطابق حرفياً (اسم+منطقة)، ثم نفس المنطقة، ثم نفس المحافظة، ثم الأول.
+ * عمود ربطه المستخدم صراحةً بمذخر من نفس المحافظة يبقى مدموجاً (قراره).
+ *
+ * @param {{key:string,name:string,region:string,w:{name:string,region:string}}[]} cols w = المذخر الحالي (نفس الكائن للملتقين)
+ */
+export function columnsToSeparate(cols, linkByKey = new Map()) {
+  const byW = new Map();
+  for (const c of cols) { if (!byW.has(c.w)) byW.set(c.w, []); byW.get(c.w).push(c); }
+  const prov = (r) => provinceOfRegion(r) ?? 'بغداد';
+  const out = [];
+  for (const [w, list] of byW) {
+    if (list.length < 2) continue;
+    const rank = (c) => (regKey(c.region) === regKey(w.region) ? (whKey(c.name) === whKey(w.name) ? 3 : 2)
+      : prov(c.region) === prov(w.region) ? 1 : 0);
+    const keeper = list.reduce((a, b) => (rank(b) > rank(a) ? b : a));
+    for (const c of list) {
+      if (c === keeper) continue;
+      if (linkByKey.get(c.key)?.warehouseId && prov(c.region) === prov(w.region)) continue;
+      out.push(c);
+    }
+  }
+  return out;
+}
+
+/**
+ * يفصل الستوك الافتتاحي المدموج خطأً في دفتر قائم (استيرادات سابقة لحارس المحافظة):
+ * يعيد قراءة ملف الستوك المصدر ويقابل صفوفه بحركات الدفعة بالترتيب (الاستيعاب يُدرجها
+ * بنفس ترتيب الملف)؛ إن لم تتطابق الكميات كلها صفاً بصف لا يُلمس شيء.
+ * @returns {Promise<number>} عدد الأعمدة المفصولة
+ */
+export async function separateMergedBaselines(userId) {
+  const [batches, warehouses, links] = await Promise.all([
+    prisma.stockMovementBatch.findMany({ where: { userId, kind: 'baseline', sourceFileId: { not: null } }, select: { id: true, sourceFileId: true } }),
+    repo.getWarehouses(userId),
+    prisma.warehouseNameLink.findMany({ where: { userId }, select: { fromKey: true, warehouseId: true } }),
+  ]);
+  const byId = new Map(warehouses.map(w => [w.id, w]));
+  const linkByKey = new Map(links.map(l => [l.fromKey, l]));
+  let separated = 0;
+  for (const b of batches) {
+    const file = await prisma.salesDataFile.findUnique({ where: { id: b.sourceFileId } });
+    if (!file) continue;
+    const rows = flattenStockMatrix(file).filter(r => whKey(r.warehouse));
+    const moves = await prisma.stockMovement.findMany({
+      where: { batchId: b.id }, select: { id: true, qty: true, warehouseId: true }, orderBy: { id: 'asc' },
+    });
+    if (!moves.length) continue;
+    if (moves.length !== rows.length || moves.some((m, i) => Number(m.qty) !== Number(rows[i].qty))) {
+      console.log(`[stock-ledger] separate: batch=${b.id} skipped (file changed since import)`);
+      continue;
+    }
+    const cols = new Map(); // key ← عمود + حركاته
+    let consistent = true;
+    rows.forEach((r, i) => {
+      const key = warehouseLinkKey(r.warehouse, r.region);
+      if (!cols.has(key)) cols.set(key, { key, name: r.warehouse, region: r.region, w: byId.get(moves[i].warehouseId), ids: [] });
+      const c = cols.get(key);
+      if (!c.w || c.w.id !== moves[i].warehouseId) consistent = false;
+      c.ids.push(moves[i].id);
+    });
+    if (!consistent) { console.log(`[stock-ledger] separate: batch=${b.id} skipped (rows do not line up)`); continue; }
+    for (const c of columnsToSeparate([...cols.values()], linkByKey)) {
+      const nameKey = whKey(c.name), rKey = regKey(c.region);
+      const own = await prisma.stockWarehouse.upsert({
+        where: { userId_regionKey_nameKey: { userId, regionKey: rKey, nameKey } },
+        update: {},
+        create: { userId, name: String(c.name).trim(), nameKey, region: String(c.region ?? '').trim() || 'غير محدد', regionKey: rKey },
+      });
+      if (own.id === c.w.id) continue;
+      await prisma.stockMovement.updateMany({ where: { id: { in: c.ids }, batchId: b.id }, data: { warehouseId: own.id } });
+      console.log(`[stock-ledger] separate: batch=${b.id} «${c.name}|${c.region}» ${c.w.id} -> ${own.id} rows=${c.ids.length}`);
+      separated++;
+    }
+  }
+  if (separated) await recomputeBalances(userId);
+  return separated;
+}
+
+/**
  * قاموس مذاخر قابل للتوسع أثناء الاستيراد.
  * المطابقة (matchWarehouse): رابط محفوظ ← تطابق تام ← اسم تام ووحيد بغضّ النظر
  * عن المنطقة ← تشابه (داخل نفس المنطقة ثم عبر كل المناطق) ← إنشاء جديد.
@@ -391,6 +480,28 @@ export function makeWarehouseResolver(existing, userId, links = [], registry = n
     return pending;
   }
 
+  /** أعمدة ملف ستوك واحد: لا يلتقي عمودان مختلفان على مذخر واحد (columnsToSeparate) */
+  function separateColumns(rows) {
+    const cols = new Map();
+    for (const r of rows) {
+      const key = warehouseLinkKey(r.warehouse, r.region);
+      if (cols.has(key)) continue;
+      const w = resolve(r.warehouse, r.region);
+      if (w) cols.set(key, { key, name: r.warehouse, region: r.region, w });
+    }
+    for (const c of columnsToSeparate([...cols.values()], linkByKey)) {
+      const nk = whKey(c.name), rk = regKey(c.region);
+      let own = pool.find(w => w !== c.w && whKey(w.name) === nk && regKey(w.region) === rk);
+      if (!own) {
+        own = { id: null, userId, name: String(c.name).trim(), nameKey: nk, region: String(c.region ?? '').trim() || 'غير محدد', regionKey: rk };
+        pool.push(own);
+        toCreate.push(own);
+        created.push({ name: own.name, region: own.region, suggestions: [] });
+      }
+      cache.set(c.key, own);
+    }
+  }
+
   /** ينشئ المذاخر الجديدة في قاعدة البيانات، ويحفظ تصحيحات المنطقة الذاتية */
   async function flush() {
     for (const w of toCreate) {
@@ -410,7 +521,7 @@ export function makeWarehouseResolver(existing, userId, links = [], registry = n
     }
   }
 
-  return { resolve, flush, report: () => ({ fuzzyLinked, created, healed: [...toHeal.values()].map(w => ({ name: w.name, region: w.region })) }) };
+  return { resolve, separateColumns, flush, report: () => ({ fuzzyLinked, created, healed: [...toHeal.values()].map(w => ({ name: w.name, region: w.region })) }) };
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -661,6 +772,7 @@ export async function ingestRows({ userId, kind, name, movementDate, sourceFileI
     return linked;
   }
 
+  if (direction === 'baseline') wh.separateColumns(rows);
   const prepared = [];
   for (const r of rows) {
     const w = wh.resolve(r.warehouse, r.region);
