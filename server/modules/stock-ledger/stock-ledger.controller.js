@@ -7,7 +7,7 @@ import {
   buildAlerts, removeBatch, recomputeBalances, resolveBalanceTeams,
   classifyMovementRows, classifyBaselineFromStockFile,
   saveWarehouseNameLinks, saveItemLinks, saveStockCompanyNameLinks,
-  remainingForStockFile,
+  remainingForStockFile, attachBaselineOrigins,
 } from './stock-ledger.service.js';
 import {
   getWarehouses, getBatches, getBatchById, getBalances, getPairHistory, prisma,
@@ -171,8 +171,9 @@ export async function pairHistory(req, res) {
     if (!Number.isInteger(warehouseId) || !itemKey) {
       return res.status(400).json({ success: false, error: 'معطيات ناقصة' });
     }
-    const { readIds } = await resolveLedgerScope(req.user);
-    const rows = await getPairHistory({ userIds: readIds, warehouseId, itemKey });
+    const { readIds, writeId } = await resolveLedgerScope(req.user);
+    let rows = await getPairHistory({ userIds: readIds, warehouseId, itemKey });
+    try { rows = await attachBaselineOrigins(rows, writeId); } catch (e) { console.error('[stock-ledger] baseline origins', e); }
     res.json({ success: true, data: rows });
   } catch (err) { fail(res, err); }
 }

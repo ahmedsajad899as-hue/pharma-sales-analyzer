@@ -175,7 +175,12 @@ export function matchBaselineItemKey(itemKey, baselineKeys) {
     const [short, long] = b.length < c.length ? [b, c] : [c, b];
     if (short.length >= 5 && long.startsWith(short) && !(/\p{N}/u.test(short[short.length - 1]) && /\p{N}/u.test(long[short.length]))) hits.push(k);
   }
-  return hits.length === 1 ? hits[0] : itemKey;
+  if (hits.length) return hits.length === 1 ? hits[0] : itemKey;
+  // «AMOKLAVIN BID 1000MG 10TAB» = «AMOKLAVIN 1000MG 10TAB»: BID تكرار جرعة لا ايتم آخر
+  const noBid = (s) => compactKey(normalizeItemKey(s).replace(/(^|\s)bid(?=\s|$)/g, ' '));
+  const nc = noBid(itemKey);
+  const bidHits = [...baselineKeys].filter(k => noBid(k) === nc);
+  return bidHits.length === 1 ? bidHits[0] : itemKey;
 }
 
 async function rebuild(writeId, files, since) {

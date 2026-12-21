@@ -147,6 +147,11 @@ function looksLikeBadRegion(region) {
   return false;
 }
 
+/** مفتاح الاسم بلا الكلمات العامة («الدواء»، «للأدوية») — فارغ إن لم يبقَ غيرها */
+const GENERIC_WH_WORDS = new Set(['دواء', 'ادويه', 'للادويه', 'لادويه'].map(w => whKey(w)));
+const warehouseCoreKey = (s) => whKey(s).split(/\s+/)
+  .filter(w => w && !GENERIC_WH_WORDS.has(w) && !GENERIC_WH_WORDS.has(w.replace(/^ال/, ''))).join(' ');
+
 const WAREHOUSE_ASK_FLOOR = 0.5; // أدنى نقاط تشابه يُعتَد بها كمرشّح يُعرض للمستخدم
 
 /**
@@ -243,6 +248,15 @@ export function matchWarehouse(name, region, { linkByKey, existing, registry = n
   }
 
   const fuzzyName = stripped || name;
+  // «سنايا الدواء - بغداد» = «سنايا»: الفرق كلمة عامة فقط. بلا هذا يتعادل بالتشابه مع
+  // «مصدر الدواء» (الكلمة المشتركة هي العامة نفسها) فيصير «ask» ويسقط المبيع بصمت.
+  const core = warehouseCoreKey(fuzzyName);
+  if (core.length >= 3) {
+    const cHits = existing.filter(w => warehouseCoreKey(w.name) === core);
+    const cReg = cHits.filter(w => regKey(w.region) === rk);
+    const pick = cHits.length === 1 ? cHits[0] : cReg.length === 1 ? cReg[0] : byHint(cHits);
+    if (pick) return { status: 'high', key, warehouseId: pick.id };
+  }
   const sameRegionPool = rk ? existing.filter(w => regKey(w.region) === rk) : existing;
   let cands = scoreWarehouseCandidates(fuzzyName, sameRegionPool);
   if (cands.length === 0 && rk) cands = scoreWarehouseCandidates(fuzzyName, existing);
@@ -732,6 +746,43 @@ export async function readStockFileRows(userId, salesDataFileId) {
   const rows = flattenStockMatrix(file);
   if (!rows.length) throw new Error('لم يُعثر على كميات في هذا الملف');
   return { file, rows };
+}
+
+/**
+ * مصدر كل حركة افتتاحية داخل ملف الستوك: اسم العمود (المذخر) والايتم كما كُتبا —
+ * يفسّر ظهور رقمين افتتاحيين لنفس الايتم والمذخر (سطران/عمودان التقيا على مفتاح واحد).
+ * قراءة فقط؛ يُضيف origin للحركة متى عُرف.
+ */
+export async function attachBaselineOrigins(moves, ledgerId) {
+  const base = moves.filter(m => m.direction === 'baseline' && m.batch?.sourceFileId);
+  if (!base.length) return moves;
+  const files = await prisma.salesDataFile.findMany({ where: { id: { in: [...new Set(base.map(m => m.batch.sourceFileId))] } } });
+  const ctx = await loadItemCtx(ledgerId);
+  const origins = new Map(); // movementId → {warehouse, region, itemName}
+  for (const f of files) {
+    const mine = base.filter(m => m.batch.sourceFileId === f.id);
+    const qtys = new Set(mine.map(m => m.qty));
+    const pool = [];
+    for (const r of flattenStockMatrix(f)) {
+      if (!qtys.has(r.qty)) continue;
+      let ik = normalizeItemKey(r.itemName);
+      if (ik !== mine[0].itemKey) {
+        const x = await resolveItemName(r.itemName, ctx);
+        if (x?.canonicalItem && ['alias', 'exact', 'high'].includes(x.confidence)) ik = normalizeItemKey(x.canonicalItem.name);
+      }
+      if (ik === mine[0].itemKey) pool.push(r);
+    }
+    for (const m of mine) {
+      const hits = pool.filter(r => r.qty === m.qty);
+      // نفس اسم المذخر أولاً، وإلا مرشّح وحيد فقط — لا تخمين
+      const same = hits.filter(r => whKey(r.warehouse) === whKey(m.warehouse?.name) && regKey(r.region) === regKey(m.warehouse?.region));
+      const hit = same[0] ?? (hits.length === 1 ? hits[0] : null);
+      if (!hit) continue;
+      pool.splice(pool.indexOf(hit), 1);
+      origins.set(m.id, { warehouse: hit.warehouse, region: hit.region, itemName: hit.itemName });
+    }
+  }
+  return moves.map(m => (origins.has(m.id) ? { ...m, origin: origins.get(m.id) } : m));
 }
 
 /** معاينة تطابق الستوك الافتتاحي من ملف Stock موجود — قبل الحفظ، بلا لمس قاعدة البيانات.

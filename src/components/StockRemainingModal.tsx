@@ -15,9 +15,12 @@ export interface RemainingCell {
   w: number; k: string; wn: string; rg: string; // warehouseId / itemKey / اسم المذخر / المنطقة
 }
 
+/** عمود المذخر والايتم كما كُتبا في ملف الستوك (للافتتاحي) */
+interface MoveOrigin { warehouse: string; region: string; itemName: string }
+
 interface Movement {
   id: number; qty: number; direction: 'baseline' | 'in' | 'out'; movementDate: string;
-  batch: { id: number; name: string; kind: string }; rawRow?: string | null;
+  batch: { id: number; name: string; kind: string }; rawRow?: string | null; origin?: MoveOrigin;
 }
 
 const KIND: Record<Movement['direction'], { label: string; badge: string }> = {
@@ -32,8 +35,9 @@ const fmtDate = (v: string) => { const d = new Date(v); return isNaN(+d) ? '—'
 const parseRaw = (m: { rawRow?: string | null }) => { try { return m.rawRow ? JSON.parse(m.rawRow) : null; } catch { return null; } };
 
 /** مصدر حركة مختصر: الصيدلية · المنطقة · ميركاتو/لكوديشن/المكتب — بلا رقم فاتورة ولا اسم ملف */
-export function movementSourceShort(m: { rawRow?: string | null; batch?: { name: string } | null }): string {
+export function movementSourceShort(m: { rawRow?: string | null; batch?: { name: string } | null; origin?: MoveOrigin }): string {
   const r = parseRaw(m);
+  if (m.origin) return `${m.batch?.name ?? ''} · عمود «${m.origin.warehouse}» · ${m.origin.itemName}`;
   if (!r?.auto) return m.batch?.name ?? '';
   const file = String(r.file ?? '');
   const src = r.src === 'condition' || /لكوديشن|كوديشن/.test(file) ? 'لكوديشن'

@@ -85,7 +85,10 @@ export async function getPairHistory({ userIds, warehouseId, itemKey }) {
   return prisma.stockMovement.findMany({
     where: { ...ownerWhere(userIds), warehouseId, itemKey },
     orderBy: [{ movementDate: 'desc' }, { id: 'desc' }],
-    include: { batch: { select: { id: true, name: true, kind: true, uploadedAt: true } } },
+    include: {
+      batch: { select: { id: true, name: true, kind: true, uploadedAt: true, sourceFileId: true } },
+      warehouse: { select: { name: true, region: true } },
+    },
     take: 500,
   });
 }
