@@ -55,7 +55,7 @@ ${ds}
 - «الصيدليات الي اشترت» ⇒ channels:["office","mercato","condition"], buyerType:"pharmacy".
 - مبيعات عامة بلا تحديد ⇒ channels:["office"].
 - rep = المندوب التجاري المكتوب في الملف. sciRep = المندوب العلمي من فريق المستخدم: إن ذُكر اسم من قائمة العلميين أو طُلب مبيع العلميين استعمل filters.sciReps و/أو groupBy sciRep.
-- المبيع qty، الإرجاع returnQty، الصافي netQty. القيمة الافتراضية بالدولار valueUSD إن طُلبت قيمة/مبلغ.
+- المبيع qty، الإرجاع returnQty، الصافي netQty. القيمة الافتراضية بالدولار valueUSD إن طُلبت قيمة/مبلغ. مع netQty استعمل netValueUSD (لا valueUSD) كي تطابق القيمةُ الكمية.
 
 filters: { from:"YYYY-MM-DD", to:"YYYY-MM-DD", channels:[], buyerType:"warehouse"|"pharmacy"|null, items:[], companies:[], provinces:[], excludeProvinces:[], areas:[], warehouses:[], customers:[], reps:[], sciReps:[], doctors:[], specialties:[], feedbacks:[] }
 - الأشهر ← من أول يوم إلى آخر يوم. شهر بلا سنة = آخر مرة مرّ فيها هذا الشهر حتى اليوم. بلا مدة مذكورة لا تكتب from/to.
@@ -233,6 +233,8 @@ export async function runSection(user, section, ctx) {
   }
   if (f.companies?.includes('*')) delete f.companies;
   const { rows, population } = applyRowFilters(data.rows, data.population ?? null, section, basis, ctx.names, data.skip ?? []);
+  // عمود «آخر سحب/زيارة» يُضاف تلقائياً؛ «آخر تاريخ» بجانبه مكرّر ويحسب الإرجاع سحباً
+  if (section.includeZero && data.lastEver && section.measures.length > 1) section.measures = section.measures.filter(m => m !== 'lastDate');
   const table = aggregate(rows, section, { population, lastEver: data.lastEver ?? null });
   if (table.cut) basis.push(`⚠️ معروض أول ${table.rows.length} من ${table.totalRows} صف`);
   if (table.pivotOver) basis.push(`⚠️ ${table.pivotOver} عمود إضافي لم يُعرض (المجموع يشمله)`);
@@ -267,6 +269,11 @@ export async function executePlan(user, plan, ctx = null) {
   const notes = [];
   const wanted = Array.isArray(plan.sections) ? plan.sections.slice(0, 5) : [];
   const sections = wanted.map(s => normalizeSection(s, notes)).filter(s => s && (datasets.includes(s.dataset) || (notes.push(`${DATASETS[s.dataset].label} غير مفعّل لحسابك`), false)));
+  // صافي الكمية بجانب قيمة إجمالية = رقمان لا يتطابقان في الصف نفسه
+  for (const s of sections) {
+    const m = s.measures;
+    if (m.includes('netQty') && m.includes('valueUSD') && !m.includes('netValueUSD') && MEASURES.netValueUSD) m[m.indexOf('valueUSD')] = 'netValueUSD';
+  }
   if (!sections.length) return { status: 'unsupported', message: notes[0] || 'هذا الطلب خارج البيانات المتوفرة هنا.', options: [] };
 
   const cleanPlan = { title: String(plan.title || sections[0].title).slice(0, 100), format: ['excel', 'image', 'text'].includes(plan.format) ? plan.format : 'text', sections: JSON.parse(JSON.stringify(sections)) };
