@@ -879,5 +879,55 @@ check('منطقة الموديل غير المذكورة في سطر المذخ�
 }
 // [/1217]
 
+// [1221] دفعة «ذاكرة التصحيحات» 2026-12-21 (الحالات 135–151). ما غيّره المراجِع باختياره (139، 140 الكمية،
+// 144/145/137 حذف صنف) لا يُختبر كخطأ قراءة.
+{
+  const { isFeedbackText } = await import('../server/modules/orders/order-trigger.js');
+  const { brandDoseFallback } = await import('../server/modules/orders/orders.service.js');
+  const o = { formNumberQty: () => true };
+  const show = (s) => { const r = parseOrderText(s); return [r.header.pharmacy, r.header.warehouse, r.itemLines.map(l => { const p = parseItemLine(l, o); return p ? `${p.name}=${p.quantity}+${p.bonus ?? 0}` : `✗ ${l}`; })]; };
+  const T={151:'صيدلية الياسمين وداي حجر / مذخر سبأ\n100  gentaver 1amp',
+150:'ص.رعد شاكر محمود\nDydrofem 10mg\nالعدد 20\nBiogest 400mg supp.\nالعدد 10....بونص 30%\nتجهز ترانزيت عبر مذخر الاسطورة او جوان او الاتحاد \n@276243874361445 @145797060554797',
+149:'صيدلية دار التقوى \nLosapress 50/12.5 mg \nالعد. 10 \nLosapress 100/25mg \nالعدد 10 \nColastin L20mg \nالعدد 20  ( بونص 50‎%‎)\nتجهز من مذخر الرمادي الاهلي  او التميز او الاتحاد او الاسطورة \n@276243874361445',
+148:'صيدلية الفيحاء \nAmuklavin 625mg \nعدد 100\nمذخر دجله \n@229880172130377 \nيريدهن يوم 25 \nفخاف المذخر ما ساحب رتب الطلبيه على وكت حتى يوم 25 كبل ينزلن',
+147:'Ziver\nص جمال القمر\n20 قً\nساوة',146:'Genthaver\n100 p',
+145:'Melcam 15 mg\n50 قطعة\nPandev 40mg\n50 قطعة\nصيدلية ماهر عبد الامير شناوه\nمن مذخر الفرات',
+143:'Getamisin 80 mg  / 10 amp \n20 قطعة \nصيدلية الواحة/ قضاء الشطرة \nمذخر الفرات \n@229880172130377 \nابو طيبة  الغالي يريدوها باجر بأسرع وقت وي طلبية ال devit',
+142:'بعد موافقه دكتور ميثم البكاء \nعلى ماده daytrix وريدي \nتم سحب الماده من قبل صيدلية ديماس \n30 قطعه \nوكتابه الماده بالاسم \nمذخر الفرات',
+141:'بعد موافقه دكتور مصطفى سامر \nودكتور علي كريم \nعلى المادة sciomir \nتم سحب الماده من قبل الصيدلية \nانوار ذي قار \nعدد 10 \nمذخر دجله',
+140:'صيدلية احمد جاسم جودة \n\nCandexil 50\nتم السحب',139:'بليداسيز\n2ق\nصيدليه الغد\nمذخر دجله',
+138:'Potafast 50 mg\nازهار كامل\n5 قطع\nساوة',137:'صيدلية تبارك \nتم سحب \nAmuklavin 625mg \nعدد 50 \nAmuklavin 1g \nعدد 50 \nمذخر اللافندر \n@96658440372252',
+136:'د. محمد رحيم الركابي / صيدلية البحر \n\nبعد الكول العلمي والزيارة المزدوجة مع د. أمير \n\nتم توفير devit-3 50,000 عدد ٣ قطع  + Vazkor 5 mg عدد ٢ قطعة \nكتجربة للمواد سيتم المتابعة مع الصيدلية لتثبيت الآيتم .',
+135:'ص جوهرة الشهداء \nمذخر ا مزون \nAmoklavin es sus deva600/42\n10p'};
+  const E = {
+    151: ['الياسمين وداي حجر', 'سبأ', ['gentaver 1amp=100+0']],
+    150: ['رعد شاكر محمود', 'الاسطورة', ['Dydrofem 10mg=20+0', 'Biogest 400mg supp=10+3']],
+    149: ['دار التقوى', 'الرمادي الاهلي', ['Losapress 50/12.5 mg=10+0', 'Losapress 100/25mg=10+0', 'Colastin L20mg=20+10']],
+    148: ['الفيحاء', 'دجله', ['Amuklavin 625mg=100+0']],
+    147: ['جمال القمر', 'ساوة', ['Ziver=20+0']],
+    143: ['الواحة', 'الفرات', ['Getamisin 80 mg / 10 amp=20+0']],
+    142: ['ديماس', 'الفرات', ['daytrix وريدي=30+0']],
+    141: ['انوار ذي قار', 'دجله', ['sciomir=10+0']],
+    140: ['احمد جاسم جودة', null, ['Candexil=50+0']],
+    138: ['ازهار كامل', 'ساوة', ['Potafast 50 mg=5+0']],
+    137: ['تبارك', 'اللافندر', ['Amuklavin 625mg=50+0', 'Amuklavin 1g=50+0']],
+    136: ['البحر', null, ['devit-3 50000=3+0', 'Vazkor 5 mg=2+0']],
+    135: ['جوهرة الشهداء', 'امزون', ['Amoklavin es sus deva 600/42=10+0']],
+  };
+  for (const [k, e] of Object.entries(E)) {
+    check(`1221 #${k}`, show(T[k]), e);
+    check(`1221 #${k} طلبية لا فيدباك`, isFeedbackText(T[k]), false);
+  }
+  check('1221 «تم سحب» وحدها ليست منطقة', parseOrderText(T[137]).header.area, null);
+  check('1221 صنف عربي بكميته تحت صنف لاتيني مع «ص» يبقى صنفاً', show('ص النور\nPotafast 50 mg\nديدروفوم\n30 ق')[2], ['✗ Potafast 50 mg', 'ديدروفوم=30+0']);
+  check('1221 «Amoklavin 10p + bonus 2p» لا يُقسم', show('ص النور\nAmoklavin 10p + bonus 2p')[2].length, 1);
+  check('1221 مذخر اوزون بخطأ إملائي ما زال يُعرف', parseOrderText('ص النور\nZiver 10p\nمذخر اوزن').header.warehouse, 'اوزون');
+  const link = (n, names) => brandDoseFallback(n, names.map((name, id) => ({ id, name })))?.canonicalItem?.name ?? null;
+  check('1221 gentaver 1amp', link('gentaver 1amp', ['Genthaver 80mg 2ml 5 amp', 'Genthaver 80mg 2ml 1 amp']), 'Genthaver 80mg 2ml 1 amp');
+  check('1221 Amoklavin 600/42', link('Amoklavin es sus deva 600/42', ['AMOKLAVIN BID 625 500 125MG 10CAP', 'AMOKLAVIN BID 457MG SYRUP', 'AMOKLAVIN BID 1000MG 10TAB', 'Amoklavin ES 600/42.9 mg 100ml SUSP']), 'Amoklavin ES 600/42.9 mg 100ml SUSP');
+  check('1221 Colastin L20mg', link('Colastin L20mg', ['COLASTIN - L 20 MG 30FILM TAB', 'COLASTIN - L 10 MG 30FILM TAB']), 'COLASTIN - L 20 MG 30FILM TAB');
+}
+// [/1221]
+
 console.log(failed ? `\n✗ ${failed} فشل` : '\n✓ كلها ناجحة');
 process.exit(failed ? 1 : 0);
