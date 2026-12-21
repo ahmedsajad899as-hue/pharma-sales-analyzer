@@ -22,7 +22,7 @@ import {
   loadResolutionContext, resolveItemName,
 } from '../../lib/itemResolver.js';
 import { areSimilar, similarity } from '../../lib/fuzzyMatch.js';
-import { flattenStockMatrix, asArray, detectItemNameCol } from '../../lib/stockMatrix.js';
+import { flattenStockMatrix, asArray, detectItemNameCol, matrixQty } from '../../lib/stockMatrix.js';
 import { isPlaceholderCompanyValue } from '../../lib/companyResolver.js';
 import { getAllCompanies } from '../sales/sales.repository.js';
 import { resolveStockScope, makeBalanceScopeFilter } from '../../lib/stockScope.js';
@@ -177,7 +177,13 @@ export function matchWarehouse(name, region, { linkByKey, existing, registry = n
   if (!nk) return { status: 'new', key };
 
   const link = linkByKey.get(key);
-  if (link) return { status: 'linked', key, warehouseId: link.warehouseId ?? null };
+  if (link?.warehouseId) return { status: 'linked', key, warehouseId: link.warehouseId };
+  if (link) {
+    // «مذخر مختلف» (رابط بلا مذخر): الاستيعاب أنشأ له مذخراً بنفس الاسم+المنطقة — هو
+    // المقصود. بلا هذا كان المتبقي والمبيع التلقائي يعدّانه غير مطابَق فيظهر «—».
+    const own = existing.find(w => whKey(w.name) === nk && regKey(w.region) === regKey(region));
+    return own ? { status: 'exact', key, warehouseId: own.id } : { status: 'linked', key, warehouseId: null };
+  }
 
   // نفس الاسم في محافظتين (الناقوس بغداد ≠ الناقوس تكريت): صف معروف المحافظة لا
   // يُطابَق إلا مذاخر نفس المحافظة. منطقة مذخر غير معروفة تُعدّ بغداد (ملفات
@@ -1104,9 +1110,12 @@ export async function remainingForStockFile({ fileOwnerId, ledger, balances, sal
 
   const [existing, links] = await Promise.all([
     repo.getWarehouses(ledger.readIds),
-    prisma.warehouseNameLink.findMany({ where: { userId: { in: ledger.readIds } }, select: { fromKey: true, warehouseId: true } }),
+    prisma.warehouseNameLink.findMany({ where: { userId: { in: ledger.readIds } }, select: { fromKey: true, warehouseId: true, userId: true } }),
   ]);
-  const linkByKey = new Map(links.map(l => [l.fromKey, l]));
+  // عدة دفاتر: رابط دفتر الكتابة يغلب روابط بقية الدفاتر
+  const linkByKey = new Map([
+    ...links.filter(l => l.userId !== ledger.writeId), ...links.filter(l => l.userId === ledger.writeId),
+  ].map(l => [l.fromKey, l]));
   const byId = new Map(existing.map(w => [w.id, w]));
   const registry = await loadRegistryForUser(ledger.writeId ?? fileOwnerId);
 
@@ -1125,6 +1134,14 @@ export async function remainingForStockFile({ fileOwnerId, ledger, balances, sal
     const k = whKey(b.warehouse.name) + '|' + regKey(b.warehouse.region) + '|' + b.itemKey;
     const prev = bal.get(k);
     if (!prev || new Date(b.openingAt ?? 0) > new Date(prev.openingAt ?? 0)) bal.set(k, b);
+  }
+
+  // عمود لم يُطابَق، أو طوبق مذخراً بلا أي رصيد ⟵ المذخر الذي يحمل اسم العمود ومنطقته حرفياً
+  const whWithBal = new Set(balances.map(b => whKey(b.warehouse.name) + '|' + regKey(b.warehouse.region)));
+  for (const col of areaCols) {
+    if (!col?.key || whWithBal.has(colWh.get(col.key))) continue;
+    const own = whKey(col.label) + '|' + regKey(col.region);
+    if (whWithBal.has(own)) colWh.set(col.key, own);
   }
 
   const ctx = await loadItemCtx(ledger.writeId ?? fileOwnerId);
@@ -1158,5 +1175,12 @@ export async function remainingForStockFile({ fileOwnerId, ledger, balances, sal
     }
     if (Object.keys(out).length) cells[name] = out;
   }
-  return { cells, matchedCols: colWh.size, totalCols: areaCols.length };
+
+  // أعمدة بلا أي رقم متبقٍّ — تُعرض للمستخدم مع السبب بدل «—» صامتة
+  const filled = new Set(Object.values(cells).flatMap(c => Object.keys(c)));
+  const emptyCols = areaCols.filter(c => c?.key && !filled.has(c.key)).map(c => ({
+    label: String(c.label ?? ''), region: String(c.region ?? ''),
+    reason: !rows.some(r => matrixQty(r?.[c.key]) > 0) ? 'file-empty' : colWh.has(c.key) ? 'no-balance' : 'unmatched',
+  }));
+  return { cells, matchedCols: colWh.size, totalCols: areaCols.length, emptyCols };
 }

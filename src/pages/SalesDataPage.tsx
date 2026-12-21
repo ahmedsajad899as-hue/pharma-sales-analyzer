@@ -306,7 +306,7 @@ export default function SalesDataPage() {
   // ── «الرصيد المتبقي»: أرقام الخانات تُستبدل بالمتبقي من دفتر رصيد المذاخر ──
   // (الافتتاحي + التعزيز − المبيع) لنفس الايتم والمذخر؛ الضغط على خانة يعرض التفاصيل.
   const [showRemaining, setShowRemaining] = useState(false);
-  const [remData, setRemData] = useState<{ fileId: string; cells: Record<string, Record<string, RemainingCell>>; matchedCols: number; totalCols: number; hasLedger: boolean } | null>(null);
+  const [remData, setRemData] = useState<{ fileId: string; cells: Record<string, Record<string, RemainingCell>>; matchedCols: number; totalCols: number; hasLedger: boolean; emptyCols?: { label: string; region: string; reason: 'file-empty' | 'no-balance' | 'unmatched' }[] } | null>(null);
   const [remLoading, setRemLoading] = useState(false);
   const [remErr, setRemErr] = useState('');
   const [remDetail, setRemDetail] = useState<{ itemName: string; title: string; cells: RemainingCell[] } | null>(null);
@@ -1738,6 +1738,22 @@ table{border-collapse:collapse;width:100%}
                     : <>الأرقام = الرصيد المتبقي (الافتتاحي + التعزيز − المبيع) — اضغط أي رقم لعرض التفاصيل · طوبق {remData.matchedCols} من {remData.totalCols} مذخر{remData.matchedCols < remData.totalCols ? ' (غير المطابَق يظهر «—»)' : ''}</>}
                 </div>
               )}
+
+              {/* مذاخر معروضة بلا أي رصيد متبقٍّ — مع السبب */}
+              {remActive && remData?.hasLedger && (() => {
+                const shown = (remData.emptyCols ?? []).filter(c => selectedRegions.length === 0 || selectedRegions.includes(c.region));
+                if (!shown.length) return null;
+                const groups = ([
+                  ['file-empty', 'بلا كمية في ملف الستوك نفسه'],
+                  ['no-balance', 'لا رصيد له في دفتر «رصيد المذاخر»'],
+                  ['unmatched', 'اسمه غير مطابَق مع مذاخر الدفتر'],
+                ] as const).map(([k, label]) => ({ label, names: shown.filter(c => c.reason === k).map(c => c.label) })).filter(g => g.names.length);
+                return (
+                  <div style={{ marginBottom: 10, padding: '8px 12px', borderRadius: 10, fontSize: 12, fontWeight: 600, background: 'var(--c-bg)', color: 'var(--c-text-secondary)', border: '1px solid var(--c-border)' }}>
+                    مذاخر تظهر «—»: {groups.map(g => `${g.names.join('، ')} (${g.label})`).join(' · ')}
+                  </div>
+                );
+              })()}
 
               {/* ── MULTI-REGION STACKED VIEW ── */}
               {isMultiRegion && (
