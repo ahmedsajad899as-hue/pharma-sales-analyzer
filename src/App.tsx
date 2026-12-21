@@ -76,6 +76,7 @@ const _importWarehouseDispatch   = () => import('./pages/WarehouseDispatchPage')
 const _importWaChats             = () => import('./pages/WaChatsPage');
 const _importWaCampaigns         = () => import('./pages/WaCampaignsPage');
 const _importItemsCatalog        = () => import('./pages/ItemsCatalogManagePage');
+const _importRoleplay            = () => import('./pages/RoleplayPage');
 
 const DashboardPage       = lazyWithRetry(_importDashboard);
 const RepAnalysisPage     = lazyWithRetry(_importRepAnalysis);
@@ -120,6 +121,7 @@ const WarehouseDispatchPage   = lazyWithRetry(_importWarehouseDispatch);
 const WaChatsPage             = lazyWithRetry(_importWaChats);
 const WaCampaignsPage         = lazyWithRetry(_importWaCampaigns);
 const ItemsCatalogManagePage  = lazyWithRetry(_importItemsCatalog);
+const RoleplayPage            = lazyWithRetry(_importRoleplay);
 
 // Minimal spinner shown while a page chunk is loading
 function PageLoader() {
@@ -179,6 +181,7 @@ export type PageId =
   | 'wa-chats'
   | 'wa-campaigns'
   | 'items-catalog'
+  | 'roleplay'
   | 'bonus-sales'
   | 'account-builder'
   | 'aqdar-export'
@@ -781,6 +784,7 @@ function AppInner() {
     { id: 'wa-chats', node: <WaChatsPage /> },
     { id: 'wa-campaigns',       node: <WaCampaignsPage /> },
     { id: 'items-catalog',      node: <ItemsCatalogManagePage /> },
+    { id: 'roleplay',           node: <RoleplayPage /> },
   ];
 
   return (

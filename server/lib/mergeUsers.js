@@ -18,6 +18,11 @@ import { invalidateExternalNames } from './externalRepNames.js';
 // أعمدة تحمل معرّف مستخدم/مندوب بلا @relation في المخطط.
 // target: 'user' = users.id ، 'rep' = scientific_representatives.id
 const MANUAL_REFS = [
+  ['RoleplayCard', 'createdById', 'user'],
+  ['RoleplayCard', 'updatedById', 'user'],
+  ['RoleplayExam', 'createdById', 'user'],
+  ['RoleplayExamRep', 'userId', 'user'],
+  ['RoleplaySession', 'userId', 'user'],
   ['PharmacyAlias', 'userId', 'user'],
   ['OrderWarehouse', 'commercialRepId', 'user'],
   ['RegisteredClient', 'createdById', 'user'],

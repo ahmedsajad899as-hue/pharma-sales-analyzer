@@ -30,6 +30,7 @@
     "db:studio": "prisma studio",
     "db:generate": "prisma generate",
     "test:pharmacy-key": "node scripts/test-pharmacy-key.mjs",
+    "test:roleplay": "node scripts/test-roleplay.mjs",
     "test:client-registry": "node scripts/test-client-registry.mjs",
     "test:survey-duplicates": "node scripts/test-survey-duplicates.mjs",
     "test:survey-smart": "node scripts/test-survey-smart.mjs",

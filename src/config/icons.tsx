@@ -53,6 +53,7 @@ export const ICONS = {
   navWaChats: MessagesSquare,
   navWaCampaigns: Megaphone,
   navMotivation: Trophy,
+  navRoleplay: Stethoscope,
 
   // شيل عام
   chevronLeft: ChevronLeft,
@@ -166,6 +167,7 @@ export const NAV_ICON_BY_ID: Record<string, IconName> = {
   'wa-chats': 'navWaChats',
   'wa-campaigns': 'navWaCampaigns',
   'items-catalog': 'drug',
+  'roleplay': 'navRoleplay',
   'motivation': 'navMotivation',
 };
 

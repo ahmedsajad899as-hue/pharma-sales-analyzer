@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import PharmacyNetLoader, { MapScene, LOADER_CSS } from '../../components/PharmacyNetLoader';
 import PharmacyNetTubes, { TUBES_CSS } from '../../components/PharmacyNetTubes';
+import { DoctorOrb } from '../../components/roleplay/VisitStage';
+import '../RoleplayPage.css';
 import LoadingTrack, { type LoadStep } from '../../components/LoadingTrack';
 import { UI } from './OfficesPage';
 import { Toggle, ghost } from './saKit';
@@ -20,6 +22,13 @@ interface Motion {
   autoMs?: number;
   wide?: boolean;
 }
+
+// يحاكي صوتاً متناوباً: الطبيب ثم المندوب
+const fakeTalk = () => {
+  const t = performance.now() / 1000;
+  const wave = Math.abs(Math.sin(t * 9) * Math.sin(t * 2.3)) * 0.8;
+  return t % 6 < 3 ? { doctor: wave, rep: 0 } : { doctor: 0, rep: wave };
+};
 
 const MOTIONS: Motion[] = [
   {
@@ -44,6 +53,13 @@ const MOTIONS: Motion[] = [
     id: 'loading-track', title: 'شريط «من نقطة إلى نقطة»',
     where: 'خريطة مندوبي العراق — يتقدّم مع كل طلب يكتمل فعلاً',
     file: 'src/components/LoadingTrack.tsx', render: () => <LoadingTrackDemo />, loops: true,
+  },
+  {
+    id: 'roleplay-orb', title: 'الطبيب المتكلم',
+    where: 'محاكاة الزيارة — الحلقة الزرقاء تكبر مع صوت الطبيب والخضراء مع صوت المندوب',
+    file: 'src/components/roleplay/VisitStage.tsx',
+    render: () => <div style={{ display: 'grid', placeItems: 'center', padding: 60, background: '#0f1e35', borderRadius: 12 }}><DoctorOrb gender="male" levels={fakeTalk} /></div>,
+    loops: true,
   },
   {
     id: 'splash', title: 'شاشة الافتتاح ثلاثية الأبعاد',

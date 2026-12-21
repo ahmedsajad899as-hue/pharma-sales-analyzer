@@ -53,7 +53,7 @@ async function loadEditor(req, res) {
  * نطاق المستخدم: الشركات التي يرى ايتماتها/يضيف إليها، والايتمات التي يعدّلها.
  * itemIds = null ⇒ كل ايتمات الكتالوج في companyIds.
  */
-async function resolveScope(u) {
+export async function resolveScope(u) {
   const assigned = await prisma.userCompanyAssignment.findMany({
     where: { userId: u.id }, select: { companyId: true },
   });
@@ -76,7 +76,7 @@ async function resolveScope(u) {
   return { companyIds: [...companyIds], itemIds: null };
 }
 
-function itemWhere(scope) {
+export function itemWhere(scope) {
   return scope.itemIds
     ? { id: { in: scope.itemIds }, isTemp: false, scientificCompanyId: { not: null } }
     : { scientificCompanyId: { in: scope.companyIds }, isTemp: false };

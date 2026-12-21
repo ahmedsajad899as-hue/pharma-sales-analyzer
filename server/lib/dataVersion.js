@@ -26,6 +26,7 @@ const IGNORED = new Set([
   // سيرفي المندوب وقاعدة الزبائن: لا يقرأهما أي تقرير مخبّأ — وكان كل تصحيح اسم يعيد حساب التقارير كلها
   'RepFieldSurveyEntry', 'RepFieldSurveyConfirmation', 'RepSurveyNotSame', 'RegisteredClient', 'RegisteredClientRef', 'RegisteredClientName',
   'RegisteredClientLog', 'RegisteredDoctor', 'RegisteredDoctorRef',
+  'RoleplayCard', 'RoleplayExam', 'RoleplayExamRep', 'RoleplaySession',
   'SurveyAIAnalysis', 'SurveyExport', 'FilterPreset', 'YazenMatchRun', 'AiModelSetting',
 ]);
 const WRITE_ACTIONS = new Set([

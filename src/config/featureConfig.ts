@@ -66,6 +66,7 @@ export const NAV_ITEMS: NavItemDef[] = [
   { id: 'rep-followup',      labelAr: 'متابعة المندوبين',           icon: '🎯', roles: ['admin','manager','company_manager','team_leader','supervisor','office_manager','product_manager','commercial_supervisor','commercial_team_leader','office_employee','office_hr','scientific_rep'] },
   { id: 'wa-campaigns',      labelAr: 'حملات واتساب',               icon: '📣', roles: ['office_employee','office_manager','office_hr','admin'] },
   { id: 'items-catalog',     labelAr: 'الايتمات والأسعار',         icon: '💊', roles: ['company_manager','office_manager','office_hr','office_employee','product_manager','admin','manager'] },
+  { id: 'roleplay',          labelAr: 'محاكاة الزيارة',            icon: '🎭', roles: ['scientific_rep','team_leader','supervisor','company_manager','product_manager','office_manager','office_hr','office_employee','admin','manager'] },
   { id: 'motivation',       labelAr: 'التحفيز',                    icon: '🏆', roles: ['admin','manager','company_manager','team_leader','supervisor','office_manager','product_manager','commercial_supervisor','commercial_team_leader','office_employee','office_hr','scientific_rep'] },
 ];
 
@@ -110,6 +111,7 @@ export const FEATURE_PAGE_MAP: Record<string, string> = {
   wa_chats:           'wa-chats',
   wa_campaigns:       'wa-campaigns',
   items_catalog:      'items-catalog',
+  roleplay:           'roleplay',
 };
 
 // وصف كل صفحة يظهر للأدمن في شاشة المميزات
@@ -152,6 +154,7 @@ export const PAGE_DESCRIPTIONS: Record<string, string> = {
   'province-teams':    'صفحة فرق المحافظات — هيكلية المكاتب ذات التيم ليدر المشترك لكل محافظة: مندوب علمي لكل شركة (أو مندوب لشركتين بتقسيم الايتمات)، وحسبتان لكل مندوب: تغطية المحافظة من ملفات المكتب، ومبيع المندوب (ميركاتو واللكوديشن باسمه)',
   'wa-campaigns':      'صفحة حملات واتساب — موظف المكتب يرفع ملف إكسل (أسماء وأرقام) ويرسل عرضاً على ايتم بقالب تسويقي معتمد من Meta عبر رقم البوت الرسمي، ويتابع من وصلته وقرأها ومن ضغط «اطلب الآن» أو «إيقاف العروض». كل رسالة مدفوعة من Meta',
   'items-catalog':     'صفحة الايتمات والأسعار — مدير الشركة أو إدارة المكتب يعدّل ايتمات شركاته (الاسم، الاسم العلمي، الجرعة، الشكل، سعر المكتب، سعر المذخر، المسج العلمي) ويضيف ايتمات جديدة. التعديل يُكتب على كتالوج السوبر أدمن نفسه فيُعتمد عند الجميع فوراً، ويظهر في «تغييرات المناطق» عند السوبر أدمن',
+  'roleplay':          'محاكاة الزيارة — المندوب العلمي يزور طبيباً افتراضياً يتكلم معه بالصوت عن ايتم معيّن، ثم يأخذ تقييماً لكلامه ومعلوماته. المدير يكتب البطاقات العلمية ويرسل اختبارات ويرى نتائج فريقه. فعّلها للمندوبين ولمدرائهم معاً',
   'team-engagement':   'صفحة نشاط الفريق — متابعة مدى استخدام مدير الشركة ومدير المنتج والموارد البشرية وموظفي المكتب للتطبيق (مدير المكتب فقط)',
 };
 
@@ -355,6 +358,8 @@ export const OPT_IN_FEATURES: ReadonlySet<string> = new Set([
   'office_stock',
   // اسأل بياناتك (2026-12-21)
   'smart_ask',
+  // محاكاة الزيارة (2026-12-21)
+  'roleplay',
   // قاعدة المذاخر (2026-12-12)
   'warehouse_registry',
   // قاعدة الزبائن (2026-12-17)

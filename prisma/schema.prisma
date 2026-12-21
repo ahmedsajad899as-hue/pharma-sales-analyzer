@@ -4384,3 +4384,76 @@ model RepSurveyExtraArea {
   @@id([userId, areaId])
   @@map("rep_survey_extra_areas")
 }
+
+// ════════════════════════════════════════════════════════════════════════════
+// محاكاة الزيارة (role-play) — server/modules/roleplay. بلا علاقات: حذف ايتم أو مستخدم
+// يترك صفوفاً لا تُقرأ، واسم الايتم محفوظ في الجلسة نفسها.
+// ════════════════════════════════════════════════════════════════════════════
+// البطاقة العلمية لايتم الكتالوج — مرجع الطبيب الافتراضي والمُقيِّم. الشكل في cleanCard().
+model RoleplayCard {
+  itemId      Int      @id
+  data        Json
+  createdById Int?
+  updatedById Int?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@map("roleplay_cards")
+}
+
+// اختبار يحدده المدير لمندوبين
+model RoleplayExam {
+  id          Int       @id @default(autoincrement())
+  createdById Int
+  itemId      Int
+  itemName    String
+  specialty   String
+  persona     String
+  gender      String
+  difficulty  String
+  passScore   Int       @default(60)
+  note        String?
+  dueAt       DateTime?
+  createdAt   DateTime  @default(now())
+  cancelledAt DateTime?
+
+  @@index([createdById, createdAt])
+  @@map("roleplay_exams")
+}
+
+model RoleplayExamRep {
+  examId Int
+  userId Int
+
+  @@id([examId, userId])
+  @@index([userId])
+  @@map("roleplay_exam_reps")
+}
+
+model RoleplaySession {
+  id          Int       @id @default(autoincrement())
+  userId      Int
+  examId      Int? // فارغ = تدريب حر
+  itemId      Int
+  itemName    String
+  specialty   String
+  persona     String
+  gender      String
+  doctorName  String
+  voice       String?
+  difficulty  String
+  channel     String // voice | text
+  status      String    @default("active") // active | evaluating | done | failed (لم تبدأ/قصيرة، لا تُحسب) | eval_failed
+  outcome     String? // convinced | trial | not_convinced
+  transcript  Json?
+  durationSec Int       @default(0)
+  score       Int? // 0-100
+  evaluation  Json?
+  audioFile   String? // اسم الملف في private/roleplay — لا يُخدم إلا بمصادقة، ويُحذف بعد 30 يوماً
+  createdAt   DateTime  @default(now())
+  endedAt     DateTime?
+
+  @@index([userId, createdAt])
+  @@index([examId])
+  @@map("roleplay_sessions")
+}
