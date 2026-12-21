@@ -12,7 +12,7 @@
 
 import prisma from './prisma.js';
 import { normalizeItemKey } from './itemResolver.js';
-import { areSimilar } from './fuzzyMatch.js';
+import { areSimilar, normalizeStr, hasDifferentRoutes } from './fuzzyMatch.js';
 import { asArray, detectCompanyCol, detectItemNameCol } from './stockMatrix.js';
 
 /**
@@ -20,25 +20,52 @@ import { asArray, detectCompanyCol, detectItemNameCol } from './stockMatrix.js';
  * قد يتكرر كصفوف Item متعددة (كتالوج/مؤقت/لكل حساب) فالتوسيع بالاسم ضروري لالتقاطها كلها.
  */
 async function expandItemAssignments(assigns) {
-  if (!assigns.length) return { itemIds: null, itemNameKeys: null };
+  if (!assigns.length) return { itemIds: null, itemNameKeys: null, itemAliasKeys: null };
   const itemNameKeys = new Set(assigns.map(a => normalizeItemKey(a.item?.name || '')).filter(Boolean));
   const directIds = assigns.map(a => a.itemId);
-  if (!itemNameKeys.size) return { itemIds: [...new Set(directIds)], itemNameKeys };
-  const allItems = await prisma.item.findMany({ select: { id: true, name: true } });
+  if (!itemNameKeys.size) return { itemIds: [...new Set(directIds)], itemNameKeys, itemAliasKeys: new Set() };
+  const allItems = await prisma.item.findMany({ select: { id: true, name: true, scientificCompanyId: true, isTemp: true } });
   const matchingIds = allItems.filter(i => itemNameKeys.has(normalizeItemKey(i.name || ''))).map(i => i.id);
-  return { itemIds: [...new Set([...directIds, ...matchingIds])], itemNameKeys };
+  const itemIds = [...new Set([...directIds, ...matchingIds])];
+  return { itemIds, itemNameKeys, itemAliasKeys: await loadScopeAliasKeys(itemIds, itemNameKeys, allItems) };
+}
+
+/**
+ * مفاتيح الأسماء البديلة (ItemMergeRule) التي هدفها ايتم ضمن النطاق. ملف الستوك
+ * يكتب «DEVIT-3 50000 I.U Cap» والكتالوج «DEVIT 3 50.000IU 8CAP» — لا احتواء ولا
+ * تشابه كافٍ بينهما، فكان الصف يُحجب رغم وجود قاعدة توحيد محفوظة (2026-12-21).
+ * تُطابَق تماماً فقط (لا احتواء/تشابه): القواعد فيها أسماء قصيرة ونصوص حرة.
+ * وكما في resolveItemNameSync: اسم ايتم كتالوج قائم يسبق القاعدة، وقاعدة تخلط
+ * IM بـIV لا تُطبَّق.
+ */
+async function loadScopeAliasKeys(itemIds, itemNameKeys, allItems) {
+  const idSet = new Set(itemIds);
+  const nameById = new Map(allItems.map(i => [i.id, i.name || '']));
+  const catalogKeys = new Set(allItems.filter(i => i.scientificCompanyId && !i.isTemp).map(i => normalizeItemKey(i.name || '')));
+  const rules = await prisma.itemMergeRule.findMany({ select: { fromKey: true, toItemId: true, toName: true } });
+  const out = new Set();
+  for (const r of rules) {
+    if (!r.fromKey || catalogKeys.has(r.fromKey)) continue;
+    const alive = r.toItemId != null && nameById.has(r.toItemId);
+    const inScope = alive ? idSet.has(r.toItemId) : itemNameKeys.has(normalizeItemKey(r.toName || ''));
+    if (!inScope) continue;
+    const target = alive ? nameById.get(r.toItemId) : r.toName;
+    if (hasDifferentRoutes(r.fromKey, normalizeStr(target))) continue;
+    out.add(r.fromKey);
+  }
+  return out;
 }
 
 /**
  * نطاق ستوك المستخدم — كل بُعد null إن لم يكن مقيَّداً.
  * @param {number|null} userId
  * @returns {Promise<{
- *   itemIds: number[]|null, itemNameKeys: Set<string>|null,
+ *   itemIds: number[]|null, itemNameKeys: Set<string>|null, itemAliasKeys: Set<string>|null,
  *   companyIds: number[]|null, companyNameKeys: Set<string>|null,
  * }>}
  */
 export async function resolveStockScope(userId) {
-  const empty = { itemIds: null, itemNameKeys: null, companyIds: null, companyNameKeys: null };
+  const empty = { itemIds: null, itemNameKeys: null, itemAliasKeys: null, companyIds: null, companyNameKeys: null };
   if (!userId) return empty;
 
   const [stockItemAssigns, companyAssigns] = await Promise.all([
@@ -57,7 +84,7 @@ export async function resolveStockScope(userId) {
       where: { userId }, select: { itemId: true, item: { select: { name: true } } },
     });
   }
-  const { itemIds, itemNameKeys } = await expandItemAssignments(itemAssigns);
+  const { itemIds, itemNameKeys, itemAliasKeys } = await expandItemAssignments(itemAssigns);
 
   let companyIds = null, companyNameKeys = null;
   if (companyAssigns.length) {
@@ -65,7 +92,7 @@ export async function resolveStockScope(userId) {
     companyNameKeys = new Set(companyAssigns.map(a => normalizeItemKey(a.company?.name || '')).filter(Boolean));
   }
 
-  return { itemIds, itemNameKeys, companyIds, companyNameKeys };
+  return { itemIds, itemNameKeys, itemAliasKeys, companyIds, companyNameKeys };
 }
 
 /** هل النطاق بلا أي تقييد على الإطلاق — تفادي أي معالجة إضافية للحالة الشائعة */
@@ -124,7 +151,7 @@ export function makeBalanceScopeFilter(scope) {
     if (itemIdSet) {
       const byId = b.itemId != null && itemIdSet.has(b.itemId);
       // itemKey مُطبَّع بنفس normalizeItemKey المستعمل في بناء itemNameKeys
-      const byKey = !!scope.itemNameKeys?.has(b.itemKey);
+      const byKey = !!(scope.itemNameKeys?.has(b.itemKey) || scope.itemAliasKeys?.has(b.itemKey));
       if (!byId && !byKey && !matchesNameScope(b.itemName, scope.itemNameKeys)) return false;
     }
     if (scope.companyNameKeys?.size && !matchesNameScope(b.companyName ?? '', scope.companyNameKeys)) return false;
@@ -152,7 +179,8 @@ export function filterStockMatrixRows(rows, fixedCols, scope) {
   const companyCol = detectCompanyCol(fixedCols);
 
   return rows.filter(row => {
-    const itemOk = matchesNameScope(String(row?.[itemCol] ?? '').trim(), scope.itemNameKeys);
+    const rawItem = String(row?.[itemCol] ?? '').trim();
+    const itemOk = !!scope.itemAliasKeys?.has(normalizeItemKey(rawItem)) || matchesNameScope(rawItem, scope.itemNameKeys);
     const companyOk = matchesNameScope(String(row?.[companyCol] ?? '').trim(), scope.companyNameKeys);
     return itemOk && companyOk;
   });
