@@ -57,6 +57,7 @@
     "test:short-item-name": "node scripts/test-short-item-name.mjs",
     "test:province-area-match": "node scripts/test-province-area-match.mjs",
     "test:marketer-names": "node scripts/test-marketer-names.mjs",
+    "test:smart-query": "node scripts/test-smart-query.mjs",
     "test:office-stock": "node scripts/test-office-stock.mjs",
     "test:condition-area-guard": "node scripts/test-condition-area-guard.mjs"
   },

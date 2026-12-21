@@ -43,7 +43,7 @@ const isBaghdadName = (s) => normArName(s) === 'بغداد';
  *
  * مشتركة بين /overall-teams (شرائح الفلترة) و/overall (تجميع «محافظة × شركة»).
  */
-async function loadOfficeTeams(userId) {
+export async function loadOfficeTeams(userId) {
   if (!userId) return [];
   const viewer = await prisma.user.findUnique({ where: { id: userId }, select: { officeId: true } });
   if (viewer?.officeId == null) return [];

@@ -53,12 +53,12 @@ function pickBy(raw, test) {
 const num = (v) => { const n = parseFloat(String(v ?? '').replace(/,/g, '')); return Number.isFinite(n) ? n : 0; };
 
 /** كمية البونص من الصف الخام — البونص يخرج من المذخر فعلاً كالكمية المدفوعة */
-function bonusOf(raw) {
+export function bonusOf(raw) {
   return Math.max(0, num(pickBy(raw, k =>
     (k.includes('بونص') || k === 'bonus' || k.includes('مجاني') || k.includes('مجانيه'))
     && !k.includes('سعر') && !k.includes('قيم') && !k.includes('مبلغ'))));
 }
-const orderNoOf = (raw) => pickBy(raw, k => (k.includes('رقم') && (k.includes('طلبي') || k.includes('فاتور'))) || k === 'invoicenumber');
+export const orderNoOf = (raw) => pickBy(raw, k => (k.includes('رقم') && (k.includes('طلبي') || k.includes('فاتور'))) || k === 'invoicenumber');
 const orderStatusOf = (raw) => pickBy(raw, k => k.includes('حاله') && k.includes('طلبي') && !k.includes('ماده'));
 const itemStatusOf = (raw) => pickBy(raw, k => k.includes('حاله') && k.includes('ماده'));
 const regionOf = (raw) => pickBy(raw, k => k === 'المدينه' || k === 'المحافظه' || k === 'province' || k === 'city');

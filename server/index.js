@@ -104,6 +104,7 @@ import { userRouter as clientRegistryRoutes, saRouter as clientRegistrySaRoutes 
 import { removeBaselineForDeletedStockFile } from './modules/stock-ledger/stock-ledger.service.js';
 import stockFlowRoutes           from './modules/stock-flow/stock-flow.routes.js';
 import officeStockRoutes         from './modules/office-stock/office-stock.routes.js';
+import smartAskRoutes           from './modules/smart-ask/smart-ask.routes.js';
 import telegramRoutes            from './modules/telegram/telegram.routes.js';
 import telegramLinksRoutes       from './modules/telegram/telegram-links.routes.js';
 import { resumeInterruptedOrders } from './modules/telegram/telegram.service.js';
@@ -1616,6 +1617,7 @@ app.use('/api/warehouse-registry', warehouseRegistryRoutes);
 app.use('/api/client-registry',   clientRegistryRoutes);
 app.use('/api/stock-flow',        stockFlowRoutes);
 app.use('/api/office-stock',      officeStockRoutes);
+app.use('/api/smart-ask',         smartAskRoutes);
 app.use('/api/telegram',          telegramRoutes);
 app.use('/api/orders',            ordersRoutes);
 app.use('/api/viber',             viberRoutes);

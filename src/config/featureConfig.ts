@@ -42,6 +42,7 @@ export const NAV_ITEMS: NavItemDef[] = [
   { id: 'stock-flow',        labelAr: 'تحريك المذاخر',            icon: '🔀', roles: [] },
   { id: 'warehouse-registry', labelAr: 'قاعدة المذاخر',           icon: '🏪', roles: ['office_employee'] },
   { id: 'client-registry',    labelAr: 'قاعدة الزبائن',           icon: '📇', roles: ['office_employee', 'office_manager', 'office_hr', 'company_manager'] },
+  { id: 'smart-ask',         labelAr: 'اسأل بياناتك',             icon: '💬', roles: ['admin','manager','company_manager','product_manager','office_manager','office_hr','office_employee','user'] },
   { id: 'office-stock',      labelAr: 'ستوك المكتب',              icon: '🏢', roles: ['admin','manager','company_manager','product_manager','office_manager','office_hr','office_employee','user'] },
   { id: 'distributor-sales', labelAr: 'تحليل الموزعين',             icon: '📦', roles: [] },
   { id: 'file-filter',       labelAr: 'تنقية الملفات',              icon: '🗂️', roles: ['admin','manager','company_manager','product_manager','office_manager','commercial_supervisor','commercial_team_leader','user','office_employee','office_hr'] },
@@ -86,6 +87,7 @@ export const FEATURE_PAGE_MAP: Record<string, string> = {
   stock_ledger:       'stock-ledger',
   stock_flow:         'stock-flow',
   office_stock:       'office-stock',
+  smart_ask:          'smart-ask',
   warehouse_registry: 'warehouse-registry',
   client_registry:    'client-registry',
   file_filter:        'file-filter',
@@ -125,6 +127,7 @@ export const PAGE_DESCRIPTIONS: Record<string, string> = {
   'stock-ledger':      'صفحة رصيد المذاخر — متابعة ما تبقّى فعلاً في كل مذخر: الستوك الافتتاحي + التعزيزات − المبيع، مع تنبيه إعادة الطلبية',
   'warehouse-registry': 'قاعدة المذاخر — كل مذخر بمحافظته وأسمائه البديلة (العناية = العناية الطبية = العناية المتميزة) ومندوبه التجاري؛ تُستعمل لتوحيد اسم المذخر في ملفات ميركاتو واللكوديشن ومبيع المكتب والستوك وطلبيات الكروبات، مع اقتراح الأسماء غير المعروفة لربطها بضغطة',
   'client-registry':   'قاعدة الزبائن — قاعدة واحدة لكل المكاتب: سجل باسم ثابت لكل صيدلية وأطبائها (المنطقة والمحافظة والموقع والملاحظات)، يضيف عليها المكتب أو مدير الشركة، وتُجمع تحته مبيعات وإرجاع المكتب وميركاتو واللكوديشن والزيارات والطلبيات، مع نسب التغطية حسب المحافظة والمنطقة، وخريطة، وربط الأسماء غير المعروفة',
+  'smart-ask':         'اسأل بياناتك — يكتب المستخدم المعلومة أو الإكسل الذي يريده بكلامه، فتُجمع من ملفات المبيعات ورصيد المذاخر والزيارات وتُعرض نصاً أو جدول إكسل أو صورة، ضمن صلاحيات الحساب نفسها',
   'office-stock':      'صفحة ستوك المكتب — رفع جرد مخزن المكتب (كل ايتم ووجباته وكمياته وتواريخ انتهائها) وحساب الرصيد الحالي تلقائياً: يُطرح كل ما خرج في ملفات مبيع المكتب (مبيع + بونص/فري + تعويض) ويُضاف الإرجاع، مع تنبيه النافد والمنخفض وقريب الانتهاء وبحث حسب الايتم أو الشركة أو الوجبة',
   'stock-flow':        'صفحة تحريك المذاخر — دورة شهرية لكل مذخر: الستوك الافتتاحي + التعزيز − الثانوي = الكمية المتحركة، موزّعة بين مبيع التجاري والعلمي والمذخر نفسه',
   'distributor-sales': 'رفع وتحليل ملفات Excel بتنسيق امازون / فريق — شهر3 / شهر4 / اعادة الفوترة',
@@ -350,6 +353,8 @@ export const OPT_IN_FEATURES: ReadonlySet<string> = new Set([
   'wa_campaigns',
   'items_catalog',
   'office_stock',
+  // اسأل بياناتك (2026-12-21)
+  'smart_ask',
   // قاعدة المذاخر (2026-12-12)
   'warehouse_registry',
   // قاعدة الزبائن (2026-12-17)

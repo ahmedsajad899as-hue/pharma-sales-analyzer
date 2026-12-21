@@ -18,6 +18,7 @@ const FEATURE_LABEL: Record<string, string> = {
   'telegram-bot-chat': 'محادثة البوت',
   'bot-order-text': 'طلبية نصية',
   'assistant-command': 'أوامر المساعد',
+  'smart-ask': 'اسأل بياناتك',
   'invoice-read': 'صور الفواتير',
   'invoice-read-card': 'فاتورة ببطاقة المذخر',
   'invoice-read-card-retry': 'إعادة بالأقوى (بطاقة)',
