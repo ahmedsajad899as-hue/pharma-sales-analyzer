@@ -58,7 +58,8 @@ const CATALOG = { isTemp: false, scientificCompanyId: { not: null } };
 async function itemsWhere(u) {
   if (u.isManager) return itemWhere(await resolveScope(u));
   // المندوب بلا تحديد ايتمات = ايتمات مديره (قاعدة ثابتة، داخل resolveSciRepItemIds)
-  const ids = u.linkedRepId ? await resolveSciRepItemIds(u.linkedRepId) : await resolveEffectiveItemIds(u.id);
+  // resolveSciRepItemIds تُرجع { itemIds, itemLinks } لا مصفوفة — تمريرها كما هي كسر صفحة كل مندوب مرتبط (12-22)
+  const ids = u.linkedRepId ? (await resolveSciRepItemIds(u.linkedRepId)).itemIds : await resolveEffectiveItemIds(u.id);
   if (ids) return { id: { in: ids }, ...CATALOG };
   const companies = await prisma.userCompanyAssignment.findMany({ where: { userId: u.id }, select: { companyId: true } });
   return { isTemp: false, scientificCompanyId: { in: companies.map(c => c.companyId) } };
