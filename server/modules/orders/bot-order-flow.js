@@ -60,6 +60,7 @@ import { renderOrderTablePng, paginateOrderRows } from './order-table-image.js';
 import { matchBotInvoice, attachBotInvoice } from '../rep-orders/rep-orders.invoice.js';
 import { userFeatureOn } from '../../lib/userFeatures.js';
 import { fillAreaFromGroup, fillRepFromSenderName, fillAreaFromRep, repSlotOpen } from './group-context.js';
+import { canonicalizeOrderHeader } from './canonical-header.js';
 
 // نوعا ما يصل للبوت (طلب صاحب المشروع 2026-10-31)، لكلٍّ مفتاح في «المميزات» لكل حساب:
 //  • BOT_TO_CONDITION — طلبيات/فواتير البوت ← ملف الكوديشن (مفعّلة افتراضياً، السلوك القديم).
@@ -269,6 +270,8 @@ export async function handleIncomingOrderMessage({
     await fillRepFromSenderName(rows, { user, senderName, chatTitle });
     // لا منطقة من النص ولا من الكروب ← محافظة المندوب (إن كان في محافظة واحدة).
     await fillAreaFromRep(rows, { user });
+    // المنطقة = اسم المحافظة، والمذخر = اسمه في قاعدة المذاخر (2026-12-22).
+    await canonicalizeOrderHeader(rows, { chatTitle, user });
 
     if (!rows.length) {
       // صورة مُرسَلة عمداً تستحق ردّاً حتى بلا كلمة مفتاحية؛ أما نصّ التقطه وضع

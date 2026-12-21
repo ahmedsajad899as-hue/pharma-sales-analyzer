@@ -42,6 +42,13 @@ console.log('\n── المنطقة من اسم الكروب ──');
 const areaIndex = new Map([['ديوانيه', 'الديوانية'], ['قادسيه', 'القادسية'], ['كرخ', 'الكرخ']]);
 const provinceIndex = new Map([['قادسيه', { id: 7, name: 'القادسية' }], ['نجف', { id: 9, name: 'النجف' }]]);
 check('«ديوانية مكتب النسق» ← الديوانية', areaFromTitle('ديوانية مكتب النسق', areaIndex, provinceIndex), { area: 'الديوانية', provinceId: null, kind: 'area' });
+{
+  // [prov-first] 2026-12-22: «حي ميسان» مفتاحه «ميسان» — المحافظة تغلب.
+  const ai = new Map([['ميسان', 'حي ميسان']]);
+  const pi = new Map([['ميسان', { id: 16, name: 'ميسان' }], ['قادسيه', { id: 7, name: 'القادسية' }], ['ديوانيه', { id: 7, name: 'القادسية' }]]);
+  check('«مكتب النسق _ ميسان» ← محافظة ميسان لا «حي ميسان»', areaFromTitle('مكتب النسق _ ميسان', ai, pi), { area: 'ميسان', provinceId: 16, kind: 'province' });
+  check('«ديوانية مكتب النسق» (بديل المحافظة) ← القادسية', areaFromTitle('ديوانية مكتب النسق', areaIndex, pi), { area: 'القادسية', provinceId: 7, kind: 'province' });
+}
 check('«نجف مبيعات» ← محافظة النجف', areaFromTitle('نجف مبيعات', areaIndex, provinceIndex), { area: 'النجف', provinceId: 9, kind: 'province' });
 check('«مبيع الكوديشن» ← لا شيء', areaFromTitle('مبيع الكوديشن', areaIndex, provinceIndex), null);
 check('عنوان فارغ ← null', areaFromTitle('', areaIndex, provinceIndex), null);

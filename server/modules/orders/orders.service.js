@@ -25,6 +25,7 @@ import { similarity, routesOf, hasDifferentRoutes, truncatedDose, differentAdren
 import { arabicBrandWord, crossScriptFamily } from '../../lib/drugSkeleton.js';
 import { applyTextParse, TEXT_PARSE_VERSION, parseOrderRowsWithoutAi } from './order-extract.js';
 import { fillRepFromSenderName, fillAreaFromGroup, fillAreaFromRep } from './group-context.js';
+import { canonicalizeOrderHeader } from './canonical-header.js';
 import { loadItemOwnerManagers } from '../../lib/itemOwnerManager.js';
 import { loadSeatManagers } from '../../lib/provinceSeats.js';
 import { repTeamCompany } from '../province-teams/province-teams.rules.js';
@@ -1963,6 +1964,8 @@ export async function getPendingOrder(userId, id) {
   }
   // منطقة ما زالت فارغة ← محافظة المندوب (كروب البصرة، 2026-11-19).
   if (user) await fillAreaFromRep(rows.filter(Boolean), { user });
+  // المنطقة = اسم المحافظة، والمذخر = اسم قاعدة المذاخر — يشفي المعلَّقة عند الفتح (2026-12-22).
+  await canonicalizeOrderHeader(rows, { chatTitle: row.chatTitle, user: user ?? { id: ownerId } });
   // درس المندوب (منطقة|صنف) يغلب كل تخمين — المراجِع اختاره صراحةً لنفس الحالة.
   if (learnScope) await applyRepLessons(rows, learnScope);
   return {

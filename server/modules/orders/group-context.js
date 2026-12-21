@@ -32,16 +32,17 @@ export function areaFromTitle(title, areaIndex, provinceIndex) {
   for (let n = Math.min(3, words.length); n >= 1; n--) {
     for (let i = 0; i + n <= words.length; i++) grams.push(words.slice(i, i + n).join(' '));
   }
-  // المنطقة المسجّلة أولاً: «الديوانية» صفّ Area (مركز محافظة القادسية)، بينما اسم
-  // المحافظة «القادسية» يصطدم بحيّ في الكرخ — وضعه في خانة المنطقة يقترح مندوبي بغداد.
+  // [prov-first] المحافظة أولاً (2026-12-22): كروب «مكتب النسق _ ميسان» أعطى «حي ميسان» لأن
+  // normalizeAreaName يُسقط «حي » فصار مفتاح الحيّ «ميسان». طلبيات الكروبات تُسجَّل باسم
+  // المحافظة حصراً (طلب صاحب المشروع). المنطقة المسجّلة تبقى لكروب لا يسمّي محافظة.
+  for (const k of grams) {
+    const p = provinceIndex.get(k);
+    if (p) return { area: p.name, provinceId: p.id, kind: 'province' };
+  }
   for (const k of grams) {
     if (k.length < 3) continue;
     const a = areaIndex.get(k);
     if (a) return { area: a, provinceId: null, kind: 'area' };
-  }
-  for (const k of grams) {
-    const p = provinceIndex.get(k);
-    if (p) return { area: p.name, provinceId: p.id, kind: 'province' };
   }
   return provinceFromLatinTitle(title, provinceIndex);
 }
