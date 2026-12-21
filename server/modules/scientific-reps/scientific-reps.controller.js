@@ -344,7 +344,7 @@ export async function checkRepNames(req, res, next) {
 export async function saveRepNames(req, res, next) {
   try {
     if (!(await canResolveRepNames(req.user ?? null))) return res.status(403).json({ error: REP_NAMES_FORBIDDEN });
-    const result = await svc.saveRepNameLinks(req.user?.id ?? null, req.body?.links);
+    const result = await svc.saveRepNameLinks(req.user?.id ?? null, req.body?.links, { confirmed: true });
     res.json({ success: true, data: result });
   } catch (err) { next(err); }
 }

@@ -95,7 +95,7 @@ router.post('/link', async (req, res, next) => {
       select: { id: true },
     });
     if (!owner) return res.status(404).json({ success: false, error: 'لا يوجد حساب فعّال لهذا المندوب' });
-    await saveRepNameLinks(owner.id, [{ fromName: name, scientificRepId: repId }]);
+    await saveRepNameLinks(owner.id, [{ fromName: name, scientificRepId: repId }], { confirmed: true });
     invalidateExternalNames();
     const { rows } = await loadRows([repId]);
     res.json({ success: true, data: rows });

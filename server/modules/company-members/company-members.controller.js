@@ -1,5 +1,5 @@
 import prisma from '../../lib/prisma.js';
-import { recordRepRename, setUserSalesStart } from '../../lib/repPeriods.js';
+import { recordRepRename, setUserSalesStart, syncRepRecordName } from '../../lib/repPeriods.js';
 import { normalizeAreaName } from '../../lib/itemResolver.js';
 import { provinceMemberUserIds, provinceIdsByMember, provinceLeaderIds } from '../../lib/provinceScope.js';
 import { provinceByAreaName } from '../../lib/repLocation.js';
@@ -654,10 +654,7 @@ export async function updateMember(req, res, next) {
       : before;
     let rename = null;
     if (data.displayName !== undefined) {
-      await prisma.scientificRepresentative.updateMany({
-        where: { userId: targetUserId },
-        data:  { name: data.displayName },
-      });
+      await syncRepRecordName(targetUserId, data.displayName);
       // نفس المندوب ← الاسم القديم اسم بديل له؛ مندوب جديد ← الاسم القديم يبقى لأشهره السابقة.
       rename = await recordRepRename({
         userId: targetUserId, oldName: before.displayName || before.username, newName: data.displayName,

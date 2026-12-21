@@ -165,6 +165,18 @@ async function repIdsOfUser(userId) {
 }
 
 /**
+ * يُطابق اسم سجل المندوب مع اسم الحساب بعد تغييره. كان يُحدَّث السجل الذي userId فيه = الحساب
+ * وحده، والسجلات القديمة مملوكة لمدير المندوب (الربط عبر User.linkedRepId) فيبقى اسمها القديم:
+ * تُنسب للحساب مبيعات ميركاتو بالاسم القديم — وقد صار اسم شخص آخر.
+ */
+export async function syncRepRecordName(userId, name) {
+  const u = await prisma.user.findUnique({ where: { id: userId }, select: { linkedRepId: true } });
+  if (!u?.linkedRepId) { await prisma.scientificRepresentative.updateMany({ where: { userId }, data: { name } }); return; }
+  await prisma.scientificRepresentative.update({ where: { id: u.linkedRepId }, data: { name } })
+    .catch(e => console.error('[repPeriods] linked record rename failed:', u.linkedRepId, e?.code ?? e?.message));
+}
+
+/**
  * يسجّل تغيير اسم حساب مندوب.
  * mode 'same': نفس الشخص — الاسم القديم يصير اسماً بديلاً له في الملفات (كل الفترات).
  * mode 'new' : مندوب جديد استلم الحساب من effectiveFrom — الاسم القديم وأسماؤه البديلة

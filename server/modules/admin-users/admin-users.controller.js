@@ -1,6 +1,6 @@
 import bcrypt from 'bcryptjs';
 import prisma from '../../lib/prisma.js';
-import { recordRepRename, setUserSalesStart } from '../../lib/repPeriods.js';
+import { recordRepRename, setUserSalesStart, syncRepRecordName } from '../../lib/repPeriods.js';
 import { encryptPassword, decryptPassword } from '../../lib/passwordCrypto.js';
 import { normalizeAreaName, normalizeItemKey } from '../../lib/itemResolver.js';
 import {
@@ -388,10 +388,7 @@ export async function updateUser(req, res) {
     // read it directly and never re-derive it from User.displayName afterwards, so a
     // rename here would otherwise silently go stale in every report/Excel export.
     if (displayName !== undefined) {
-      await prisma.scientificRepresentative.updateMany({
-        where: { userId: id },
-        data: { name: displayName || user.username },
-      });
+      await syncRepRecordName(id, displayName || user.username);
       // نفس المندوب أم مندوب جديد استلم الحساب؟ — lib/repPeriods.js
       const oldName = beforeName?.displayName || beforeName?.username || '';
       const newName = displayName || user.username;

@@ -16,6 +16,7 @@
     "test:yazen-match": "node scripts/test-yazen-match.mjs",
     "test:open-pharmacies": "node scripts/test-open-pharmacies.mjs",
     "test:rep-name-match": "node scripts/test-rep-name-match.mjs",
+    "test:rep-name-audit": "node scripts/test-rep-name-audit.mjs",
     "test:order-trigger": "node scripts/test-order-trigger.mjs",
     "test:target-compare": "node scripts/test-target-compare.mjs",
     "test:order-text": "node scripts/test-order-text-parse.mjs",

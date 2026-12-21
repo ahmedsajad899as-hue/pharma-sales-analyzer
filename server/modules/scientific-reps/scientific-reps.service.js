@@ -1198,7 +1198,8 @@ export async function getSciRepEffectiveItems(id, viewerId = null) {
 // (scripts/test-rep-name-match.mjs). يُعاد تصديرها هنا لأن مستهلكيها الحاليين
 // يستوردونها من هذه الخدمة.
 export { normalizeRepName, repNameScore, repCoreName } from '../../lib/repNameMatch.js';
-import { normalizeRepName, buildRepIndex, matchRepName, repCoreKey, repCoreName, repNameScore } from '../../lib/repNameMatch.js';
+import { normalizeRepName, buildRepIndex, matchRepName, repCoreKey, repTightKey, repCoreName, repNameScore } from '../../lib/repNameMatch.js';
+import { auditRepNames } from '../../lib/repNameAudit.js';
 import { buildProvinceLookup, provinceFromText, matchProvinceName, extractRawColumnValue, PROVINCE_COLUMN_ALIASES } from '../../lib/provinces.js';
 
 /** لا مسوّق نشط آخر بنفس نواة الاسم — شرط مطابقة النواة في ملف المسوقين. */
@@ -1249,7 +1250,7 @@ export async function classifyRepNamesForUser(names, user = null) {
   // حصر «لا تسألني ثانيةً» بصاحب القرار وحده كان يجعل كل حساب في المكتب يُسأل من
   // جديد عن أسماء حسمها زميله — فيتكرّر السؤال عند كل رفع/فتح لملف ميركاتو رغم أن
   // المبيعات محسوبة أصلاً بذلك القرار.
-  const scopeIds = userId ? await expandOwnerIdsByCompany([userId]) : [];
+  const scopeIds = userId ? await repLinkScopeIds(userId) : [];
   const linkRows = scopeIds.length > 0
     ? await prisma.sciRepNameLink.findMany({
         where:  { userId: { in: scopeIds } },
@@ -1322,20 +1323,41 @@ export async function checkMercatoRepNames({ fileIds = null, user = null, canRes
   if (mercatoIds.length === 0) return EMPTY;
 
   // أسماء المندوبين الفعلية داخل تلك الملفات
-  const rows = await prisma.sale.findMany({
-    where:    { uploadedFileId: { in: mercatoIds }, isHidden: false },
-    select:   { representative: { select: { name: true } } },
-    distinct: ['representativeId'],
+  const groups = await prisma.sale.groupBy({
+    by: ['representativeId'],
+    where: { uploadedFileId: { in: mercatoIds }, isHidden: false },
+    _count: { _all: true },
   });
-  const fileNames = [...new Set(rows.map(r => r.representative?.name).filter(Boolean))];
+  const medReps = await prisma.medicalRepresentative.findMany({
+    where: { id: { in: groups.map(g => g.representativeId).filter(Number.isInteger) } }, select: { id: true, name: true },
+  });
+  const countById = new Map(groups.map(g => [g.representativeId, g._count._all]));
+  // اسم واحد لكل مفتاح مطبَّع («أحمد» و«احمد» ربطهما واحد) مع عدد صفوفه
+  const nameByKey = new Map();
+  for (const m of medReps) {
+    const raw = String(m.name ?? '').trim();
+    const key = normalizeRepName(raw);
+    if (!key) continue;
+    const cur = nameByKey.get(key);
+    if (cur) cur.rows += countById.get(m.id) ?? 0;
+    else nameByKey.set(key, { raw, key, rows: countById.get(m.id) ?? 0 });
+  }
+  const names = [...nameByKey.values()];
+  const fileNames = names.map(n => n.raw);
 
   const classified = await classifyRepNamesForUser(fileNames, user);
 
   // غير موظف المكتب (lib/repNameResolver.js): عرض المحسوم فقط — لا أسئلة، لا
   // نسب يدوي، ولا حفظ تلقائي باسمه.
   if (!canResolve) {
-    return { ...classified, pending: [], unrelated: [], reps: [], mercatoFileCount: mercatoIds.length, readOnly: true };
+    return { ...classified, pending: [], unrelated: [], reps: [], suspicious: [], unlinked: [], fileNames: [], mercatoFileCount: mercatoIds.length, readOnly: true };
   }
+
+  // قائمة النسب اليدوي أوسع من مندوبي المستخدم: الحساب الجديد الذي لم يُعيَّن تحت
+  // مديره بعد يغيب عن list() فيُصنَّف اسمه «لا يخصّ مندوبيك» بلا طريقة لنسبه.
+  // الأسماء غير المطابَقة تحمل مرشّحيها من هذه القائمة الأوسع كاقتراح لا كحسم.
+  const pickerReps = await repNameLinkOptions(user, classified.reps);
+  const wideIndex = buildRepIndex(pickerReps);
 
   // «تطابق تام» بنواة الاسم (الحساب «عبدالله عمر/ كرخ ph» والملف «عبدالله عمر»)
   // يُحسم هنا، لكن نسبة مبيعات ميركاتو (resolveSciRepSales) تقارن بالاسم الكامل
@@ -1347,21 +1369,87 @@ export async function checkMercatoRepNames({ fileIds = null, user = null, canRes
       where: { id: { in: [...new Set(coreExact.map(e => e.rep.id))] } }, select: { id: true, name: true },
     });
     const fullKeyById = new Map(sciReps.map(r => [r.id, normalizeRepName(r.name)]));
-    const toLink = coreExact.filter(e => fullKeyById.get(e.rep.id) !== e.key);
+    const candidates = coreExact.filter(e => fullKeyById.get(e.rep.id) !== e.key);
+    // شخص آخر في المكتب (خارج مندوبي المستخدم) بنفس الاسم ← سؤال لا ربط تلقائي: كان يُربط
+    // بمن في فريق المستخدم وحده فتذهب مبيعات أحدهما للآخر.
+    const toLink = [], ambiguous = new Set();
+    for (const e of candidates) {
+      const twins = [...new Map([...(wideIndex.byCore.get(repCoreKey(e.raw)) ?? []), ...(wideIndex.byTight.get(repTightKey(e.raw)) ?? [])].map(r => [r.id, r])).values()];
+      if (twins.some(r => r.id !== e.rep.id)) {
+        ambiguous.add(e.key);
+        classified.pending.push({ ...e, status: 'ask', rep: null, suggestions: twins.slice(0, 5).map(r => ({ id: r.id, name: r.name, company: r.company ?? null, score: 1 })) });
+      } else toLink.push(e);
+    }
+    if (ambiguous.size) classified.resolved = classified.resolved.filter(e => !ambiguous.has(e.key));
     if (toLink.length > 0) await saveRepNameLinks(user.id, toLink.map(e => ({ fromName: e.raw, scientificRepId: e.rep.id })));
   }
 
-  // قائمة النسب اليدوي أوسع من مندوبي المستخدم: الحساب الجديد الذي لم يُعيَّن تحت
-  // مديره بعد يغيب عن list() فيُصنَّف اسمه «لا يخصّ مندوبيك» بلا طريقة لنسبه.
-  // الأسماء غير المطابَقة تحمل مرشّحيها من هذه القائمة الأوسع كاقتراح لا كحسم.
-  const pickerReps = await repNameLinkOptions(user, classified.reps);
-  const wideIndex = buildRepIndex(pickerReps);
   const unrelated = classified.unrelated.map(u => {
     const m = matchRepName(u.raw, wideIndex);
     const suggestions = m.rep ? [{ id: m.rep.id, name: m.rep.name, company: m.rep.company ?? null, score: 1 }] : m.suggestions.slice(0, 3);
     return { ...u, suggestions };
   });
-  return { ...classified, unrelated, reps: pickerReps, mercatoFileCount: mercatoIds.length, readOnly: false };
+
+  const audit = await auditOfficeRepNames({ user, names, pickerReps });
+  const asked = new Set([...classified.pending.map(e => e.key), ...audit.suspicious.map(e => e.key)]);
+  const suspicious = audit.suspicious.filter(s => !classified.pending.some(e => e.key === s.key));
+  const nameOfRep = new Map(pickerReps.map(r => [r.id, r.name]));
+  const holderOf = key => audit.holders.get(key)?.[0] ?? null;
+  // اسم «غير محسوم» عند المستخدم لكنه منسوب فعلاً لمندوب واحد في المكتب ← محسوم لا سؤال
+  const heldOutside = unrelated.filter(u => !asked.has(u.key) && holderOf(u.key));
+  const rowsOf = key => nameByKey.get(key)?.rows ?? 0;
+  const withRows = e => ({ ...e, rows: rowsOf(e.key) });
+  return {
+    pending: classified.pending.map(withRows).sort((a, b) => b.rows - a.rows),
+    suspicious: suspicious.map(withRows).sort((a, b) => b.rows - a.rows),
+    unrelated: unrelated.filter(u => !asked.has(u.key) && !holderOf(u.key))
+      .map(u => withRows(u.suggestions.length ? u : { ...u, suggestions: audit.suggest(u.raw) })).sort((a, b) => b.rows - a.rows),
+    resolved: [
+      ...classified.resolved.filter(e => !asked.has(e.key))
+        // الاسم الحالي للحساب لا اسم سجلّه (قد يكون قديماً)
+        .map(e => (e.rep ? { ...e, rep: { ...e.rep, name: nameOfRep.get(e.rep.id) ?? e.rep.name } } : e)),
+      ...heldOutside.map(u => ({ raw: u.raw, key: u.key, status: holderOf(u.key).via === 'name' ? 'exact' : 'linked', rep: { id: holderOf(u.key).id, name: holderOf(u.key).name }, by: null, suggestions: [] })),
+    ].map(withRows).sort((a, b) => a.raw.localeCompare(b.raw, 'ar')),
+    unlinked: audit.unlinked,
+    fileNames: names.map(n => ({ ...n, holder: (audit.holders.get(n.key) ?? []).map(h => h.name).join('، ') || null })).sort((a, b) => a.raw.localeCompare(b.raw, 'ar')),
+    reps: pickerReps, mercatoFileCount: mercatoIds.length, readOnly: false,
+  };
+}
+
+/** زملاء الشركة + زملاء المكتب: رابط تغيير الاسم مملوك لحساب المندوب نفسه وقد لا يشارك شركة. */
+async function repLinkScopeIds(userId) {
+  const [byCompany, me] = await Promise.all([
+    expandOwnerIdsByCompany([userId]),
+    prisma.user.findUnique({ where: { id: userId }, select: { officeId: true } }),
+  ]);
+  if (!me?.officeId) return byCompany;
+  const office = await prisma.user.findMany({ where: { officeId: me.officeId }, select: { id: true } });
+  return [...new Set([...byCompany, ...office.map(u => u.id)])];
+}
+
+/** تدقيق الربط الفعلي لأسماء الملف على حسابات المكتب — lib/repNameAudit.js. */
+async function auditOfficeRepNames({ user, names, pickerReps }) {
+  const empty = { holders: new Map(), suspicious: [], unlinked: [], suggest: () => [] };
+  if (!user?.id || !COMPANY_SCOPED_ROLES.has(user.role) || names.length === 0) return empty;
+  const repIds = pickerReps.map(r => r.id).filter(id => id > 0);
+  const scopeIds = await repLinkScopeIds(user.id);
+  const [records, links] = await Promise.all([
+    prisma.scientificRepresentative.findMany({ where: { id: { in: repIds } }, select: { id: true, name: true } }),
+    prisma.sciRepNameLink.findMany({
+      where: { fromKey: { in: names.map(n => n.key) }, OR: [{ userId: { in: scopeIds } }, { scientificRepId: { in: repIds } }] },
+      select: { fromKey: true, scientificRepId: true, confirmedAt: true, scientificRep: { select: { name: true } } },
+    }),
+  ]);
+  const recordName = new Map(records.map(r => [r.id, r.name]));
+  // حسابات فعّالة فقط: سجل قديم بلا حساب ليس صاحباً صالحاً (section «حسابات أخرى» بلا userId)
+  return auditRepNames({
+    names,
+    accounts: pickerReps.filter(r => r.id > 0 && r.role).map(r => ({
+      id: r.id, name: r.name, recordName: recordName.get(r.id) ?? r.name, company: r.company, isRep: r.role === 'scientific_rep' || r.role === 'team_leader',
+      section: r.section, group: r.group, roleLabel: r.roleLabel,
+    })),
+    links: links.map(l => ({ fromKey: l.fromKey, scientificRepId: l.scientificRepId, confirmed: !!l.confirmedAt, repName: l.scientificRep?.name ?? null })),
+  });
 }
 
 /**
@@ -1449,7 +1537,7 @@ async function repNameLinkOptions(user, baseReps) {
     if (!repId || seen.has(repId)) continue;
     seen.add(repId);
     result.push({
-      id: repId, name: nameOf(u), company: primaryCo(u),
+      id: repId, role: u.role, name: nameOf(u), company: primaryCo(u),
       roleLabel: node.roleLabel, section: node.section, group: node.group, depth: node.depth,
       outOfTeam: !mine.has(repId), staff: u.role !== 'scientific_rep',
     });
@@ -1476,13 +1564,20 @@ async function resolvePickerRepId(user, id) {
  * @param {number} userId
  * @param {{fromName:string, scientificRepId:number|null}[]} links
  */
-export async function saveRepNameLinks(userId, links) {
+export async function saveRepNameLinks(userId, links, { confirmed = false } = {}) {
   if (!userId) throw new AppError('غير مصرح', 401, 'UNAUTHORIZED');
   const actor = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, role: true } });
   // القرار مشترك على نطاق الشركة (classifyRepNamesForUser)، والنسبة تقرأ كل الروابط
   // بـ scientificRepId بلا userId — فتعديل اسم حسمه زميل يجب أن يحذف ربطه، وإلا
   // بقي الاسم منسوباً للمندوبَين القديم والجديد معاً.
-  const scopeIds = await expandOwnerIdsByCompany([userId]);
+  const scopeIds = await repLinkScopeIds(userId);
+  const accountsWhere = actor ? await linkableAccountsWhere(actor) : null;
+  const officeAccounts = accountsWhere ? await prisma.user.findMany({
+    where: { ...accountsWhere, linkedRepId: { not: null } },
+    select: { displayName: true, username: true, linkedRepId: true, linkedRep: { select: { name: true } } },
+  }) : [];
+  const officeRepIds = officeAccounts.map(u => u.linkedRepId);
+  const confirmedAt = confirmed ? new Date() : null;
   let saved = 0;
   for (const l of (Array.isArray(links) ? links : [])) {
     const fromName = String(l?.fromName ?? '').trim();
@@ -1490,13 +1585,23 @@ export async function saveRepNameLinks(userId, links) {
     if (!fromKey) continue;
     const repId = await resolvePickerRepId(actor, l?.scientificRepId);
     await prisma.sciRepNameLink.deleteMany({
-      where: { fromKey, userId: { in: scopeIds, not: userId } },
+      where: { fromKey, userId: { not: userId }, OR: [{ userId: { in: scopeIds } }, { scientificRepId: { in: officeRepIds } }] },
     });
     await prisma.sciRepNameLink.upsert({
       where:  { userId_fromKey: { userId, fromKey } },
-      update: { fromName, scientificRepId: repId },
-      create: { userId, fromKey, fromName, scientificRepId: repId },
+      update: { fromName, scientificRepId: repId, confirmedAt },
+      create: { userId, fromKey, fromName, scientificRepId: repId, confirmedAt },
     });
+    // حساب آخر سجلُّه ما زال بهذا الاسم القديم بينما اسم الحساب تغيّر: الاسم الكامل للسجل
+    // يُنسب له أيضاً، فيبقى الاسم محسوباً لاثنين. نُحدّث اسم سجلّه إلى اسم حسابه الحالي.
+    if (confirmed) {
+      for (const a of officeAccounts) {
+        const current = a.displayName || a.username;
+        if (a.linkedRepId === repId || normalizeRepName(a.linkedRep?.name) !== fromKey || normalizeRepName(current) === fromKey) continue;
+        await prisma.scientificRepresentative.update({ where: { id: a.linkedRepId }, data: { name: current } })
+          .catch(e => console.error('[rep-names] record name sync failed:', a.linkedRepId, e?.code ?? e?.message));
+      }
+    }
     saved++;
   }
   return { saved };
@@ -1511,7 +1616,7 @@ export async function saveRepNameLinks(userId, links) {
  */
 export async function removeRepNameLink(userId, fromKey) {
   const key = String(fromKey ?? '');
-  const scopeIds = userId ? await expandOwnerIdsByCompany([userId]) : [];
+  const scopeIds = userId ? await repLinkScopeIds(userId) : [];
   await prisma.sciRepNameLink.deleteMany({
     where: { fromKey: key, userId: { in: scopeIds.length > 0 ? scopeIds : [userId] } },
   });

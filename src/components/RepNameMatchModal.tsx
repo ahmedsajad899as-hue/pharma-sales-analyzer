@@ -1,28 +1,33 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 
 /**
- * مطابقة أسماء المندوبين في ملفات ميركاتو مع سجلات المندوبين العلميين.
- *
- * في ملف ميركاتو «اسم المندوب» هو المندوب العلمي نفسه، لكنه يُكتب أحياناً
- * مختصراً («محمد باقر») عن الاسم المسجَّل («محمد باقر مرتضى») — والمطابقة
- * الحرفية وحدها تُسقط مبيعاته كلها. هذه النافذة تعرض كل اسم غير قاطع ليؤكّده
- * المستخدم مرة واحدة، ثم يُحفظ القرار فلا يُسأل عنه ثانيةً.
+ * مطابقة أسماء المندوبين في ملفات ميركاتو مع حسابات المندوبين — ثلاث قوائم:
+ *   • بحاجة قرار: ربط مشكوك بصحته + أسماء لم تُحسم + أسماء بلا صاحب.
+ *   • مندوبون بلا ربط: حساب لا يملك أي اسم في الملف (مبيعات ميركاتو عنده صفر).
+ *   • كل الأسماء: بحث وتعديل.
+ * كل اختيار يُحفظ فوراً مع «تراجع» — بلا زر حفظ في النهاية (2026-12-21).
  */
 
 const API = import.meta.env.VITE_API_URL || '';
 
 interface Suggestion { id: number; name: string; score: number; company?: string | null }
+interface Holder { id: number; name: string; company?: string | null }
+type Reason = 'orphan' | 'multi' | 'other' | 'different' | 'ignored';
 interface Entry {
   raw: string;
   key: string;
-  status: 'linked' | 'exact' | 'ask';
-  rep: { id: number; name: string } | null;
+  rows?: number;
+  status?: 'linked' | 'exact' | 'ask';
+  rep?: { id: number; name: string } | null;
   /** اسم الزميل الذي حسم هذا الاسم — null إن كان القرار قرارك أنت */
   by?: string | null;
-  suggestions: Suggestion[];
+  /** ربط قائم يبدو خاطئاً (server/lib/repNameAudit.js) ومن تُنسب له مبيعات الاسم الآن */
+  reason?: Reason;
+  holders?: Holder[];
+  suggestions?: Suggestion[];
 }
-/** اسم لم يُطابَق مندوبيك — suggestions من حسابات شركتك خارج فريقك (اقتراح لا حسم) */
-interface Unrelated { raw: string; key: string; suggestions?: Suggestion[] }
+interface UnlinkedRep { id: number; name: string; company?: string | null; group?: string | null; section?: string | null; roleLabel?: string | null; candidates: { raw: string; key: string; score: number; holder: string | null }[] }
+interface FileName { raw: string; key: string; rows: number; holder: string | null }
 /** outOfTeam = حساب في شركتك لكنه غير معيَّن تحتك (مثل حساب جديد لم يُعيَّن بعد) */
 /** staff = تيم ليدر/مدير/موظف مكتب (ليس مندوباً علمياً) — id سالب إن لم يكن له سجل مندوب بعد */
 /** section/group/depth: موضعه في هيكلية المكتب (server/lib/repNamePickerTree.js) — الترتيب يأتي من الخادم */
@@ -140,7 +145,6 @@ function RepSelect({ reps, value, onChange, withNone, placeholder, linkedBy }: {
           style={{ position: 'fixed', zIndex: 10100, left: pos.left, width: pos.width, ...(pos.up ? { bottom: window.innerHeight - pos.top } : { top: pos.top }),
             background: '#fff', border: '1px solid #c7d2fe', borderRadius: 10, boxShadow: '0 12px 32px rgba(15,23,42,0.25)', display: 'flex', flexDirection: 'column', maxHeight: 'min(72vh, 620px)' }}>
           <div style={{ overflowY: 'auto', paddingBottom: 4 }}>
-            <div style={{ ...rowSt, color: '#64748b' }} onClick={() => pick('')}>{placeholder}</div>
             {withNone && <div style={{ ...rowSt, color: '#b45309' }} onClick={() => pick('none')}>🚫 ليس أحد المندوبين — تجاهله</div>}
             {total === 0 && <div style={{ padding: '10px 12px', fontSize: 12, color: '#94a3b8' }}>لا نتائج</div>}
             {groups.map(S => (
@@ -164,7 +168,7 @@ function RepSelect({ reps, value, onChange, withNone, placeholder, linkedBy }: {
                           {(r.depth ?? 0) > 0 && <span style={{ color: '#cbd5e1' }}>└</span>}
                           <span style={{ fontWeight: isSel || head ? 800 : 600, color: '#0f172a' }}>{r.name}</span>
                           {r.roleLabel && r.roleLabel !== 'مندوب' && <span style={tagSt(head ? '#fef3c7' : '#f1f5f9', head ? '#92400e' : '#475569')}>{r.roleLabel}</span>}
-                          {!r.outOfTeam && <span style={tagSt('#dcfce7', '#166534')}>مندوبك</span>}
+                          {r.outOfTeam === false && <span style={tagSt('#dcfce7', '#166534')}>مندوبك</span>}
                           {linked && <span style={{ marginInlineStart: 'auto', fontSize: 11, color: '#64748b', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', maxWidth: 220 }}>🔗 {linked.join('، ')}</span>}
                         </div>
                       );
@@ -183,273 +187,265 @@ function RepSelect({ reps, value, onChange, withNone, placeholder, linkedBy }: {
 const rowSt: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 6, padding: '6px 12px', fontSize: 12.5, cursor: 'pointer', color: '#334155' };
 const tagSt = (bg: string, fg: string): React.CSSProperties => ({ background: bg, color: fg, borderRadius: 8, padding: '0 6px', fontSize: 10.5, fontWeight: 700, whiteSpace: 'nowrap' });
 
+const REASON: Record<Reason, (e: Entry) => string> = {
+  orphan:    e => `مربوط بـ«${e.holders?.[0]?.name}» وهو سجل قديم بلا حساب فعّال — مبيعاته لا تظهر عند أحد`,
+  multi:     e => `مبيعاته محسوبة لأكثر من مندوب: ${e.holders?.map(h => h.name).join('، ')}`,
+  other:     e => `منسوب الآن لـ«${e.holders?.[0]?.name}» بينما يوجد حساب بهذا الاسم نفسه`,
+  different: e => `منسوب الآن لـ«${e.holders?.[0]?.name}» والاسمان مختلفان تماماً`,
+  ignored:   () => 'مُتجاهَل سابقاً، بينما يوجد حساب بهذا الاسم',
+};
+type Tab = 'todo' | 'reps' | 'all';
+interface Toast { text: string; undo?: () => void; bad?: boolean }
+
 export default function RepNameMatchModal({ token, fileIds, onClose, onSaved }: {
   token: string;
   fileIds: number[];
   onClose: () => void;
   onSaved?: (msg: string) => void;
 }) {
-  const authH = { Authorization: `Bearer ${token}` };
-
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving]   = useState(false);
   const [error, setError]     = useState('');
-  const [pending, setPending]     = useState<Entry[]>([]);
-  const [resolved, setResolved]   = useState<Entry[]>([]);
-  const [unrelated, setUnrelated] = useState<Unrelated[]>([]);
-  const [reps, setReps]           = useState<RepOpt[]>([]);
-  // اختيار المستخدم لكل اسم (أسئلة + غير مطابَقة + محسوم قيد التعديل — المفاتيح
-  // لا تتكرّر بين القوائم): معرّف المندوب، أو 'none' = ليس أحد مندوبينا
-  const [choice, setChoice]   = useState<Record<string, string>>({});
-  // أسماء محسومة فُتح تعديلها
-  const [editing, setEditing] = useState<Record<string, boolean>>({});
+  const [pending, setPending]       = useState<Entry[]>([]);
+  const [suspicious, setSuspicious] = useState<Entry[]>([]);
+  const [resolved, setResolved]     = useState<Entry[]>([]);
+  const [unrelated, setUnrelated]   = useState<Entry[]>([]);
+  const [unlinked, setUnlinked]     = useState<UnlinkedRep[]>([]);
+  const [fileNames, setFileNames]   = useState<FileName[]>([]);
+  const [reps, setReps]             = useState<RepOpt[]>([]);
+  const [tab, setTab]     = useState<Tab>('todo');
+  const [q, setQ]         = useState('');
+  const [busy, setBusy]   = useState<string | null>(null);
+  const [toast, setToast] = useState<Toast | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   // المطابقة يحسمها موظف المكتب وحده (server/lib/repNameResolver.js) — غيره يرى المحسوم فقط.
   const [readOnly, setReadOnly] = useState(false);
+  const savedCount = useRef(0);
+  const loadSeq = useRef(0);
 
-  const load = useCallback(() => {
-    setLoading(true); setError('');
-    fetch(`${API}/api/scientific-reps/rep-names/check?fileIds=${fileIds.join(',')}`, { headers: authH })
-      .then(r => r.json())
-      .then(j => {
-        if (!j.success) throw new Error(j.error || 'تعذّر فحص الأسماء');
-        setPending(j.data?.pending ?? []);
-        setResolved(j.data?.resolved ?? []);
-        setUnrelated(j.data?.unrelated ?? []);
-        setReps(j.data?.reps ?? []);
-        setReadOnly(!!j.data?.readOnly);
-        setChoice({});
-        setEditing({});
-      })
-      .catch(e => setError(e instanceof Error ? e.message : 'خطأ'))
-      .finally(() => setLoading(false));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token, fileIds.join(',')]);
-  useEffect(load, [load]);
-
-  const answered = Object.values(choice).filter(Boolean).length;
-  /** الحساب ← أسماء الملف المربوطة به (المحسوم + اختيارات الجلسة غير المحفوظة) — للتغويش في القائمة.
-   *  exceptKey يستثني الصف نفسه كي لا يبدو اختياره الحالي «مربوطاً». */
-  const linkedFor = useCallback((exceptKey: string) => {
-    const m = new Map<number, string[]>();
-    const add = (id: number, raw: string) => { if (!m.has(id)) m.set(id, []); m.get(id)!.push(raw); };
-    for (const e of resolved) if (e.rep && e.key !== exceptKey && !choice[e.key]) add(e.rep.id, e.raw);
-    for (const e of [...pending, ...unrelated, ...resolved]) {
-      const v = choice[e.key];
-      if (e.key !== exceptKey && v && v !== 'none') add(Number(v), e.raw);
-    }
-    return m;
-  }, [resolved, pending, unrelated, choice]);
-  const setPick = (key: string, v: string) => setChoice(p => ({ ...p, [key]: v }));
-  // الأسماء التي تشبه حساباً في شركتك أولاً — هي غالباً حسابات جديدة لم تُعيَّن تحتك
-  const unrelatedSorted = [...unrelated].sort((a, b) => (b.suggestions?.length ? 1 : 0) - (a.suggestions?.length ? 1 : 0));
-  const hinted = unrelated.filter(u => u.suggestions?.length).length;
-
-  const save = async () => {
-    const links = [...pending, ...unrelated, ...resolved]
-      .filter(e => choice[e.key])
-      .map(e => ({
-        fromName: e.raw,
-        scientificRepId: choice[e.key] === 'none' ? null : Number(choice[e.key]),
-      }));
-    if (links.length === 0) { onClose(); return; }
-    setSaving(true); setError('');
+  const idsKey = fileIds.join(',');
+  const load = useCallback(async () => {
+    const seq = ++loadSeq.current;
+    setError('');
     try {
-      const r = await fetch(`${API}/api/scientific-reps/rep-names`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json', ...authH },
-        body: JSON.stringify({ links }),
-      });
+      // X-Heavy-Fresh: الرد مخبّأ على الخادم — بدونه تظهر قائمة قديمة لا تحوي آخر الأسماء
+      const r = await fetch(`${API}/api/scientific-reps/rep-names/check?fileIds=${idsKey}`, { headers: { Authorization: `Bearer ${token}`, 'X-Heavy-Fresh': '1' } });
       const j = await r.json();
-      if (!r.ok || !j.success) throw new Error(j.error || 'فشل الحفظ');
-      const linked = links.filter(l => l.scientificRepId !== null).length;
-      onSaved?.(`تم حفظ ${links.length} قرار مطابقة${linked > 0 ? ` — ${linked} اسم مرتبط بمندوب` : ''}.`);
-      onClose();
+      if (!r.ok || !j.success) throw new Error(j.error || 'تعذّر فحص الأسماء');
+      if (seq !== loadSeq.current) return;
+      const d = j.data ?? {};
+      setPending(d.pending ?? []); setSuspicious(d.suspicious ?? []); setResolved(d.resolved ?? []);
+      setUnrelated(d.unrelated ?? []); setUnlinked(d.unlinked ?? []); setFileNames(d.fileNames ?? []);
+      setReps(d.reps ?? []); setReadOnly(!!d.readOnly);
+      if (d.readOnly) setTab('all');
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'فشل الحفظ');
-      setSaving(false);
+      if (seq === loadSeq.current) setError(e instanceof Error ? e.message : 'خطأ');
+    } finally {
+      if (seq === loadSeq.current) setLoading(false);
     }
+  }, [token, idsKey]);
+  useEffect(() => { setLoading(true); load(); }, [load]);
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 9000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  const todo = useMemo(() => [...suspicious, ...pending, ...unrelated], [suspicious, pending, unrelated]);
+  const all  = useMemo(() => [...todo, ...resolved].sort((a, b) => a.raw.localeCompare(b.raw, 'ar')), [todo, resolved]);
+  const nameOf = (id: number) => reps.find(r => r.id === id)?.name ?? unlinked.find(r => r.id === id)?.name ?? '';
+
+  /** الحساب ← أسماء الملف المنسوبة له، لتظهر بجانبه في قائمة الاختيار */
+  const linkedBy = useMemo(() => {
+    const m = new Map<number, string[]>();
+    const add = (id: number, raw: string) => { const l = m.get(id); if (l) l.push(raw); else m.set(id, [raw]); };
+    for (const e of resolved) if (e.rep) add(e.rep.id, e.raw);
+    for (const e of suspicious) for (const h of e.holders ?? []) add(h.id, e.raw);
+    return m;
+  }, [resolved, suspicious]);
+
+  /** القرار الحالي للاسم (للتراجع): معرّف مندوب، null = متجاهَل، undefined = بلا قرار محفوظ */
+  const currentOf = (key: string): number | null | undefined => {
+    const s = suspicious.find(e => e.key === key);
+    if (s) return s.reason === 'ignored' ? null : s.holders?.length === 1 ? s.holders[0].id : undefined;
+    const r = resolved.find(e => e.key === key);
+    return r?.status === 'linked' ? (r.rep?.id ?? null) : undefined;
   };
 
-  /** إلغاء ربط محفوظ — يعود الاسم لقائمة الأسئلة. */
-  const unlink = async (key: string) => {
-    try {
-      await fetch(`${API}/api/scientific-reps/rep-names/${encodeURIComponent(key)}`, { method: 'DELETE', headers: authH });
-      load();
-    } catch { /* تجاهل */ }
+  const request = async (path: string, init: RequestInit) => {
+    const r = await fetch(`${API}/api/scientific-reps/rep-names${path}`, { ...init, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` } });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.success) throw new Error(j.error || 'فشل الحفظ');
   };
+  const put = (raw: string, repId: number | null) => request('', { method: 'POST', body: JSON.stringify({ links: [{ fromName: raw, scientificRepId: repId }] }) });
+  const del = (key: string) => request(`/${encodeURIComponent(key)}`, { method: 'DELETE' });
+
+  const run = async (key: string, action: () => Promise<void>, done: Toast) => {
+    if (busy) return;
+    setBusy(key); setToast(null);
+    try {
+      await action();
+      savedCount.current++;
+      setEditing(null);
+      await load();
+      setToast(done);
+    } catch (e) {
+      setToast({ text: `⚠️ ${e instanceof Error ? e.message : 'فشل الحفظ'}`, bad: true });
+    } finally { setBusy(null); }
+  };
+  const runRef = useRef(run);
+  runRef.current = run;
+
+  const assign = (raw: string, key: string, repId: number | null) => {
+    const before = currentOf(key);
+    run(key, () => put(raw, repId), {
+      text: repId === null ? `تم تجاهل «${raw}»` : `✓ «${raw}» ← ${nameOf(repId)}`,
+      undo: () => runRef.current(key, () => (before === undefined ? del(key) : put(raw, before)), { text: `↩ أُعيد «${raw}» كما كان` }),
+    });
+  };
+
+  const close = () => {
+    if (savedCount.current > 0) {
+      window.dispatchEvent(new CustomEvent('report-data-changed'));
+      onSaved?.(`تم حفظ ${savedCount.current} تعديل في مطابقة الأسماء.`);
+    }
+    onClose();
+  };
+
+  const terms = norm(q).split(' ').filter(Boolean);
+  const hit = (...t: (string | null | undefined)[]) => { const hay = norm(t.filter(Boolean).join(' ')); return terms.every(x => hay.includes(x)); };
+
+  const nameRow = (e: Entry) => {
+    const inTodo = !!e.reason || e.status !== 'linked' && e.status !== 'exact';
+    const open = inTodo || editing === e.key;
+    const holder = e.holders?.length === 1 && e.reason !== 'orphan' ? e.holders[0] : null;
+    return (
+      <div key={e.key} style={{ ...card, ...(e.reason ? cardWarn : null), opacity: busy === e.key ? 0.5 : 1 }}>
+        <div style={line}>
+          <b style={{ fontSize: 14, color: '#0f172a' }}>{e.raw}</b>
+          {!!e.rows && <span style={{ fontSize: 11, color: '#94a3b8' }}>{e.rows} سطر</span>}
+          {!inTodo && (
+            <>
+              <span style={{ color: '#cbd5e1' }}>←</span>
+              <span style={{ fontSize: 13, color: e.rep ? '#166534' : '#94a3b8' }}>{e.rep ? e.rep.name : 'مُتجاهَل'}</span>
+              <span style={{ marginInlineStart: 'auto', fontSize: 11, color: '#94a3b8' }}>
+                {e.status === 'exact' ? 'تطابق تام' : e.by ? `أكّده ${e.by}` : ''}
+              </span>
+              {/* الاسم المطابق حرفياً يُنسب لصاحبه دائماً فلا يُعدَّل */}
+              {e.status === 'linked' && !readOnly && (
+                <button style={smallBtn} onClick={() => setEditing(open ? null : e.key)}>{open ? 'إلغاء' : '✎ تغيير'}</button>
+              )}
+            </>
+          )}
+        </div>
+        {e.reason && <div style={{ fontSize: 12, color: '#b45309', marginTop: 4 }}>⚠️ {REASON[e.reason](e)}</div>}
+        {open && !readOnly && (
+          <div style={{ ...line, marginTop: 8 }}>
+            {holder && <button disabled={!!busy} style={okChip} onClick={() => assign(e.raw, e.key, holder.id)}>✓ الربط صحيح ({holder.name})</button>}
+            {(e.suggestions ?? []).map(s => (
+              <button key={s.id} disabled={!!busy} style={chipBtn} onClick={() => assign(e.raw, e.key, s.id)}>{repLabel(s)}</button>
+            ))}
+            <button disabled={!!busy} style={smallBtn} title="لا تنسب مبيعاته لأحد ولا تسأل عنه ثانيةً" onClick={() => assign(e.raw, e.key, null)}>
+              {e.reason === 'ignored' ? '✓ التجاهل صحيح' : '🚫 ليس مندوباً'}
+            </button>
+            <RepSelect reps={reps} linkedBy={linkedBy} value="" placeholder="🔍 اختر مندوباً آخر…"
+              onChange={v => { if (v) assign(e.raw, e.key, Number(v)); }} />
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  /** أسماء الملف كخيارات لقائمة البحث: بلا صاحب أولاً */
+  const nameOpts = useMemo<RepOpt[]>(() => fileNames
+    .map((n, i) => ({ id: i + 1, name: n.raw, section: 'أسماء الملف', group: n.holder ? 'منسوبة لغيره' : 'بلا صاحب' }))
+    .sort((a, b) => (a.group === 'بلا صاحب' ? 0 : 1) - (b.group === 'بلا صاحب' ? 0 : 1)), [fileNames]);
+  const nameHolders = useMemo(() => new Map(fileNames.flatMap((n, i) => (n.holder ? [[i + 1, [n.holder]] as [number, string[]]] : []))), [fileNames]);
+
+  const repRow = (r: UnlinkedRep) => (
+    <div key={r.id} style={{ ...card, opacity: busy && r.candidates.some(c => c.key === busy) ? 0.5 : 1 }}>
+      <div style={line}>
+        <b style={{ fontSize: 14, color: '#0f172a' }}>{r.name}</b>
+        <span style={{ fontSize: 11, color: '#94a3b8' }}>{[r.roleLabel !== 'مندوب' && r.roleLabel, r.group || r.company].filter(Boolean).join(' · ')}</span>
+      </div>
+      <div style={{ ...line, marginTop: 8 }}>
+        {r.candidates.map(c => (
+          <button key={c.key} disabled={!!busy} style={chipBtn} title={c.holder ? `منسوب الآن لـ${c.holder} — اختياره ينقله` : undefined}
+            onClick={() => assign(c.raw, c.key, r.id)}>
+            {c.raw}{c.holder && <span style={{ color: '#b45309', fontWeight: 500 }}> (الآن لـ{c.holder})</span>}
+          </button>
+        ))}
+        <RepSelect reps={nameOpts} linkedBy={nameHolders} value="" placeholder="🔍 اختر اسمه في الملف…"
+          onChange={v => { const n = fileNames[Number(v) - 1]; if (n) assign(n.raw, n.key, r.id); }} />
+      </div>
+    </div>
+  );
+
+  const reps1 = unlinked.filter(r => r.candidates.length > 0 && hit(r.name, r.company, r.group, r.section));
+  const reps2 = unlinked.filter(r => r.candidates.length === 0 && hit(r.name, r.company, r.group, r.section));
+  const todoShown = todo.filter(e => hit(e.raw, ...(e.holders ?? []).map(h => h.name)));
+  const allShown = all.filter(e => hit(e.raw, e.rep?.name, ...(e.holders ?? []).map(h => h.name)));
+  const tabs: [Tab, string, number][] = readOnly ? [] : [['todo', 'بحاجة قرار', todo.length], ['reps', 'مندوبون بلا ربط', unlinked.length], ['all', 'كل الأسماء', all.length]];
 
   return (
     <div style={overlay}>
       <div style={panel} dir="rtl">
-        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 }}>
-          <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#1e293b' }}>
-            🔗 مطابقة أسماء المندوبين (ميركاتو)
-          </h3>
-          <button onClick={onClose} style={xBtn}>✕</button>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+          <h3 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#1e293b' }}>🔗 مطابقة أسماء المندوبين (ميركاتو)</h3>
+          <button onClick={close} style={xBtn} aria-label="إغلاق">✕</button>
         </div>
-        {readOnly ? (
-          <div style={{ margin: '0 0 14px', padding: '10px 14px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: 10, color: '#1e40af', fontSize: 12.5, fontWeight: 700 }}>
-            🔒 مطابقة الأسماء يحسمها موظف المكتب (من يرفع الملفات) — هنا للعرض فقط.
-          </div>
-        ) : (
-        <p style={{ margin: '0 0 14px', fontSize: 12.5, color: '#64748b', lineHeight: 1.7 }}>
-          اسم المندوب في ملف ميركاتو هو المندوب العلمي نفسه، وقد يُكتب مختصراً عن
-          الاسم المسجَّل في التطبيق. المطابقة تتم مع <b>مندوبيك أنت فقط</b> — وأي
-          اسم لا يخصّهم يُتجاهل بلا سؤال. أكّد لكل اسم أدناه: هل هو نفس المندوب
-          المقترح؟ ما تؤكّده يُحفظ فلا نسألك عنه ثانيةً، وتُحتسب مبيعاته له مباشرةً.
-          <br />القرار <b>مشترك مع زملائك في المكتب</b>: ما يؤكّده أحدكم لا يُسأل عنه أحد بعده.
-          <br />الأسماء التي لم تُطابَق يمكنك <b>نسبها يدوياً</b> لأي حساب في شركتك (حتى الحسابات الجديدة)،
-          وأي اسم محسوم تستطيع تعديله بزر ✎.
-        </p>
-        )}
+        {readOnly && <div style={note}>🔒 مطابقة الأسماء يحسمها موظف المكتب (من يرفع الملفات) — هنا للعرض فقط.</div>}
 
         {loading ? (
           <div style={{ padding: 40, textAlign: 'center', color: '#94a3b8', fontSize: 13 }}>⏳ جاري فحص الأسماء…</div>
         ) : (
           <>
-            {readOnly ? null : pending.length === 0 ? (
-              <div style={{ padding: '18px 14px', textAlign: 'center', background: '#f0fdf4', border: '1px solid #86efac', borderRadius: 10, color: '#166534', fontSize: 13, fontWeight: 600 }}>
-                ✅ لا أسئلة معلّقة — كل الأسماء القريبة من مندوبيك محسومة.
-                {hinted > 0 && (
-                  <div style={{ marginTop: 6, fontSize: 12, color: '#92400e', fontWeight: 700 }}>
-                    لكن {hinted} اسماً غير مطابَق يشبه حسابات في شركتك — راجعها أدناه.
-                  </div>
-                )}
-              </div>
-            ) : (
-              <>
-                <div style={{ display: 'flex', gap: 8, marginBottom: 10, flexWrap: 'wrap', alignItems: 'center' }}>
-                  <span style={{ fontSize: 12, fontWeight: 700, color: '#92400e' }}>
-                    {pending.length} اسم يحتاج تأكيداً · تمّ {pending.filter(e => choice[e.key]).length}
-                  </span>
-                  <button style={bulkBtn} onClick={() => setChoice(p => ({ ...p, ...Object.fromEntries(
-                    pending.map(e => [e.key, String(e.suggestions[0].id)])) }))}>
-                    ✅ الكل: المقترح الأول
-                  </button>
-                  <button style={bulkBtn} onClick={() => setChoice(p => ({ ...p, ...Object.fromEntries(pending.map(e => [e.key, 'none'])) }))}>
-                    🚫 الكل: ليس أحد مندوبينا
-                  </button>
-                </div>
-
-                <div style={{ maxHeight: '48vh', overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  {pending.map(e => (
-                    <div key={e.key} style={card}>
-                      <div style={{ fontSize: 11.5, color: '#64748b', marginBottom: 3 }}>الاسم في الملف:</div>
-                      <div style={{ fontSize: 14.5, fontWeight: 800, color: '#0f172a', marginBottom: 8 }}>{e.raw}</div>
-
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 5 }}>
-                        {e.suggestions.map(s => (
-                          <label key={s.id} style={{ ...opt, ...(choice[e.key] === String(s.id) ? optOn : null) }}>
-                            <input type="radio" name={e.key} checked={choice[e.key] === String(s.id)}
-                              onChange={() => setChoice(p => ({ ...p, [e.key]: String(s.id) }))} />
-                            <span>نعم، هو نفسه: <b>{s.name}</b></span>
-                            <span style={{ marginInlineStart: 'auto', fontSize: 11, color: '#94a3b8' }}>
-                              تطابق {Math.round(s.score * 100)}%
-                            </span>
-                          </label>
-                        ))}
-
-                        {/* اختيار يدوي من كل المندوبين — للأسماء بلا مرشّح أو حين يكون المقترح خاطئاً */}
-                        <label style={{ ...opt, ...(choice[e.key] && choice[e.key] !== 'none' && !e.suggestions.some(s => String(s.id) === choice[e.key]) ? optOn : null) }}>
-                          <input type="radio" name={e.key}
-                            checked={!!choice[e.key] && choice[e.key] !== 'none' && !e.suggestions.some(s => String(s.id) === choice[e.key])}
-                            onChange={() => { /* يُحدَّد باختيار مندوب من القائمة */ }} />
-                          <span>مندوب آخر:</span>
-                          <RepSelect reps={reps} placeholder="— اختر —" linkedBy={linkedFor(e.key)}
-                            value={e.suggestions.some(s => String(s.id) === choice[e.key]) ? '' : (choice[e.key] === 'none' ? '' : (choice[e.key] ?? ''))}
-                            onChange={v => setPick(e.key, v)} />
-                        </label>
-
-                        <label style={{ ...opt, ...(choice[e.key] === 'none' ? optNo : null) }}>
-                          <input type="radio" name={e.key} checked={choice[e.key] === 'none'}
-                            onChange={() => setChoice(p => ({ ...p, [e.key]: 'none' }))} />
-                          <span>لا، ليس أحد مندوبينا — تجاهله ولا تسألني ثانيةً</span>
-                        </label>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </>
+            <div style={{ ...line, marginBottom: 8 }}>
+              {tabs.map(([id, label, n]) => (
+                <button key={id} onClick={() => setTab(id)} style={{ ...tabBtn, ...(tab === id ? tabOn : null) }}>
+                  {label} <span style={{ opacity: 0.75 }}>({n})</span>
+                </button>
+              ))}
+              <input value={q} onChange={ev => setQ(ev.target.value)} placeholder="🔍 بحث بالاسم…"
+                style={{ flex: 1, minWidth: 140, padding: '7px 10px', borderRadius: 8, border: '1px solid #cbd5e1', fontSize: 13, fontFamily: 'inherit', background: '#fff', color: '#0f172a' }} />
+            </div>
+            {!readOnly && (
+              <p style={{ margin: '0 0 10px', fontSize: 12, color: '#64748b' }}>
+                {tab === 'reps' ? 'هؤلاء بلا أي اسم في الملف، فمبيعات ميركاتو عندهم صفر. اضغط اسم المندوب كما هو مكتوب في الملف.'
+                  : 'اضغط المندوب الصحيح — يُحفظ فوراً لكل المكتب، ويمكنك التراجع.'}
+              </p>
             )}
-
-            {unrelated.length > 0 && (
-              <details style={{ marginTop: 12 }} open={hinted > 0}>
-                <summary style={{ cursor: 'pointer', fontSize: 12, fontWeight: 700, color: '#64748b' }}>
-                  🚫 {unrelated.length} اسم لم يُطابَق مندوبيك — لم يُسأل عنها · انسبها يدوياً لأي حساب
-                  {hinted > 0 && <span style={{ color: '#b45309' }}> ({hinted} يشبه حساباً في شركتك)</span>}
-                </summary>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 8, maxHeight: 280, overflowY: 'auto' }}>
-                  {unrelatedSorted.map(u => {
-                    const picked = choice[u.key] ?? '';
-                    return (
-                      <div key={u.key} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, fontSize: 12, padding: '6px 10px', background: picked ? '#eef2ff' : '#f8fafc', border: `1px solid ${picked ? '#6366f1' : '#e2e8f0'}`, borderRadius: 8 }}>
-                        <span style={{ fontWeight: 700, color: '#0f172a', minWidth: 130 }}>{u.raw}</span>
-                        {(u.suggestions ?? []).map(s => (
-                          <button key={s.id} onClick={() => setPick(u.key, picked === String(s.id) ? '' : String(s.id))}
-                            title="نسبه لهذا الحساب"
-                            style={{ ...chipBtn, ...(picked === String(s.id) ? chipOn : null) }}>
-                            {picked === String(s.id) ? '✓' : '؟'} {repLabel(s)}
-                          </button>
-                        ))}
-                        <RepSelect reps={reps} linkedBy={linkedFor(u.key)} value={picked} onChange={v => setPick(u.key, v)} placeholder="— اتركه بلا نسبة —" />
-                      </div>
-                    );
-                  })}
-                </div>
-              </details>
-            )}
-
-            {resolved.length > 0 && (
-              <details style={{ marginTop: 12 }}>
-                <summary style={{ cursor: 'pointer', fontSize: 12, fontWeight: 700, color: '#475569' }}>
-                  الأسماء المحسومة ({resolved.length})
-                </summary>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 5, marginTop: 8, maxHeight: 200, overflowY: 'auto' }}>
-                  {resolved.map(e => (
-                    <div key={e.key} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: 12, padding: '5px 10px', background: choice[e.key] ? '#eef2ff' : '#f8fafc', border: `1px solid ${choice[e.key] ? '#6366f1' : '#e2e8f0'}`, borderRadius: 8 }}>
-                      <span style={{ fontWeight: 700, color: '#0f172a' }}>{e.raw}</span>
-                      <span style={{ color: '#cbd5e1' }}>←</span>
-                      <span style={{ color: e.rep ? '#166534' : '#94a3b8' }}>
-                        {e.rep ? e.rep.name : 'مُتجاهَل (ليس أحد المندوبين)'}
-                      </span>
-                      <span style={{ marginInlineStart: 'auto', fontSize: 10.5, color: '#94a3b8' }}>
-                        {e.status === 'exact' ? 'تطابق تام' : e.by ? `أكّده ${e.by}` : 'مؤكَّد سابقاً'}
-                      </span>
-                      {/* تطابق الاسم الكامل حرفياً يُنسب لصاحبه دائماً (resolveSciRepSales)، فربطه بغيره
-                          يجعله منسوباً للاثنين — التعديل للأسماء المحسومة بقرار فقط */}
-                      {e.status === 'linked' && !readOnly && (
-                        <button onClick={() => {
-                          setEditing(p => ({ ...p, [e.key]: !p[e.key] }));
-                          setChoice(p => { const n = { ...p }; delete n[e.key]; return n; });
-                        }} title="تعديل: نسب الاسم لمندوب آخر"
-                          style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#4f46e5', fontSize: 12.5, fontWeight: 800, padding: 0 }}>✎</button>
-                      )}
-                      {e.status === 'linked' && !readOnly && (
-                        <button onClick={() => unlink(e.key)} title="إلغاء الربط وإعادة السؤال (يشمل قرار الزميل — القرار مشترك)"
-                          style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#dc2626', fontSize: 12, fontWeight: 800, padding: 0 }}>✕</button>
-                      )}
-                      {editing[e.key] && (
-                        <div style={{ flexBasis: '100%', display: 'flex' }}>
-                          <RepSelect reps={reps} withNone linkedBy={linkedFor(e.key)} value={choice[e.key] ?? ''} onChange={v => setPick(e.key, v)} placeholder="— اختر المندوب الصحيح —" />
-                        </div>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              </details>
-            )}
+            <div style={{ flex: 1, minHeight: 0, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {tab === 'todo' && (todoShown.length ? todoShown.map(nameRow)
+                : <div style={empty}>{q ? 'لا نتائج' : `✅ كل أسماء الملف محسومة.${unlinked.length ? ' راجع «مندوبون بلا ربط».' : ''}`}</div>)}
+              {tab === 'reps' && (
+                <>
+                  {reps1.map(repRow)}
+                  {reps2.length > 0 && (
+                    <details open={reps1.length === 0 || !!q}>
+                      <summary style={{ cursor: 'pointer', fontSize: 12.5, fontWeight: 700, color: '#64748b', padding: '6px 0' }}>
+                        {reps2.length} مندوب لا يوجد في الملف اسم يشبه اسمه
+                      </summary>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>{reps2.map(repRow)}</div>
+                    </details>
+                  )}
+                  {reps1.length + reps2.length === 0 && <div style={empty}>{q ? 'لا نتائج' : '✅ كل المندوبين لهم اسم في الملف.'}</div>}
+                </>
+              )}
+              {tab === 'all' && (allShown.length ? allShown.map(nameRow) : <div style={empty}>لا نتائج</div>)}
+            </div>
           </>
         )}
 
         {error && <div style={errBox}>⚠️ {error}</div>}
-
-        <div style={{ display: 'flex', gap: 8, marginTop: 14, justifyContent: 'flex-end' }}>
-          <button onClick={onClose} disabled={saving} style={cancelBtn}>إغلاق</button>
-          {(pending.length > 0 || answered > 0) && (
-            <button onClick={save} disabled={saving || answered === 0}
-              style={{ ...okBtn, opacity: saving || answered === 0 ? 0.5 : 1 }}>
-              {saving ? '⏳ جاري الحفظ…' : `حفظ المطابقة (${answered})`}
-            </button>
+        <div style={{ ...line, marginTop: 12, minHeight: 38 }}>
+          {busy && <span style={{ fontSize: 12.5, color: '#64748b' }}>⏳ جاري الحفظ…</span>}
+          {toast && !busy && (
+            <span style={{ fontSize: 13, fontWeight: 700, color: toast.bad ? '#b91c1c' : '#166534' }}>
+              {toast.text} {toast.undo && <button style={smallBtn} onClick={toast.undo}>↩ تراجع</button>}
+            </span>
           )}
+          <button onClick={close} style={{ ...cancelBtn, marginInlineStart: 'auto' }}>إغلاق</button>
         </div>
       </div>
     </div>
@@ -457,16 +453,18 @@ export default function RepNameMatchModal({ token, fileIds, onClose, onSaved }: 
 }
 
 // ── styles ──
-const overlay: React.CSSProperties = { position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10050, padding: 16 };
-const panel: React.CSSProperties = { background: '#fff', borderRadius: 16, padding: 20, width: '100%', maxWidth: 820, maxHeight: '92vh', overflowY: 'auto', boxShadow: '0 20px 60px rgba(0,0,0,0.35)' };
+const overlay: React.CSSProperties = { position: 'fixed', inset: 0, background: 'rgba(15,23,42,0.6)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 10050, padding: 12 };
+const panel: React.CSSProperties = { background: '#fff', borderRadius: 16, padding: 18, width: '100%', maxWidth: 820, height: 'min(92vh, 820px)', display: 'flex', flexDirection: 'column', boxShadow: '0 20px 60px rgba(0,0,0,0.35)', boxSizing: 'border-box' };
+const line: React.CSSProperties = { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 };
 const xBtn: React.CSSProperties = { background: 'none', border: 'none', fontSize: 19, color: '#94a3b8', cursor: 'pointer', lineHeight: 1 };
-const card: React.CSSProperties = { border: '1px solid #e2e8f0', borderRadius: 12, padding: 12, background: '#f8fafc' };
-const opt: React.CSSProperties = { display: 'flex', alignItems: 'center', gap: 8, fontSize: 12.5, color: '#334155', background: '#fff', border: '1px solid #e2e8f0', borderRadius: 8, padding: '7px 10px', cursor: 'pointer' };
-const optOn: React.CSSProperties = { borderColor: '#6366f1', background: '#eef2ff', fontWeight: 700 };
-const optNo: React.CSSProperties = { borderColor: '#f59e0b', background: '#fffbeb', fontWeight: 700 };
-const bulkBtn: React.CSSProperties = { border: '1px solid #cbd5e1', background: '#fff', borderRadius: 8, padding: '5px 11px', fontSize: 11.5, fontWeight: 700, color: '#334155', cursor: 'pointer', fontFamily: 'inherit' };
-const chipBtn: React.CSSProperties = { border: '1px dashed #f59e0b', background: '#fffbeb', color: '#92400e', borderRadius: 14, padding: '2px 9px', fontSize: 11.5, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' };
-const chipOn: React.CSSProperties = { borderStyle: 'solid', borderColor: '#6366f1', background: '#e0e7ff', color: '#3730a3' };
+const card: React.CSSProperties = { border: '1px solid #e2e8f0', borderRadius: 10, padding: '9px 12px', background: '#f8fafc', flexShrink: 0 };
+const cardWarn: React.CSSProperties = { borderColor: '#fcd34d', background: '#fffbeb' };
+const note: React.CSSProperties = { margin: '0 0 12px', padding: '10px 14px', background: '#eff6ff', border: '1px solid #bfdbfe', borderRadius: 10, color: '#1e40af', fontSize: 12.5, fontWeight: 700 };
+const empty: React.CSSProperties = { padding: '28px 14px', textAlign: 'center', color: '#64748b', fontSize: 13, fontWeight: 600 };
+const tabBtn: React.CSSProperties = { border: '1px solid #cbd5e1', background: '#fff', borderRadius: 8, padding: '7px 12px', fontSize: 12.5, fontWeight: 700, color: '#475569', cursor: 'pointer', fontFamily: 'inherit' };
+const tabOn: React.CSSProperties = { background: '#4f46e5', borderColor: '#4f46e5', color: '#fff' };
+const chipBtn: React.CSSProperties = { border: '1px solid #a5b4fc', background: '#eef2ff', color: '#3730a3', borderRadius: 8, padding: '5px 10px', fontSize: 12.5, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' };
+const okChip: React.CSSProperties = { ...chipBtn, borderColor: '#86efac', background: '#f0fdf4', color: '#166534' };
+const smallBtn: React.CSSProperties = { border: '1px solid #cbd5e1', background: '#fff', borderRadius: 7, padding: '3px 9px', fontSize: 12, fontWeight: 700, color: '#4f46e5', cursor: 'pointer', fontFamily: 'inherit' };
 const errBox: React.CSSProperties = { marginTop: 10, padding: '8px 12px', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: 8, color: '#b91c1c', fontSize: 12.5 };
 const cancelBtn: React.CSSProperties = { border: '1px solid #cbd5e1', background: '#fff', borderRadius: 10, padding: '9px 16px', fontSize: 13, fontWeight: 700, color: '#475569', cursor: 'pointer', fontFamily: 'inherit' };
-const okBtn: React.CSSProperties = { border: 'none', background: '#4f46e5', color: '#fff', borderRadius: 10, padding: '9px 18px', fontSize: 13, fontWeight: 800, cursor: 'pointer', fontFamily: 'inherit' };

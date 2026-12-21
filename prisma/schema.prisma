@@ -1153,6 +1153,7 @@ model SciRepNameLink {
   fromName        String // الاسم كما كُتب في الملف (للعرض)
   scientificRepId Int?
   userId          Int
+  confirmedAt     DateTime? // أكّده شخص من نافذة المطابقة — غير المؤكَّد (تلقائي/قديم) يُراجَع إن بدا خاطئاً
   createdAt       DateTime @default(now())
 
   scientificRep ScientificRepresentative? @relation(fields: [scientificRepId], references: [id], onDelete: Cascade)
