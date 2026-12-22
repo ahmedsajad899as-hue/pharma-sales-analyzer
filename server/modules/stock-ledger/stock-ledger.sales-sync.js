@@ -223,6 +223,7 @@ async function rebuild(writeId, files, since) {
   const registry = await loadRegistryForUser(writeId);
   const manualCounted = new Set(countedLines.map(l => `${l.orderNumber}|${l.pharmacyKey}|${l.itemKey}`));
   const whCache = new Map();
+  const audit = { fuzzy: new Map(), miss: new Map(), files: [] };
   // regionIsHint: «المدينة» في ميركاتو/اللكوديشن مدينة الصيدلية لا المذخر — ترجّح ولا تحصر
   const resolveWh = (name, region, regionIsHint) => {
     const key = `${name}\u0000${region}\u0000${regionIsHint ? 1 : 0}`;
@@ -230,6 +231,9 @@ async function rebuild(writeId, files, since) {
     const m = matchWarehouse(name, region, { linkByKey, existing, registry, regionIsHint });
     const w = (['linked', 'exact', 'high'].includes(m.status) && m.warehouseId)
       ? existing.find(x => x.id === m.warehouseId) ?? null : null;
+    // تدقيق: كل ربط بالتشابه يُعرض للمراجعة، وكل اسم لم يُطابَق يُسجَّل مع مرشّحيه
+    if (w && m.status === 'high') audit.fuzzy.set(name + '|' + region, { raw: region ? `${name} (${region})` : name, matchedTo: `${w.name} — ${w.region}` });
+    if (!w) audit.miss.set(name + '|' + region, (m.candidates ?? []).slice(0, 4).map(c => c.name).join('، ') || (m.status === 'linked' ? 'رابط «مذخر مختلف»' : 'لا مرشّح'));
     whCache.set(key, w);
     return w;
   };
@@ -259,6 +263,7 @@ async function rebuild(writeId, files, since) {
     const isMercato = isCondition || f.sourceSystem === 'mercato';
     const movements = { in: [], out: [] };
     const unmatched = new Map(); // اسم المذخر غير المطابَق → {name, region, qty, kind}
+    const fuzzyHere = { in: new Map(), out: new Map() }; // ربط بالتشابه في هذا الملف — للمراجعة
 
     let cursor = 0;
     for (;;) {
@@ -324,6 +329,8 @@ async function rebuild(writeId, files, since) {
 
         const region = regionOf(raw) || s.area?.province?.name || '';
         const w = resolveWh(whName, region, isMercato);
+        const fz = w ? audit.fuzzy.get(whName + '|' + region) : null;
+        if (fz) fuzzyHere[kind].set(whName + '|' + region, fz);
         if (!w) {
           const uk = `${whName}|${region}`;
           const u = unmatched.get(uk) ?? { name: whName, region: region || null, qty: 0, kind };
@@ -356,6 +363,7 @@ async function rebuild(writeId, files, since) {
     for (const kind of ['in', 'out']) {
       const list = movements[kind];
       const miss = [...unmatched.values()].filter(u => u.kind === kind);
+      const fileFuzzy = [...fuzzyHere[kind].values()];
       if (!list.length && !miss.length) continue;
       const label = kind === 'in' ? 'تعزيز من ملف: ' : (isCondition ? 'مبيع اللكوديشن: ' : 'مبيع من ملف: ');
       const maxDate = list.reduce((d, m) => (m.movementDate > d ? m.movementDate : d), since);
@@ -363,15 +371,19 @@ async function rebuild(writeId, files, since) {
       await repo.bulkInsertMovements(list.map(m => ({ ...m, batchId: batch.id })));
       await repo.finalizeBatch(batch.id, {
         rowCount: list.length,
-        unmatched: miss.length ? {
-          created: [], fuzzyLinked: [], itemsWithoutBaseline: [], healed: [],
+        unmatched: miss.length || fileFuzzy.length ? {
+          created: [], fuzzyLinked: fileFuzzy, itemsWithoutBaseline: [], healed: [],
           unmatchedWarehouses: miss.sort((a, b) => Math.abs(b.qty) - Math.abs(a.qty)).slice(0, 200),
         } : null,
       });
       totals[kind] += list.length;
+      audit.files.push(`${f.originalName}:${kind}=${list.length}${miss.length ? `/miss=${miss.length}` : ''}`);
     }
   }
 
   await recomputeBalances(writeId);
+  console.log(`[stock-ledger] audit ledger=${writeId} files: ${audit.files.join(' · ')}`);
+  for (const [k, c] of audit.miss) console.log(`[stock-ledger] audit unmatched «${k}» candidates: ${c}`);
+  for (const f of audit.fuzzy.values()) console.log(`[stock-ledger] audit fuzzy «${f.raw}» -> «${f.matchedTo}»`);
   return totals;
 }

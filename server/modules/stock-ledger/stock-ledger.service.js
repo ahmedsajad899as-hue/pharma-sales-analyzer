@@ -256,6 +256,40 @@ export function matchWarehouse(name, region, { linkByKey, existing, registry = n
   }
 
   const fuzzyName = stripped || name;
+
+  // أسماء مركّبة في ملف المكتب: «سنايا بغداد / الدواء العراقي / …»، «منصور الخفاجي / الكرادة …».
+  // كل مقطع يُجرَّب وحده (وبلا كلمة المحافظة/الزون في آخره «سنايا بغداد» ← «سنايا»)،
+  // وأول كلمة من المقطع حين يكون اسم المذخر كلمة واحدة («منصور الخفاجي» ← «المنصور»).
+  // يُقبل فقط إن التقت كل الإشارات على مذخر واحد — وإلا يكمل للتشابه/السؤال كما كان.
+  {
+    const pickOne = (list) => {
+      if (list.length === 1) return list[0];
+      const r = list.filter(w => regKey(w.region) === rk);
+      return r.length === 1 ? r[0] : byHint(list);
+    };
+    const segs = String(name).split(/\s*[\/|\\]\s*|\s+[-–—]\s+/).map(s => s.trim()).filter(Boolean);
+    const found = new Set();
+    for (const seg of segs) {
+      const words = whKey(seg).split(/\s+/).filter(Boolean);
+      if (!words.length) continue;
+      const variants = new Set([words.join(' ')]);
+      if (words.length > 1 && provinceOfRegion(words[words.length - 1])) variants.add(words.slice(0, -1).join(' '));
+      let hit = null;
+      for (const v of variants) {
+        if (v.length < 3) continue;
+        hit = pickOne(existing.filter(w => whKey(w.name) === v || warehouseCoreKey(w.name) === v));
+        if (hit) break;
+      }
+      if (!hit && words.length > 1 && words[0].length >= 3) {
+        hit = pickOne(existing.filter(w => { const k = whKey(w.name); return !k.includes(' ') && k === words[0]; }));
+      }
+      if (hit) found.add(hit);
+    }
+    if (found.size === 1 && (segs.length > 1 || whKey(name).includes(' '))) {
+      return { status: 'high', key, warehouseId: [...found][0].id };
+    }
+  }
+
   // «سنايا الدواء - بغداد» = «سنايا»: الفرق كلمة عامة فقط. بلا هذا يتعادل بالتشابه مع
   // «مصدر الدواء» (الكلمة المشتركة هي العامة نفسها) فيصير «ask» ويسقط المبيع بصمت.
   const core = warehouseCoreKey(fuzzyName);
