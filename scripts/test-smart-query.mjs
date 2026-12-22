@@ -1,6 +1,7 @@
 // اختبار محرّك «اسأل بياناتك» (server/lib/smartQuery.js) — نقيّ بلا قاعدة بيانات
 import assert from 'node:assert/strict';
 import { normalizeSection, aggregate, describe, matchNames, parsePlanJson, monthsBetween } from '../server/lib/smartQuery.js';
+import { shortlist, planNames } from '../server/modules/smart-ask/smart-ask.shortlist.js';
 
 let n = 0; const t = (name, fn) => { fn(); n++; console.log('✓', name); };
 const sale = (warehouse, province, month, qty, extra = {}) => ({ warehouse, province, month, date: `${month}-05`, qty, bonus: 0, rep: 'علي', item: 'POTAFAST 50', ...extra });
@@ -59,5 +60,26 @@ t('مطابقة الأسماء', () => {
 t('JSON داخل ``` والأشهر عبر السنة', () => {
   assert.deepEqual(parsePlanJson('```json\n{"a":1}\n```'), { a: 1 }); assert.equal(parsePlanJson('لا شيء'), null);
   assert.deepEqual(monthsBetween('2026-11-01', '2027-01-31'), ['2026-11', '2026-12', '2027-01']);
+});
+const fill = (n, f) => Array.from({ length: n }, (_, i) => f(i));
+const ITEMS = [...fill(300, i => `ITEM${i} TAB ${i}MG`), 'POTAFAST 50 MG', 'POTAFAST 100 MG', 'DEVIT-3 50000', 'زنكوفيت شراب'];
+const WH = [...fill(120, i => `مذخر رقم${i}`), 'مذخر الناقوس', 'الشفاء', 'دجلة الخير'];
+t('القائمة المختصرة: عربي ↔ إنجليزي، وخطأ إملائي', () => {
+  assert.deepEqual(shortlist(ITEMS, 'مبيعات بوتافاست لشهر 11').sort(), ['POTAFAST 100 MG', 'POTAFAST 50 MG']);
+  assert.deepEqual(shortlist(ITEMS, 'potafest 50').sort(), ['POTAFAST 100 MG', 'POTAFAST 50 MG']);
+  assert.deepEqual(shortlist(ITEMS, 'شكد بعنا ديفيت'), ['DEVIT-3 50000']);
+  assert.deepEqual(shortlist(ITEMS, 'زنكوفيت'), ['زنكوفيت شراب']);
+});
+t('القائمة المختصرة: كلمة عامة («مذخر») لا تجرّ القائمة كلها', () => {
+  assert.deepEqual(shortlist(WH, 'شكد سحب مذخر الناقوس'), ['مذخر الناقوس']);
+  assert.deepEqual(shortlist(WH, 'المذاخر الي ما سحبت بالمحافظات'), []);
+  assert.ok(shortlist(WH, 'دجله').includes('دجلة الخير'));
+});
+t('القائمة المختصرة: قائمة صغيرة كاملة، وأسماء الخطة السابقة تبقى', () => {
+  assert.equal(shortlist(['أ', 'ب'], 'لا شيء').length, 2);
+  const keep = planNames([{ q: 'x', plan: { sections: [{ filters: { warehouses: ['الشفاء'], from: '2026-11-01' } }] } }]);
+  assert.deepEqual(keep, ['الشفاء']);
+  assert.deepEqual(shortlist(WH, 'نفسه بس بغداد', { keep }), ['الشفاء']);
+  assert.equal(shortlist(ITEMS, 'ITEM1', { cap: 10 }).length, 0); // ITEM1 يطابق أكثر من 10 ⇒ عامة
 });
 console.log(`\n${n} اختبار نجح`);

@@ -14,6 +14,7 @@ import {
   AskError, CHANNEL_LABEL, loadSalesScope, loadItems, loadNames, loadSales, loadRoster, excludedGeneralReps,
   loadWarehouseStock, loadOfficeStock, loadDoctorVisits, loadPharmacyVisits,
 } from './smart-ask.data.js';
+import { shortlist, planNames } from './smart-ask.shortlist.js';
 
 export const FEATURE_KEY = 'smart_ask';
 /** نفس أدوار الصفحة في featureConfig — المندوب يرى مبيعه من تقريره فقط */
@@ -35,7 +36,7 @@ function allowedDatasets(user) {
 
 const cap = (list, n) => (list.length ? list.slice(0, n).join(' | ') : 'لا يوجد');
 
-function buildPrompt({ question, history, today, datasets, items, companies, names, ownCompany }) {
+function buildPrompt({ question, history, today, datasets, items, companies, names, ownCompany, totals }) {
   const ds = datasets.map(d => `- ${d} (${DATASETS[d].label}): groupBy/pivot من [${DATASETS[d].dims.join(', ')}] — measures من [${DATASETS[d].measures.join(', ')}]`).join('\n');
   const hist = history.length ? history.map((h, i) => `${i + 1}) السؤال: ${h.q}\n   ${h.plan ? `الخطة: ${JSON.stringify(h.plan)}` : ''}${h.asked ? `\n   سألناه: ${h.asked}` : ''}`).join('\n') : 'لا يوجد';
   return `أنت تحوّل طلب مستخدم في تطبيق مبيعات أدوية عراقي إلى خطة استعلام JSON. لا تجب بأرقام ولا تخترع بيانات: السيرفر ينفّذ الخطة.
@@ -77,13 +78,13 @@ format: "excel" إن طلب إكسل/ملف/جدول كبير، "image" إن ط�
 status: "ok" | "clarify" (غموض يغيّر النتيجة فعلاً؛ اكتب question قصيراً بالعربي وoptions) | "unsupported" (الطلب خارج هذه المصادر؛ اشرح في question ما المتاح).
 لا تسأل إن كان الافتراض المعقول واضحاً.
 
-القوائم:
-الايتمات: ${cap(items, 700)}
+القوائم (الايتمات والمذاخر والمندوبون: الأسماء القريبة من كلمات الطلب فقط، لا كل ما في البيانات — اسم غير موجود هنا قد يكون موجوداً فاكتبه كما كتبه المستخدم ولا تقل إنه غير موجود):
+الايتمات (${items.length} من ${totals.items}): ${cap(items, 700)}
 الشركات: ${cap(companies, 80)}${ownCompany ? ` (شركة المستخدم: ${ownCompany})` : ''}
 المحافظات: ${cap(names.provinces, 30)}
-المذاخر: ${cap(names.warehouses, 250)}
-المندوبون في الملفات: ${cap(names.reps, 200)}
-المندوبون العلميون: ${cap(names.sciReps, 200)}
+المذاخر (${names.warehouses.length} من ${totals.warehouses}): ${cap(names.warehouses, 250)}
+المندوبون في الملفات (${names.reps.length} من ${totals.reps}): ${cap(names.reps, 200)}
+المندوبون العلميون (${names.sciReps.length} من ${totals.sciReps}): ${cap(names.sciReps, 200)}
 
 الأسئلة السابقة في المحادثة (الطلب الحالي قد يكون تكملة أو تعديلاً عليها: خذ الخطة السابقة وعدّل ما ذُكر فقط):
 ${hist}
@@ -252,7 +253,14 @@ export async function ask(user, question, history = []) {
   const [items, names] = await Promise.all([loadItems(user, scope), loadNames(user, scope)]);
   const own = user.role === 'company_manager' ? items.teams.find(t => t.managerId === user.id) : null;
   const companies = [...new Set([...items.teams.map(t => t.name), ...items.list.map(i => i.company).filter(Boolean)])];
-  const plan = await makePlan(user, question, history, { datasets, items: items.list.map(i => i.name), companies, names, ownCompany: own?.name ?? null });
+  // القوائم المختصرة للذكاء فقط؛ التنفيذ يطابق على names الكاملة
+  const text = [question, ...history.map(h => h.q)].join(' ');
+  const keep = planNames(history);
+  const allItems = items.list.map(i => i.name);
+  const pick = (list, cap) => shortlist(list, text, { cap, keep });
+  const brief = { ...names, warehouses: pick(names.warehouses, 40), reps: pick(names.reps, 30), sciReps: pick(names.sciReps, 30) };
+  const totals = { items: allItems.length, warehouses: names.warehouses.length, reps: names.reps.length, sciReps: names.sciReps.length };
+  const plan = await makePlan(user, question, history, { datasets, items: pick(allItems, 60), companies, names: brief, ownCompany: own?.name ?? null, totals });
   console.log(`[smart-ask] user=${user.id} plan=${Date.now() - t0}ms`);
   return executePlan(user, plan, { datasets, scope, names });
 }
