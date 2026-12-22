@@ -125,3 +125,38 @@ export function dofiedIdKey(v) {
   const n = Number(s);
   return Number.isFinite(n) && n > 0 ? String(Math.trunc(n)) : '';
 }
+
+// ── تنبيه «اربط المندوب» في تحليل الكولات/المبيعات (طلب 2026-12-23) ─────────────
+
+/** حساب المندوب: userId مباشرة، أو أقدم حساب فعّال يحمل سجل المندوب repId. */
+export async function resolveIdentityTarget({ userId = null, repId = null }) {
+  const select = { id: true, username: true, displayName: true, officeId: true, linkedRepId: true, dofiedRepId: true, dofiedName: true, mercatoName: true };
+  if (Number.isInteger(userId) && userId > 0) return prisma.user.findUnique({ where: { id: userId }, select });
+  if (Number.isInteger(repId) && repId > 0) {
+    return prisma.user.findFirst({ where: { linkedRepId: repId }, orderBy: [{ isActive: 'desc' }, { id: 'asc' }], select });
+  }
+  return null;
+}
+
+/**
+ * اقتراحات أسماء المصدر الأقرب لاسم المندوب (من سجلّ أسماء دوفايد / ملفات ميركاتو)،
+ * مع من يحملها الآن إن كانت مربوطة بمندوب آخر — كي لا يُختار اسم زميل بالخطأ.
+ */
+export async function identitySuggestions(ctx, repName, { repNameScore, repCoreName, limit = 8 }) {
+  const core = repCoreName(repName);
+  const rank = (map) => [...map.entries()]
+    .map(([key, e]) => ({ key, name: e.name, score: Math.max(repNameScore(repName, e.name), repNameScore(core, repCoreName(e.name))) }))
+    .filter(x => x.score >= 0.45)
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit);
+  const dofied = rank(ctx.dofied);
+  const mercato = rank(ctx.mercato);
+  const keys = [...new Set([...dofied, ...mercato].map(x => x.key))];
+  const links = keys.length ? await prisma.sciRepNameLink.findMany({
+    where: { fromKey: { in: keys }, scientificRepId: { not: null } },
+    select: { fromKey: true, scientificRep: { select: { id: true, name: true } } },
+  }) : [];
+  const holder = new Map(links.map(l => [l.fromKey, l.scientificRep]));
+  const tag = list => list.map(x => ({ name: x.name, score: +x.score.toFixed(2), linkedTo: holder.get(x.key) ?? null }));
+  return { dofied: tag(dofied), mercato: tag(mercato) };
+}

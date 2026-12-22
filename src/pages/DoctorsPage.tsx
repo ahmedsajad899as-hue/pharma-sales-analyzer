@@ -12,6 +12,7 @@ import { ProvinceScopeSwitch, useProvinceRepScope, useProvinceViewMode, filterBy
 import type { RepProvince } from '../components/ProvinceRepsToggle';
 import { usePageActive } from '../context/PageActiveContext';
 import { useExternalRepLinks, ExternalLinkMark, ExternalLinkLegend } from '../components/ExternalLinkMark';
+import RepLinkPrompt from '../components/RepLinkPrompt';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -2511,6 +2512,10 @@ export default function DoctorsPage() {
                 );
               })()}
               {dofiedLinks.known('dofied') && <ExternalLinkLegend source="dofied" />}
+              {/* مندوب مختار غير مربوط بدوفايد ← تنبيه + ربطه من هنا (موظف المكتب) */}
+              {visitRepFilter != null && dofiedLinks.known('dofied') && dofiedLinks.byId[visitRepFilter]?.dofied?.linked === false && (
+                <RepLinkPrompt key={visitRepFilter} source="dofied" userId={visitRepFilter} onLinked={dofiedLinks.reload} />
+              )}
             </div>
             );
           })()}

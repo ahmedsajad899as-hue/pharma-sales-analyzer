@@ -14,6 +14,7 @@ import AllProvincesLiquidation from '../components/AllProvincesLiquidation';
 import WarehouseGapImportModal from '../components/WarehouseGapImportModal';
 import SourceLinesModal from '../components/SourceLinesModal';
 import { useExternalRepLinks, ExternalLinkMark } from '../components/ExternalLinkMark';
+import RepLinkPrompt from '../components/RepLinkPrompt';
 import { useRepPeriods, periodName, startsAfter, RepPeriodNote, type RepPeriod } from '../components/RepPeriods';
 import MonthChips, { useSalesMonths, monthDateRange, MONTH_CUSTOM } from '../components/MonthChips';
 
@@ -4918,6 +4919,10 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
             </div>
           );
         })()}
+        {/* مندوب مختار غير مربوط بميركاتو ← تنبيه + ربطه من هنا (موظف المكتب) */}
+        {!!sciRepId && !marketersView && mercatoLinks.known('mercato') && mercatoLinks.byId[Number(sciRepId)]?.mercato?.linked === false && (
+          <RepLinkPrompt key={sciRepId} source="mercato" repId={Number(sciRepId)} onLinked={mercatoLinks.reload} />
+        )}
       </div>
       )}
 

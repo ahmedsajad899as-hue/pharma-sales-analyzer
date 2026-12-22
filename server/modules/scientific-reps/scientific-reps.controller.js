@@ -6,6 +6,8 @@ import { loadMarketersManagerScope } from '../../lib/marketersManagerScope.js';
 import { canResolveRepNames } from '../../lib/repNameResolver.js';
 import prisma from '../../lib/prisma.js';
 import { externalLinksForReps, loadExternalContext, sourceSummary } from '../../lib/externalRepNames.js';
+import { resolveIdentityTarget, identitySuggestions, pickExternalIdentity, applyExternalIdentity } from '../../lib/externalRepIdentity.js';
+import { repNameScore, repCoreName } from '../../lib/repNameMatch.js';
 import { loadRepPeriods, periodJson, userSalesStart } from '../../lib/repPeriods.js';
 import { getShowGeneralRepSales, setShowGeneralRepSales } from '../../lib/generalRepFilter.js';
 
@@ -546,6 +548,65 @@ export async function getProvinceMap(req, res, next) {
 }
 
 // ── علامة «مربوط بدوفايد / ميركاتو» بجانب أسماء المندوبين (lib/externalRepNames.js) ──
+// ── «اربط المندوب» من تحليل الكولات/المبيعات (lib/externalRepIdentity.js) ─────────
+// GET  /external-identity?repId=|userId=  → الحالة + اقتراحات أسماء دوفايد/ميركاتو + هل يحق التعديل
+// POST /external-identity { repId|userId, dofiedRepId?, dofiedName?, mercatoName? }
+// الحسم لمن يحسم أسماء المندوبين (canResolveRepNames: موظف المكتب)، وداخل مكتبه فقط.
+async function identityTargetOf(req, src) {
+  const target = await resolveIdentityTarget({ userId: Number(src.userId) || null, repId: Number(src.repId) || null });
+  if (!target) return { error: [404, 'لا يوجد حساب لهذا المندوب'] };
+  const admin = ['admin', 'super_admin'].includes(req.user?.role);
+  if (!admin) {
+    const me = await prisma.user.findUnique({ where: { id: req.user.id }, select: { officeId: true } });
+    if (!me?.officeId || me.officeId !== target.officeId) return { error: [403, 'المندوب خارج مكتبك'] };
+  }
+  return { target };
+}
+export async function getExternalIdentity(req, res, next) {
+  try {
+    const { target, error } = await identityTargetOf(req, req.query);
+    if (error) return res.status(error[0]).json({ success: false, error: error[1] });
+    const repName = target.displayName || target.username;
+    const ctx = await loadExternalContext();
+    const [links, suggestions, canEdit] = await Promise.all([
+      target.linkedRepId ? externalLinksForReps([target.linkedRepId], ctx) : new Map(),
+      identitySuggestions(ctx, repName, { repNameScore, repCoreName }),
+      canResolveRepNames(req.user),
+    ]);
+    const v = links.get(target.linkedRepId);
+    res.json({ success: true, data: {
+      userId: target.id, repId: target.linkedRepId, name: repName,
+      dofiedRepId: target.dofiedRepId, dofiedName: target.dofiedName, mercatoName: target.mercatoName,
+      linked: { dofied: !!v?.dofied.linked, mercato: !!v?.mercato.linked },
+      names: { dofied: v?.dofied.names.map(n => n.name) ?? [], mercato: v?.mercato.names.map(n => n.name) ?? [] },
+      suggestions, canEdit,
+    } });
+  } catch (err) { next(err); }
+}
+export async function setExternalIdentity(req, res, next) {
+  try {
+    if (!(await canResolveRepNames(req.user))) return res.status(403).json({ success: false, error: 'ربط المندوبين بدوفايد وميركاتو لموظف المكتب.' });
+    const { target, error } = await identityTargetOf(req, req.body ?? {});
+    if (error) return res.status(error[0]).json({ success: false, error: error[1] });
+    let fields;
+    try { fields = pickExternalIdentity(req.body); }
+    catch (e) { return res.status(400).json({ success: false, error: e.message }); }
+    try { await applyExternalIdentity(target.id, fields); }
+    catch (e) { return res.status(e.status || 500).json({ success: false, error: e.message }); }
+    // الاسم المكتوب لا يُعدّ ربطاً فعلياً ما لم يرد في ملفات المصدر — نُعيد الحالة كما ستظهر
+    const fresh = await resolveIdentityTarget({ userId: target.id });
+    const ctx = await loadExternalContext({ fresh: true });
+    const v = fresh.linkedRepId ? (await externalLinksForReps([fresh.linkedRepId], ctx)).get(fresh.linkedRepId) : null;
+    const inSource = (map, name) => !name || map.has(svc.normalizeRepName(name));
+    res.json({ success: true, data: {
+      userId: fresh.id, repId: fresh.linkedRepId,
+      dofiedRepId: fresh.dofiedRepId, dofiedName: fresh.dofiedName, mercatoName: fresh.mercatoName,
+      linked: { dofied: !!v?.dofied.linked, mercato: !!v?.mercato.linked },
+      notInSource: { dofied: !inSource(ctx.dofied, fresh.dofiedName), mercato: !inSource(ctx.mercato, fresh.mercatoName) },
+    } });
+  } catch (err) { next(err); }
+}
+
 // GET /api/scientific-reps/external-links?repIds=1,2&userIds=5,6 — قراءة فقط، أسماء لا أرقام.
 const idList = v => String(v ?? '').split(',').map(Number).filter(n => Number.isInteger(n) && n > 0).slice(0, 2000);
 export async function getExternalLinks(req, res, next) {

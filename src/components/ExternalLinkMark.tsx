@@ -24,6 +24,7 @@ const LABEL: Record<ExtSource, { letter: string; name: string }> = {
 
 /** حالة الربط لقائمة معرّفات — حسابات (userIds) أو سجلات مندوبين (repIds). */
 export function useExternalRepLinks(kind: 'userIds' | 'repIds', ids: number[], enabled = true) {
+  const [nonce, setNonce] = useState(0); // reload() بعد ربط مندوب من التنبيه (RepLinkPrompt)
   const { token } = useAuth();
   const key = useMemo(() => [...new Set(ids.filter(n => Number.isInteger(n) && n > 0))].sort((a, b) => a - b).join(','), [ids]);
   const [state, setState] = useState<{ byId: Record<number, ExtLinkInfo | null>; sources: Sources | null }>({ byId: {}, sources: null });
@@ -38,7 +39,7 @@ export function useExternalRepLinks(kind: 'userIds' | 'repIds', ids: number[], e
       })
       .catch(() => { /* علامة تجميلية — فشلها لا يُظهر شيئاً */ });
     return () => { alive = false; };
-  }, [kind, key, token, enabled]);
+  }, [kind, key, token, enabled, nonce]);
 
   /** هل للمصدر بيانات أصلاً؟ بلا أسماء دوفايد مسجَّلة لا معنى لعلامة «غير مربوط». */
   const known = (source: ExtSource) => {
@@ -46,7 +47,7 @@ export function useExternalRepLinks(kind: 'userIds' | 'repIds', ids: number[], e
     if (!s) return false;
     return source === 'dofied' ? s.dofied.names > 0 || s.dofied.evidenceReps > 0 : s.mercato.names > 0;
   };
-  return { byId: state.byId, known };
+  return { byId: state.byId, known, reload: () => setNonce(n => n + 1) };
 }
 
 export function ExternalLinkMark({ source, info, known, quiet = false }: {

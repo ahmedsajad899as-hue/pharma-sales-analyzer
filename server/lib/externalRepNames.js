@@ -142,10 +142,13 @@ export async function externalLinksForReps(repIds, ctxArg = null) {
   const out = new Map();
   if (ids.length === 0) return out;
   const ctx = ctxArg || await loadExternalContext();
-  const [reps, links] = await Promise.all([
+  const [reps, links, idUsers] = await Promise.all([
     prisma.scientificRepresentative.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }),
     prisma.sciRepNameLink.findMany({ where: { scientificRepId: { in: ids } }, select: { id: true, fromKey: true, fromName: true, scientificRepId: true } }),
+    // رقم المستخدم في دوفايد على الحساب (lib/externalRepIdentity.js) = ربط بدوفايد ولو لم يرد اسمه بعد
+    prisma.user.findMany({ where: { linkedRepId: { in: ids }, dofiedRepId: { not: null } }, select: { linkedRepId: true, dofiedRepId: true } }),
   ]);
+  const dofiedIdByRep = new Map(idUsers.map(u => [u.linkedRepId, u.dofiedRepId]));
   const linksByRep = new Map();
   for (const l of links) pushTo(linksByRep, l.scientificRepId, l);
 
@@ -173,7 +176,7 @@ export async function externalLinksForReps(repIds, ctxArg = null) {
 
     const ev = ctx.evidence.get(rep.id) || null;
     out.set(rep.id, {
-      dofied: { linked: dNames.size > 0 || !!ev, names: [...dNames.values()], visits: ev?.visits ?? 0, lastVisit: ev?.lastVisit ?? null },
+      dofied: { linked: dNames.size > 0 || !!ev || dofiedIdByRep.has(rep.id), dofiedRepId: dofiedIdByRep.get(rep.id) ?? null, names: [...dNames.values()], visits: ev?.visits ?? 0, lastVisit: ev?.lastVisit ?? null },
       mercato: { linked: mNames.size > 0, names: [...mNames.values()] },
       other,
     });
