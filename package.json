@@ -25,6 +25,7 @@
     "test:viber-order": "node scripts/test-viber-order-parse.mjs",
     "test:wa-groups": "node scripts/test-wa-groups-inbound.mjs && node scripts/test-wa-groups-numbers.mjs",
     "test:dofied": "node scripts/test-dofied.mjs",
+    "test:dofied-rep-id": "node scripts/test-dofied-rep-id.mjs",
     "postinstall": "prisma generate --schema prisma/schema.postgresql.prisma",
     "db:push": "prisma db push",
     "db:migrate": "prisma migrate dev",

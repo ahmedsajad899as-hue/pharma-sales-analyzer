@@ -1,3 +1,4 @@
+import ExternalIdentityFields, { externalIdentityDiff } from '../../components/ExternalIdentityFields';
 import { useState, useEffect, useRef } from 'react';
 import { useSuperAdmin } from '../../context/SuperAdminContext';
 import { areaTreeInfo, expandAreaIds, orderAreaTree, toggleAreaIds } from '../../lib/areaTree';
@@ -538,6 +539,8 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
     const payload: any = { username: form.username, displayName: form.displayName, role: realRole, phone: form.phone, officeId: form.officeId || null };
     if (realRole in PHARMACY_ROLE_OF) payload.repKind = PHARMACY_FORM_ROLES[form.role] ? 'pharmacy' : 'scientific';
     if (form.password) payload.password = form.password;
+    // رقم/اسما دوفايد وميركاتو: الإنشاء يرسل المملوء، التعديل يرسل المتغيّر فقط
+    Object.assign(payload, externalIdentityDiff(form, isEdit ? form._extOrig : null));
     if (choice) { payload.renameMode = choice.mode; payload.renameFrom = choice.from; }
     if (isEdit && form.salesFrom != null && form.salesFrom !== form._salesFromOrig) payload.salesFrom = form.salesFrom;
     const res = await fetch(isEdit ? `/api/sa/users/${form.id}` : '/api/sa/users', {
@@ -1174,7 +1177,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
             <h2 style={{ margin: 0, fontSize: 20, fontWeight: 700 }}>👤 {detail.displayName || detail.username}</h2>
             <span style={{ fontSize: 12, color: '#64748b' }}>{detail.username} · {roleLabelOf(detail)} · {detail.office?.name || '—'}</span>
           </div>
-          <button onClick={() => setForm({ ...detail, role: formRoleOf(detail), password: '', _origName: detail.displayName || detail.username })} style={btnStyle('#3b82f6', true)}>تعديل البيانات</button>
+          <button onClick={() => setForm({ ...detail, role: formRoleOf(detail), password: '', _origName: detail.displayName || detail.username, _extOrig: { dofiedRepId: (detail as any).dofiedRepId, dofiedName: (detail as any).dofiedName, mercatoName: (detail as any).mercatoName } })} style={btnStyle('#3b82f6', true)}>تعديل البيانات</button>
         </div>
 
         <div className="sa-tabs-scroll" style={{ display: 'flex', gap: 8, marginBottom: 16, flexWrap: 'wrap', padding: 8, background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 14 }}>
@@ -1200,6 +1203,9 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
                 ['الهاتف', detail.phone || '—'],
                 ['المكتب', detail.office?.name || '—'],
                 ['الحالة', detail.isActive ? '🟢 نشط' : '🔴 معطل'],
+                ['رقم دوفايد', (detail as any).dofiedRepId || '—'],
+                ['اسمه في دوفايد', (detail as any).dofiedName || '—'],
+                ['اسمه في ميركاتو', (detail as any).mercatoName || '—'],
               ].map(([k, v]) => (
                 <div key={k}><div style={{ fontSize: 11, color: '#94a3b8', textTransform: 'uppercase', marginBottom: 3 }}>{k}</div><div style={{ fontWeight: 600 }}>{v}</div></div>
               ))}
@@ -2851,7 +2857,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
         modalOpen={!!form || showBulkImport || showBulkFeature}
         onOpenProfile={id => loadDetail(id)}
         onImpersonate={viewAsUser}
-        onEdit={u => setForm({ ...u, role: formRoleOf(u), password: '', _origName: u.displayName || u.username })}
+        onEdit={u => setForm({ ...u, role: formRoleOf(u), password: '', _origName: u.displayName || u.username, _extOrig: { dofiedRepId: (u as any).dofiedRepId, dofiedName: (u as any).dofiedName, mercatoName: (u as any).mercatoName } })}
         onToggle={toggleUser}
         onDelete={delUser}
         onAdd={() => setForm({ username: '', password: DEFAULT_NEW_PASSWORD, displayName: '', role: 'scientific_rep', officeId: '', phone: '' })}
@@ -2990,6 +2996,11 @@ function UserFormFields({ form, setForm, offices, companies, provinces = [], use
           </div>
         ) : null}
 
+        <div style={sec}>الربط مع دوفايد وميركاتو (اختياري)</div>
+        <div style={{ marginBottom: 14 }}>
+          <ExternalIdentityFields compact value={form} inputStyle={inp} labelStyle={lbl} onChange={p => setForm((f: any) => ({ ...f, ...p }))} />
+        </div>
+
       </form>
       <div className="m-nu-col" style={{ minHeight: 0, display: 'flex', flexDirection: 'column' }}>
         <div style={sec}>التعيين (اختياري — يمكن إكماله لاحقاً)</div>
@@ -3032,6 +3043,10 @@ function UserFormFields({ form, setForm, offices, companies, provinces = [], use
         </div>
       )}
       <Field label="الهاتف" value={form.phone || ''} onChange={v => setForm((f: any) => ({ ...f, phone: v }))} />
+      <div style={{ marginBottom: 14, background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '10px 12px' }}>
+        <div style={{ fontSize: 13, fontWeight: 700, color: '#374151', marginBottom: 8 }}>🔗 الربط مع دوفايد وميركاتو</div>
+        <ExternalIdentityFields compact value={form} onChange={p => setForm((f: any) => ({ ...f, ...p }))} />
+      </div>
       <div style={{ marginBottom: 14 }}>
         <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#374151', marginBottom: 5 }}>الدور</label>
         <select value={form.role || ''} onChange={e => setForm((f: any) => ({ ...f, role: e.target.value }))}

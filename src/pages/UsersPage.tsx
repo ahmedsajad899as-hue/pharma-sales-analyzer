@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { ProvinceScopeSwitch, useProvinceRepScope } from '../components/ProvinceRepsToggle';
 import { RenameModeDialog, SalesStartField, type RenameChoice } from '../components/RepPeriods';
+import ExternalIdentityFields, { externalIdentityDiff, type ExternalIdentity } from '../components/ExternalIdentityFields';
 
 // «إضافة مستخدم» لإدارة المكتب — تُحمَّل عند الفتح فقط (تسحب مكوّنات نموذج السوبر أدمن)
 const OfficeNewUserModal = lazy(() => import('../components/OfficeNewUserModal'));
@@ -58,6 +59,9 @@ interface User {
 interface CompanyMember {
   id: number;
   username: string;
+  dofiedRepId?: string | null;
+  dofiedName?: string | null;
+  mercatoName?: string | null;
   role: string;
   isActive: boolean;
   linkedRepId: number | null;
@@ -257,6 +261,8 @@ export default function UsersPage() {
   const isMobile = useIsMobile();
   const isOfficeView = currentUser?.role === 'office_manager' || currentUser?.role === 'office_employee' || currentUser?.role === 'office_hr';
   const isCompanyManager = currentUser?.role === 'company_manager' || isOfficeView;
+  // رقم/اسما دوفايد وميركاتو يحسمان نسبة الزيارات والمبيعات للمكتب كله — موظفو المكتب فقط (الخادم يفرضها أيضاً)
+  const canEditExternal = isOfficeView;
   // إنشاء مندوب/مسوّق من إدارة المكتب — ميزة اشتراك يفعّلها السوبر أدمن (users_create)
   const canCreateUsers = isOfficeView && hasFeature('users_create');
   const [createOpen, setCreateOpen] = useState(false);
@@ -291,6 +297,7 @@ export default function UsersPage() {
   // تعديل اسم الموظف + تفعيل/تعطيل حسابه (PATCH /api/company-members/:id)
   const [accountMember, setAccountMember]         = useState<CompanyMember | null>(null);
   const [accName, setAccName]                     = useState('');
+  const [accExt, setAccExt]                       = useState<ExternalIdentity>({});
   const [accActive, setAccActive]                 = useState(true);
   const [accSaving, setAccSaving]                 = useState(false);
   // مع التعطيل: إعلام السوبر أدمن بطلب حذف الحساب نهائياً
@@ -538,6 +545,7 @@ export default function UsersPage() {
   const openAccountModal = (member: CompanyMember) => {
     setAccountMember(member);
     setAccName(member.displayName || member.username);
+    setAccExt({ dofiedRepId: member.dofiedRepId ?? '', dofiedName: member.dofiedName ?? '', mercatoName: member.mercatoName ?? '' });
     setAccActive(member.isActive);
     setAccDeleteReq(false);
     setAccSalesFrom(null); setAccSalesFromOrig(null); setRenameAsk(null);
@@ -563,13 +571,14 @@ export default function UsersPage() {
           ...(!accActive && accDeleteReq ? { requestDelete: true } : {}),
           ...(choice ? { renameMode: choice.mode, renameFrom: choice.from } : {}),
           ...(accSalesFrom !== null && accSalesFrom !== accSalesFromOrig ? { salesFrom: accSalesFrom } : {}),
+          ...(canEditExternal ? externalIdentityDiff(accExt, accountMember) : {}),
         }),
       });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || 'فشل حفظ الحساب');
       setCompanyMembers(prev => prev.map(m =>
         m.id === accountMember.id
-          ? { ...m, displayName: j.data?.displayName ?? name, isActive: j.data?.isActive ?? accActive }
+          ? { ...m, displayName: j.data?.displayName ?? name, isActive: j.data?.isActive ?? accActive, ...(canEditExternal ? { dofiedRepId: accExt.dofiedRepId || null, dofiedName: accExt.dofiedName?.trim() || null, mercatoName: accExt.mercatoName?.trim() || null } : {}) }
           : m
       ));
       setAccountMember(null);
@@ -940,6 +949,12 @@ export default function UsersPage() {
                     يتغيّر الاسم عند السوبر أدمن وفي كل الحسابات والتقارير. اسم الدخول ({accountMember.username}) لا يتغيّر.
                   </small>
                 </div>
+                {canEditExternal && (
+                  <div className="form-group">
+                    <label className="form-label">🔗 الربط مع دوفايد وميركاتو</label>
+                    <ExternalIdentityFields compact value={accExt} onChange={p => setAccExt(v => ({ ...v, ...p }))} />
+                  </div>
+                )}
                 <div className="form-group">
                   <label className="form-label">بداية احتساب المبيعات</label>
                   <SalesStartField userId={accountMember.id} value={accSalesFrom} onChange={setAccSalesFrom}

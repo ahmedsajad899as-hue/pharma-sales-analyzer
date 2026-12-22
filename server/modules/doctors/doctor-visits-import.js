@@ -31,6 +31,7 @@ import { classifyRepNamesForUser, normalizeRepName, repNameScore, saveRepNameLin
 import { createSurveyDoctor, cleanDoctorName, doctorLinkKey, doctorMatchScore, DOCTOR_ASK_FLOOR, loadSurveyDoctorAliases, buildDoctorNameIndex } from '../../lib/surveyDoctors.js';
 import { runFeedbackInferenceForImportFile } from './doctor-visit-feedback-ai.js';
 import { saveItemLinks } from '../stock-ledger/stock-ledger.service.js';
+import { loadDofiedIdIndex, dofiedIdKey } from '../../lib/externalRepIdentity.js';
 import { recomputeVisitDuplicatesForReps, repIdsOfImport, visitDayKey, doctorNameKey, pharmacyVisitKey } from '../../lib/visitImportDedup.js';
 import { resolveAreaByName } from '../../lib/areaResolver.js';
 import { loadProvinceVisitContext, isProvinceVisitRow, markProvinceRows, prepareProvinceVisitRows } from '../../lib/provinceVisitSurvey.js';
@@ -885,11 +886,41 @@ export function parseReportDetails(raw, itemCtx) {
   };
 }
 
+/** عمود rep-id في تصدير دوفايد (رقم المستخدم) — مطابقة تامة فقط كي لا يُلتقط client-id. */
+function dofiedRepIdCol(headers) {
+  return headers.find(h => String(h).trim().toLowerCase() === 'rep-id') ?? null;
+}
+
+/**
+ * اسم ملف ← مندوب عبر رقم دوفايد: كل اسم حملت كل صفوفه أرقاماً تخصّ مندوباً واحداً
+ * معروفاً. اسم تتوزّع صفوفه على أكثر من مندوب يبقى بلا حسم بالاسم (الصفوف نفسها
+ * محسومة صفاً صفاً في extractCrmRows).
+ */
+export function dofiedIdNameMap(rows, headers, repByDofiedId) {
+  const out = new Map();
+  const idCol = dofiedRepIdCol(headers);
+  const taskToCol = findCol(headers, ['task-to']);
+  if (!idCol || !taskToCol || !repByDofiedId?.size) return out;
+  const seen = new Map(); // key → {raw, reps:Set, rep}
+  for (const r of rows) {
+    const raw = leadingSegment(String(r[taskToCol] ?? '').trim());
+    const key = raw ? normalizeRepName(raw) : '';
+    if (!key) continue;
+    const rep = repByDofiedId.get(dofiedIdKey(r[idCol]));
+    const e = seen.get(key) ?? { raw, ids: new Set(), rep: null, miss: false };
+    if (rep) { e.ids.add(rep.id); e.rep = rep; } else e.miss = true;
+    seen.set(key, e);
+  }
+  for (const [key, e] of seen) if (e.ids.size === 1 && !e.miss) out.set(key, e.rep);
+  return out;
+}
+
 /** يقرأ صفوف صيغة CRM ويقسّمها إلى زيارات أطباء وزيارات صيدليات منفصلة. */
-export function extractCrmRows({ rows, headers, repByKey, allAreas, itemCtx = EMPTY_ITEM_CTX, taskNotesMap }) {
+export function extractCrmRows({ rows, headers, repByKey, allAreas, itemCtx = EMPTY_ITEM_CTX, taskNotesMap, repByDofiedId = null }) {
   const col = {
     id:            findCol(headers, ['id']),
     taskTo:        findCol(headers, ['task-to']),
+    repExtId:      dofiedRepIdCol(headers),
     client:        findCol(headers, ['client']),
     category:      findCol(headers, ['client-category']),
     subcategory:   findCol(headers, ['client-subcategory']),
@@ -914,7 +945,8 @@ export function extractCrmRows({ rows, headers, repByKey, allAreas, itemCtx = EM
 
     const repName = leadingSegment(get(row, 'taskTo'));
     const repKey  = repName ? normalizeRepName(repName) : '';
-    const rep     = repKey ? repByKey.get(repKey) : null;
+    // رقم المستخدم في دوفايد (User.dofiedRepId) يسبق الاسم: ثابت لشخص واحد مهما اختلفت كتابة اسمه.
+    const rep     = repByDofiedId?.get(dofiedIdKey(get(row, 'repExtId'))) ?? (repKey ? repByKey.get(repKey) : null);
 
     const clientName = leadingSegment(clientRaw);
     if (WAREHOUSE_NAME_RE.test(clientName)) return; // مذخر/مخزن — طلبية توزيع لا زيارة، راجع WAREHOUSE_NAME_RE أعلاه
@@ -1737,8 +1769,29 @@ async function extractVisitsFromExcelRaw(file, user) {
     repClassification.reps = out;
   }
 
+  // رقم دوفايد (User.dofiedRepId) يحسم أسماء الملف قبل أي سؤال — مقصوراً على مندوبي نطاق الرافع.
+  let repByDofiedId = null;
+  if (isCrm && dofiedRepIdCol(headers)) {
+    repByDofiedId = await loadDofiedIdIndex((repClassification.reps ?? []).map(r => r.id).filter(id => id > 0));
+    const byName = dofiedIdNameMap(rows, headers, repByDofiedId);
+    if (byName.size) {
+      const asResolved = (e) => ({ raw: e.raw, key: e.key, status: 'linked', rep: byName.get(e.key), by: 'رقم دوفايد', suggestions: [] });
+      const hit = e => byName.has(e.key);
+      const moved = [...repClassification.pending.filter(hit), ...(repClassification.unrelated ?? []).filter(hit)];
+      repClassification.pending = repClassification.pending.filter(e => !hit(e));
+      repClassification.unrelated = (repClassification.unrelated ?? []).filter(e => !hit(e));
+      repClassification.resolved = [
+        ...repClassification.resolved.map(e => (hit(e) && e.rep?.id !== byName.get(e.key).id ? asResolved(e) : e)),
+        ...moved.map(asResolved),
+      ].sort((a, b) => a.raw.localeCompare(b.raw, 'ar'));
+      for (const [key, rep] of byName) repByKey.set(key, rep);
+      const linkedIds = new Set([...byName.values()].map(r => r.id));
+      repClassification.reps = repClassification.reps.map(r => (linkedIds.has(r.id) ? { ...r, linked: true } : r));
+    }
+  }
+
   if (isCrm) {
-    const { doctorRows, pharmacyRows } = extractCrmRows({ rows, headers, repByKey, allAreas, itemCtx, taskNotesMap });
+    const { doctorRows, pharmacyRows } = extractCrmRows({ rows, headers, repByKey, allAreas, itemCtx, taskNotesMap, repByDofiedId });
     applyLooseRepFallback(doctorRows, looseRepIndex);
     applyLooseRepFallback(pharmacyRows, looseRepIndex);
     markProvinceRows(doctorRows, provinceCtx);

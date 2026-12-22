@@ -1,3 +1,4 @@
+import ExternalIdentityFields, { externalIdentityDiff } from './ExternalIdentityFields';
 import { useEffect, useMemo, useState, type CSSProperties } from 'react';
 import { Modal, ErrBox, btnStyle } from '../pages/super-admin/OfficesPage';
 import NewUserAssignments from '../pages/super-admin/NewUserAssignments';
@@ -35,6 +36,7 @@ const ITEMS_URL = (ids: number[]) => `/api/company-members/new-user/company-item
 
 const emptyForm = (officeId: number | null, kind: Kind = 'scientific') => ({
   kind, displayName: '', username: '', password: DEFAULT_PASSWORD, phone: '',
+  dofiedRepId: '', dofiedName: '', mercatoName: '',
   officeId, provinceId: null as number | null,
   companyIds: [] as number[], primaryCompanyId: null as number | null, itemIds: [] as number[],
   areaIds: [] as number[], subProvinceIds: [] as number[], managerIds: [] as number[],
@@ -139,6 +141,7 @@ export default function OfficeNewUserModal({ token, onClose, onCreated }: {
         method: 'POST', headers: { ...H, 'Content-Type': 'application/json' },
         body: JSON.stringify({
           kind, displayName: form.displayName, username: form.username, password: form.password, phone: form.phone,
+          ...externalIdentityDiff(form, null),
           provinceId: form.provinceId, companyIds: form.companyIds, primaryCompanyId: form.primaryCompanyId,
           itemIds: form.itemIds, areaIds: form.areaIds, subProvinceIds: form.subProvinceIds, managerIds: form.managerIds,
         }),
@@ -241,6 +244,11 @@ export default function OfficeNewUserModal({ token, onClose, onCreated }: {
             </div>
             <div><label style={lbl}>الهاتف</label>
               <input style={inp} value={form.phone} onChange={e => set({ phone: e.target.value })} autoComplete="off" name="nu-phone" placeholder="07xxxxxxxxx" /></div>
+          </div>
+
+          <div style={sec}>الربط مع دوفايد وميركاتو (اختياري)</div>
+          <div style={{ marginBottom: 14 }}>
+            <ExternalIdentityFields compact value={form} inputStyle={inp} labelStyle={lbl} onChange={p => set(p as any)} />
           </div>
 
           <div style={sec}>مكان العمل</div>

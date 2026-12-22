@@ -20,11 +20,12 @@ import { repSeatIds, removedProvinceIds, REP_ONLY_ROLES } from '../province-team
 import { resolveUserItemTiers, SECONDARY_MODES, TIER_MAIN, TIER_SECONDARY, DEFAULT_SECONDARY_MODE } from '../../lib/itemTiers.js';
 import { clearMarketersTeamCache } from '../scientific-reps/scientific-reps.service.js';
 import { linkPrimaryCompanyManager } from '../../lib/companyManagerLink.js';
+import { pickExternalIdentity, applyExternalIdentity, dofiedIdConflict } from '../../lib/externalRepIdentity.js';
 
 const userSelect = {
   id: true, username: true, displayName: true, role: true,
   isActive: true, phone: true, permissions: true, officeId: true,
-  linkedRepId: true, listNote: true,
+  linkedRepId: true, listNote: true, dofiedRepId: true, dofiedName: true, mercatoName: true,
   createdAt: true,
   office: { select: { id: true, name: true } },
   linkedRep: { select: { id: true, name: true, repKind: true, officeSource: true } },
@@ -54,6 +55,7 @@ export async function listAllUsers(req, res) {
     select: {
       id: true, username: true, displayName: true, role: true,
       isActive: true, phone: true, officeId: true, linkedRepId: true,
+      dofiedRepId: true, dofiedName: true, mercatoName: true,
       createdAt: true,
       linkedRep: { select: { repKind: true, officeSource: true } },
       office: { select: { id: true, name: true } },
@@ -268,6 +270,13 @@ export async function createUser(req, res) {
   const conflict = await findUsernameConflict(username);
   if (conflict) return res.status(409).json(conflict);
 
+  // رقم/أسماء دوفايد وميركاتو (lib/externalRepIdentity.js) — يُفحص قبل الإنشاء كي لا يبقى حساب نصف مكتمل
+  let externalIdentity;
+  try { externalIdentity = pickExternalIdentity(req.body); }
+  catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
+  const dofiedConflict = await dofiedIdConflict(externalIdentity.dofiedRepId);
+  if (dofiedConflict) return res.status(409).json({ error: dofiedConflict, code: 'DOFIED_ID_TAKEN' });
+
   const mergedPerms = buildDefaultPermissions(permissions, role);
 
   const passwordHash = await bcrypt.hash(password, 12);
@@ -308,6 +317,13 @@ export async function createUser(req, res) {
   if (req.body.repKind === PHARMACY_KIND && REP_KIND_ROLES.has(role)) {
     await applyRepKind(user.id, role, req.body.repKind);
     user = await prisma.user.findUnique({ where: { id: user.id }, select: userSelect });
+  }
+
+  if (Object.values(externalIdentity).some(Boolean)) {
+    try {
+      await applyExternalIdentity(user.id, externalIdentity);
+      user = await prisma.user.findUnique({ where: { id: user.id }, select: userSelect });
+    } catch (e) { console.error('[createUser] external identity', e.message); }
   }
 
   // ملفات موظفي المكتب المرفوعة قبل إنشاء الحساب (ميركاتو/المكتب/الكوديشن…) — التعميم
@@ -370,6 +386,13 @@ export async function updateUser(req, res) {
       const conflict = await findUsernameConflict(data.username, id);
       if (conflict) return res.status(409).json(conflict);
     }
+    let externalIdentity;
+    try { externalIdentity = pickExternalIdentity(req.body); }
+    catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
+    if (externalIdentity.dofiedRepId) {
+      const msg = await dofiedIdConflict(externalIdentity.dofiedRepId, id);
+      if (msg) return res.status(409).json({ error: msg, code: 'DOFIED_ID_TAKEN' });
+    }
 
     const beforeName = displayName !== undefined
       ? await prisma.user.findUnique({ where: { id }, select: { displayName: true, username: true } })
@@ -413,8 +436,14 @@ export async function updateUser(req, res) {
       user = await prisma.user.findUnique({ where: { id }, select: userSelect });
     }
 
+    if (Object.keys(externalIdentity).length) {
+      await applyExternalIdentity(id, externalIdentity);
+      user = await prisma.user.findUnique({ where: { id }, select: userSelect });
+    }
+
     res.json({ success: true, data: user });
   } catch (err) {
+    if (err.status === 409 || err.status === 400) return res.status(err.status).json({ error: err.message });
     if (err.code === 'P2002') return res.status(409).json({ error: 'اسم المستخدم مستخدم بالفعل.' });
     res.status(500).json({ error: err.message });
   }

@@ -9,6 +9,7 @@ import {
 import { syncOfficeScopedCompanies } from '../../lib/officeScope.js';
 import { loadSeatManagers } from '../../lib/provinceSeats.js';
 import { PHARMACY_KIND } from '../../lib/pharmacyRep.js';
+import { pickExternalIdentity, applyExternalIdentity } from '../../lib/externalRepIdentity.js';
 import { repTeamCompany } from '../province-teams/province-teams.rules.js';
 
 /** أدوار تشرف على شركات مكتبها كلها (رئيسية وثانوية بالتساوي)، لا على شركتها الرئيسية فقط. */
@@ -474,6 +475,7 @@ export async function listCompanyMembers(req, res, next) {
         role: true,
         isActive: true,
         linkedRepId: true,
+        dofiedRepId: true, dofiedName: true, mercatoName: true,
         linkedRep: { select: { id: true, name: true, repKind: true } },
         areaAssignments: {
           select: { area: { select: { id: true, name: true } } },
@@ -501,6 +503,7 @@ export async function listCompanyMembers(req, res, next) {
       isActive: m.isActive,
       linkedRepId: m.linkedRepId,
       linkedRep: m.linkedRep,
+      dofiedRepId: m.dofiedRepId, dofiedName: m.dofiedName, mercatoName: m.mercatoName,
       areas: withProvince(dedupeByName(effective.get(m.id)), provMap),
       companies: m.companyAssignments.map(a => ({ ...a.company, isPrimary: a.isPrimary })),
       managerIds: m.managersOfUser.map(a => a.managerId),
@@ -643,6 +646,19 @@ export async function updateMember(req, res, next) {
       catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
     }
     // طلب حذف نهائي من السوبر أدمن — مع التعطيل فقط (يظهر في «تغييرات المناطق» وجرسها)
+    // رقم/اسما دوفايد وميركاتو — يحسمان نسبة الزيارات والمبيعات للمكتب كله، فلموظفي المكتب فقط
+    // (نفس قاعدة «من يحسم أسماء المندوبين»: lib/repNameResolver.js).
+    let externalIdentity = {};
+    try { externalIdentity = pickExternalIdentity(req.body); }
+    catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
+    if (Object.keys(externalIdentity).length) {
+      if (!['office_manager', 'office_hr', 'office_employee'].includes(req.user.role)) {
+        return res.status(403).json({ error: 'ربط دوفايد وميركاتو لموظفي المكتب فقط.' });
+      }
+      try { await applyExternalIdentity(targetUserId, externalIdentity); }
+      catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
+      if (!Object.keys(data).length && req.body?.requestDelete !== true) return res.json({ success: true, data: before });
+    }
     const deleteRequested = req.body?.requestDelete === true && (data.isActive === false || (data.isActive === undefined && !before.isActive));
     if (!Object.keys(data).length && !deleteRequested) return res.json({ success: true, data: before });
 

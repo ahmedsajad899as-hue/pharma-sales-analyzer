@@ -267,7 +267,11 @@ export async function createMemberUser(req, res, next) {
       username: v.username, password: v.password, displayName: v.displayName, phone: v.phone,
       role: 'scientific_rep', officeId: me.officeId,
       ...(v.kind === 'marketer' ? { repKind: PHARMACY_KIND } : {}),
+      // رقم دوفايد + اسماه في دوفايد/ميركاتو (lib/externalRepIdentity.js)
+      dofiedRepId: req.body?.dofiedRepId, dofiedName: req.body?.dofiedName, mercatoName: req.body?.mercatoName,
     });
+    if (created.status === 409 && created.body?.code === 'DOFIED_ID_TAKEN') return res.status(409).json({ error: created.body.error });
+    if (created.status === 400) return res.status(400).json({ error: created.body?.error || 'بيانات غير صالحة' });
     if (created.status === 409) {
       return res.status(409).json({ error: `اسم الدخول «${v.username}» محجوز لحساب آخر — اختر اسماً مختلفاً.`, code: 'USERNAME_TAKEN' });
     }

@@ -23,6 +23,12 @@ model User {
   passwordEncrypted String?
   // ملاحظة قصيرة تظهر أمام المندوب في جدول اللكوديشن (مثل «شمال بابل») — يكتبها السوبر أدمن
   listNote     String?
+  // هوية الحساب في الأنظمة الخارجية (lib/externalRepIdentity.js): رقم المستخدم في دوفايد
+  // (عمود rep-id في تصدير المهام — يحسم المندوب مباشرة ولو اختلف الاسم)، واسمه كما في
+  // دوفايد وكما في ميركاتو (يُحفظان رابطَي أسماء SciRepNameLink مؤكَّدين).
+  dofiedRepId  String?  @unique
+  dofiedName   String?
+  mercatoName  String?
   mainItemIds  Int[]  @default([]) // مدير الشركة: ايتماته الأساسية بالترتيب، تظهر أولاً في «اختيار الايتمات» عند مندوبيه (lib/mainItems.js)
   role         String   @default("user")
   // Legacy roles: "admin" | "manager" | "user"

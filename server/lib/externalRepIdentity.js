@@ -1,0 +1,127 @@
+/**
+ * هوية الحساب في دوفايد وميركاتو (طلب 2026-12-23) — ثلاث خانات في نموذج المستخدم:
+ *
+ *   • dofiedRepId — رقم المستخدم في دوفايد (عمود rep-id في تصدير المهام). رقم ثابت
+ *     لشخص واحد، فيحسم المندوب في استيراد الزيارات مباشرة ولو اختلف الاسم («علي احمد
+ *     كريم» في دوفايد = «علي احمد» عندنا) — بلا سؤال في نافذة المراجعة. فريد على
+ *     مستوى النظام: رقم واحد لا يُعطى لحسابين.
+ *   • dofiedName / mercatoName — الاسم كما يُكتب هناك. يُحفظ كرابط اسم مؤكَّد
+ *     (SciRepNameLink) باسم حساب المندوب نفسه — نفس ما تكتبه صفحة السوبر أدمن «ربط
+ *     دوفايد وميركاتو» — فيقرؤه كل مستهلك قائم: مطابقة زيارات دوفايد ونسبة مبيعات
+ *     ميركاتو والعلامات D/M، بلا مسار مطابقة جديد.
+ *
+ * سبب الطلب: زيارات مندوب اسمه في دوفايد أطول من اسمه هنا سقطت بصمت من رفعة كاملة
+ * لأن اسمه لم يكن مربوطاً وقتها (ولا يُربط تلقائياً: فخ اسم الأب).
+ */
+import prisma from './prisma.js';
+import { ensureLinkedRepId } from './areaScope.js';
+import { invalidateExternalNames } from './externalRepNames.js';
+import { normalizeRepName, saveRepNameLinks } from '../modules/scientific-reps/scientific-reps.service.js';
+
+export const EXTERNAL_IDENTITY_FIELDS = ['dofiedRepId', 'dofiedName', 'mercatoName'];
+
+const cleanName = v => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, 120) || null;
+/** «17678» / « 17678 » / «١٧٦٧٨» → '17678'؛ فارغ → null؛ غير رقمي → خطأ. */
+export function cleanDofiedRepId(v) {
+  const s = String(v ?? '').trim().replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
+  if (!s) return null;
+  if (!/^\d{1,12}$/.test(s)) {
+    const e = new Error('رقم المستخدم في دوفايد يجب أن يكون أرقاماً فقط (مثل 17678)'); e.status = 400; throw e;
+  }
+  return String(Number(s));
+}
+
+/** الحقول الموجودة فعلاً في الطلب فقط (غيابها = لا تغيير). */
+export function pickExternalIdentity(body) {
+  const out = {};
+  if (!body) return out;
+  if (body.dofiedRepId !== undefined) out.dofiedRepId = cleanDofiedRepId(body.dofiedRepId);
+  if (body.dofiedName  !== undefined) out.dofiedName  = cleanName(body.dofiedName);
+  if (body.mercatoName !== undefined) out.mercatoName = cleanName(body.mercatoName);
+  return out;
+}
+
+/** حساب آخر يحمل نفس رقم دوفايد → رسالة تسمّيه، وإلا null. */
+export async function dofiedIdConflict(dofiedRepId, excludeUserId = null) {
+  if (!dofiedRepId) return null;
+  const other = await prisma.user.findFirst({
+    where: { dofiedRepId, ...(excludeUserId ? { id: { not: excludeUserId } } : {}) },
+    select: { id: true, username: true, displayName: true },
+  });
+  return other ? `رقم دوفايد ${dofiedRepId} مسجَّل مسبقاً للحساب «${other.displayName || other.username}» — الرقم خاص بمندوب واحد.` : null;
+}
+
+/**
+ * يكتب الحقول على الحساب ويحدّث روابط الأسماء. يرمي خطأ status=409/400 عند التعارض.
+ * @param {number} userId
+ * @param {{dofiedRepId?:string|null, dofiedName?:string|null, mercatoName?:string|null}} fields من pickExternalIdentity
+ */
+export async function applyExternalIdentity(userId, fields) {
+  const keys = Object.keys(fields ?? {}).filter(k => EXTERNAL_IDENTITY_FIELDS.includes(k));
+  if (!userId || !keys.length) return null;
+  const before = await prisma.user.findUnique({
+    where: { id: userId }, select: { dofiedRepId: true, dofiedName: true, mercatoName: true, linkedRepId: true },
+  });
+  if (!before) return null;
+  if (fields.dofiedRepId) {
+    const msg = await dofiedIdConflict(fields.dofiedRepId, userId);
+    if (msg) { const e = new Error(msg); e.status = 409; throw e; }
+  }
+  const data = {};
+  for (const k of keys) if ((before[k] ?? null) !== (fields[k] ?? null)) data[k] = fields[k] ?? null;
+  if (!Object.keys(data).length) return before;
+
+  try {
+    await prisma.user.update({ where: { id: userId }, data });
+  } catch (err) {
+    if (err.code === 'P2002') { const e = new Error(`رقم دوفايد ${fields.dofiedRepId} مسجَّل مسبقاً لحساب آخر`); e.status = 409; throw e; }
+    throw err;
+  }
+
+  // أي خانة مملوءة تحتاج سجل مندوب: المطابقة كلها تُحسم إلى ScientificRepresentative.
+  const anyFilled = EXTERNAL_IDENTITY_FIELDS.some(k => (k in data ? data[k] : before[k]));
+  const repId = before.linkedRepId ?? (anyFilled ? await ensureLinkedRepId(userId) : null);
+  if (repId) {
+    for (const k of ['dofiedName', 'mercatoName']) {
+      if (!(k in data)) continue;
+      // الاسم القديم الذي كتبناه نحن لهذا المندوب يُفكّ — وإلا بقي الاسم الخاطئ منسوباً له.
+      const oldKey = before[k] ? normalizeRepName(before[k]) : '';
+      const newKey = data[k] ? normalizeRepName(data[k]) : '';
+      const otherField = k === 'dofiedName' ? 'mercatoName' : 'dofiedName';
+      const otherVal = otherField in data ? data[otherField] : before[otherField];
+      if (oldKey && oldKey !== newKey && (otherVal ? normalizeRepName(otherVal) : '') !== oldKey) {
+        await prisma.sciRepNameLink.deleteMany({ where: { fromKey: oldKey, scientificRepId: repId } });
+      }
+      if (newKey) await saveRepNameLinks(userId, [{ fromName: data[k], scientificRepId: repId }], { confirmed: true });
+    }
+  }
+  invalidateExternalNames();
+  return { ...before, ...data, linkedRepId: repId };
+}
+
+/**
+ * رقم دوفايد → المندوب، لحسابات تحمل رقماً وسجل مندوب. allowedRepIds (اختياري):
+ * يقصر الخريطة على مندوبي نطاق الرافع — مدير لا يستلم زيارات مندوب خارج فريقه.
+ * @returns {Promise<Map<string, {id:number, name:string}>>}
+ */
+export async function loadDofiedIdIndex(allowedRepIds = null) {
+  const rows = await prisma.user.findMany({
+    where: { dofiedRepId: { not: null }, linkedRepId: { not: null } },
+    select: { dofiedRepId: true, linkedRepId: true, displayName: true, username: true, linkedRep: { select: { name: true } } },
+  });
+  const allowed = allowedRepIds ? new Set(allowedRepIds) : null;
+  const map = new Map();
+  for (const u of rows) {
+    if (allowed && !allowed.has(u.linkedRepId)) continue;
+    map.set(String(u.dofiedRepId), { id: u.linkedRepId, name: u.linkedRep?.name || u.displayName || u.username });
+  }
+  return map;
+}
+
+/** قيمة خلية rep-id → مفتاح الخريطة («17678» أو 17678 أو «17678.0»). */
+export function dofiedIdKey(v) {
+  const s = String(v ?? '').trim();
+  if (!s) return '';
+  const n = Number(s);
+  return Number.isFinite(n) && n > 0 ? String(Math.trunc(n)) : '';
+}
