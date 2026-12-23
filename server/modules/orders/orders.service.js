@@ -581,6 +581,7 @@ export async function attachScientificRepGuess(rows, actingUser) {
     // («ناصريه» ← ذي قار)، أو سمِيُّه المربوط بمحافظة واحدة. ذي قار 2026-11-23: منطقة
     // «زين العابدين» صفّ بلا محافظة، فلم يغطِّ طلبية «ذي قار» وبقيت الخانة فارغة.
     const provinceOfAreaRow = areaProvinceResolver(areas, provinceByKey, normalizeAreaName);
+    const areaById = new Map(areas.map(a => [a.id, a])); // [1223]
     for (const a of areas) {
       const pid = provinceOfAreaRow(a);
       if (pid == null) continue;
@@ -650,8 +651,23 @@ export async function attachScientificRepGuess(rows, actingUser) {
       const itemId = row._itemId ?? officeItemIdByName.get(String(row.item ?? '').trim()) ?? null;
       const sciId = row._scientificCompanyId ?? sciCompanyIdOf(row.company);
       const areaKey = row.area ? normalizeAreaName(row.area) : '';
+      // [1223] «ميسان» (كروب ميسان) طابقت منطقة «حي ميسان» في النجف بعد حذف «حي» — فاقتُرح مندوبو النجف.
+      // اسم المحافظة يغلب منطقةً في محافظة **أخرى**، إلا منطقة بالاسم نفسه حرفياً في طلبية ليست من الكروب
+      // («القادسية» حيّ في الكرخ).
+      let rowAreaIds = areaKey ? (areaIdsByName.get(areaKey) ?? new Set()) : new Set();
+      const namedProv = areaKey ? provinceByKey.get(areaKey) : null;
+      if (namedProv != null && rowAreaIds.size) {
+        const rawKey = normalizeArabic(String(row.area ?? '')).replace(/\s+/g, ' ').trim();
+        const keep = [...rowAreaIds].filter(id => {
+          const a = areaById.get(id);
+          if (!a) return false;
+          if (provinceOfAreaRow(a) === namedProv) return true;
+          return row._areaSource !== 'group' && normalizeArabic(a.name).replace(/\s+/g, ' ').trim() === rawKey;
+        });
+        if (keep.length < rowAreaIds.size) rowAreaIds = new Set(keep);
+      }
       const coverage = rowCoverage({
-        areaIds: areaKey ? (areaIdsByName.get(areaKey) ?? new Set()) : new Set(),
+        areaIds: rowAreaIds,
         areaKey, provinceByKey, areaIdsByProvince,
       });
       const { areaIds } = coverage;
