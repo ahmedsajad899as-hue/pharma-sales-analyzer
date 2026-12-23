@@ -488,25 +488,27 @@ export default function RepFieldSurveyPage() {
   // مناطق «للسيرفي فقط» أضافها بزر «🗺️ منطقة أخرى» (لا تعيين ولا مبيعات).
   const [myAreas, setMyAreas] = useState<{ assigned: string[]; extra: string[]; all: { name: string; province: string | null; mine: boolean }[]; provinceRep?: boolean } | null>(null);
   // مندوب محافظة (غير بغداد): لا «منطقة أخرى» ولا «التأكيدات» حالياً (طلب المستخدم 2026-12-23)
-  const provinceRep = !!myAreas?.provinceRep;
+  const provinceRep = isRep && !!myAreas?.provinceRep;
+  // خانة المنطقة اختيار لا كتابة: المندوب العلمي، وتيم ليدر المحافظات (طلب المستخدم 2026-12-23)
+  const areaPickOnly = isRep || (user?.role === 'team_leader' && !!myAreas?.provinceRep);
   const [otherAreaOpen, setOtherAreaOpen] = useState(false);
   const [otherAreaQ, setOtherAreaQ] = useState('');
   const [otherAreaBusy, setOtherAreaBusy] = useState(false);
   useEffect(() => {
-    if (!isRep) return;
+    if (!canRecord) return; // المندوب + التيم ليدر (ليدر المحافظة يختار من مناطقه أيضاً)
     fetch('/api/rep-field-survey/areas/mine', { headers: H() })
       .then(r => r.json())
       .then(j => { if (j?.data) setMyAreas(j.data); })
       .catch(() => {});
-  }, [isRep, H]);
+  }, [canRecord, H]);
   const repAreaList = useMemo(() => (myAreas ? [...new Set([...myAreas.assigned, ...myAreas.extra])] : null), [myAreas]);
   // منطقة محفوظة ليست من مناطق المندوب (من حساب آخر أو أُزيلت عنه) لا تبقى في الخانة
   useEffect(() => {
-    if (!repAreaList) return;
+    if (!repAreaList || !areaPickOnly) return;
     setForm(f => (f.areaName && !repAreaList.includes(f.areaName)
       ? { ...f, areaName: repAreaList.length === 1 ? repAreaList[0] : '' }
       : f));
-  }, [repAreaList]);
+  }, [repAreaList, areaPickOnly]);
   const repAreaSelect = (value: string, onChange: (v: string) => void) => {
     const list = repAreaList ?? [];
     const has = !value || list.includes(value);
@@ -522,7 +524,7 @@ export default function RepFieldSurveyPage() {
             <optgroup label="للسيرفي فقط">{myAreas.extra.map(a => <option key={a} value={a}>{a} 🗺️</option>)}</optgroup>
           )}
         </select>
-        {!provinceRep && <button type="button" className="btn btn--secondary btn--sm" title="اختيار منطقة ليست معيّنة لك — للسيرفي فقط" onClick={() => setOtherAreaOpen(true)}>🗺️</button>}
+        {isRep && !provinceRep && <button type="button" className="btn btn--secondary btn--sm" title="اختيار منطقة ليست معيّنة لك — للسيرفي فقط" onClick={() => setOtherAreaOpen(true)}>🗺️</button>}
       </div>
     );
   };
@@ -1817,7 +1819,7 @@ export default function RepFieldSurveyPage() {
             </div>
             <div className="form-group rfs-m-full">
               <label className="form-label">المنطقة *</label>
-              {isRep && repAreaList
+              {areaPickOnly && repAreaList
                 ? repAreaSelect(form.areaName, v => { setField('areaName', v); if (v) rememberArea(v); })
                 : <input className="form-input" list="rfs-area-options" value={form.areaName} onChange={e => { setField('areaName', e.target.value); if (areaOptions.includes(e.target.value)) rememberArea(e.target.value); }} placeholder="اختر أو اكتب اسم المنطقة" />}
             </div>
@@ -2512,7 +2514,7 @@ export default function RepFieldSurveyPage() {
                 </div>
                 <div className="form-group">
                   <label className="form-label">المنطقة *</label>
-                  {isRep && repAreaList
+                  {areaPickOnly && repAreaList
                     ? repAreaSelect(editForm.areaName, v => setEditForm({ ...editForm, areaName: v }))
                     : <input className="form-input" list="rfs-area-options" value={editForm.areaName} onChange={e => setEditForm({ ...editForm, areaName: e.target.value })} />}
                 </div>

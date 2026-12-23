@@ -307,9 +307,31 @@ async function officeSurveyOwnerIds(user) {
   return inOffice.map(u => u.id);
 }
 
-/** من يرى المدير سجلاتهم: فريقه (getManagerRoster) + لموظف المكتب كل مكتبه. */
-export async function viewerOwnerIds(user) {
+/**
+ * فريق المشاهد في السيرفي: getManagerRoster + للتيم ليدر مندوبو فِرق المحافظات التي
+ * يقودها (ProvinceRepAssignment) — ليدر المحافظة يرى سيرفي مندوبيه وإن لم يكن مديرهم
+ * المعيَّن في UserManagerAssignment (طلب المستخدم 2026-12-23).
+ */
+async function surveyRoster(user) {
   const roster = await getManagerRoster(user);
+  if (user?.role !== TEAM_LEADER_ROLE) return roster;
+  const rows = await prisma.provinceRepAssignment.findMany({
+    where: { isActive: true, team: { isActive: true, leaderUserId: user.id }, repUserId: { not: user.id } },
+    select: { rep: { select: { id: true, displayName: true, username: true, linkedRepId: true } } },
+  });
+  const have = new Set(roster.reps.map(r => r.userId));
+  const extra = [];
+  for (const { rep } of rows) {
+    if (!rep || have.has(rep.id)) continue;
+    have.add(rep.id);
+    extra.push({ userId: rep.id, name: rep.displayName || rep.username, linkedRepId: rep.linkedRepId, company: null });
+  }
+  return extra.length ? { ...roster, reps: [...roster.reps, ...extra] } : roster;
+}
+
+/** من يرى المدير سجلاتهم: فريقه (surveyRoster) + لموظف المكتب كل مكتبه. */
+export async function viewerOwnerIds(user) {
+  const roster = await surveyRoster(user);
   const ids = new Set(roster.reps.map(r => r.userId));
   if (OFFICE_WIDE_ROLES.has(user.role)) for (const id of await officeSurveyOwnerIds(user)) ids.add(id);
   return { roster, ids };
@@ -389,7 +411,7 @@ export async function resolveRepSharedScope(user, { ignoreMode = false } = {}) {
   // التيم ليدر: «زملاؤه» = مندوبو فريقه (نفس قائمة العرض)، بلا تقييد بالمناطق —
   // يرى سجلاتهم كلها أصلاً، فكشف التكرار والدمج يشملها كلها (areaIds = null).
   if (user?.role === TEAM_LEADER_ROLE) {
-    const roster = await getManagerRoster(user);
+    const roster = await surveyRoster(user);
     return { peerIds: new Set(roster.reps.map(r => r.userId).filter(id => id !== user.id)), areaIds: null };
   }
   if (user?.role !== FIELD_REP_ROLE) return empty;
@@ -517,7 +539,10 @@ export async function removeExtraSurveyArea(user, body) {
  * المعتمدة للمنطقة. غير المندوب (التيم ليدر/المدير) لا يُقيَّد هنا.
  */
 async function assertRepSurveyArea(user, areaName) {
-  if (user?.role !== FIELD_REP_ROLE) return areaName;
+  // التيم ليدر: يُقيَّد فقط إن كان ليدر محافظة (طلب المستخدم 2026-12-23) — ليدر بغداد يكتب كالسابق
+  if (user?.role === TEAM_LEADER_ROLE) {
+    if (!(await isProvinceSurveyRep(user.id))) return areaName;
+  } else if (user?.role !== FIELD_REP_ROLE) return areaName;
   const key = normalizeAreaName(String(areaName ?? '').trim());
   const allowed = [...(await assignedSurveyAreaNames(user.id)), ...(await extraSurveyAreaNames(user.id))];
   const hit = allowed.find(n => normalizeAreaName(n) === key);
