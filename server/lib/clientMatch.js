@@ -14,8 +14,24 @@ import { normalizeArabic } from './itemResolver.js';
 
 export const EMPTY_REF = Object.freeze({ key: '', parentKey: '', province: null, vague: true });
 
+// «بلوك» حالة مرّت بها الصيدلية في وقت ما («سالي رعد/بلوك»)، لا جزء من اسمها — تُزال من
+// الاسم المعروض ومن مفتاح المطابقة فيُربط «X/بلوك» بـ«X» (طلب المستخدم 23-12-2026)
+const STATUS_WORD = /(?<![\p{L}\p{N}])(?:بلو[كگ]+|block(?:ed)?)(?![\p{L}\p{N}])/giu;
+/** يزيل كلمة الحالة «بلوك» وما يتركه خلفه من فواصل ( / - ( ) ) */
+export function stripStatusWords(name) {
+  const s = String(name ?? '');
+  if (!s.match(STATUS_WORD)) return s;
+  return s.replace(STATUS_WORD, ' ')
+    .replace(/[(\[]\s*[)\]]/g, ' ')                 // «( )» فارغة
+    .replace(/\s*([/\\|\-–—,،]\s*){2,}/g, ' / ')     // «سالي // رعد»
+    .replace(/^[\s/\\|\-–—,،.]+|[\s/\\|\-–—,،.]+$/g, '') // فاصل في الطرفين
+    .replace(/\s*\/\s*/g, ' / ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /** مفتاح الاسم؛ اسم كله كلمات عامة («صيدلية») لا هوية له ⇒ '' */
-export const clientNameKey = (name) => pharmacyKey(name);
+export const clientNameKey = (name) => pharmacyKey(stripStatusWords(name));
 
 export const nameSlot = (nameKey, areaKey) => `${nameKey}|${areaKey}`;
 

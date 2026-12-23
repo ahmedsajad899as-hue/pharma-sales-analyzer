@@ -7,7 +7,7 @@ import { distanceMeters } from '../../lib/geo.js';
 import { phoneKeys } from '../../lib/clientRegistry.js';
 import { loadRegistry, resolveInRegistry } from '../../lib/warehouseRegistry.js';
 import {
-  addToIndex, areaRelation, clientNameKey, cloneIndex, decisionSlot, looksLikeHospital, nameScore, resolveClient, suggestClients,
+  addToIndex, areaRelation, clientNameKey, cloneIndex, decisionSlot, looksLikeHospital, nameScore, resolveClient, stripStatusWords, suggestClients,
 } from '../../lib/clientMatch.js';
 import { officeFileNames } from './client-registry.activity.js';
 import { clean, ClientError, invalidateClientRegistry, loadClientRegistry, logChange, makeResolver, prisma, saveNames, scopesOf } from './client-registry.core.js';
@@ -146,7 +146,7 @@ async function run(ctx, { sources, auto = false, title, importId = null }) {
     addToIndex(index, { id, name: u.name, areaName: u.areaName, province: u.hint?.province ?? null, mergedIntoId: null }, u.ref);
     byTmp.set(id, creates.length);
     creates.push({
-      name: clean(u.name), areaName: u.ref.key ? clean(u.areaName, 120) : null, province: u.hint?.province ?? null, kind: looksLikeHospital(u.name) ? 'hospital' : 'pharmacy',
+      name: clean(stripStatusWords(u.name)), areaName: u.ref.key ? clean(u.areaName, 120) : null, province: u.hint?.province ?? null, kind: looksLikeHospital(u.name) ? 'hospital' : 'pharmacy',
       source: u.sources.import ? 'import' : 'files', importId: u.sources.import ? importId : null, createdById: ctx.userId,
     });
   }

@@ -118,3 +118,26 @@ const dd = findDoctorDuplicates([view(1, 'اياد داود سلمان', 'جلد
 assert.deepEqual(dd.map(p => [p.a, p.b, p.sure, p.clash]), [[1, 2, true, false], [3, 4, false, true]]);
 
 console.log('test-client-registry: OK');
+
+// «بلوك» حالة قديمة لا جزء من الاسم (23-12-2026)
+{
+  const { stripStatusWords, clientNameKey } = await import('../server/lib/clientMatch.js');
+  const cases = {
+    'سالي رعد/بلوك': 'سالي رعد',
+    'سما زمزم/بلوك': 'سما زمزم',
+    'شاطئ الرمال / بلوك': 'شاطئ الرمال',
+    'الحل الافضل /بلوك': 'الحل الافضل',
+    'محمد عبدالله حميد/قمة الدوره سابقا/بلوك': 'محمد عبدالله حميد / قمة الدوره سابقا',
+    'بلوك - النور': 'النور',
+    'النور (بلوك)': 'النور',
+    'النور بلوك': 'النور',
+    'غصن البلوط': 'غصن البلوط',
+    'بلو': 'بلو',
+    'مبلوك': 'مبلوك',
+  };
+  for (const [from, to] of Object.entries(cases)) assert.equal(stripStatusWords(from), to, from);
+  assert.equal(clientNameKey('سالي رعد/بلوك'), clientNameKey('صيدلية سالي رعد'));
+  const idx = buildClientIndex([client(50, 'سالي رعد', 'الدورة')], [], refOf);
+  assert.equal(idOf(resolveClient(idx, 'سالي رعد/بلوك', refOf('الدورة'))), 50);
+}
+console.log('status word ok');

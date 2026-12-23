@@ -14,7 +14,7 @@ import { normalizeAreaName } from './itemResolver.js';
 import { IRAQ_PROVINCES } from './provinces.js';
 import { provinceOfRegion } from './warehouseNames.js';
 import { buildKnownAreaLookup } from './areaResolver.js';
-import { addName, buildClientIndex, clientNameKey, planSeed, resolveClient, EMPTY_REF } from './clientMatch.js';
+import { addName, buildClientIndex, clientNameKey, planSeed, resolveClient, stripStatusWords, EMPTY_REF } from './clientMatch.js';
 import { addDoctorEntry, buildDoctorIndex, doctorEntry, planDoctors } from './doctorRegistryMatch.js';
 
 const TTL_MS = 5 * 60_000;
@@ -150,6 +150,58 @@ async function dropLooseLinks(src, refOf) {
   console.log(`[client-registry] loose automatic links dropped: survey=${loose.length} names=${vague.length}`);
 }
 
+/**
+ * مرة واحدة (23-12-2026): «بلوك» حالة قديمة للصيدلية لا جزء من اسمها. تُزال من أسماء السجلات،
+ * وما صار بعدها اسماً لسجل آخر في المنطقة نفسها يُدمج فيه. كل تغيير في «السجل» ويُتراجع عنه.
+ * قرارات الأسماء المحفوظة تُعاد مفاتيحها (الاسم الخام يبقى كما في الملف).
+ */
+const STATUS_FLAG = 'client-registry:strip-status-words';
+const STATUS_HINT = ['بلوك', 'بلوگ', 'block'];
+async function stripStatusFromNames(refOf) {
+  if (await prisma.migrationFlag.findUnique({ where: { key: STATUS_FLAG } })) return;
+  const hasHint = (field) => ({ OR: STATUS_HINT.map(w => ({ [field]: { contains: w, mode: 'insensitive' } })) });
+  const [all, dirtyNames] = await Promise.all([
+    prisma.registeredClient.findMany({ select: { id: true, name: true, areaName: true, province: true, mergedIntoId: true, status: true }, orderBy: { id: 'asc' } }),
+    prisma.registeredClientName.findMany({ where: hasHint('rawName') }),
+  ]);
+  const slotOf = (c) => { const r = refOf(c.areaName, c.province); return `${clientNameKey(c.name)}|${r.key}|${r.province ?? ''}`; };
+  const isDirty = (c) => stripStatusWords(c.name) !== c.name;
+  const dirty = all.filter(isDirty);
+  // صاحب الموضع: سجل أصلي ظاهر، والاسم النظيف قبل المتسخ
+  const owner = new Map();
+  for (const c of [...all.filter(c => !isDirty(c)), ...dirty]) {
+    if (c.mergedIntoId || c.status === 'removed' || !clientNameKey(c.name)) continue;
+    const s = slotOf(c);
+    if (!owner.has(s)) owner.set(s, c.id);
+  }
+  let renamed = 0, merged = 0;
+  for (const c of dirty) {
+    const name = stripStatusWords(c.name).replace(/\s+/g, ' ').trim().slice(0, 160);
+    if (!name || !clientNameKey(name)) continue;
+    const into = !c.mergedIntoId && c.status !== 'removed' ? owner.get(slotOf(c)) : null;
+    const mergeIt = into && into !== c.id;
+    await prisma.registeredClient.update({ where: { id: c.id }, data: { name, ...(mergeIt ? { mergedIntoId: into } : {}) } });
+    await prisma.registeredClientLog.create({ data: { kind: 'client', action: 'update', targetId: c.id, title: `حُذفت «بلوك» من «${c.name}»`.slice(0, 300), before: { name: c.name }, after: { name } } });
+    renamed++;
+    if (mergeIt) {
+      const keep = all.find(x => x.id === into);
+      await prisma.registeredClientLog.create({ data: { kind: 'client', action: 'merge', targetId: c.id, title: `دُمج «${name}»${c.areaName ? ` (${c.areaName})` : ''} في «${keep?.name ?? into}» بعد حذف «بلوك»`.slice(0, 300) } });
+      merged++;
+    }
+  }
+  let keys = 0;
+  for (const n of dirtyNames) {
+    const nameKey = clientNameKey(n.rawName);
+    if (!nameKey || nameKey === n.nameKey) continue;
+    const taken = await prisma.registeredClientName.findUnique({ where: { officeId_nameKey_areaKey: { officeId: n.officeId, nameKey, areaKey: n.areaKey } } });
+    if (taken) await prisma.registeredClientName.delete({ where: { id: n.id } }); // القرار للاسم النظيف قائم
+    else await prisma.registeredClientName.update({ where: { id: n.id }, data: { nameKey } });
+    keys++;
+  }
+  await prisma.migrationFlag.create({ data: { key: STATUS_FLAG } });
+  console.log(`[client-registry] status word «بلوك» stripped: renamed=${renamed} merged=${merged} nameKeys=${keys}`);
+}
+
 // ── التحميل ──────────────────────────────────────────────────────────────────
 async function loadSources() {
   const [field, importRows] = await Promise.all([
@@ -201,6 +253,7 @@ async function build() {
   const [src, refOf] = await Promise.all([loadSources(), loadAreaRefs()]);
   await dropRetiredSources();
   await dropLooseLinks(src, refOf);
+  await stripStatusFromNames(refOf);
   let rows = await loadRows();
   let index = indexOf(rows, src, refOf);
 
