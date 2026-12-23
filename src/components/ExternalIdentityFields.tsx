@@ -4,6 +4,7 @@
  * الرقم يحسم زيارات المندوب مباشرة ولو اختلف الاسم؛ الاسمان يُحفظان رابطَين مؤكَّدين.
  */
 import React from 'react';
+import ExternalNameInput from './ExternalNameInput';
 
 export type ExternalIdentity = { dofiedRepId?: string | null; dofiedName?: string | null; mercatoName?: string | null };
 export const EXTERNAL_IDENTITY_KEYS = ['dofiedRepId', 'dofiedName', 'mercatoName'] as const;
@@ -19,7 +20,9 @@ export function externalIdentityDiff(form: ExternalIdentity, orig: ExternalIdent
   return out;
 }
 
-export default function ExternalIdentityFields({ value, onChange, inputStyle, labelStyle, compact = false }: {
+export default function ExternalIdentityFields({ value, onChange, inputStyle, labelStyle, compact = false, token }: {
+  /** توكن حساب التطبيق — يفعّل اقتراح الأسماء من الملفات المرفوعة (بدونه خانة نصية عادية) */
+  token?: string | null;
   value: ExternalIdentity;
   onChange: (patch: ExternalIdentity) => void;
   inputStyle?: React.CSSProperties;
@@ -40,13 +43,14 @@ export default function ExternalIdentityFields({ value, onChange, inputStyle, la
       </div>
       <div>
         <label style={lbl}>اسمه في دوفايد</label>
-        <input style={inp} placeholder="كما يُكتب في دوفايد" value={value.dofiedName ?? ''}
-          onChange={e => onChange({ dofiedName: e.target.value })} autoComplete="off" name="ext-dofied-name" />
+        <ExternalNameInput source="dofied" token={token} style={inp} placeholder="كما يُكتب في دوفايد" value={value.dofiedName ?? ''}
+          onChange={v => onChange({ dofiedName: v })} name="ext-dofied-name" />
       </div>
       <div>
         <label style={lbl}>اسمه في ميركاتو</label>
-        <input style={inp} placeholder="كما يُكتب في ميركاتو" value={value.mercatoName ?? ''}
-          onChange={e => onChange({ mercatoName: e.target.value })} autoComplete="off" name="ext-mercato-name" />
+        <ExternalNameInput source="mercato" token={token} style={inp} placeholder="كما يُكتب في ميركاتو" value={value.mercatoName ?? ''}
+          onChange={v => onChange({ mercatoName: v })} name="ext-mercato-name" />
+        {token && <div style={hint}>اكتب الاسم فتظهر الأسماء الموجودة في الملفات؛ اسم غير موجود بعد يُربط تلقائياً عند رفع ملف يحتويه</div>}
       </div>
     </div>
   );

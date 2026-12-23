@@ -952,7 +952,7 @@ export default function UsersPage() {
                 {canEditExternal && (
                   <div className="form-group">
                     <label className="form-label">🔗 الربط مع دوفايد وميركاتو</label>
-                    <ExternalIdentityFields compact value={accExt} onChange={p => setAccExt(v => ({ ...v, ...p }))} />
+                    <ExternalIdentityFields compact token={token} value={accExt} onChange={p => setAccExt(v => ({ ...v, ...p }))} />
                   </div>
                 )}
                 <div className="form-group">

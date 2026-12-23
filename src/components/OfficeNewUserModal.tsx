@@ -248,7 +248,7 @@ export default function OfficeNewUserModal({ token, onClose, onCreated }: {
 
           <div style={sec}>الربط مع دوفايد وميركاتو (اختياري)</div>
           <div style={{ marginBottom: 14 }}>
-            <ExternalIdentityFields compact value={form} inputStyle={inp} labelStyle={lbl} onChange={p => set(p as any)} />
+            <ExternalIdentityFields compact token={token} value={form} inputStyle={inp} labelStyle={lbl} onChange={p => set(p as any)} />
           </div>
 
           <div style={sec}>مكان العمل</div>

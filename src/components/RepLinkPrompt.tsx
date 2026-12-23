@@ -7,6 +7,7 @@
  */
 import { useEffect, useState, type CSSProperties } from 'react';
 import { useAuth } from '../context/AuthContext';
+import ExternalNameInput from './ExternalNameInput';
 
 const API = import.meta.env.VITE_API_URL || '';
 type Source = 'dofied' | 'mercato';
@@ -103,8 +104,10 @@ export default function RepLinkPrompt({ source, repId, userId, onLinked }: {
               <input style={{ ...inp, width: 150, direction: 'ltr', fontFamily: 'monospace' }} inputMode="numeric" placeholder="رقم المستخدم (rep-id)"
                 value={num} onChange={e => setNum(e.target.value.replace(/[^\d٠-٩]/g, ''))} />
             )}
-            <input style={{ ...inp, flex: '1 1 200px' }} placeholder={`اسمه كما في ${LABEL[source]}`}
-              value={name} onChange={e => setName(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !busy) save(); }} />
+            <div style={{ flex: '1 1 200px', display: 'flex' }}>
+              <ExternalNameInput source={source} token={token} style={{ ...inp, flex: 1 }} placeholder={`اكتب اسمه كما في ${LABEL[source]}…`}
+                value={name} onChange={setName} onEnter={() => { if (!busy) save(); }} />
+            </div>
             <button type="button" disabled={busy} onClick={save}
               style={{ border: 'none', borderRadius: 8, padding: '7px 14px', background: '#16a34a', color: '#fff', fontWeight: 700, fontSize: 13, cursor: busy ? 'wait' : 'pointer' }}>
               {busy ? '…' : 'اربط واعتمد'}

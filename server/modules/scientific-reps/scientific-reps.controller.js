@@ -8,7 +8,8 @@ import prisma from '../../lib/prisma.js';
 import { externalLinksForReps, loadExternalContext, sourceSummary } from '../../lib/externalRepNames.js';
 import { canLinkRepIdentity } from '../company-members/company-members.controller.js';
 import { resolveIdentityTarget, identitySuggestions, pickExternalIdentity, applyExternalIdentity } from '../../lib/externalRepIdentity.js';
-import { repNameScore, repCoreName } from '../../lib/repNameMatch.js';
+import { repNameScore, repCoreName, normalizeRepName } from '../../lib/repNameMatch.js';
+import { looseNameScore } from '../../lib/repNameAudit.js';
 import { loadRepPeriods, periodJson, userSalesStart } from '../../lib/repPeriods.js';
 import { getShowGeneralRepSales, setShowGeneralRepSales } from '../../lib/generalRepFilter.js';
 
@@ -605,6 +606,50 @@ export async function setExternalIdentity(req, res, next) {
       linked: { dofied: !!v?.dofied.linked, mercato: !!v?.mercato.linked },
       notInSource: { dofied: !inSource(ctx.dofied, fresh.dofiedName), mercato: !inSource(ctx.mercato, fresh.mercatoName) },
     } });
+  } catch (err) { next(err); }
+}
+
+// GET /external-names?source=dofied|mercato&q=… — إكمال تلقائي لخانة «اسمه في دوفايد/ميركاتو»:
+// أسماء وردت فعلاً في الملفات المرفوعة، غير المربوطة أولاً، ومع كل اسم من يُنسب له الآن.
+// الاسم الذي لم يرد بعد يُكتب كما هو ويُحفظ رابطاً، فيُطبَّق تلقائياً حين يُرفع ملف يحتويه.
+const NAME_SEARCH_ROLES = new Set(['office_manager', 'office_hr', 'office_employee', 'company_manager', 'team_leader', 'admin', 'super_admin']);
+export async function searchExternalNames(req, res, next) {
+  try {
+    if (!NAME_SEARCH_ROLES.has(req.user?.role)) return res.status(403).json({ success: false, error: 'غير مسموح' });
+    const source = req.query.source === 'dofied' ? 'dofied' : 'mercato';
+    const q = String(req.query.q ?? '').trim().slice(0, 80);
+    const qKey = normalizeRepName(q);
+    if (qKey.length < 2) return res.json({ success: true, data: [] });
+    const ctx = await loadExternalContext();
+    const pool = [...(source === 'dofied' ? ctx.dofied : ctx.mercato).values()];
+    const tight = qKey.replace(/\s+/g, '');
+    const scored = pool
+      .map(e => {
+        const contains = e.key.includes(qKey) || e.key.replace(/\s+/g, '').includes(tight);
+        const score = Math.max(contains ? (e.key.startsWith(qKey) ? 1 : 0.85) : 0, qKey.includes(' ') ? looseNameScore(q, e.name) : 0);
+        return { e, score };
+      })
+      .filter(x => x.score >= 0.4)
+      .sort((a, b) => b.score - a.score)
+      .slice(0, 40);
+    const keys = scored.map(x => x.e.key);
+    const [links, reps] = keys.length ? await Promise.all([
+      prisma.sciRepNameLink.findMany({ where: { fromKey: { in: keys }, scientificRepId: { not: null } }, select: { fromKey: true, scientificRep: { select: { name: true } } } }),
+      prisma.scientificRepresentative.findMany({ where: { isActive: true, linkedUsers: { some: { isActive: true } } }, select: { name: true } }),
+    ]) : [[], []];
+    const holders = new Map();
+    const add = (k, n) => { if (!n) return; const s = holders.get(k) ?? new Set(); s.add(n); holders.set(k, s); };
+    for (const l of links) add(l.fromKey, l.scientificRep?.name);
+    const keySet = new Set(keys);
+    for (const r of reps) { const k = normalizeRepName(r.name); if (keySet.has(k)) add(k, r.name); }
+    const data = scored.map(({ e, score }) => ({
+      name: e.name, score: +score.toFixed(2), linkedTo: holders.has(e.key) ? [...holders.get(e.key)].join('، ') : null,
+      ...(source === 'mercato' ? { rows: e.rows } : { lastSeenAt: e.lastSeenAt }),
+    }))
+      // غير المربوط أولاً — هو ما يبحث عنه المستخدم غالباً
+      .sort((a, b) => (a.linkedTo ? 1 : 0) - (b.linkedTo ? 1 : 0) || b.score - a.score)
+      .slice(0, 15);
+    res.json({ success: true, data });
   } catch (err) { next(err); }
 }
 

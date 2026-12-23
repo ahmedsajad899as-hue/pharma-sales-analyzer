@@ -37,6 +37,7 @@ router.post('/rep-names',               ctrl.saveRepNames);    // { links:[{from
 router.delete('/rep-names/:fromKey',    ctrl.deleteRepNameLink);
 router.get('/user-period/:userId', ctrl.getUserPeriod); // نموذج تعديل الحساب
 router.get('/periods',                ctrl.getRepPeriods);   // بداية الاحتساب + أسماء أصحاب الحساب السابقين
+router.get('/external-names',           ctrl.searchExternalNames); // ?source=dofied|mercato&q= — إكمال اسم المندوب من الملفات
 router.get('/external-identity',        ctrl.getExternalIdentity); // ?repId=|userId= — تنبيه «اربط المندوب»
 router.post('/external-identity',       ctrl.setExternalIdentity); // موظف المكتب: رقم/اسم دوفايد، اسم ميركاتو
 router.get('/external-links',           ctrl.getExternalLinks); // ?repIds=&userIds= — مربوط بدوفايد/ميركاتو؟
