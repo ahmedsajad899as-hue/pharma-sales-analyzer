@@ -129,6 +129,24 @@ async function companyManagerMemberIds(manager) {
   return { ids, unassigned: new Set() };
 }
 
+/**
+ * هل يربط هذا الحساب المندوبَ بدوفايد/ميركاتو (رقم واسم)؟ طلب 2026-12-23: موظفو المكتب، ومدير
+ * الشركة والتيم ليدر لمندوبيهم فقط. التيم ليدر: تابعوه المباشرون + مندوبو فريق محافظته + نفسه
+ * (canManage يعطيه الشركة كلها — أوسع مما يحتاج الربط).
+ */
+export async function canLinkRepIdentity(user, targetUserId) {
+  if (!user?.id || !targetUserId) return false;
+  if (['office_manager', 'office_hr', 'office_employee', 'admin', 'super_admin'].includes(user.role)) return true;
+  if (user.role === 'company_manager') return targetUserId === user.id || canManage(user, targetUserId);
+  if (user.role !== 'team_leader') return false;
+  if (targetUserId === user.id) return true;
+  const [sub, province] = await Promise.all([
+    prisma.userManagerAssignment.findFirst({ where: { managerId: user.id, userId: targetUserId }, select: { userId: true } }),
+    prisma.provinceRepAssignment.findFirst({ where: { repUserId: targetUserId, isActive: true, team: { isActive: true, leaderUserId: user.id } }, select: { id: true } }),
+  ]);
+  return !!(sub || province);
+}
+
 async function canManage(manager, targetUserId) {
   if (!targetUserId || targetUserId === manager.id) return false;
   if (READ_ONLY_ROLES.has(manager.role)) return false;
@@ -646,14 +664,13 @@ export async function updateMember(req, res, next) {
       catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
     }
     // طلب حذف نهائي من السوبر أدمن — مع التعطيل فقط (يظهر في «تغييرات المناطق» وجرسها)
-    // رقم/اسما دوفايد وميركاتو — يحسمان نسبة الزيارات والمبيعات للمكتب كله، فلموظفي المكتب فقط
-    // (نفس قاعدة «من يحسم أسماء المندوبين»: lib/repNameResolver.js).
+    // رقم/اسما دوفايد وميركاتو — موظفو المكتب، ومدير الشركة/التيم ليدر لمندوبيهم (canLinkRepIdentity).
     let externalIdentity = {};
     try { externalIdentity = pickExternalIdentity(req.body); }
     catch (e) { return res.status(e.status || 400).json({ error: e.message }); }
     if (Object.keys(externalIdentity).length) {
-      if (!['office_manager', 'office_hr', 'office_employee'].includes(req.user.role)) {
-        return res.status(403).json({ error: 'ربط دوفايد وميركاتو لموظفي المكتب فقط.' });
+      if (!(await canLinkRepIdentity(req.user, targetUserId))) {
+        return res.status(403).json({ error: 'ربط دوفايد وميركاتو لموظفي المكتب ولمدير المندوب أو التيم ليدر الخاص به.' });
       }
       try { await applyExternalIdentity(targetUserId, externalIdentity); }
       catch (e) { return res.status(e.status || 500).json({ error: e.message }); }

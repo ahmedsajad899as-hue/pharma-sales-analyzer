@@ -6,6 +6,7 @@ import { loadMarketersManagerScope } from '../../lib/marketersManagerScope.js';
 import { canResolveRepNames } from '../../lib/repNameResolver.js';
 import prisma from '../../lib/prisma.js';
 import { externalLinksForReps, loadExternalContext, sourceSummary } from '../../lib/externalRepNames.js';
+import { canLinkRepIdentity } from '../company-members/company-members.controller.js';
 import { resolveIdentityTarget, identitySuggestions, pickExternalIdentity, applyExternalIdentity } from '../../lib/externalRepIdentity.js';
 import { repNameScore, repCoreName } from '../../lib/repNameMatch.js';
 import { loadRepPeriods, periodJson, userSalesStart } from '../../lib/repPeriods.js';
@@ -551,7 +552,7 @@ export async function getProvinceMap(req, res, next) {
 // ── «اربط المندوب» من تحليل الكولات/المبيعات (lib/externalRepIdentity.js) ─────────
 // GET  /external-identity?repId=|userId=  → الحالة + اقتراحات أسماء دوفايد/ميركاتو + هل يحق التعديل
 // POST /external-identity { repId|userId, dofiedRepId?, dofiedName?, mercatoName? }
-// الحسم لمن يحسم أسماء المندوبين (canResolveRepNames: موظف المكتب)، وداخل مكتبه فقط.
+// الحسم: موظف المكتب، أو مدير الشركة / التيم ليدر لمندوبيهم (canLinkRepIdentity) — داخل المكتب.
 async function identityTargetOf(req, src) {
   const target = await resolveIdentityTarget({ userId: Number(src.userId) || null, repId: Number(src.repId) || null });
   if (!target) return { error: [404, 'لا يوجد حساب لهذا المندوب'] };
@@ -571,7 +572,7 @@ export async function getExternalIdentity(req, res, next) {
     const [links, suggestions, canEdit] = await Promise.all([
       target.linkedRepId ? externalLinksForReps([target.linkedRepId], ctx) : new Map(),
       identitySuggestions(ctx, repName, { repNameScore, repCoreName }),
-      canResolveRepNames(req.user),
+      canLinkRepIdentity(req.user, target.id),
     ]);
     const v = links.get(target.linkedRepId);
     res.json({ success: true, data: {
@@ -585,9 +586,9 @@ export async function getExternalIdentity(req, res, next) {
 }
 export async function setExternalIdentity(req, res, next) {
   try {
-    if (!(await canResolveRepNames(req.user))) return res.status(403).json({ success: false, error: 'ربط المندوبين بدوفايد وميركاتو لموظف المكتب.' });
     const { target, error } = await identityTargetOf(req, req.body ?? {});
     if (error) return res.status(error[0]).json({ success: false, error: error[1] });
+    if (!(await canLinkRepIdentity(req.user, target.id))) return res.status(403).json({ success: false, error: 'ربط المندوب بدوفايد وميركاتو لموظف المكتب أو لمديره / التيم ليدر الخاص به.' });
     let fields;
     try { fields = pickExternalIdentity(req.body); }
     catch (e) { return res.status(400).json({ success: false, error: e.message }); }

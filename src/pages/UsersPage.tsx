@@ -261,8 +261,8 @@ export default function UsersPage() {
   const isMobile = useIsMobile();
   const isOfficeView = currentUser?.role === 'office_manager' || currentUser?.role === 'office_employee' || currentUser?.role === 'office_hr';
   const isCompanyManager = currentUser?.role === 'company_manager' || isOfficeView;
-  // رقم/اسما دوفايد وميركاتو يحسمان نسبة الزيارات والمبيعات للمكتب كله — موظفو المكتب فقط (الخادم يفرضها أيضاً)
-  const canEditExternal = isOfficeView;
+  // رقم/اسما دوفايد وميركاتو: موظفو المكتب، ومدير الشركة لمندوبيه (الخادم يفرض النطاق — canLinkRepIdentity)
+  const canEditExternal = isOfficeView || currentUser?.role === 'company_manager' || currentUser?.role === 'team_leader';
   // إنشاء مندوب/مسوّق من إدارة المكتب — ميزة اشتراك يفعّلها السوبر أدمن (users_create)
   const canCreateUsers = isOfficeView && hasFeature('users_create');
   const [createOpen, setCreateOpen] = useState(false);
