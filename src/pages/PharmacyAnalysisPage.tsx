@@ -253,7 +253,8 @@ export default function PharmacyAnalysisPage() {
   const [alertsLoading, setAlertsLoading] = useState(false);
   const [alertDays, setAlertDays]       = useState(30);
   const [alertSearch, setAlertSearch]   = useState('');
-  const [alertPick, setAlertPick]       = useState<{ kind: 'item' | 'pharma' | 'area'; value: string } | null>(null);
+  // اختيار متعدد: نفس النوع = «أو» (ايتم أ أو ب)، أنواع مختلفة = «و» (ايتمات × منطقة)
+  const [alertPicks, setAlertPicks]     = useState<{ kind: 'item' | 'pharma' | 'area'; value: string }[]>([]);
   const [alertSuggestOpen, setAlertSuggestOpen] = useState(false);
   // إعدادات التنبيهات التلقائية (المُجدوِل في السيرفر يقرأها)
   // التنبيهات تُحسب لكل زوج (صيدلية × ايتم)، فتبلغ عشرات الآلاف على ملف كبير
@@ -464,7 +465,7 @@ export default function PharmacyAnalysisPage() {
   }, [groupBy, items.length]);
 
   // أي تغيير في البحث/الترتيب/المدة يبدأ العرض من أول صفحة
-  useEffect(() => { setAlertsShown(ALERTS_PAGE); }, [alertSearch, alertPick, alertSortCol, alertSortDir, alertDays, fileIdsParam]);
+  useEffect(() => { setAlertsShown(ALERTS_PAGE); }, [alertSearch, alertPicks, alertSortCol, alertSortDir, alertDays, fileIdsParam]);
 
   // تغيّر اختيار الملفات أو الشركة/المندوب ⇒ الصفوف المحمّلة لكل ايتم لم تعد
   // صالحة. تُطوى المجموعات أيضاً وإلا بقيت مجموعة مفتوحة بلا صفوف ولا إعادة جلب.
@@ -541,9 +542,13 @@ export default function PharmacyAnalysisPage() {
   // يطابق «AMOKLAVIN BID 1000MG». اختيار اقتراح يجعل المطابقة تامة على ذلك الحقل.
   const alertWords = alertSearch.trim().toLowerCase().split(/\s+/).filter(Boolean);
   const filteredAlerts = alerts.filter(a => {
-    if (alertPick) {
-      const v = alertPick.kind === 'item' ? a.itemName : alertPick.kind === 'pharma' ? a.pharmaName : (a.areaName || '');
-      return v === alertPick.value;
+    if (alertPicks.length) {
+      for (const kind of ['item', 'pharma', 'area'] as const) {
+        const vals = alertPicks.filter(p => p.kind === kind).map(p => p.value);
+        if (!vals.length) continue;
+        const v = kind === 'item' ? a.itemName : kind === 'pharma' ? a.pharmaName : (a.areaName || '');
+        if (!vals.includes(v)) return false;
+      }
     }
     if (!alertWords.length) return true;
     const hay = `${a.pharmaName} ${a.itemName} ${a.areaName || ''}`.toLowerCase();
@@ -552,13 +557,14 @@ export default function PharmacyAnalysisPage() {
   // اقتراحات أثناء الكتابة: الايتمات أولاً ثم الصيدليات ثم المناطق، مع عدد التنبيهات لكلٍّ
   type AlertPickKind = 'item' | 'pharma' | 'area';
   const alertSuggestions = (() => {
-    if (!alertWords.length || alertPick) return [];
+    if (!alertWords.length) return [];
+    const pickedKeys = new Set(alertPicks.map(p => p.kind + '|' + p.value));
     const out: { kind: AlertPickKind; value: string; count: number }[] = [];
     const add = (kind: AlertPickKind, pick: (a: any) => string) => {
       const m = new Map<string, number>();
       for (const a of alerts) {
         const v = pick(a);
-        if (!v) continue;
+        if (!v || pickedKeys.has(kind + '|' + v)) continue;
         const low = v.toLowerCase();
         if (alertWords.every(w => low.includes(w))) m.set(v, (m.get(v) || 0) + 1);
       }
@@ -573,7 +579,9 @@ export default function PharmacyAnalysisPage() {
     return out.slice(0, 12);
   })();
   const pickAlertSuggestion = (sg: { kind: AlertPickKind; value: string }) => {
-    setAlertSearch(sg.value); setAlertPick({ kind: sg.kind, value: sg.value }); setAlertSuggestOpen(false);
+    // يُضاف للاختيارات وتُفرَّغ الخانة لاختيار التالي (بلا كتابة الاسم يبقى البحث نصياً فقط)
+    setAlertPicks(ps => ps.some(p => p.kind === sg.kind && p.value === sg.value) ? ps : [...ps, { kind: sg.kind, value: sg.value }]);
+    setAlertSearch(''); setAlertSuggestOpen(false);
   };
 
   // ── Sort handlers ─────────────────────────────────────────────
@@ -1714,21 +1722,40 @@ export default function PharmacyAnalysisPage() {
             ))}
             <input type="number" value={alertDays} min={1} max={365} onChange={e => setAlertDays(Number(e.target.value))}
               style={{ width: 64, padding: '4px 8px', borderRadius: 6, border: '1px solid var(--c-border)', fontSize: 12, textAlign: 'center' }} />
-            <div style={{ position: 'relative', marginRight: 'auto' }}>
+            {alertPicks.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, alignItems: 'center', marginRight: 'auto', maxWidth: 520 }}>
+                {alertPicks.map(p => (
+                  <span key={p.kind + p.value} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, fontSize: 11, padding: '2px 4px 2px 8px', borderRadius: 12,
+                    background: p.kind === 'item' ? 'var(--c-accent-light)' : p.kind === 'pharma' ? 'var(--c-success-bg)' : 'var(--c-bg)',
+                    color: p.kind === 'item' ? 'var(--c-accent)' : p.kind === 'pharma' ? 'var(--c-success)' : 'var(--c-text-secondary)', fontWeight: 600 }}>
+                    {p.value}
+                    <button onClick={() => setAlertPicks(ps => ps.filter(x => !(x.kind === p.kind && x.value === p.value)))} title="إزالة"
+                      style={{ border: 'none', background: 'transparent', cursor: 'pointer', color: 'inherit', padding: 1, display: 'inline-flex' }}>
+                      <Icon name="close" size={10} />
+                    </button>
+                  </span>
+                ))}
+                {alertPicks.length > 1 && (
+                  <button onClick={() => setAlertPicks([])} style={{ fontSize: 10, border: 'none', background: 'transparent', color: 'var(--c-danger)', cursor: 'pointer' }}>مسح الكل</button>
+                )}
+              </div>
+            )}
+            <div style={{ position: 'relative', marginRight: alertPicks.length ? 0 : 'auto' }}>
               <input
                 value={alertSearch}
-                onChange={e => { setAlertSearch(e.target.value); setAlertPick(null); setAlertSuggestOpen(true); }}
+                onChange={e => { setAlertSearch(e.target.value); setAlertSuggestOpen(true); }}
                 onFocus={() => setAlertSuggestOpen(true)}
                 onBlur={() => setTimeout(() => setAlertSuggestOpen(false), 150)}
                 onKeyDown={e => {
                   if (e.key === 'Escape') setAlertSuggestOpen(false);
                   if (e.key === 'Enter' && alertSuggestions[0]) pickAlertSuggestion(alertSuggestions[0]);
+                  if (e.key === 'Backspace' && !alertSearch && alertPicks.length) setAlertPicks(ps => ps.slice(0, -1));
                 }}
-                placeholder="بحث: ايتم، صيدلية، منطقة..."
-                style={{ padding: '4px 10px', paddingLeft: alertSearch ? 24 : 10, borderRadius: 6, border: `1px solid ${alertPick ? 'var(--c-accent)' : 'var(--c-border)'}`, fontSize: 12, width: 220, maxWidth: '100%', boxSizing: 'border-box' }}
+                placeholder={alertPicks.length ? 'أضف ايتم/صيدلية/منطقة أخرى…' : 'بحث: ايتم، صيدلية، منطقة...'}
+                style={{ padding: '4px 10px', paddingLeft: alertSearch ? 24 : 10, borderRadius: 6, border: `1px solid ${alertPicks.length ? 'var(--c-accent)' : 'var(--c-border)'}`, fontSize: 12, width: 220, maxWidth: '100%', boxSizing: 'border-box' }}
               />
               {alertSearch && (
-                <button onMouseDown={e => e.preventDefault()} onClick={() => { setAlertSearch(''); setAlertPick(null); }} title="مسح"
+                <button onMouseDown={e => e.preventDefault()} onClick={() => { setAlertSearch(''); }} title="مسح"
                   style={{ position: 'absolute', left: 4, top: '50%', transform: 'translateY(-50%)', border: 'none', background: 'transparent', cursor: 'pointer', color: 'var(--c-text-muted)', padding: 2, display: 'inline-flex' }}>
                   <Icon name="close" size={11} />
                 </button>
