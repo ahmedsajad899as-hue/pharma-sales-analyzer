@@ -335,9 +335,10 @@ async function loadRepAreaScopeIds(repId) {
  * باسمه + اللكوديشن. صف يزن أُسقط من الصفحة (طلبيته في ملف المكتب) يُستبدل بصف المكتب
  * المطابق له (YazenOfficeMatch) كي لا يضيع مبيع مكتب المسوّق على طريقة «المذخر».
  */
-async function filterToMarketerSales(sales, { repId, user }) {
+async function filterToMarketerSales(sales, { repId, repIds: pickedIds = null, user }) {
   let repIds;
-  if (repId) repIds = [repId];
+  if (pickedIds) repIds = pickedIds;
+  else if (repId) repIds = [repId];
   else {
     if (!user) return [];
     const { getManagerRoster } = await import('../../lib/managerRoster.js');
@@ -389,15 +390,49 @@ export async function rosterMarketerUserIds(reps) {
  * @param {Array} sales
  * @param {{companyId?: number|null, repId?: number|null, repUserId?: number|null}} opts
  */
-export async function applyRosterFilters(sales, { companyId, repId, repUserId, user = null, src = null }) {
+export async function applyRosterFilters(sales, { companyId, repId, repUserId, reps = null, user = null, src = null }) {
   // زر المصدر في الصفحة: office = ملف المكتب وحده؛ warehouse = ميركاتو + اللكوديشن معاً
   if (src === 'office') sales = sales.filter(s => s._kind === 'office');
   else if (src === 'warehouse') sales = sales.filter(s => s._kind === 'mercato' || s._kind === 'condition');
-  let allowedItemIds = null; // null = بلا تقييد
+  // اختيار متعدد (بغداد كلها / الكرخ / الرصافة / مندوبون محددون): اتحاد ما يراه كل
+  // مندوب بمفرده — ايتماته × مناطقه — لا اتحاد الايتمات مع اتحاد المناطق (يخلط بين الاثنين).
+  if (Array.isArray(reps) && reps.length) {
+    if (companyId === MARKETERS_GROUP.id) {
+      return filterToMarketerSales(sales, { repIds: reps.map(r => r.repId).filter(Boolean), user });
+    }
+    const ids = new Set();
+    let anyArea = false;
+    for (const r of reps) {
+      if (r.repId) anyArea = true;
+      const part = await applyRosterFiltersOne(sales, { companyId, repId: r.repId, repUserId: r.userId, keepWarehouse: true });
+      for (const s of part) ids.add(s.id);
+    }
+    const union = sales.filter(s => ids.has(s.id));
+    return anyArea ? dropWarehouseCustomers(union) : union;
+  }
   if (companyId === MARKETERS_GROUP.id) {
     // «مسوقين»: نفس مبيعات المسوّق في «التقارير» (resolveSciRepSales) — لا ايتمات×مناطق.
     return filterToMarketerSales(sales, { repId, user });
-  } else if (companyId) {
+  }
+  return applyRosterFiltersOne(sales, { companyId, repId, repUserId });
+}
+
+/** reps=«userId:repId,userId:repId» (repId قد يكون فارغاً) ← [{userId, repId}] أو null. */
+export function parseRepsParam(v) {
+  if (!v) return null;
+  const out = [];
+  for (const part of String(v).split(',')) {
+    const [u, r] = part.split(':');
+    const userId = Number(u);
+    if (!userId) continue;
+    out.push({ userId, repId: r ? Number(r) || null : null });
+  }
+  return out.length ? out : null;
+}
+
+async function applyRosterFiltersOne(sales, { companyId, repId, repUserId, keepWarehouse = false }) {
+  let allowedItemIds = null; // null = بلا تقييد
+  if (companyId) {
     const scope = await resolveCompanyItemScope(companyId);
     if (!scope.valid) return []; // شركة بلا مدير قابل للتحديد — لا نُظهر بيانات غير موثوقة النطاق
     allowedItemIds = scope.itemIds;
@@ -414,7 +449,7 @@ export async function applyRosterFilters(sales, { companyId, repId, repUserId, u
     const areaIdSet = await resolveRepAreaScopeIds(repId);
     sales = sales.filter(s => areaIdSet.has(s.areaId));
     // طلب المستخدم (2026-12-01): مبيع المكتب لمذخر ليس مبيعاً للمندوب العلمي — صيدليات فقط.
-    sales = await dropWarehouseCustomers(sales);
+    if (!keepWarehouse) sales = await dropWarehouseCustomers(sales);
   }
 
   return sales;

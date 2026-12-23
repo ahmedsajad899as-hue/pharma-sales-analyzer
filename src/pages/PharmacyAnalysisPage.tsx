@@ -7,6 +7,7 @@ import { usePageActive } from '../context/PageActiveContext';
 import { sendEngagementPing } from '../lib/engagementPing';
 import { useIsMobile } from '../hooks/useIsMobile';
 import PharmacyNetLoader from '../components/PharmacyNetLoader';
+import RepMultiPicker, { type PickerGroup, type PickerPreset } from '../components/RepMultiPicker';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -214,10 +215,9 @@ export default function PharmacyAnalysisPage() {
   const [selectedCompanyId, setSelectedCompanyId] = useState<number | null>(null);
   // زر المصدر: الكل ← المكتب فقط ← مذاخر (ميركاتو) + لكوديشن ← الكل
   const [srcMode, setSrcMode] = useState<'all' | 'office' | 'warehouse'>('all');
-  const [selectedRepId, setSelectedRepId]         = useState<number | null>(null);
-  // معرّف حساب المندوب المُختار (لا سجل ScientificRepresentative) — يُستعمل
-  // فقط حين لا توجد شركات (حسابات بلا هيكل مكتب) كنطاق ايتمات احتياطي.
-  const [selectedRepUserId, setSelectedRepUserId] = useState<number | null>(null);
+  // اختيار متعدد: [] = كل المندوبين؛ مندوب واحد ⇒ repId/repUserId كالسابق؛ أكثر ⇒ reps=uid:rid,…
+  // (repUserId = حساب المندوب، يُستعمل كنطاق ايتمات احتياطي حين لا توجد شركات)
+  const [selectedRepUserIds, setSelectedRepUserIds] = useState<number[]>([]);
   const [collapsedGroups, setCollapsedGroups] = useState<Set<string>>(new Set());
   const [pharmaDetail, setPharmaDetail]     = useState<PharmacyDetail | null>(null);
   const [pharmaDetailLoading, setPharmaDetailLoading] = useState(false);
@@ -328,8 +328,15 @@ export default function PharmacyAnalysisPage() {
   const rosterFilterQuery =
     (srcMode !== 'all' ? `&src=${srcMode}` : '') +
     (selectedCompanyId != null ? `&companyId=${selectedCompanyId}` : '') +
-    (selectedRepId     != null ? `&repId=${selectedRepId}`         : '') +
-    (selectedRepUserId != null ? `&repUserId=${selectedRepUserId}` : '');
+    (() => {
+      const picked = selectedRepUserIds.map(id => rosterReps.find(r => r.userId === id)).filter(Boolean) as RosterRep[];
+      if (picked.length === 1) {
+        const r = picked[0];
+        return (r.linkedRepId != null ? `&repId=${r.linkedRepId}` : '') + `&repUserId=${r.userId}`;
+      }
+      if (picked.length > 1) return `&reps=${picked.map(r => `${r.userId}:${r.linkedRepId ?? ''}`).sort().join(',')}`;
+      return '';
+    })();
 
   // fresh: زر «تحديث» — الخادم يرمي مخبأه لهذا الحساب ويقرأ الملفات من جديد.
   const loadPharmacies = useCallback((search = pharmaSearch, fresh = false) => {
@@ -984,7 +991,7 @@ export default function PharmacyAnalysisPage() {
                   onChange={e => {
                     const v = e.target.value;
                     setSelectedCompanyId(v ? Number(v) : null);
-                    setSelectedRepId(null); setSelectedRepUserId(null);
+                    setSelectedRepUserIds([]);
                     setSelectedPharma(null); setSelectedItem(null);
                   }}
                   style={compactSelect}
@@ -995,58 +1002,59 @@ export default function PharmacyAnalysisPage() {
                 </select>
               )}
               {rosterReps.length > 0 && (rosterCompanies.length === 0 || selectedCompanyId !== null) && (
-                <select
-                  value={selectedRepUserId ?? ''}
-                  onChange={e => {
-                    const rep = visibleReps.find(r => String(r.userId) === e.target.value);
-                    setSelectedRepId(rep?.linkedRepId ?? null);
-                    setSelectedRepUserId(rep ? rep.userId : null);
-                    setSelectedPharma(null); setSelectedItem(null);
-                  }}
-                  style={compactSelect}
-                  title="المندوب"
-                >
-                  <option value="">{selectedCompanyId === -1 ? '🏪 كل المسوقين' : '👤 كل المندوبين'}</option>
-                  {selectedCompanyId === -1
-                    ? (() => {
-                        // مثل «التقارير»: بغداد حسب الليدر، ثم مسوقو المحافظات مع اسم المحافظة
-                        const groups = new Map<string, RosterRep[]>();
-                        for (const r of visibleReps) {
-                          const g = r.marketerGroup || 'بغداد';
-                          if (!groups.has(g)) groups.set(g, []);
-                          groups.get(g)!.push(r);
-                        }
-                        const order = [...groups.keys()].sort((a, b) =>
-                          (a === 'مسوقو المحافظات' ? 1 : 0) - (b === 'مسوقو المحافظات' ? 1 : 0) || a.localeCompare(b, 'ar'));
-                        return order.map(g => (
-                          <optgroup key={g} label={g}>
-                            {groups.get(g)!.sort((a, b) => (a.province || '').localeCompare(b.province || '', 'ar') || a.name.localeCompare(b.name, 'ar')).map(r => (
-                              <option key={r.userId} value={r.userId}>{r.province ? `${r.name} — ${r.province}` : r.name}</option>
-                            ))}
-                          </optgroup>
-                        ));
-                      })()
-                    : (() => {
-                        // العلميون: الكرخ ثم الرصافة ثم بقية بغداد ثم المحافظات (أبجدياً) ثم بلا محافظة
-                        const rank = (p?: string) => !p ? 4 : /كرخ/.test(p) ? 0 : /رصاف/.test(p) ? 1 : p.startsWith('بغداد') ? 2 : 3;
-                        const LABEL = ['بغداد / الكرخ', 'بغداد / الرصافة', 'بغداد', 'المحافظات', 'بلا محافظة'];
-                        const sorted = [...visibleReps].sort((a, b) =>
-                          rank(a.province) - rank(b.province)
-                          || (a.province || '').localeCompare(b.province || '', 'ar')
-                          || a.name.localeCompare(b.name, 'ar'));
-                        const groups: { label: string; reps: RosterRep[] }[] = [];
-                        for (const r of sorted) {
-                          const label = LABEL[rank(r.province)];
-                          if (groups[groups.length - 1]?.label !== label) groups.push({ label, reps: [] });
-                          groups[groups.length - 1].reps.push(r);
-                        }
-                        return groups.map(g => (
-                          <optgroup key={g.label} label={g.label}>
-                            {g.reps.map(r => <option key={r.userId} value={r.userId}>{r.province ? `${r.name} — ${r.province}` : r.name}</option>)}
-                          </optgroup>
-                        ));
-                      })()}
-                </select>
+                (() => {
+                  let groups: PickerGroup[];
+                  let presets: PickerPreset[] = [];
+                  const lbl = (r: RosterRep) => (r.province ? `${r.name} — ${r.province}` : r.name);
+                  if (selectedCompanyId === -1) {
+                    // مثل «التقارير»: بغداد حسب الليدر، ثم مسوقو المحافظات مع اسم المحافظة
+                    const m = new Map<string, RosterRep[]>();
+                    for (const r of visibleReps) {
+                      const g = r.marketerGroup || 'بغداد';
+                      if (!m.has(g)) m.set(g, []);
+                      m.get(g)!.push(r);
+                    }
+                    const order = [...m.keys()].sort((a, b) =>
+                      (a === 'مسوقو المحافظات' ? 1 : 0) - (b === 'مسوقو المحافظات' ? 1 : 0) || a.localeCompare(b, 'ar'));
+                    groups = order.map(g => ({
+                      label: g,
+                      reps: m.get(g)!.sort((a, b) => (a.province || '').localeCompare(b.province || '', 'ar') || a.name.localeCompare(b.name, 'ar'))
+                        .map(r => ({ userId: r.userId, label: lbl(r) })),
+                    }));
+                    presets = [{ label: 'بغداد كلها', userIds: order.filter(g => g !== 'مسوقو المحافظات').flatMap(g => m.get(g)!.map(r => r.userId)) }];
+                  } else {
+                    // العلميون: الكرخ ثم الرصافة ثم بقية بغداد ثم المحافظات (أبجدياً) ثم بلا محافظة
+                    const rank = (p?: string) => !p ? 4 : /كرخ/.test(p) ? 0 : /رصاف/.test(p) ? 1 : p.startsWith('بغداد') ? 2 : 3;
+                    const LABEL = ['بغداد / الكرخ', 'بغداد / الرصافة', 'بغداد', 'المحافظات', 'بلا محافظة'];
+                    const sorted = [...visibleReps].sort((a, b) =>
+                      rank(a.province) - rank(b.province)
+                      || (a.province || '').localeCompare(b.province || '', 'ar')
+                      || a.name.localeCompare(b.name, 'ar'));
+                    groups = [];
+                    for (const r of sorted) {
+                      const label = LABEL[rank(r.province)];
+                      if (groups[groups.length - 1]?.label !== label) groups.push({ label, reps: [] });
+                      groups[groups.length - 1].reps.push({ userId: r.userId, label: lbl(r) });
+                    }
+                    const byRank = (k: number[]) => sorted.filter(r => k.includes(rank(r.province))).map(r => r.userId);
+                    presets = [
+                      { label: 'بغداد كلها', userIds: byRank([0, 1, 2]) },
+                      { label: 'الكرخ', userIds: byRank([0]) },
+                      { label: 'الرصافة', userIds: byRank([1]) },
+                      { label: 'المحافظات', userIds: byRank([3]) },
+                    ];
+                  }
+                  return (
+                    <RepMultiPicker
+                      groups={groups}
+                      presets={presets}
+                      selected={selectedRepUserIds}
+                      onChange={ids => { setSelectedRepUserIds(ids); setSelectedPharma(null); setSelectedItem(null); }}
+                      allLabel={selectedCompanyId === -1 ? 'كل المسوقين' : 'كل المندوبين'}
+                      style={compactSelect}
+                    />
+                  );
+                })()
               )}
             </div>
           );

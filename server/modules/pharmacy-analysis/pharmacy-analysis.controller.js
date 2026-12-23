@@ -3,7 +3,7 @@ import { computePharmacyAlerts } from './pharmacy-alerts.service.js';
 import {
   norm, dedupCrossFile, getScopedSales, clearSalesCache,
   resolveCompanyItemScope, resolveRepAreaScopeIds, applyRosterFilters, scopeOpts,
-  MARKETERS_GROUP, rosterMarketerUserIds,
+  MARKETERS_GROUP, rosterMarketerUserIds, parseRepsParam,
 } from './scoped-sales.js';
 import { pharmacyKey } from '../../lib/pharmacyKey.js';
 import {
@@ -202,7 +202,7 @@ function findMatchingPharmaNames(deduped, searchTerms) {
 const viewMemo = new WeakMap(); // sales0 -> Map(filterKey -> Promise<deduped>)
 const payloadMemo = new WeakMap(); // sales0 -> Map(filterKey|search -> json)
 function dedupedForList(sales0, opts) {
-  const fk = `${opts.companyId ?? ''}|${opts.repId ?? ''}|${opts.repUserId ?? ''}|${opts.src ?? ''}`;
+  const fk = `${opts.companyId ?? ''}|${opts.repId ?? ''}|${opts.repUserId ?? ''}|${opts.reps ? opts.reps.map(r => r.userId).join(',') : ''}|${opts.src ?? ''}`;
   let m = viewMemo.get(sales0);
   if (!m) { m = new Map(); viewMemo.set(sales0, m); }
   let p = m.get(fk);
@@ -239,7 +239,7 @@ export async function listPharmacies(req, res, next) {
 
     // التكرار يُطوى عبر الملفات المتداخلة فقط — قبل البحث، ليبقى القرار عالمياً
     // لا محصوراً بنتيجة البحث الحالية. (مُذكَّر لكل نطاق+فلتر — dedupedForList)
-    const { fk, promise: dedupedP } = dedupedForList(sales0, { companyId, repId, repUserId, user: req.user, src: req.query.src });
+    const { fk, promise: dedupedP } = dedupedForList(sales0, { companyId, repId, repUserId, reps: parseRepsParam(req.query.reps), user: req.user, src: req.query.src });
     const searchKey = `${fk}|${String(req.query.search || '').trim()}`;
     let pm = payloadMemo.get(sales0);
     if (!pm) { pm = new Map(); payloadMemo.set(sales0, pm); }
@@ -369,7 +369,7 @@ export async function pharmacyDetail(req, res, next) {
     const repUserId   = req.query.repUserId ? Number(req.query.repUserId) : null;
 
     let sales = await getScopedSales(userId, fileIds, scopeOpts(req));
-    sales = await applyRosterFilters(sales, { companyId, repId, repUserId, user: req.user, src: req.query.src });
+    sales = await applyRosterFilters(sales, { companyId, repId, repUserId, reps: parseRepsParam(req.query.reps), user: req.user, src: req.query.src });
 
     const matching = sales.filter(s => {
       if (!s._pharmaName || s._normPharma !== pharmaQuery) return false;
@@ -507,7 +507,7 @@ export async function listItems(req, res, next) {
 
     takeFresh(req);
     const sales0 = await getScopedSales(userId, fileIds, scopeOpts(req));
-    const sales  = await applyRosterFilters(sales0, { companyId, repId, repUserId, user: req.user, src: req.query.src });
+    const sales  = await applyRosterFilters(sales0, { companyId, repId, repUserId, reps: parseRepsParam(req.query.reps), user: req.user, src: req.query.src });
 
     const map = new Map(); // itemName → { pharmacies, totalQty, totalValue, ... }
     const deduped = dedupCrossFile(
@@ -559,7 +559,7 @@ export async function itemDetail(req, res, next) {
     const repUserId  = req.query.repUserId ? Number(req.query.repUserId) : null;
 
     const sales0 = await getScopedSales(userId, fileIds, scopeOpts(req));
-    const sales  = await applyRosterFilters(sales0, { companyId, repId, repUserId, user: req.user, src: req.query.src });
+    const sales  = await applyRosterFilters(sales0, { companyId, repId, repUserId, reps: parseRepsParam(req.query.reps), user: req.user, src: req.query.src });
 
     const filteredRows = sales.filter(s => s._normItem.includes(itemQuery));
 
@@ -638,6 +638,7 @@ export async function getAlerts(req, res, next) {
       companyId: req.query.companyId ? Number(req.query.companyId) : null,
       repId:     req.query.repId ? Number(req.query.repId) : null,
       repUserId: req.query.repUserId ? Number(req.query.repUserId) : null,
+      reps:      parseRepsParam(req.query.reps),
     });
     res.json({ alerts, threshold: thresholdDays, total: alerts.length });
   } catch (e) { next(e); }
