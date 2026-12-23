@@ -13,7 +13,7 @@ import prisma from '../../lib/prisma.js';
 import { AppError } from '../../middleware/errorHandler.js';
 import { getManagerRoster } from '../../lib/managerRoster.js';
 import { resolveEffectiveAreaNames } from '../../lib/areaScope.js';
-import { provinceAreaIdsByUser } from '../../lib/provinceScope.js';
+import { provinceAreaIdsByUser, provinceIdsByMember } from '../../lib/provinceScope.js';
 import { resolveAreaByName, buildKnownAreaLookup } from '../../lib/areaResolver.js';
 import { addSubAreas, detachSubAreas, areaLinksFor } from '../../lib/areaHierarchy.js';
 import { linkArea, ownAreaRow, renameArea } from '../../lib/areaUnify.js';
@@ -447,7 +447,7 @@ async function assignedSurveyAreaNames(userId) {
 /** GET /areas/mine — { assigned, extra, all: [{ name, province }] } لحقل المنطقة وزر «منطقة أخرى». */
 export async function mySurveyAreas(user) {
   const sort = (l) => [...new Set(l)].sort((a, b) => a.localeCompare(b, 'ar'));
-  const [assigned, extra, all] = await Promise.all([
+  const [assigned, extra, all, provinceRep] = await Promise.all([
     assignedSurveyAreaNames(user.id),
     extraSurveyAreaNames(user.id),
     prisma.area.findMany({
@@ -455,6 +455,7 @@ export async function mySurveyAreas(user) {
       select: { name: true, province: { select: { name: true } } },
       orderBy: { name: 'asc' },
     }),
+    isProvinceSurveyRep(user.id),
   ]);
   const own = new Set(assigned.map(n => normalizeAreaName(n)));
   const seen = new Set();
@@ -465,7 +466,16 @@ export async function mySurveyAreas(user) {
     seen.add(k);
     allList.push({ name: a.name.trim(), province: a.province?.name ?? null, mine: own.has(k) });
   }
-  return { assigned: sort(assigned), extra: sort(extra.filter(n => !own.has(normalizeAreaName(n)))), all: allList };
+  return { assigned: sort(assigned), extra: sort(extra.filter(n => !own.has(normalizeAreaName(n)))), all: allList, provinceRep };
+}
+
+/**
+ * مندوب محافظة (غير بغداد)؟ طلب المستخدم 2026-12-23: يُلغى لهم حالياً زر «🗺️ منطقة أخرى»
+ * وتبويب «التأكيدات».
+ */
+async function isProvinceSurveyRep(userId) {
+  const members = await provinceIdsByMember();
+  return members.has(userId);
 }
 
 async function existingAreaByName(name) {
@@ -479,6 +489,7 @@ async function existingAreaByName(name) {
 /** POST /areas/extra { name } — منطقة موجودة للسيرفي فقط. */
 export async function addExtraSurveyArea(user, body) {
   if (user?.role !== FIELD_REP_ROLE) throw new AppError('متاح للمندوب العلمي فقط', 403, 'FORBIDDEN');
+  if (await isProvinceSurveyRep(user.id)) throw new AppError('«منطقة أخرى» غير متاحة لمندوبي المحافظات حالياً', 403, 'FORBIDDEN');
   const area = await existingAreaByName(body?.name);
   if (!area) throw new AppError('اختر منطقة موجودة من القائمة', 400, 'AREA_NOT_FOUND');
   await prisma.repSurveyExtraArea.upsert({

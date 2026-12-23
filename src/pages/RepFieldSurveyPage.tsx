@@ -167,22 +167,33 @@ interface SpecialtyGroup { group: string; items: string[] }
 const AREA_MEMORY_KEY = 'rfs-remembered-area';
 const AREA_MEMORY_MS = 4 * 60 * 60 * 1000;
 
-function readRememberedArea(): string {
+// المفتاح لكل حساب: الجهاز قد يُستعمل لأكثر من حساب، فلا تظهر منطقة حساب آخر
+// (مندوب ديالى رأى «العمارة» من حساب آخر على نفس الهاتف — 2026-12-23)
+const areaMemoryKey = (userId?: number | null) => `${AREA_MEMORY_KEY}:${userId ?? 0}`;
+
+// تاريخ اليوم بتوقيت بغداد (YYYY-MM-DD)
+function baghdadDay(d: string | Date): string {
+  return new Date(d).toLocaleDateString('en-CA', { timeZone: 'Asia/Baghdad' });
+}
+
+function readRememberedArea(userId?: number | null): string {
+  const key = areaMemoryKey(userId);
   try {
-    const raw = window.localStorage.getItem(AREA_MEMORY_KEY);
+    window.localStorage.removeItem(AREA_MEMORY_KEY); // المفتاح القديم المشترك بين الحسابات
+    const raw = window.localStorage.getItem(key);
     if (!raw) return '';
     const { area, savedAt } = JSON.parse(raw);
     if (typeof area === 'string' && area && Date.now() - Number(savedAt) < AREA_MEMORY_MS) return area;
-    window.localStorage.removeItem(AREA_MEMORY_KEY);
+    window.localStorage.removeItem(key);
   } catch { /* وضع خاص أو تخزين معطّل */ }
   return '';
 }
 
-function rememberArea(area: string) {
+function rememberAreaFor(userId: number | null | undefined, area: string) {
   const clean = area.trim();
   if (!clean) return;
   try {
-    window.localStorage.setItem(AREA_MEMORY_KEY, JSON.stringify({ area: clean, savedAt: Date.now() }));
+    window.localStorage.setItem(areaMemoryKey(userId), JSON.stringify({ area: clean, savedAt: Date.now() }));
   } catch { /* وضع خاص أو تخزين معطّل */ }
 }
 
@@ -381,6 +392,7 @@ export default function RepFieldSurveyPage() {
   // «قائمة منطقتي» مخفية حتى يفعّلها السوبر أدمن (المميزات ← سيرفي المندوب)
   const checklistOn = hasFeature('rep_field_survey_checklist');
   const isRep = user?.role === 'scientific_rep';
+  const rememberArea = (area: string) => rememberAreaFor(user?.id, area);
   // المسوّق: سيرفي الصيدليات فقط — سجلات الأطباء لا تصل للشاشة أصلاً (تصفية عند التحميل)
   const isMarketer = isMarketerUser(user);
   // التيم ليدر يسجّل بنفسه كالمندوب (نفس النموذج والترتيب) ويرى سجلات فريقه أيضاً
@@ -474,7 +486,9 @@ export default function RepFieldSurveyPage() {
   );
   // المندوب العلمي: المنطقة اختيار لا كتابة (طلب المستخدم 2026-12-21) — مناطقه المعيّنة +
   // مناطق «للسيرفي فقط» أضافها بزر «🗺️ منطقة أخرى» (لا تعيين ولا مبيعات).
-  const [myAreas, setMyAreas] = useState<{ assigned: string[]; extra: string[]; all: { name: string; province: string | null; mine: boolean }[] } | null>(null);
+  const [myAreas, setMyAreas] = useState<{ assigned: string[]; extra: string[]; all: { name: string; province: string | null; mine: boolean }[]; provinceRep?: boolean } | null>(null);
+  // مندوب محافظة (غير بغداد): لا «منطقة أخرى» ولا «التأكيدات» حالياً (طلب المستخدم 2026-12-23)
+  const provinceRep = !!myAreas?.provinceRep;
   const [otherAreaOpen, setOtherAreaOpen] = useState(false);
   const [otherAreaQ, setOtherAreaQ] = useState('');
   const [otherAreaBusy, setOtherAreaBusy] = useState(false);
@@ -486,6 +500,13 @@ export default function RepFieldSurveyPage() {
       .catch(() => {});
   }, [isRep, H]);
   const repAreaList = useMemo(() => (myAreas ? [...new Set([...myAreas.assigned, ...myAreas.extra])] : null), [myAreas]);
+  // منطقة محفوظة ليست من مناطق المندوب (من حساب آخر أو أُزيلت عنه) لا تبقى في الخانة
+  useEffect(() => {
+    if (!repAreaList) return;
+    setForm(f => (f.areaName && !repAreaList.includes(f.areaName)
+      ? { ...f, areaName: repAreaList.length === 1 ? repAreaList[0] : '' }
+      : f));
+  }, [repAreaList]);
   const repAreaSelect = (value: string, onChange: (v: string) => void) => {
     const list = repAreaList ?? [];
     const has = !value || list.includes(value);
@@ -501,7 +522,7 @@ export default function RepFieldSurveyPage() {
             <optgroup label="للسيرفي فقط">{myAreas.extra.map(a => <option key={a} value={a}>{a} 🗺️</option>)}</optgroup>
           )}
         </select>
-        <button type="button" className="btn btn--secondary btn--sm" title="اختيار منطقة ليست معيّنة لك — للسيرفي فقط" onClick={() => setOtherAreaOpen(true)}>🗺️</button>
+        {!provinceRep && <button type="button" className="btn btn--secondary btn--sm" title="اختيار منطقة ليست معيّنة لك — للسيرفي فقط" onClick={() => setOtherAreaOpen(true)}>🗺️</button>}
       </div>
     );
   };
@@ -971,7 +992,7 @@ export default function RepFieldSurveyPage() {
 
   // ── نموذج التسجيل (للمندوب فقط) ────────────────────────────────────────
   const [kind, setKind]           = useState<Kind>(isMarketer ? 'pharmacy' : 'doctor');
-  const [form, setForm]           = useState(() => ({ ...EMPTY_FORM, areaName: readRememberedArea() }));
+  const [form, setForm]           = useState(() => ({ ...EMPTY_FORM, areaName: readRememberedArea(user?.id) }));
   const [doctorNear, setDoctorNear] = useState<string[]>([]);
   const [nearby, setNearby]       = useState<NearbyRow[]>([]);
   const [coords, setCoords]       = useState<Coords | null>(null);
@@ -1029,7 +1050,7 @@ export default function RepFieldSurveyPage() {
 
   // ── «قائمة منطقتي»: الأسماء المعروفة في منطقة يمر عليها المندوب واحداً واحداً ──
   const [formTab, setFormTab] = useState<'new' | 'list'>('new');
-  const [listArea, setListArea] = useState(() => readRememberedArea());
+  const [listArea, setListArea] = useState(() => readRememberedArea(user?.id));
   const [listKind, setListKind] = useState<'all' | Kind>('all');
   const [listOpenOnly, setListOpenOnly] = useState(false);
   const [returnToList, setReturnToList] = useState(false);
@@ -1049,8 +1070,12 @@ export default function RepFieldSurveyPage() {
   const suggestions = useMemo(() => {
     if (!suggestOn || typedQ.length < 2) return [];
     const area = normName(form.areaName);
+    // ما سجّله المندوب بنفسه اليوم لا يُقترح عليه (لن يكرر نفس الطبيب في يوم السيرفي نفسه)
+    // — يعود للاقتراح من اليوم التالي (طلب المستخدم 2026-12-23)
+    const today = baghdadDay(new Date());
     return entries
       .filter(e => e.kind === kind)
+      .filter(e => !(e.userId === user?.id && baghdadDay(e.createdAt) === today))
       .map(e => {
         let sc = suggestScore(typedQ, normName(e.name));
         if (sc && area && normName(e.areaName) === area) sc += 10;
@@ -1060,7 +1085,7 @@ export default function RepFieldSurveyPage() {
       .sort((a, b) => b.sc - a.sc)
       .slice(0, SUGGEST_MAX)
       .map(x => x.e);
-  }, [suggestOn, typedQ, form.areaName, entries, kind]);
+  }, [suggestOn, typedQ, form.areaName, entries, kind, user?.id]);
   const showSuggest = suggestions.length > 0 && !confirming && dismissedQ !== typedQ;
 
   const distanceTo = (e: Entry): number | null => {
@@ -1610,7 +1635,7 @@ export default function RepFieldSurveyPage() {
       <div className="tabs rfs-page-tabs">
         <button className={`tab ${pageTab === 'survey' ? 'tab--active' : ''}`} onClick={() => setPageTab('survey')}>📋 السيرفي</button>
         {canMerge && <button className={`tab ${pageTab === 'similar' ? 'tab--active' : ''}`} onClick={() => setPageTab('similar')}>🔍 الأسماء المتشابهة</button>}
-        <button className={`tab ${pageTab === 'confirmations' ? 'tab--active' : ''}`} onClick={() => setPageTab('confirmations')}>✔ التأكيدات</button>
+        {!provinceRep && <button className={`tab ${pageTab === 'confirmations' ? 'tab--active' : ''}`} onClick={() => setPageTab('confirmations')}>✔ التأكيدات</button>}
       </div>
 
       {pageTab === 'similar' && canMerge && (
@@ -1619,7 +1644,7 @@ export default function RepFieldSurveyPage() {
           onMerge={setMergeIds} onRename={saveName} onView={setViewing} onEdit={openEdit} notify={setToast} />
       )}
 
-      {pageTab === 'confirmations' && (
+      {pageTab === 'confirmations' && !provinceRep && (
         <section className="card rfs-card">
           <div className="section-title">التأكيدات</div>
           <div className="rfs-muted" style={{ marginBottom: 8 }}>
@@ -2256,7 +2281,7 @@ export default function RepFieldSurveyPage() {
               </div>
             )}
             <input className="form-input" placeholder="بحث بالاسم أو المنطقة أو الصيدلية…" value={search} onChange={e => setSearch(e.target.value)} />
-            {isRep && (
+            {isRep && !provinceRep && (
               <button type="button" className="btn btn--secondary btn--sm" title="اختيار منطقة ليست معيّنة لك لتسجيل السيرفي فيها فقط — لا تُعيَّن لك ولا تُحسب مبيعاً" onClick={() => setOtherAreaOpen(true)}>🗺️ منطقة أخرى</button>
             )}
           </div>
