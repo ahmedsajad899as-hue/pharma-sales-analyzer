@@ -349,6 +349,20 @@ export default function SalesDataPage() {
     if (!cells.length) return;
     setRemDetail({ itemName: name, title: isRT(col) ? `${col.region} — ${cells.length} مذخر` : `${cells[0].wn} — ${cells[0].rg}`, cells });
   }, [remActive, remData, remItemCol]);
+  /** الستوك الافتتاحي خلف خانة الرصيد المتبقي — سطر صغير خفيف تحت الرقم (لا يدخل التصدير) */
+  const remOpeningNote = useCallback((row: Record<string, string>, col: ViewCol) => {
+    if (!remActive || !remData) return null;
+    const c = remData.cells[String(row[remItemCol] ?? '').trim()];
+    const keys = isRT(col) ? col.cols.map(ac => ac.key) : [col.key];
+    const cells = keys.map(k => c?.[k]).filter((x): x is RemainingCell => !!x);
+    if (!cells.length) return null;
+    const o = cells.reduce((a, x) => a + (x.o || 0), 0);
+    return (
+      <div data-export="omit" title="الستوك الافتتاحي" style={{ fontSize: 10, fontWeight: 500, color: 'var(--c-text-muted)', opacity: 0.75, lineHeight: 1.1, marginTop: 1 }}>
+        {fmtNum(o)}
+      </div>
+    );
+  }, [remActive, remData, remItemCol]);
 
   // All warehouses present in the currently-active file (for match report)
   const activeWarehousesAll = useMemo(() => {
@@ -1847,6 +1861,7 @@ table{border-collapse:collapse;width:100%}
                                           return (
                                             <td key={col.key} onClick={remActive ? () => openRemaining(row, col) : undefined} style={{ ...tdA, cursor: remActive && v !== 0 ? 'pointer' : undefined, opacity: dim ? 0.3 : 1, background: aGap || aLow ? 'var(--c-danger-bg)' : (focusA ? 'var(--c-bg)' : undefined), color: isAbove ? 'var(--c-text-muted)' : isShortage ? 'var(--c-danger)' : v > 0 ? 'var(--c-text-primary)' : 'var(--c-border)', fontWeight: isShortage || v > 0 ? 700 : 400, borderRight: focusA ? '1.5px solid var(--c-border)' : undefined, borderLeft: focusA ? '1.5px solid var(--c-border)' : undefined }}>
                                               {isAbove ? '✓' : (shortageOnlyMode && v === 0 ? '0' : fmtNum(v))}
+                                              {remOpeningNote(row, col)}
                                             </td>
                                           );
                                         })}
@@ -2053,6 +2068,7 @@ table{border-collapse:collapse;width:100%}
                                   opacity: dim ? 0.3 : 1,
                                 }}>
                                   {isAbove ? '✓' : (showZero ? '0' : fmtNum(v))}
+                                  {remOpeningNote(row, col)}
                                 </td>
                               );
                             })}
