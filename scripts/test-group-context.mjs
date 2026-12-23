@@ -126,5 +126,27 @@ check('مندوب غير معروف ← null', pickAreaFromRep('زيد', repsB, 
 }
 // [/sender-owner]
 
+// [1223] ذي قار 2026-12-23: الحساب #110 معروض «حسين فاضل» واسم دخوله/واتساب «حسين علي» — طلبية
+// «Devit-3 + Colastin-L» انقسمت بطاقتين بمندوبَين.
+{
+  const nas = [{ id: 110, name: 'حسين فاضل', aliases: ['حسين علي'], provinces: new Set([17]) },
+    { id: 111, name: 'حسن كريم', provinces: new Set([17]) }, { id: 112, name: 'كرار حيدر', provinces: new Set([17]) }];
+  check('1223 المرسل باسم الدخول ← الحساب', pickRepBySenderName('حسين علي', nas, 17)?.id, 110);
+  check('1223 مطابقة قوية باسم الدخول', pickRepBySenderName('حسين علي', nas, 17, { strong: true })?.id, 110);
+  check('1223 بين أصحاب الصنف باسم الدخول', pickSenderAmongOwners('حسين علي', [nas[0], nas[1], nas[2]])?.id, 110);
+  const { unifyMessageRep } = await import('../server/modules/orders/orders.service.js');
+  const own6 = ['كرار حيدر', 'زين العابدين', 'حسين فاضل', 'حسن كريم'].map((name, id) => ({ id, name }));
+  const rows = [
+    { item: 'DEVIT 3', _itemId: 1, scientificRep: 'كرار حيدر', _repPick: 'memory', _repCandidates: own6 },
+    { item: 'COLASTIN', _itemId: 2, scientificRep: 'حسين فاضل', _repCandidates: [{ id: 2, name: 'حسين فاضل' }] },
+  ];
+  check('1223 صاحب كل الأصناف يأخذ الرسالة كلها', [unifyMessageRep(rows), rows.map(r => r.scientificRep)], ['حسين فاضل', ['حسين فاضل', 'حسين فاضل']]);
+  const split = [
+    { _itemId: 1, scientificRep: 'سمية باسم', _repCandidates: [{ name: 'سمية باسم' }] },
+    { _itemId: 2, scientificRep: 'احمد حسين', _repCandidates: [{ name: 'احمد حسين' }] },
+  ];
+  check('1223 صنفان لمالكَين مختلفين يبقيان منفصلين', unifyMessageRep(split), null);
+}
+
 console.log(failed ? `\n✗ ${failed} فشل` : '\n✓ كلها ناجحة');
 process.exit(failed ? 1 : 0);

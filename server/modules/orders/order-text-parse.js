@@ -176,6 +176,12 @@ const TRANSIT_WAREHOUSE_RE = /^(?:تم\s+)?(?:ال)?ترانزيت\s+(?!(?:ال�
 const WAREHOUSE_PREFIX_RE = /^(?:(?:ال)?ترانزيت\s+)?(?:(?:تم\s+)?(?:ال)?(?:تجهز|تجهزت|يجهز|تجهيز|جهزت|جهز|سحب)\s+)?(?:(?:ال)?ترانزيت\s+)?(?:من\s+)?م(?:\s*[.:：\-/]\s*|\s+)(\S.*)$/;
 // [1201] «Dydrofem tab 20pcs مذخر امازون» (كربلاء 2026-12-01): المذخر في ذيل سطر الصنف اللاتيني.
 const ITEM_TAIL_WAREHOUSE_RE = /^(.*[a-z].*?)(?:\s+|\s*\.{2,}\s*)(?:من\s+)?(?:ال)?(?:مذخر|م)(?:\s*[.:：\-/]\s*|\s+)([؀-ۿ].*)$/i;
+// [1223] «تم التجهيز ص. نور قاسم كشيش losapres 50/12.5 mg» (ذي قار): الفعل قبل «ص.» المختصرة في سطر
+// الصنف — بعد حذفه يقرأ سطر «ص» الصيدلية ثم الصنف (PHARMACY_THEN_ITEM_RE).
+const VERB_BEFORE_PH_ABBR_RE = /^(?:تم\s+)?(?:ال)?(?:سحب|تجهيز|توفير|ارسال|إرسال)\s+(?=ص(?:\s*[.:：\-/]\s*|\s+)[؀-ۿ])/;
+// [1223] «يرجى تجهيز المذاخر بالمواد التالية ⏎ م اريدو ⏎ … ⏎ م الصيدلي ⏎ …» (النجف): طلب تعزيز ستوك
+// المذاخر لا مبيع لصيدلية — يُهمل.
+const STOCK_REQUEST_RE = /(?:^|\s)(?:تجهيز|تعزيز|تزويد|تموين|تجهز|عزز|عززو|جهزو)\s+(?:ال)?مذاخر(?:\s|$)|(?:^|\s)(?:يرجى|يرجي|الرجاء|نرجو|ارجو|أرجو)\s+(?:تجهيز|تعزيز|تزويد)\s+(?:ال)?(?:مذخر|م)(?:\s|[.:]|$)|(?:^|\s)تعزيز\s+(?:ال)?(?:ستوك|مخزون)(?:\s|$)/;
 // «تم سحب صيدلية السراي» (الناصرية): فعل قبل «صيدلية» ليس منطقة.
 const PHARMACY_VERB_RE = /^(?:تم\s+)?(?:ال)?(?:سحب|تجهيز|توفير|ارسال|إرسال)\s+(?=(?:ال)?صيدلي[ةه]\s)/;
 // «بونص 50%» أو «بونص 5» سطراً وحده تحت الصنف (الأنبار): النسبة من كمية الصنف.
@@ -402,6 +408,7 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
       return;
     }
     if (!HAS_LATIN.test(line)) line = line.replace(PHARMACY_VERB_RE, ''); // اللاتيني لـINLINE_PHARMACY_RE
+    else line = line.replace(VERB_BEFORE_PH_ABBR_RE, ''); // [1223]
     if (HAS_LATIN.test(line) && (m = line.match(ITEM_HEAD_WAREHOUSE_RE))) { // [1201b]
       header.warehouse ??= cleanWarehouseName(m[1]);
       line = tidy(m[2]);
@@ -664,6 +671,16 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
 export function isWarehouseStockList(text, opts = {}) {
   const { header, itemLines } = parseOrderText(text, opts);
   if (header.pharmacy || header.pharmacyLines > 0) return false;
+  // [1223] طلب تعزيز صريح، أو مذخران فأكثر لكلٍّ أصنافه تحته («م اريدو ⏎ أصناف ⏎ م الصيدلي ⏎ أصناف»).
+  const flat = toLatinDigits(text).split(/\r?\n/).map(tidy).filter(Boolean);
+  if (itemLines.length && flat.some(l => STOCK_REQUEST_RE.test(l))) return true;
+  let groups = 0, open = false;
+  for (const l of flat) {
+    const isWh = !HAS_LATIN.test(l) && !HAS_DIGIT.test(l) && (WAREHOUSE_PREFIX_RE.test(l) || /^(?:ال)?(?:مذخر|مثخر|مدخر)(?:\s|[.:])/.test(l));
+    if (isWh) { open = true; continue; }
+    if (open && HAS_LATIN.test(l) && HAS_DIGIT.test(l)) { groups++; open = false; }
+  }
+  if (groups >= 2) return true;
   // [1217] «amikaver ⏎ مذخر الصيدلي 200 ⏎ مذخر الوافي 100 …» (النجف، صاحب المشروع 2026-12-16): كمية المادة
   // في كل مذخر = ستوك لا طلبية. إن عُدّلت الرسالة وأُضيفت صيدلية تُقرأ طلبية (الفحص أعلاه).
   const stockLines = toLatinDigits(text).split(/\r?\n/).filter(l => WAREHOUSE_WITH_QTY_RE.test(tidy(l)));
@@ -893,7 +910,9 @@ export function parseItemLine(line, opts = {}) {
     .replace(/([a-z]{3,})(\d)/gi, '$1 $2')
     // «50,000» ← «50000»: فاصل الآلاف داخل التركيز يقسمه رقمين عند حارس الجرعة.
     // (النقطة مستثناة: «0.125mg» تركيز عشري لا فاصل آلاف.)
-    .replace(/(\d{1,3})[,'](\d{3})(?!\d)/g, '$1$2');
+    .replace(/(\d{1,3})[,'](\d{3})(?!\d)/g, '$1$2')
+    // [1223] «عدد ٥ قطع Devit-3» (ذي قار): كلمة الوحدة بقيت أول الاسم.
+    .replace(/^(?:ال)?(?:قطع[ةه]?|علب[ةه]?|باكيت|حب[ةه]|حبات|امبول[ةه]?)\s+(?=[a-z])/i, '');
   if (!name || !Number.isFinite(quantity) || quantity <= 0) return null;
   return { name, quantity, bonus };
 }

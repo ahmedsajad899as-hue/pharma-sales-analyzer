@@ -929,5 +929,18 @@ check('منطقة الموديل غير المذكورة في سطر المذخ�
 }
 // [/1221]
 
+// [1223] ذي قار/النجف 2026-12-23.
+{
+  const o = { formNumberQty: () => true };
+  const show = (s) => { const r = parseOrderText(s); return [r.header.pharmacy, r.header.warehouse, r.itemLines.map(l => { const p = parseItemLine(l, o); return p ? `${p.name}=${p.quantity}` : `✗ ${l}`; })]; };
+  check('1223 «تم التجهيز ص. X Brand» سطر واحد', show('تم التجهيز ص. نور قاسم كشيش losapres 50/12.5 mg\n\nعدد ٨ قطع'), ['نور قاسم كشيش', null, ['losapres 50/12.5 mg=8']]);
+  check('1223 «عدد ٥ قطع Brand» بلا «قطع» في الاسم', show('صيدلية الاندلس\nعدد ٥ قطع  Devit-3. 50,000\n\nعدد ٤ Colastin-L 20 mg\nقطع')[2].slice(0, 2), ['Devit-3 50000=5', 'Colastin-L 20 mg=4']);
+  const req = 'يرجى تجهيز المذاخر بالمواد التالية\n\nم اريدو\nDikloron gel 200p\nLeaitam vial 10p\nTigecyclin vial 10p\nSinral 20p\nGynoprogest 20p\n\nم الصيدلي\nAzito 250 tab 100p';
+  check('1223 «يرجى تجهيز المذاخر» = ستوك', isWarehouseStockList(req), true);
+  check('1223 مذخران لكلٍّ أصنافه بلا جملة الطلب = ستوك', isWarehouseStockList(req.split('\n').slice(2).join('\n')), true);
+  check('1223 مع صيدلية تبقى طلبية', isWarehouseStockList(`ص النور\n${req}`), false);
+  check('1223 مذخر واحد وأصنافه طلبية لا ستوك', isWarehouseStockList('م اريدو\nDikloron gel 200p\nSinral 20p'), false);
+}
+
 console.log(failed ? `\n✗ ${failed} فشل` : '\n✓ كلها ناجحة');
 process.exit(failed ? 1 : 0);

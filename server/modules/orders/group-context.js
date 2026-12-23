@@ -144,14 +144,19 @@ export function senderIsLeader(senderName) {
   return SENDER_ROLE_RE.test(String(senderName ?? '').trim());
 }
 
+/** [1223] كل أسماء المندوب: المعروض ثم أسماؤه الأخرى (اسم الدخول، ميركاتو، دوفايد). */
+const repNames = (c) => [c?.name, ...(Array.isArray(c?.aliases) ? c.aliases : [])].filter(n => String(n ?? '').trim());
+
 /** opts.strong: بلا طبقة «الاسم الأول وحده» — للمطابقة التي تُسقط تخميناً قائماً. */
 export function pickRepBySenderName(senderName, candidates, provinceId = null, opts = {}) {
   if (!String(senderName ?? '').trim()) return null;
   if (senderIsLeader(senderName)) return null; // [1211]
   // [1210] الاسم نفسه حرفياً («زيد رعد» = «زيد رعد»): هيكله قصير (D+RD) فلا تكفيه المطابقة بالهيكل.
-  const same = candidates.filter(c => repNameKey(c.name) === repNameKey(senderName));
+  // [1223] أو اسمه الآخر: اسم الدخول/ميركاتو/دوفايد — ذي قار: الحساب #110 «حسين فاضل» واسم دخوله
+  // وواتساب «حسين علي»؛ لم يُطابَق فانقسمت طلبيته على مندوبَين.
+  const same = candidates.filter(c => repNames(c).some(n => repNameKey(n) === repNameKey(senderName)));
   if (same.length === 1) return same[0];
-  let hits = candidates.filter(c => sameNameAcrossScripts(senderName, c.name));
+  let hits = candidates.filter(c => repNames(c).some(n => sameNameAcrossScripts(senderName, n)));
   if (provinceId != null && hits.length) {
     const inProv = hits.filter(c => c.provinces.has(provinceId));
     if (inProv.length) hits = inProv;
@@ -159,7 +164,7 @@ export function pickRepBySenderName(senderName, candidates, provinceId = null, o
   if (hits.length === 0 && provinceId != null) {
     // هيكل من 3 حروف («Moamal Ali» ← «مؤمل علي»، كروب ميسان 2026-11-23) لبس على مستوى
     // المكتب، لكنه يكفي إن انفرد به مندوب واحد في محافظة الكروب.
-    hits = candidates.filter(c => c.provinces.has(provinceId) && sameNameAcrossScripts(senderName, c.name, { minLen: 3 }));
+    hits = candidates.filter(c => c.provinces.has(provinceId) && repNames(c).some(n => sameNameAcrossScripts(senderName, n, { minLen: 3 })));
   }
   if (hits.length === 0 && provinceId != null && !opts.strong) {
     // الاسم الأول وحده (ذي قار 2026-11-23): «Zain Fadhel» = «زين العابدين» — المسجَّل اسمٌ
@@ -182,8 +187,10 @@ export function pickRepBySenderName(senderName, candidates, provinceId = null, o
 export function pickSenderAmongOwners(senderName, owners) {
   if (!String(senderName ?? '').trim() || !owners?.length) return null;
   if (senderIsLeader(senderName)) return null; // [1211]
+  const same = owners.filter(c => repNames(c).some(n => repNameKey(n) === repNameKey(senderName))); // [1223]
+  if (same.length === 1) return same[0];
   for (const minLen of [4, 3]) {
-    const hits = owners.filter(c => sameNameAcrossScripts(senderName, c.name, { minLen }));
+    const hits = owners.filter(c => repNames(c).some(n => sameNameAcrossScripts(senderName, n, { minLen })));
     if (hits.length === 1) return hits[0];
     if (hits.length > 1) return null;
   }
@@ -215,7 +222,7 @@ async function loadOfficeReps(user) {
     prisma.user.findMany({
       where: { role: 'scientific_rep', isActive: true, ...officeWhere },
       select: {
-        id: true, username: true, displayName: true,
+        id: true, username: true, displayName: true, mercatoName: true, dofiedName: true, // [1223]
         provinceAssignments: { select: { provinceId: true } },
         areaAssignments: { select: { area: { select: { id: true, name: true, provinceId: true } } } },
         itemAssignments: { select: { itemId: true } }, // [1210]
@@ -228,7 +235,7 @@ async function loadOfficeReps(user) {
           where: { isActive: true, team: { officeId: user.officeId, isActive: true }, rep: { isActive: true } },
           select: {
             repUserId: true, team: { select: { provinceId: true } },
-            rep: { select: { id: true, username: true, displayName: true, linkedRep: { select: { repKind: true } } } },
+            rep: { select: { id: true, username: true, displayName: true, mercatoName: true, dofiedName: true, linkedRep: { select: { repKind: true } } } },
             companyId: true, items: { select: { itemId: true } }, // [1210]
           },
         })
@@ -241,7 +248,13 @@ async function loadOfficeReps(user) {
   const provinceOfArea = areaProvinceResolver(linkedAreas, provinceIdByKey, normalizeAreaName);
   const byId = new Map();
   const add = (u) => {
-    if (!byId.has(u.id)) byId.set(u.id, { id: u.id, name: u.displayName?.trim() || u.username, provinces: new Set(), items: new Set(), companies: new Set() });
+    if (!byId.has(u.id)) {
+      const name = u.displayName?.trim() || u.username;
+      // [1223] اسم الدخول (إن كان اسماً لا رمزاً) وأسماء الملفات الخارجية — يطابقها اسم المرسل.
+      const aliases = [...new Set([u.username, u.mercatoName, u.dofiedName].map(x => String(x ?? '').trim())
+        .filter(x => x && /\p{L}{2,}/u.test(x) && repNameKey(x) !== repNameKey(name)))];
+      byId.set(u.id, { id: u.id, name, aliases, provinces: new Set(), items: new Set(), companies: new Set() });
+    }
     return byId.get(u.id);
   };
   // [1211] المسوّق (مندوب فارمسي لاين) ليس مرشّحاً لاسم المرسل: «مصطفى علي تيم ليدر» نُسبت لـ«مصطفى صفاء».
@@ -372,6 +385,7 @@ export async function fillRepFromSenderName(rows, { user, senderName, chatTitle 
       console.log(`[orders] sender=leader "${senderName}" — يُترك لصاحب الصنف${cleared ? ` (${cleared} صف للمراجِع يختار)` : ''}`);
       return null;
     } // [1211]
+    const candById = new Map(candidates.map(c => [c.id, c])); // [1223]
     const rep = pickRepBySenderName(senderName, candidates, provinceId);
     // [1211] إسقاط تخمين قائم يحتاج مطابقة قوية (لا الاسم الأول وحده).
     const strongRep = rep && pickRepBySenderName(senderName, candidates, provinceId, { strong: true });
@@ -386,10 +400,12 @@ export async function fillRepFromSenderName(rows, { user, senderName, chatTitle 
         continue;
       }
       // [sender-owner] أصحاب الصنف أولاً (الصف يحملهم في _repCandidates)، ثم مندوبو المكتب.
-      const owners = Array.isArray(r._repCandidates) ? r._repCandidates.filter(c => c?.name) : [];
+      const owners = Array.isArray(r._repCandidates)
+        ? r._repCandidates.filter(c => c?.name).map(o => ({ ...o, aliases: candById.get(o.id)?.aliases })) // [1223]
+        : [];
       // [1212] المرسل لا يأخذ صنفاً مربوطاً غير معيَّن له (أصحابه معروفون أو ايتماته تنفيه).
       const senderBarred = rep && r._itemId != null
-        && ((owners.length > 0 && !owners.some(o => repNameKey(o.name) === repNameKey(rep.name)))
+        && ((owners.length > 0 && !owners.some(o => o.id === rep.id || repNameKey(o.name) === repNameKey(rep.name)))
           || (rep.items?.size > 0 && !rep.items.has(r._itemId)));
       const pick = (owners.length > 1 ? pickSenderAmongOwners(senderName, owners) : null) || (senderBarred ? null : rep);
       if (!pick) continue;

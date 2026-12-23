@@ -106,6 +106,16 @@ export async function applyRepLessons(rows, scope) {
   try { lessons = await loadLessons(scope, ['rep']); }
   catch (e) { console.error('[orderLearning] load rep:', e?.message); return rows; }
   if (!lessons.size) return rows;
+  // [1223] الدرس يحمل معرّف المندوب: يُكتب باسمه الحالي — حساب أُعيدت تسميته («حسين علي» ← «حسين فاضل»،
+  // ذي قار) كان يظهر باسمين فتنقسم طلبية مندوب واحد إلى بطاقتين.
+  const ids = [...new Set([...lessons.values()].map(l => l.toId).filter(id => Number.isInteger(id)))];
+  const nameById = new Map();
+  if (ids.length) {
+    try {
+      const us = await prisma.user.findMany({ where: { id: { in: ids } }, select: { id: true, displayName: true, username: true } });
+      us.forEach(u => nameById.set(u.id, u.displayName?.trim() || u.username));
+    } catch (e) { console.error('[orderLearning] rep names:', e?.message); }
+  }
   const used = new Set();
   for (const r of list) {
     // المرسل حُسم مندوباً (الصنف لأكثر من مندوب وهو أحدهم) — أدقّ من درس «منطقة|صنف» الذي
@@ -116,7 +126,7 @@ export async function applyRepLessons(rows, scope) {
     const learned = r._learned && typeof r._learned === 'object' ? r._learned : {};
     if (learned.rep == null) learned.rep = String(r.scientificRep ?? '');
     r._learned = learned;
-    r.scientificRep = l.toName;
+    r.scientificRep = nameById.get(l.toId) || l.toName;
     r._repPick = 'memory';
     used.add(l.id);
   }

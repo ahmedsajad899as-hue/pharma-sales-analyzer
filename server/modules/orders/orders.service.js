@@ -1518,6 +1518,35 @@ export async function splitRowsByOwner(rows, user) {
 }
 
 const repNameKey = (s) => String(s ?? '').trim().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ');
+/**
+ * [1223] رسالة مندوب واحد = طلبية واحدة (ذي قار 2026-12-23: «Devit-3 + Colastin-L» من «حسين علي» صارت
+ * بطاقتين بمندوبَين). إن كان أحد مندوبي الصفوف صاحب **كل** أصنافها (من أصحاب كل صنف مربوط) تُكتب كلها
+ * له. أكثر من مندوب كذلك ⇒ المرسل منهم إن وُجد، وإلا لا حسم. صنف لا يملكه يبقى لصاحبه (v31).
+ */
+export function unifyMessageRep(rows) {
+  const key = (s) => normalizeArabic(String(s ?? '')).replace(/\s+/g, ' ').trim();
+  const named = rows.filter(r => r?.scientificRep);
+  const reps = [...new Map(named.map(r => [key(r.scientificRep), r.scientificRep])).entries()];
+  if (reps.length < 2) return null;
+  const owns = (r, k) => key(r.scientificRep) === k
+    || (r._itemId != null && Array.isArray(r._repCandidates) && r._repCandidates.some(c => key(c?.name) === k))
+    || (r._itemId == null && !r.scientificRep);
+  let fit = reps.filter(([k]) => rows.every(r => !r || owns(r, k)));
+  if (fit.length > 1) fit = fit.filter(([k]) => named.some(r => r._repSource === 'sender' && key(r.scientificRep) === k));
+  if (fit.length !== 1) return null;
+  const [k, name] = fit[0];
+  const src = named.find(r => key(r.scientificRep) === k);
+  for (const r of rows) {
+    if (!r || key(r.scientificRep) === k) continue;
+    r._repGuessed = r.scientificRep || null;
+    r.scientificRep = name;
+    if (src?._repSource) r._repSource = src._repSource; else delete r._repSource;
+    if (src?._repPick) r._repPick = src._repPick; else delete r._repPick;
+    delete r._repNote;
+  }
+  return name;
+}
+
 async function keepOneRepTogether(rows, keep, forwards, user) {
   if (forwards.length + (keep.length ? 1 : 0) < 2) return null;
   const reps = new Set(rows.filter(Boolean).map(r => repNameKey(r.scientificRep)).filter(Boolean));
@@ -1968,6 +1997,7 @@ export async function getPendingOrder(userId, id) {
   await canonicalizeOrderHeader(rows, { chatTitle: row.chatTitle, user: user ?? { id: ownerId } });
   // درس المندوب (منطقة|صنف) يغلب كل تخمين — المراجِع اختاره صراحةً لنفس الحالة.
   if (learnScope) await applyRepLessons(rows, learnScope);
+  unifyMessageRep(rows.filter(Boolean));
   return {
     id: row.id,
     source: row.source,
