@@ -164,6 +164,16 @@ export async function listAlerts(req, res) {
   } catch (err) { fail(res, err); }
 }
 
+/** اسم المندوب صاحب كل حركة سحب تلقائي — يُقرأ وقت العرض من صف المبيع الأصلي (rawRow.saleId) */
+async function attachMovementReps(rows) {
+  const saleIdOf = (m) => { try { const r = m.rawRow ? JSON.parse(m.rawRow) : null; return r?.auto && Number.isInteger(r.saleId) ? r.saleId : null; } catch { return null; } };
+  const ids = [...new Set(rows.map(saleIdOf).filter(Boolean))];
+  if (!ids.length) return rows;
+  const sales = await prisma.sale.findMany({ where: { id: { in: ids } }, select: { id: true, representative: { select: { name: true } } } });
+  const repBySale = new Map(sales.map(s => [s.id, s.representative?.name?.trim() || null]));
+  return rows.map(m => { const rep = repBySale.get(saleIdOf(m)); return rep ? { ...m, rep } : m; });
+}
+
 export async function pairHistory(req, res) {
   try {
     const warehouseId = parseInt(req.params.id, 10);
@@ -174,6 +184,7 @@ export async function pairHistory(req, res) {
     const { readIds, writeId } = await resolveLedgerScope(req.user);
     let rows = await getPairHistory({ userIds: readIds, warehouseId, itemKey });
     try { rows = await attachBaselineOrigins(rows, writeId); } catch (e) { console.error('[stock-ledger] baseline origins', e); }
+    try { rows = await attachMovementReps(rows); } catch (e) { console.error('[stock-ledger] movement reps', e); }
     res.json({ success: true, data: rows });
   } catch (err) { fail(res, err); }
 }

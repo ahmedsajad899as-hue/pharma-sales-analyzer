@@ -1,4 +1,4 @@
-/**
+﻿/**
  * صفحة «رصيد المذاخر» — تتبّع نفاد الستوك وتنبيه إعادة الطلبية.
  *
  *   المتبقي = آخر ستوك افتتاحي مرفوع + التعزيزات الداخلة − المبيع الخارج
@@ -21,7 +21,7 @@ import type { IconName } from '../config/icons';
 import StockMovementImportModal, { isPendingEmpty } from '../components/StockMovementImportModal';
 import type { PendingMatches, StockNameChoices } from '../components/StockMovementImportModal';
 import { getAuthToken } from '../lib/authStorage';
-import { movementSourceShort, movementQtyLabel } from '../components/StockRemainingModal';
+import { movementSourceShort, movementQtyLabel, MovementRep } from '../components/StockRemainingModal';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -95,7 +95,7 @@ type PendingReview =
 interface Movement {
   id: number; qty: number; direction: 'baseline' | 'in' | 'out'; movementDate: string;
   itemName: string; batch: { id: number; name: string; kind: string };
-  rawRow?: string | null;
+  rawRow?: string | null; rep?: string;
 }
 /** صف مجرَّد تُطبَّق عليه لوحة التصفية — رصيد أو بند تنبيه (مع مذخره) */
 interface FilterRow {
@@ -1010,7 +1010,7 @@ function HistoryModal({ data, onClose }: { data: { row: Balance; movements: Move
                     <td className="sl-dim">{fmtDate(m.movementDate)}</td>
                     <td><span className={`badge ${KIND_META[m.direction].badge}`}>{KIND_META[m.direction].label}</span></td>
                     <td className="sl-strong">{movementQtyLabel(m)}</td>
-                    <td className="sl-dim">{movementSourceShort(m)}</td>
+                    <td className="sl-dim">{movementSourceShort(m)}<MovementRep m={m} /></td>
                   </tr>
                 ))}
                 {!movements.length && <tr><td colSpan={4} className="empty-row">لا حركات</td></tr>}

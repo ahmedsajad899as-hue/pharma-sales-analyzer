@@ -57,6 +57,7 @@
 .vi-src__head { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 4px; font-size: 11px; font-weight: 700; color: #7360f2; margin-bottom: 4px; }
 .vi-thumbs { display: flex; gap: 6px; overflow-x: auto; margin-bottom: 4px; }
 .vi-thumbs img { height: 96px; max-width: 160px; object-fit: cover; border-radius: 8px; border: 1px solid var(--c-border); cursor: zoom-in; flex-shrink: 0; background: #fff; }
+.vi-src__time { display: flex; align-items: center; justify-content: flex-end; gap: 3px; margin-top: 4px; font-size: 10px; font-weight: 500; color: #8b80c9; opacity: .85; direction: rtl; font-variant-numeric: tabular-nums; }
 .vi-src__none { color: var(--c-text-secondary); font-size: 11px !important; }
 .vi-zoom { position: fixed; inset: 0; z-index: 3100; background: rgba(15, 23, 42, .85); display: flex; align-items: center; justify-content: center; padding: 10px; cursor: zoom-out; }
 .vi-zoom img { max-width: 100%; max-height: 100%; object-fit: contain; border-radius: 8px; }

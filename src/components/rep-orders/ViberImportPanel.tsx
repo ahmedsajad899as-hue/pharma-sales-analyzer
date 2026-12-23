@@ -14,7 +14,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, ClipboardPaste, Image as ImageIcon, Trash2, Plus, Check, Send, Pencil, Users, Images, LayoutGrid, MessageSquareText } from 'lucide-react';
+import { X, ClipboardPaste, Image as ImageIcon, Trash2, Plus, Check, Send, Pencil, Users, Images, LayoutGrid, MessageSquareText, Clock3 } from 'lucide-react';
 import { compressImage } from '../../lib/localImage';
 import { normSearch } from '../OrderItemPicker';
 // أصناف ro-modal/ro-dialog — اللوحة تُفتح أيضاً من صفحة رفع الملفات (مراجعة طلبيات البوت)
@@ -218,6 +218,20 @@ function toRepOpts(list: ServerRepOpt[], byName: (name: string) => Rep): RepOpt[
 }
 
 const REP_WHY: Record<string, string> = { bot: '', memory: '',botLeader: 'تيم ليدر — لم يُحسم مندوب علمي للصنف', leader: 'تيم ليدر المنطقة (لا مندوب علمي لها)', area: 'صاحب المنطقة', sender: 'من اسم المرسل', learned: 'اخترته سابقاً لنفس المرسل', guess: 'صاحب المنطقة' };
+/** وقت وصول رسالة الطلبية: «اليوم 4:35 م»، «أمس 9:10 ص»، «الإثنين 22/12 · 7:05 م». */
+function fmtMsgTime(iso?: string | null): { short: string; full: string } | null {
+  const d = iso ? new Date(iso) : null;
+  if (!d || Number.isNaN(d.getTime())) return null;
+  const h = d.getHours(), m = String(d.getMinutes()).padStart(2, '0');
+  const time = `${h % 12 || 12}:${m} ${h < 12 ? 'ص' : 'م'}`;
+  const days = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const that = new Date(d); that.setHours(0, 0, 0, 0);
+  const diff = Math.round((today.getTime() - that.getTime()) / 86400000);
+  const date = `${d.getDate()}/${d.getMonth() + 1}`;
+  const day = diff === 0 ? 'اليوم' : diff === 1 ? 'أمس' : `${days[d.getDay()]} ${date}`;
+  return { short: `${day} · ${time}`, full: `${days[d.getDay()]} ${date}/${d.getFullYear()} — ${time}` };
+}
 const dayStr = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 const IS_TOUCH = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
 const fmtPrice = (n?: number | null) => (n != null && Number.isFinite(Number(n)) ? Math.round(Number(n)).toLocaleString('en-US') : null);
@@ -1186,6 +1200,9 @@ export default function ViberImportPanel({ api, token, warehouses, reps, canSend
                       </div>
                     )}
                     {d.sourceText ? <pre dir="auto">{d.sourceText}</pre> : !d.bot ? null : <pre className="vi-src__none">صورة بلا نص</pre>}
+                    {d.bot?.createdAt && (() => { const t = fmtMsgTime(d.bot.createdAt); return t && (
+                      <div className="vi-src__time" title={t.full}><Clock3 size={10} /> {t.short}</div>
+                    ); })()}
                   </div>}
 
                   <div className="vi-form">

@@ -20,7 +20,7 @@ interface MoveOrigin { warehouse: string; region: string; itemName: string }
 
 interface Movement {
   id: number; qty: number; direction: 'baseline' | 'in' | 'out'; movementDate: string;
-  batch: { id: number; name: string; kind: string }; rawRow?: string | null; origin?: MoveOrigin;
+  batch: { id: number; name: string; kind: string }; rawRow?: string | null; origin?: MoveOrigin; rep?: string;
 }
 
 const KIND: Record<Movement['direction'], { label: string; badge: string }> = {
@@ -44,6 +44,12 @@ export function movementSourceShort(m: { rawRow?: string | null; batch?: { name:
     : r.src === 'office' ? 'المكتب'
     : 'ميركاتو';
   return [r.ret ? 'إرجاع' : '', r.pharmacy || '', r.area || '', src].filter(Boolean).join(' · ');
+}
+
+/** اسم المندوب صاحب الطلبية — سطر صغير خفيف تحت المصدر */
+export function MovementRep({ m }: { m: { rep?: string } }) {
+  if (!m.rep) return null;
+  return <div style={{ fontSize: 10.5, color: 'var(--c-text-muted)', fontWeight: 500, marginTop: 2 }}>المندوب: {m.rep}</div>;
 }
 
 /** الكمية «10+1» حين يوجد بونص */
@@ -139,7 +145,7 @@ export default function StockRemainingModal({ itemName, title, cells, onClose }:
                             <td style={{ ...td, color: 'var(--c-text-muted)' }}>{fmtDate(m.movementDate)}</td>
                             <td style={td}><span className={`badge ${KIND[m.direction]?.badge ?? ''}`}>{KIND[m.direction]?.label ?? m.direction}</span></td>
                             <td style={{ ...td, fontWeight: 700 }}>{movementQtyLabel(m)}</td>
-                            <td style={{ ...td, textAlign: 'right', whiteSpace: 'normal', color: 'var(--c-text-secondary)' }}>{movementSourceShort(m)}</td>
+                            <td style={{ ...td, textAlign: 'right', whiteSpace: 'normal', color: 'var(--c-text-secondary)' }}>{movementSourceShort(m)}<MovementRep m={m} /></td>
                           </tr>
                         ))}
                   </tbody>
