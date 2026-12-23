@@ -14,7 +14,7 @@ import { normalizeAreaName } from './itemResolver.js';
 import { IRAQ_PROVINCES } from './provinces.js';
 import { provinceOfRegion } from './warehouseNames.js';
 import { buildKnownAreaLookup } from './areaResolver.js';
-import { addName, buildClientIndex, clientNameKey, planSeed, resolveClient, stripStatusWords, EMPTY_REF } from './clientMatch.js';
+import { addName, buildClientIndex, clientNameKey, planProvinceMerges, planSeed, resolveClient, stripStatusWords, EMPTY_REF } from './clientMatch.js';
 import { addDoctorEntry, buildDoctorIndex, doctorEntry, planDoctors } from './doctorRegistryMatch.js';
 
 const TTL_MS = 5 * 60_000;
@@ -202,6 +202,39 @@ async function stripStatusFromNames(refOf) {
   console.log(`[client-registry] status word «بلوك» stripped: renamed=${renamed} merged=${merged} nameKeys=${keys}`);
 }
 
+/**
+ * مرة واحدة (23-12-2026): اسم الصيدلية لا يتكرر في المحافظة قانوناً، فالمكرر يُدمج في الأوثق:
+ * ما زاره مندوب في السيرفي، ثم ما له موقع، ثم ما عدّله أحد، ثم ما منطقته معروفة. كل دمج في «السجل».
+ * بعدها resolveClient يربط الاسم نفسه في أي منطقة من المحافظة بالسجل الواحد فلا يتكرر ثانيةً.
+ */
+const PROVINCE_FLAG = 'client-registry:province-unique-names';
+async function mergeProvinceDuplicates(views, clients, refOf) {
+  if (await prisma.migrationFlag.findUnique({ where: { key: PROVINCE_FLAG } })) return 0;
+  const byId = new Map(clients.map(c => [c.id, c]));
+  const items = [...views.values()].map(v => {
+    const c = byId.get(v.id), ref = refOf(c.areaName, c.province);
+    const score = (v.inField ? 100 : 0) + (v.lat != null ? 40 : 0) + (c.updatedById ? 30 : 0) + (!ref.vague && ref.province ? 20 : 0) + (c.source === 'field' ? 10 : 0);
+    return { id: v.id, key: clientNameKey(c.name), province: v.province || null, kind: c.kind, score, notSameIds: c.notSameIds };
+  });
+  const pairs = planProvinceMerges(items);
+  for (let i = 0; i < pairs.length; i += 200) {
+    const part = pairs.slice(i, i + 200);
+    await prisma.$transaction([
+      ...part.map(p => prisma.registeredClient.update({ where: { id: p.mergeId }, data: { mergedIntoId: p.keepId } })),
+      prisma.registeredClientLog.createMany({
+        data: part.map(p => {
+          const m = byId.get(p.mergeId), k = byId.get(p.keepId);
+          const at = (c) => (c.areaName ? ` (${c.areaName})` : '');
+          return { kind: 'client', action: 'merge', targetId: p.mergeId, title: `اسم مكرر في ${p.province}: دُمج «${m.name}»${at(m)} في «${k.name}»${at(k)}`.slice(0, 300) };
+        }),
+      }),
+    ]);
+  }
+  await prisma.migrationFlag.create({ data: { key: PROVINCE_FLAG } });
+  console.log(`[client-registry] same name in one province merged: ${pairs.length}`);
+  return pairs.length;
+}
+
 // ── التحميل ──────────────────────────────────────────────────────────────────
 async function loadSources() {
   const [field, importRows] = await Promise.all([
@@ -306,6 +339,8 @@ async function build() {
     views.set(c.id, v);
     for (const k of v.phones) { const l = byPhone.get(k); if (l) l.push(c.id); else byPhone.set(k, [c.id]); }
   }
+
+  if (await mergeProvinceDuplicates(views, rows.clients, refOf)) return build(); // مرة واحدة، ثم بالسجلات المدموجة
 
   const doctors = await buildDoctors({ src, rows, index, refOf, views, clientOfField, clientOfImport });
   console.log(`[client-registry] clients=${views.size} doctors=${doctors.views.size} pending=${pending.length} openImport=${openImportRows.length} ${Date.now() - t0}ms`);

@@ -42,7 +42,7 @@ assert.equal(find('صيدلية النور', 'الدورة'), 'unknown');
 assert.equal(find('صيدلية النور', 'بغداد'), 'unknown', '«بغداد» لا تحدد أي نور');
 // 3) المنطقة الفرعية ورئيسيتها
 assert.equal(find('قمر الجامعه', 'الطعمة'), 4);
-assert.equal(idOf(resolveClient(buildClientIndex([client(1, 'النور', 'الدورة')], [], refOf), 'النور', refOf('الطعمة'))), 'unknown', 'اسم مفرد لا يعبر إلى فرعية');
+assert.equal(idOf(resolveClient(buildClientIndex([client(1, 'النور', 'الدورة')], [], refOf), 'النور', refOf('الطعمة'))), 1, 'الاسم لا يتكرر في المحافظة (23-12)');
 // 4) الاسم المدموج والاسم المحفوظ والمُستثنى
 assert.equal(find('سر الدوا', 'الحارثية'), 1);
 assert.equal(find('سر الدواء الجديدة', 'الحارثية'), 1);
@@ -141,3 +141,20 @@ console.log('test-client-registry: OK');
   assert.equal(idOf(resolveClient(idx, 'سالي رعد/بلوك', refOf('الدورة'))), 50);
 }
 console.log('status word ok');
+
+// اسم الصيدلية لا يتكرر داخل المحافظة (23-12-2026)
+{
+  const { planProvinceMerges, clientNameKey } = await import('../server/lib/clientMatch.js');
+  const one = buildClientIndex([client(60, 'اهل بغداد', 'الحارثية'), client(61, 'الشفاء', 'الزبير')], [], refOf);
+  assert.equal(idOf(resolveClient(one, 'ص. اهل بغداد', refOf('المنصور'))), 60, 'منطقة أخرى في بغداد');
+  assert.equal(idOf(resolveClient(one, 'اهل بغداد', refOf('بغداد'))), 60, 'المحافظة وحدها');
+  assert.equal(idOf(resolveClient(one, 'الشفاء', refOf('الحارثية'))), 'unknown', 'محافظة أخرى لا تُربط');
+  const it = (id, name, province, score = 0, extra = {}) => ({ id, key: clientNameKey(name), province, kind: 'pharmacy', score, ...extra });
+  const pairs = planProvinceMerges([
+    it(1, 'اهل بغداد', 'بغداد', 10), it(2, 'ص اهل بغداد', 'بغداد', 140), it(3, 'اهل بغداد', null, 0), // بلا محافظة: ينضم
+    it(4, 'النور', 'بغداد'), it(5, 'النور', 'البصرة'), it(6, 'النور', null),                            // محافظتان: المجهول يبقى
+    it(7, 'الرحمة', 'بغداد', 0, { notSameIds: [8] }), it(8, 'الرحمه', 'بغداد'),
+  ]);
+  assert.deepEqual(pairs.map(p => [p.keepId, p.mergeId]), [[2, 1], [2, 3]]);
+}
+console.log('province unique ok');

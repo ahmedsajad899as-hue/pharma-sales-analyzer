@@ -179,7 +179,44 @@ export function resolveClient(index, rawName, ref, officeId = 0) {
     if (live.length === 1 || (roots.length && !live.length)) return found(live[0] ?? roots[0], 'exact');
     if (live.length > 1) return { status: 'unknown', ambiguous: true };
   }
+  // اسم الصيدلية لا يتكرر داخل المحافظة قانوناً (قرار المستخدم 23-12-2026): الاسم نفسه في منطقة
+  // أخرى من المحافظة = الصيدلية نفسها. محافظة مجهولة من الطرفين لا تُخمَّن.
+  const near = cands.filter(e => areaRelation(ref, e.ref) !== 'other');
+  const provs = new Set([ref.province, ...near.map(e => e.ref.province)].filter(Boolean));
+  if (near.length && provs.size === 1) {
+    const roots = rootsOf(index, near);
+    const live = roots.filter(c => c.status !== 'removed');
+    if (live.length === 1 || (roots.length && !live.length)) return found(live[0] ?? roots[0], 'province');
+    if (live.length > 1) return { status: 'unknown', ambiguous: true };
+  }
   return { status: 'unknown', ambiguous: false };
+}
+
+/**
+ * الاسم نفسه مكرراً في محافظة واحدة ⇒ سجل واحد. يبقى الأوثق (score أعلى، ثم الأقدم) ويُدمج فيه الباقي.
+ * من لا محافظة له ينضم إن كان الاسم معروفاً في محافظة واحدة فقط. «ليسا نفس الصيدلية» يُحترم.
+ * @param items [{ id, key, province, kind, score, notSameIds }]
+ * @returns [{ keepId, mergeId, province }]
+ */
+export function planProvinceMerges(items) {
+  const byKey = new Map();
+  for (const it of items) if (it.key) push(byKey, `${it.kind ?? 'pharmacy'}#${it.key}`, it);
+  const out = [];
+  for (const list of byKey.values()) {
+    if (list.length < 2) continue;
+    const known = [...new Set(list.map(x => x.province).filter(Boolean))];
+    const groups = new Map(known.map(p => [p, list.filter(x => x.province === p)]));
+    if (known.length === 1) groups.get(known[0]).push(...list.filter(x => !x.province));
+    for (const [province, g] of groups) {
+      if (g.length < 2) continue;
+      const [keep, ...rest] = [...g].sort((a, b) => b.score - a.score || a.id - b.id);
+      for (const m of rest) {
+        if ((keep.notSameIds ?? []).includes(m.id) || (m.notSameIds ?? []).includes(keep.id)) continue;
+        out.push({ keepId: keep.id, mergeId: m.id, province });
+      }
+    }
+  }
+  return out;
 }
 
 const AREA_FACTOR = { same: 1, related: 0.99, vague: 0.92, far: 0.66 };

@@ -203,7 +203,7 @@ export async function update(ctx, id, body) {
   if (nameSlot(clientNameKey(name), reg.refOf(area).key) !== oldSlot) {
     const hit = resolveClient(reg.index, name, reg.refOf(area, d.province ?? c.province));
     if (hit.status === 'linked' && hit.client.id !== c.id) {
-      throw new ClientError(`«${hit.client.name}» مسجّل بهذا الاسم في المنطقة نفسها — ${ctx.sa ? 'ادمجهما بدل تغيير الاسم' : 'اطلب من السوبر أدمن دمجهما'}`, 409);
+      throw new ClientError(`«${hit.client.name}» مسجّل بهذا الاسم في المحافظة نفسها — ${ctx.sa ? 'ادمجهما بدل تغيير الاسم' : 'اطلب من السوبر أدمن دمجهما'}`, 409);
     }
     // ما كان يُربط بالاسم والمنطقة القديمين يبقى مربوطاً باسم محفوظ
     if (!reg.index.decisions.has(`0#${oldSlot}`)) await saveNames(reg, ctx.userId, [{ name: c.name, areaName: c.areaName, clientId: c.id }]);
