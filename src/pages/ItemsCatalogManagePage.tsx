@@ -167,7 +167,9 @@ export default function ItemsCatalogManagePage() {
     setSaving(true); setSaveErr('');
     try {
       if (modal.mode === 'edit' && modal.item) {
-        const { data, changed } = await patchItem(modal.item.id, body);
+        const moved = !!form.companyId && Number(form.companyId) !== modal.item.scientificCompanyId;
+        const { data, changed } = await patchItem(modal.item.id, moved ? { ...body, companyId: Number(form.companyId) } : body);
+        if (moved) window.dispatchEvent(new CustomEvent('report-data-changed'));
         if (changed) applyUpdated({ ...data, lastEdit: { at: new Date().toISOString(), by: 'أنت' } });
       } else {
         if (!form.companyId) { setSaveErr('اختر الشركة'); setSaving(false); return; }
@@ -215,7 +217,7 @@ export default function ItemsCatalogManagePage() {
         <span>🔒</span>
         <div>
           أي تعديل هنا <b>معتمد مباشرةً</b> — يُكتب على كتالوج الايتمات الرسمي فيظهر عند كل الحسابات وعند السوبر أدمن،
-          ويُسجَّل باسمك في سجل التغييرات. الحذف والنقل بين الشركات يبقيان عند السوبر أدمن.
+          ويُسجَّل باسمك في سجل التغييرات. لنقل ايتم إلى شركة ثانية اضغط اسم شركته. الحذف يبقى عند السوبر أدمن.
         </div>
       </div>
 
@@ -271,7 +273,7 @@ export default function ItemsCatalogManagePage() {
                     {it.imageUrl && <img src={`${API}${it.imageUrl}`} alt="" />}
                     <span>{it.name}</span>
                   </td>
-                  <td data-label="الشركة"><span className="icm-co">{companyName.get(it.scientificCompanyId ?? -1) ?? '—'}</span></td>
+                  <td data-label="الشركة"><button type="button" className="icm-co" onClick={() => openEdit(it)} title="نقل الايتم إلى شركة ثانية">{companyName.get(it.scientificCompanyId ?? -1) ?? '—'} <span aria-hidden="true">⇄</span></button></td>
                   <td data-label="الاسم العلمي" className="icm-sci">
                     {[it.scientificName, it.dosage, it.form].filter(Boolean).join(' · ') || <span className="icm-muted">—</span>}
                   </td>
@@ -304,7 +306,15 @@ export default function ItemsCatalogManagePage() {
                   </select>
                 </label>
               ) : (
-                <div className="full icm-muted">الشركة: <b>{companyName.get(modal.item?.scientificCompanyId ?? -1) ?? '—'}</b></div>
+                <label className="full">الشركة (اختر شركة ثانية لنقل الايتم إليها)
+                  <select value={form.companyId} onChange={e => setForm(f => ({ ...f, companyId: e.target.value }))}>
+                    {companies.filter(c => addable.includes(c.id) || c.id === modal.item?.scientificCompanyId)
+                      .map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+                  </select>
+                  {Number(form.companyId) !== modal.item?.scientificCompanyId && (
+                    <small>سينتقل الايتم من «{companyName.get(modal.item?.scientificCompanyId ?? -1) ?? '—'}» إلى «{companyName.get(Number(form.companyId)) ?? '—'}» عند كل الحسابات، ومعه مبيعاته وزياراته وتارگته.</small>
+                  )}
+                </label>
               )}
               <label className="full">اسم الايتم (التجاري)
                 <input value={form.name} onChange={e => setForm(f => ({ ...f, name: e.target.value }))} />
@@ -364,7 +374,9 @@ const CSS = `
 .icm-table .num { text-align: left; }
 .icm-name { font-weight: 700; color: #1e293b; }
 .icm-name img { width: 28px; height: 28px; object-fit: cover; border-radius: 6px; vertical-align: middle; margin-left: 8px; }
-.icm-co { background: #f5f3ff; color: #6d28d9; font-weight: 700; font-size: 12px; padding: 2px 8px; border-radius: 6px; white-space: nowrap; }
+.icm-co { background: #f5f3ff; color: #6d28d9; font-weight: 700; font-size: 12px; padding: 2px 8px; border-radius: 6px; white-space: nowrap; border: 1px solid transparent; font-family: inherit; cursor: pointer; }
+.icm-co:hover { border-color: #a78bfa; }
+.icm-co span { opacity: .55; }
 .icm-sci { color: #475569; font-size: 12.5px; }
 .icm-muted { color: #94a3b8; font-size: 12px; }
 .icm-last { white-space: nowrap; }

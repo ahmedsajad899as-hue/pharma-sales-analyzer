@@ -11,7 +11,9 @@
 //  • الأدوار المكتبية + مدير المنتج: كل شركات مكتبه.
 //  • مدير الشركة وغيره: ايتماته المُسنَدة (UserItemAssignment — «الشركة» = ايتمات
 //    التيم) إن وُجدت، وإلا كل ايتمات شركاته المُعيَّنة (UserCompanyAssignment).
-// الحذف والنقل والدمج تبقى للسوبر أدمن وحده.
+// النقل بين الشركات (12-24): إلى شركة ضمن نطاق المستخدم فقط، بنفس تنظيف
+// transferCompanyItem عند السوبر أدمن. وجود ايتم بنفس الاسم في الوجهة يوقف النقل:
+// الدمج يحذف ايتماً بلا رجعة، فيبقى هو والحذف للسوبر أدمن وحده.
 // ════════════════════════════════════════════════════════════════════════════
 
 import prisma from '../../lib/prisma.js';
@@ -172,25 +174,42 @@ export async function updateItem(req, res, next) {
       if (Number.isNaN(n)) return res.status(400).json({ error: `${FIELD_LABELS[f]} غير صالح.` });
       if (n !== (before[f] ?? null)) data[f] = n;
     }
+    const sourceId = before.scientificCompanyId;
+    let companyId = sourceId;
+    if (body.companyId !== undefined && Number(body.companyId) !== sourceId) {
+      companyId = Number(body.companyId);
+      if (!scope.companyIds.includes(companyId)) return res.status(403).json({ error: 'لا يمكنك نقل الايتم إلى هذه الشركة.' });
+      data.scientificCompanyId = companyId;
+    }
+    const moved = companyId !== sourceId;
     if (!Object.keys(data).length) return res.json({ success: true, data: before, changed: false });
 
     // إعادة التسمية: منع التكرار داخل الشركة، والاسم القديم يصير اسماً بديلاً
     // (ItemMergeRule) كي تبقى الملفات القادمة بالاسم القديم مرتبطة بنفس الايتم.
-    const companyId = before.scientificCompanyId;
-    if (data.name !== undefined) {
-      const newKey = normalizeItemKey(data.name);
-      if (newKey !== normalizeItemKey(before.name)) {
+    if (data.name !== undefined || moved) {
+      const newKey = normalizeItemKey(data.name ?? before.name);
+      if (moved || newKey !== normalizeItemKey(before.name)) {
         const siblings = await prisma.item.findMany({
           where:  { scientificCompanyId: companyId, isTemp: false, id: { not: itemId } },
           select: { name: true },
         });
         if (siblings.some(s => normalizeItemKey(s.name) === newKey)) {
-          return res.status(400).json({ error: 'يوجد ايتم بنفس الاسم في هذه الشركة.' });
+          return res.status(400).json({ error: moved
+            ? 'يوجد ايتم بنفس الاسم في الشركة المختارة، فلم يُنقل. دمج الايتمين يتم من السوبر أدمن.'
+            : 'يوجد ايتم بنفس الاسم في هذه الشركة.' });
         }
       }
     }
 
-    const item = await prisma.item.update({ where: { id: itemId }, data, select: ITEM_SELECT });
+    // المبيعات والزيارات والتارگت تتبع الايتم (نفس الـid)؛ يُنظَّف فقط ما نطاقه الشركة القديمة
+    const results = await prisma.$transaction([
+      ...(moved ? [
+        prisma.itemMergeRule.deleteMany({ where: { toItemId: itemId, scientificCompanyId: sourceId } }),
+        prisma.productLineItem.deleteMany({ where: { itemId, line: { is: { companyId: sourceId } } } }),
+      ] : []),
+      prisma.item.update({ where: { id: itemId }, data, select: ITEM_SELECT }),
+    ]);
+    const item = results[results.length - 1];
 
     if (data.name !== undefined && companyId) {
       const oldKey = normalizeItemKey(before.name);
@@ -207,7 +226,13 @@ export async function updateItem(req, res, next) {
       await prisma.itemMergeRule.updateMany({ where: { toItemId: item.id }, data: { toName: item.name } }).catch(() => {});
     }
 
-    const changes = Object.keys(data).map(f => ({ field: f, from: before[f] ?? null, to: item[f] ?? null }));
+    const changes = Object.keys(data).filter(f => f !== 'scientificCompanyId')
+      .map(f => ({ field: f, from: before[f] ?? null, to: item[f] ?? null }));
+    if (moved) {
+      const cos = await prisma.scientificCompany.findMany({ where: { id: { in: [sourceId, companyId] } }, select: { id: true, name: true } });
+      const nameOf = id => cos.find(c => c.id === id)?.name ?? `#${id}`;
+      changes.unshift({ field: 'company', from: nameOf(sourceId), to: nameOf(companyId) });
+    }
     await logChange(u.id, 'item_catalog_update', { itemId, itemName: item.name, companyId, changes });
 
     res.json({ success: true, data: item, changed: true });

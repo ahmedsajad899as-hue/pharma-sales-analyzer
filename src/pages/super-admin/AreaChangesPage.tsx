@@ -43,7 +43,7 @@ const ROLE_LABEL: Record<string, string> = {
   commercial_supervisor:  'مشرف تجاري',
 };
 const ITEM_FIELD_LABEL: Record<string, string> = {
-  name: 'الاسم', scientificName: 'الاسم العلمي', dosage: 'الجرعة', form: 'الشكل الدوائي',
+  company: 'نقل الشركة', name: 'الاسم', scientificName: 'الاسم العلمي', dosage: 'الجرعة', form: 'الشكل الدوائي',
   price: 'سعر المكتب', warehousePrice: 'سعر المذخر', scientificMessage: 'المسج العلمي',
 };
 const fmtVal = (v: string | number | null) => v == null || v === '' ? '—' : typeof v === 'number' ? v.toLocaleString('en-US') : v;

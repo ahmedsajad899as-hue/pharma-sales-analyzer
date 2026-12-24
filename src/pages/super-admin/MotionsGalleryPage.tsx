@@ -63,10 +63,10 @@ const MOTIONS: Motion[] = [
     loops: true,
   },
   {
-    id: 'sales-coverage', title: 'المبيع مرفوع لغاية…',
-    where: 'التقارير — ورقة تقويم بآخر يوم مبيع مرفوع وشريط أيام الشهر يمتلئ حتى ذلك اليوم',
+    id: 'sales-coverage', title: 'شريط أيام المبيع المرفوع',
+    where: 'التقارير — أيام الشهر تمتلئ حتى آخر يوم مرفوع: المكتب ينبض، وميركاتو يقفز إن اختلف يومه',
     file: 'src/components/SalesCoverageStrip.tsx',
-    render: () => <SalesCoverageView bySource={{ office: { first: '2026-12-01', last: '2026-12-21' }, mercato: { first: '2026-12-01', last: '2026-12-21' }, condition: { first: '2026-12-01', last: '2026-12-23' } }} />,
+    render: () => <SalesCoverageView bySource={{ office: { first: '2026-12-01', last: '2026-12-21' }, mercato: { first: '2026-12-01', last: '2026-12-23' } }} />,
     loops: false, autoMs: 6000, wide: true,
   },
   {

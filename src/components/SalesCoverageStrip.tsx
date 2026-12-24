@@ -1,73 +1,55 @@
 // ════════════════════════════════════════════════════════════════════════════
-// SalesCoverageStrip — «المبيع مرفوع لغاية يوم كذا» أعلى صفحة التقارير.
+// SalesCoverageStrip — شريط أيام الشهر في صفحة التقارير: إلى أي يوم المبيع مرفوع.
 //
-// ورقة تقويم بآخر يوم + شريط أيام الشهر (المغطّى ملوّن وآخر يوم ينبض)، كي يعرف
-// القارئ فوراً أن أرقام الشهر من يوم 1 إلى 21 مثلاً لا الشهر كله.
-//
-// العنوان = ملف مبيع المكتب، لا أحدث تاريخ في كل الملفات: ميركاتو واللكوديشن
-// يصلان يومياً فيسبقان ملف المكتب، ودمجها كان سيوحي بأن مبيع المكتب أحدث مما هو.
+// العلامة = آخر يوم مبيع في ملف المكتب وملف ميركاتو. نفس اليوم ← علامة خضراء
+// واحدة؛ يومان مختلفان ← المكتب أخضر نابض وميركاتو برتقالي يقفز، وتحت كلٍّ اسمه.
+// اللكوديشن خارج الشريط عمداً (12-24): تصل يومياً ولا تمثّل رفع ملف.
 // ════════════════════════════════════════════════════════════════════════════
 
 import { useEffect, useState, type CSSProperties } from 'react';
 import { MONTH_ALL, MONTH_CUSTOM, MONTH_UNDATED } from './MonthChips';
 
-type Source = 'office' | 'mercato' | 'condition';
 interface Span { first: string; last: string }
-export type CoverageBySource = Partial<Record<Source, Span>>;
+export type CoverageBySource = Partial<Record<'office' | 'mercato' | 'condition', Span>>;
 
-const ORDER: Source[] = ['office', 'mercato', 'condition'];
-const HEAD: Record<Source, string> = { office: 'المبيع مرفوع لغاية', mercato: 'مبيع ميركاتو مرفوع لغاية', condition: 'اللكوديشن مرفوع لغاية' };
-const NAME: Record<Source, string> = { office: 'المكتب', mercato: 'ميركاتو', condition: 'اللكوديشن' };
-const MONTHS = ['كانون الثاني', 'شباط', 'آذار', 'نيسان', 'أيار', 'حزيران', 'تموز', 'آب', 'أيلول', 'تشرين الأول', 'تشرين الثاني', 'كانون الأول'];
-const DAYS = ['الأحد', 'الاثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
+const dm = (ymd: string) => `${Number(ymd.slice(8, 10))}/${Number(ymd.slice(5, 7))}`;
 
-const parse = (s: string) => { const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
-const dm = (d: Date) => `${d.getDate()}/${d.getMonth() + 1}`;
+export function SalesCoverageView({ bySource, showMonth }: { bySource: CoverageBySource; showMonth?: boolean }) {
+  const { office, mercato } = bySource;
+  const spans = [office, mercato].filter((x): x is Span => !!x);
+  if (spans.length === 0) return null;
 
-function ageLabel(d: Date): string {
-  const now = new Date();
-  const n = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - d.getTime()) / 86400000);
-  if (n <= 0) return 'اليوم';
-  if (n === 1) return 'أمس';
-  if (n === 2) return 'قبل يومين';
-  return n <= 10 ? `قبل ${n} أيام` : `قبل ${n} يوماً`;
-}
-
-export function SalesCoverageView({ bySource }: { bySource: CoverageBySource }) {
-  const main = ORDER.find(s => bySource[s]);
-  if (!main) return null;
-  const first = parse(bySource[main]!.first), last = parse(bySource[main]!.last);
-  const sameMonth = first.getFullYear() === last.getFullYear() && first.getMonth() === last.getMonth();
-  const startDay = sameMonth ? first.getDate() : 1;
-  const lastDay = last.getDate();
-  const total = new Date(last.getFullYear(), last.getMonth() + 1, 0).getDate();
-  const others = ORDER.filter(s => s !== main && bySource[s]);
-  const range = !sameMonth ? `من ${dm(first)} إلى ${dm(last)}`
-    : startDay === lastDay ? `يوم ${lastDay} فقط` : `من يوم ${startDay} إلى يوم ${lastDay}`;
+  // التواريخ نصوص YYYY-MM-DD فالمقارنة النصية = الزمنية
+  const latest = spans.map(x => x.last).sort().at(-1)!;
+  const ym = latest.slice(0, 7);
+  const total = new Date(Number(ym.slice(0, 4)), Number(ym.slice(5, 7)), 0).getDate();
+  const dayIn = (d?: string) => (d?.startsWith(ym) ? Number(d.slice(8, 10)) : null);
+  const first = spans.map(x => x.first).sort()[0];
+  const start = dayIn(first) ?? 1;
+  const end = Number(latest.slice(8, 10));
+  const officeDay = dayIn(office?.last), mercatoDay = dayIn(mercato?.last);
+  const differ = !!office && !!mercato && office.last !== mercato.last;
+  // ما بعد آخر يوم للملف المتأخر: مرفوع من ملف واحد فقط ← لون أخف
+  const bothUntil = differ ? Math.min(officeDay ?? 0, mercatoDay ?? 0) : end;
+  // الملف المتأخر واقف في شهر سابق لا يظهر في الشريط ← يُذكر نصاً
+  const behind = !differ ? null : officeDay == null ? `المكتب ${dm(office!.last)}` : mercatoDay == null ? `ميركاتو ${dm(mercato!.last)}` : null;
+  const label = [office && `المكتب لغاية ${dm(office.last)}`, mercato && `ميركاتو لغاية ${dm(mercato.last)}`].filter(Boolean).join(' — ');
 
   return (
-    <div className="scv">
+    <div className={`scv${differ ? ' scv-two' : ''}`} role="img" aria-label={`المبيع المرفوع: ${label}`} title={`المبيع المرفوع: ${label}`}>
       <style>{COVERAGE_CSS}</style>
-      <div className="scv-cal" aria-hidden="true">
-        <span>{MONTHS[last.getMonth()]}</span>
-        <b>{lastDay}</b>
-      </div>
-      <div className="scv-text">
-        <div className="scv-title">{HEAD[main]} <strong>{DAYS[last.getDay()]} {lastDay} {MONTHS[last.getMonth()]}</strong></div>
-        <div className="scv-sub">
-          <span>{range}</span>
-          <span className="scv-age">{ageLabel(last)}</span>
-          {others.map(s => (
-            <span key={s} className={`scv-src scv-${s}`}>{NAME[s]} لغاية <bdi dir="ltr">{dm(parse(bySource[s]!.last))}</bdi></span>
-          ))}
-        </div>
-      </div>
-      <div className="scv-days" aria-hidden="true">
-        {Array.from({ length: total }, (_, i) => i + 1).map(d => (
-          <i key={d} className={d === lastDay ? 'on end' : d >= startDay && d < lastDay ? 'on' : ''} style={{ '--i': d } as CSSProperties}>
-            <span>{d}</span>
-          </i>
-        ))}
+      {(showMonth || behind) && <span className="scv-note">{[showMonth && `شهر ${Number(ym.slice(5, 7))}`, behind].filter(Boolean).join(' · ')}</span>}
+      <div className="scv-days">
+        {Array.from({ length: total }, (_, i) => i + 1).map(d => {
+          const isOffice = d === officeDay, isMercato = d === mercatoDay && !isOffice;
+          const cls = isOffice ? 'on end' : isMercato ? (differ ? 'on end2' : 'on end') : d >= start && d <= bothUntil ? 'on' : d >= start && d < end ? 'part' : '';
+          return (
+            <i key={d} className={cls} style={{ '--i': d } as CSSProperties}>
+              <span>{d}</span>
+              {differ && (isOffice || isMercato) && <em>{isOffice ? 'المكتب' : 'ميركاتو'}</em>}
+            </i>
+          );
+        })}
       </div>
     </div>
   );
@@ -115,39 +97,37 @@ export default function SalesCoverageStrip({ fileIds, token, month, fromDate, to
 
   // لا يُعرض مدى فترة سابقة تحت شهر مختار جديد
   if (!query || data?.query !== query) return null;
-  return <SalesCoverageView key={query} bySource={data.bySource} />;
+  return <SalesCoverageView key={query} bySource={data.bySource} showMonth={month === MONTH_ALL || month === MONTH_CUSTOM} />;
 }
 
 const COVERAGE_CSS = `
-.scv { display:flex; align-items:center; gap:10px 14px; flex-wrap:wrap; width:100%; box-sizing:border-box; margin-top:10px; padding:9px 14px;
-  border:1px solid #bfdbfe; border-radius:14px; background:linear-gradient(to left,#eff6ff,#f0fdfa); animation:scv-in .4s ease-out both; }
-.scv-cal { flex-shrink:0; width:62px; border-radius:10px; overflow:hidden; background:#fff; text-align:center; box-shadow:0 3px 10px rgba(30,64,175,.18);
-  transform-origin:top center; animation:scv-flip .55s .1s cubic-bezier(.2,.9,.3,1.2) both; }
-.scv-cal span { display:block; background:#1d4ed8; color:#fff; font-size:10px; font-weight:700; padding:3px 2px; white-space:nowrap; }
-.scv-cal b { display:block; font-size:25px; line-height:34px; font-weight:800; color:#0f172a; font-variant-numeric:tabular-nums; }
-.scv-text { flex:1 1 250px; min-width:0; }
-.scv-title { font-size:14px; font-weight:600; color:#334155; line-height:1.6; }
-.scv-title strong { font-weight:800; color:#1d4ed8; }
-.scv-sub { display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; font-size:12px; font-weight:600; color:#475569; }
-.scv-age, .scv-src { border-radius:999px; padding:1px 9px; font-size:11px; font-weight:700; white-space:nowrap; }
-.scv-age { background:#dbeafe; color:#1e40af; }
-.scv-src { background:#fff; border:1px solid #cbd5e1; color:#475569; }
-.scv-condition { border-color:#99f6e4; color:#0f766e; }
-.scv-days { flex:1 1 430px; max-width:640px; display:flex; gap:2px; }
-.scv-days i { flex:1 1 0; min-width:0; height:22px; border-radius:5px; background:#e2e8f0; color:#64748b; font-style:normal; font-size:9.5px; font-weight:700;
+.scv { display:flex; align-items:center; gap:10px; width:100%; max-width:760px; box-sizing:border-box; margin-top:10px; padding:7px 16px;
+  border-radius:12px; background:linear-gradient(to left,#eff6ff,#f0fdfa); }
+.scv-two { padding-bottom:20px; }
+.scv-note { flex-shrink:0; font-size:11.5px; font-weight:700; color:#475569; white-space:nowrap; }
+.scv-days { flex:1; min-width:0; display:flex; gap:2px; }
+.scv-days i { position:relative; flex:1 1 0; min-width:0; height:22px; border-radius:5px; background:#e2e8f0; color:#64748b; font-style:normal; font-size:9.5px; font-weight:700;
   display:grid; place-items:center; font-variant-numeric:tabular-nums; }
 .scv-days i.on { background:#3b82f6; color:#fff; animation:scv-day .3s calc(var(--i) * 22ms) ease-out backwards; }
-.scv-days i.end { background:#0f766e; transform:scale(1.18); animation:scv-day .3s calc(var(--i) * 22ms) ease-out backwards, scv-pulse 2.4s 1s ease-out infinite; }
-@keyframes scv-in { from { opacity:0; transform:translateY(-6px); } }
-@keyframes scv-flip { from { transform:perspective(300px) rotateX(-80deg); opacity:0; } }
+.scv-days i.part { background:#bfdbfe; color:#1e40af; }
+.scv-days i.end { background:#0f766e; scale:1.18; z-index:1; animation:scv-day .3s calc(var(--i) * 22ms) ease-out backwards, scv-pulse 2.4s 1s ease-out infinite; }
+.scv-days i.end2 { background:#c2410c; scale:1.18; z-index:1; animation:scv-day .3s calc(var(--i) * 22ms) ease-out backwards, scv-hop 1.8s 1s ease-in-out infinite; }
+.scv-days em { position:absolute; top:100%; margin-top:2px; font-style:normal; font-size:9.5px; line-height:12px; font-weight:800; white-space:nowrap; }
+.scv-days i.end em { color:#0f766e; }
+.scv-days i.end2 em { color:#c2410c; }
+/* يومان متجاوران: كل اسم يمتد بعيداً عن الآخر كي لا يتراكبا */
+.scv-days i.end:has(~ i.end2) em, .scv-days i.end2:has(~ i.end) em { inset-inline-end:4px; }
+.scv-days i.end ~ i.end2 em, .scv-days i.end2 ~ i.end em { inset-inline-start:4px; }
 @keyframes scv-day { from { background:#e2e8f0; transform:scaleY(.4); } }
 @keyframes scv-pulse { 0% { box-shadow:0 0 0 0 rgba(15,118,110,.5); } 70%,100% { box-shadow:0 0 0 8px rgba(15,118,110,0); } }
+@keyframes scv-hop { 0%,60%,100% { transform:translateY(0); } 30% { transform:translateY(-4px); } }
 @media (max-width:767px) {
-  .scv { padding:9px 10px; }
-  .scv-text { flex-basis:0; min-width:180px; }
-  .scv-days { flex-basis:100%; }
-  .scv-days i { height:14px; border-radius:3px; }
-  .scv-days i span { display:none; }
+  .scv { flex-wrap:wrap; gap:6px; padding:7px 16px; }
+  .scv-two { padding-bottom:20px; }
+  .scv-days { flex-basis:100%; gap:1.5px; }
+  .scv-days i { height:18px; border-radius:3px; }
+  .scv-days i:not(.end):not(.end2) span { display:none; }
+  .scv-days i.end, .scv-days i.end2 { flex-grow:1.8; }
 }
-@media (prefers-reduced-motion:reduce) { .scv, .scv-cal, .scv-days i.on, .scv-days i.end { animation:none; } }
+@media (prefers-reduced-motion:reduce) { .scv-days i.on, .scv-days i.end, .scv-days i.end2 { animation:none; } }
 `;
