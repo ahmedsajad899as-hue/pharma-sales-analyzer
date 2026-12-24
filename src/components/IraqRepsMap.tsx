@@ -83,9 +83,10 @@ interface CompanyCell { name: string; value: number; cond: number; reps: RepRow[
 interface ProvinceCell { name: string; total: number; cond: number; companies: CompanyCell[]; marketers: RepRow[]; unowned?: { value: number; count: number } }
 // فرق المحافظات بصيغة مختصرة للمخبأ. p المحافظة، lr معرّف مندوب القائد، u حساب المندوب.
 // all = مبيع ايتمات المندوب في المحافظة، liq = لكوديشنه.
-type TeamLite = { p: string; leader: string | null; lr: number | null; reps: { u: number; id: number | null; name: string; active: boolean; kind: string; co: string; all: number; liq: number; ml: boolean }[] };
+type TeamLite = { p: string; leader: string | null; lr: number | null; reps: { u: number; id: number | null; name: string; active: boolean; kind: string; co: string; all: number; liq: number; ml: boolean; tq: number; aq: number }[] };
+// tq/aq: تارگت المندوب (كمية) وما حققه منه = كمية لكوديشنه على ايتمات التارگت وحدها، كعمود «الإنجاز» في نافذة الفرق.
 // null = الرقم غير معروف: المندوب ظهر من province-map فقط (خارج فريق المحافظة)
-interface NameRep { key: string; id: number | null; u?: number | null; name: string; company: string; sales: number | null; cond: number | null; active: boolean }
+interface NameRep { key: string; id: number | null; u?: number | null; name: string; company: string; sales: number | null; cond: number | null; active: boolean; tq?: number; aq?: number }
 interface NameRow { leader: { id: number | null; name: string } | null; reps: NameRep[] }
 // مبيع العلميين لكل محافظة من ملفات ميركاتو واللكوديشن، بعملة التقارير.
 // company=null: ايتم بلا مدير شركة
@@ -674,7 +675,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     let dead = false;
     const ac = new AbortController();
     const cacheable = monthKey !== 'custom';
-    const key = `t7|${tok}|${ownTeamId ?? ''}|${fileKey}|${monthKey}`;
+    const key = `t8|${tok}|${ownTeamId ?? ''}|${fileKey}|${monthKey}`;
     const hit = cacheable ? cacheGet(key) : undefined;
     if (hit) { setTeams(hit.v); setLoadingTeams(false); }
     const ticked = teamsTickSeen.current !== repSalesTick;
@@ -697,7 +698,8 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
         if (dead) return;
         const rows: TeamLite[] = (j.teams ?? []).map((t: any) => ({
           p: t.provinceName, leader: t.leaderName ?? null, lr: t.leaderRepId ?? null,
-          reps: (t.reps ?? []).map((x: any) => ({ u: x.repUserId, id: x.repId ?? null, name: x.repName, active: x.repActive !== false, kind: x.repKind ?? 'scientific', co: x.teamCompany ?? '', all: x.net ?? 0, liq: x.personalNet ?? 0, ml: x.underLeader === true })),
+          reps: (t.reps ?? []).map((x: any) => ({ u: x.repUserId, id: x.repId ?? null, name: x.repName, active: x.repActive !== false, kind: x.repKind ?? 'scientific', co: x.teamCompany ?? '', all: x.net ?? 0, liq: x.personalNet ?? 0, ml: x.underLeader === true,
+            tq: x.targetQty ?? 0, aq: (x.items ?? []).reduce((a: number, i: any) => a + (i.targetQty > 0 ? i.personalQty ?? 0 : 0), 0) })),
         }));
         if (cacheable) cacheSet(key, rows);
         FULL_DIR.set(key, { teams: j.teams ?? [], t: Date.now() });
@@ -851,10 +853,10 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
         // المسوقون: رقماه من province-map (ملف المسوقين + اللكوديشن + ترانزيته) — أرقام الفرق محسوبة
         // بايتمات المكتب فكانت تكتب فوقهما صفراً (12-03: اللكوديشن فارغ رغم الربط).
         if (cur) {
-          if (!marketers) { cur.sales = r.all; cur.cond = r.liq; }
+          if (!marketers) { cur.sales = r.all; cur.cond = r.liq; cur.tq = r.tq; cur.aq = r.aq; }
           cur.id = cur.id ?? r.id; cur.u = r.u; cur.active = r.active; cur.company = r.co || cur.company;
         }
-        else row.reps.push({ key: `u${r.u}`, id: r.id, u: r.u, name: r.name, company: r.co, sales: marketers ? null : r.all, cond: marketers ? null : r.liq, active: r.active });
+        else row.reps.push({ key: `u${r.u}`, id: r.id, u: r.u, name: r.name, company: r.co, sales: marketers ? null : r.all, cond: marketers ? null : r.liq, active: r.active, ...(marketers ? {} : { tq: r.tq, aq: r.aq }) });
       }
     }
     // المندوب المشترك «deva + osel» كما في فريقه — حتى لو ظهر في محافظة أخرى خارج فريقه
@@ -893,6 +895,13 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
       return marketersOnly || c.total !== 0 || c.cond !== 0 || !!n?.leader || (n?.reps.length ?? 0) > 0;
     });
   }, [list, teams, cells, nameRows, marketersOnly]);
+
+  // تحقيق التارگت لمجموعة مندوبين (صف واحد، فريق محافظة، أو الكل)؛ null = لا تارگت محدد في الفترة
+  const achOf = (rs: NameRep[]) => {
+    const tq = rs.reduce((a, r) => a + (r.tq ?? 0), 0);
+    return tq > 0 ? { tq, aq: rs.reduce((a, r) => a + (r.tq ? r.aq ?? 0 : 0), 0) } : null;
+  };
+  const allShownReps = () => nameList.flatMap(c => nameRows.get(norm(c.name))?.reps ?? []);
 
   // عدد المندوبين في البطاقة: بعد جلب الفرق يطابق الأسماء الظاهرة في الجدول
   const namesRepCount = useMemo(() => {
@@ -996,16 +1005,17 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
       wb.Workbook = { Views: [{ RTL: true }] };
 
       // 1) المحافظات والمندوبين كما في الجدول
-      const s1: any[][] = [['المحافظة', 'التيم ليدر', 'السطر', repHead, 'الشركة', 'الحالة', `المبيع (${cur})`, ...(hasCond ? [`اللكوديشن (${cur})`, 'نسبة اللكوديشن %'] : []), 'ملاحظة']];
+      const ach = (rs: NameRep[]) => { const a = achOf(rs); return a ? pct(a.aq, a.tq) : null; };
+      const s1: any[][] = [['المحافظة', 'التيم ليدر', 'السطر', repHead, 'الشركة', 'الحالة', `المبيع (${cur})`, ...(hasCond ? [`اللكوديشن (${cur})`, marketers ? 'نسبة اللكوديشن %' : 'تحقيق التارگت %'] : []), 'ملاحظة']];
       for (const c of nameList) {
         const n = nameRows.get(norm(c.name));
         const leader = n?.leader?.name ?? '';
-        s1.push([c.name, leader, 'مجموع المحافظة', '', '', '', toNum(c.total), ...(hasCond ? [toNum(c.cond), pct(c.cond, c.total)] : []), '']);
+        s1.push([c.name, leader, 'مجموع المحافظة', '', '', '', toNum(c.total), ...(hasCond ? [toNum(c.cond), marketers ? pct(c.cond, c.total) : ach(n?.reps ?? [])] : []), '']);
         for (const r of n?.reps ?? []) {
-          s1.push([c.name, leader, repHead, r.name, r.company || '', r.active ? 'نشط' : 'غير نشط', toNum(r.sales), ...(hasCond ? [r.cond ? toNum(r.cond) : null, r.sales && r.cond ? pct(r.cond, r.sales) : null] : []), repNotes[r.key] ?? '']);
+          s1.push([c.name, leader, repHead, r.name, r.company || '', r.active ? 'نشط' : 'غير نشط', toNum(r.sales), ...(hasCond ? [r.cond ? toNum(r.cond) : null, marketers ? (r.sales && r.cond ? pct(r.cond, r.sales) : null) : ach([r])] : []), repNotes[r.key] ?? '']);
         }
       }
-      s1.push(['المجموع', '', '', '', '', '', toNum(totals.value), ...(hasCond ? [toNum(totals.cond), pct(totals.cond, totals.value)] : []), '']);
+      s1.push(['المجموع', '', '', '', '', '', toNum(totals.value), ...(hasCond ? [toNum(totals.cond), marketers ? pct(totals.cond, totals.value) : ach(allShownReps())] : []), '']);
       XLSX.utils.book_append_sheet(wb, sheet(s1, [14, 20, 16, 24, 16, 10, 18, ...(hasCond ? [18, 14] : []), 30], {
         nums: hasCond ? [6, 7] : [6], pcts: hasCond ? [8] : [], groupCol: 0, strong: r => r[2] === 'مجموع المحافظة', totalLast: true,
       }), 'المحافظات والمندوبين');
@@ -1078,7 +1088,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
 
   const pickProvince = (name: string) => { setSel(name); setDirProvince(name); setDirRepUserId(null); setTeamsOpen(true); };
   const openRepItems = (repUserId: number, province: string) => { setDirProvince(province); setDirRepUserId(repUserId); setTeamsOpen(true); };
-  const dirKey = `t6|${tok}|${ownTeamId ?? ''}|${fileKey}|${monthKey}`;
+  const dirKey = `t8|${tok}|${ownTeamId ?? ''}|${fileKey}|${monthKey}`;
   const openBaghdad = () => { setBgOpen(true); setBgSide(null); setBgArea(null); setHover(null); };
 
   // أجزاء مشتركة بين جدول مقارنة الخريطة وجدول الأسماء
@@ -1330,6 +1340,14 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     const valColor = (v: number | null) => (v != null && v < 0 ? '#be123c' : undefined);
     const dash = <span style={{ color: '#cbd5e1' }}>—</span>;
     const pctTag = (p: number) => <span style={{ fontSize: 11, fontWeight: 600, color: '#64748b', marginInlineEnd: 6 }}>{pctTxt(p)}</span>;
+    // العلميون: النسبة = تحقيق التارگت (طلب 2026-12-24)؛ المسوقون: اللكوديشن من المبيع كما كانت
+    const achTag = (rs: NameRep[]) => {
+      const a = achOf(rs);
+      if (!a) return null;
+      const p = pctOf(a.aq, a.tq);
+      const nf = (n: number) => Math.round(n).toLocaleString('en-US');
+      return <span title={`تحقيق التارگت: ${nf(a.aq)} من ${nf(a.tq)} قطعة`} style={{ fontSize: 11, fontWeight: 700, color: p >= 100 ? '#0f766e' : '#64748b', marginInlineEnd: 6 }}>{pctTxt(p)}</span>;
+    };
     return (
       <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 10 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 6, minHeight: 22 }}>
@@ -1401,9 +1419,10 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                         <td style={{ ...num, ...lead, fontWeight: 800, color: valColor(c.total) ?? '#111827' }}>{hideLeadNums ? null : c.total !== 0 ? fmtVal(c.total) : dash}</td>
                         {hasCond && (
                           <td style={{ ...num, ...lead, fontWeight: 800, color: valColor(c.cond) ?? '#111827' }}>
-                            {hideLeadNums ? null : c.cond !== 0
-                              ? <>{c.total > 0 && pctTag(pctOf(c.cond, c.total))}{fmtVal(c.cond)}</>
-                              : dash}
+                            {hideLeadNums ? null : <>
+                              {marketers ? c.cond !== 0 && c.total > 0 && pctTag(pctOf(c.cond, c.total)) : achTag(n?.reps ?? [])}
+                              {c.cond !== 0 ? fmtVal(c.cond) : dash}
+                            </>}
                           </td>
                         )}
                       </tr>
@@ -1428,7 +1447,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                             {/* الشركات أفقياً في سطر واحد ومحاذاة واحدة لكل المندوبين */}
                             {showCompany && <td style={{ ...cell, whiteSpace: 'nowrap', fontSize: isMobile ? 14 : 12, fontWeight: isMobile ? 700 : 600, color: '#475569' }}>{r.company || dash}</td>}
                             <td style={{ ...num, ...sep, paddingTop: 4, paddingBottom: 4, color: valColor(r.sales) ?? (isMobile ? '#0f172a' : '#334155') }}>{/* المسوق: رقمه في عمود اللكوديشن وحده (طلب 2026-12-16) */}{marketers && hasCond ? null : r.sales ? fmtVal(r.sales) : dash}</td>
-                            {hasCond && <td style={{ ...num, ...sep, paddingTop: 4, paddingBottom: 4, color: valColor(r.cond) ?? (isMobile ? '#0f172a' : '#334155') }}>{r.cond ? fmtVal(r.cond) : dash}</td>}
+                            {hasCond && <td style={{ ...num, ...sep, paddingTop: 4, paddingBottom: 4, color: valColor(r.cond) ?? (isMobile ? '#0f172a' : '#334155') }}>{!marketers && achTag([r])}{r.cond ? fmtVal(r.cond) : dash}</td>}
                           </tr>
                         );
                       })}
@@ -1482,7 +1501,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                 <tr>
                   <td colSpan={showCompany ? 3 : 2} style={foot}>المجموع</td>
                   <td style={{ ...num, ...foot }}>{totals.value !== 0 ? fmtVal(totals.value) : dash}</td>
-                  {hasCond && <td style={{ ...num, ...foot }}>{totals.value > 0 && pctTag(pctOf(totals.cond, totals.value))}{fmtVal(totals.cond)}</td>}
+                  {hasCond && <td style={{ ...num, ...foot }}>{marketers ? totals.value > 0 && pctTag(pctOf(totals.cond, totals.value)) : achTag(allShownReps())}{fmtVal(totals.cond)}</td>}
                 </tr>
               </tfoot>
             </table>
