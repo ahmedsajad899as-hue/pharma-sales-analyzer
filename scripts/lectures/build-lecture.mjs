@@ -35,7 +35,8 @@ const spared = new Set();
 async function speak(text) {
   const main = path.join(cache, `${idOf(MODEL, text)}.pcm`);
   if (fs.existsSync(main) || !SPARE) return speakWith(MODEL, text);
-  if (!dayOver) {
+  // تسجيل احتياطي موجود = سُمع ودُقّق، فلا نستبدله بتسجيل جديد لم يُدقَّق
+  if (!dayOver && !fs.existsSync(path.join(cache, `${idOf(SPARE, text)}.pcm`))) {
     try { return await speakWith(MODEL, text); }
     catch (e) { if (!/per day/i.test(e.message)) throw e; dayOver = true; }
   }
