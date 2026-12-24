@@ -30,8 +30,8 @@ const AUDIO_DAYS = 30;
 const MANAGER_ROLES = new Set(['admin', 'manager', 'company_manager', 'office_manager', 'office_hr', 'office_employee', 'product_manager', 'supervisor', 'team_leader']);
 const BAGHDAD_MS = 3 * 3600_000;
 
-const bad = (msg, code = 400) => new AppError(msg, code, 'ROLEPLAY');
-const int = (v) => { const n = Number.parseInt(v, 10); return Number.isInteger(n) ? n : null; };
+export const bad = (msg, code = 400) => new AppError(msg, code, 'ROLEPLAY');
+export const int = (v) => { const n = Number.parseInt(v, 10); return Number.isInteger(n) ? n : null; };
 
 /** المستخدم الحالي مع التحقق من الميزة والدور — يُستدعى في كل مسار. */
 export async function loadActor(userId) {
@@ -45,7 +45,7 @@ export async function loadActor(userId) {
   }
   return { ...u, isManager };
 }
-const needManager = (u) => { if (!u.isManager) throw bad('هذه العملية للمدراء فقط.', 403); };
+export const needManager = (u) => { if (!u.isManager) throw bad('هذه العملية للمدراء فقط.', 403); };
 
 // ── الايتمات والبطاقات ───────────────────────────────────────────────────────
 const ITEM_SELECT = {
@@ -55,7 +55,7 @@ const ITEM_SELECT = {
 const shapeItem = ({ scientificCompany, ...i }) => ({ ...i, company: scientificCompany?.name ?? null });
 const CATALOG = { isTemp: false, scientificCompanyId: { not: null } };
 
-async function itemsWhere(u) {
+export async function itemsWhere(u) {
   if (u.isManager) return itemWhere(await resolveScope(u));
   // المندوب بلا تحديد ايتمات = ايتمات مديره (قاعدة ثابتة، داخل resolveSciRepItemIds)
   // resolveSciRepItemIds تُرجع { itemIds, itemLinks } لا مصفوفة — تمريرها كما هي كسر صفحة كل مندوب مرتبط (12-22)
@@ -71,14 +71,14 @@ async function loadItem(u, itemId) {
   return shapeItem(item);
 }
 
-const names = async (ids) => {
+export const names = async (ids) => {
   const list = [...new Set(ids.filter(Boolean))];
   if (!list.length) return new Map();
   const rows = await prisma.user.findMany({ where: { id: { in: list } }, select: { id: true, displayName: true, username: true } });
   return new Map(rows.map(r => [r.id, r.displayName || r.username]));
 };
 
-const dayStart = () => new Date(Math.floor((Date.now() + BAGHDAD_MS) / 86400_000) * 86400_000 - BAGHDAD_MS);
+export const dayStart = () => new Date(Math.floor((Date.now() + BAGHDAD_MS) / 86400_000) * 86400_000 - BAGHDAD_MS);
 const usedToday = (userId) => prisma.roleplaySession.count({
   where: { userId, examId: null, status: { not: 'failed' }, createdAt: { gte: dayStart() } },
 });
@@ -368,7 +368,7 @@ async function evaluate(id) {
 
 // ── العرض ─────────────────────────────────────────────────────────────────────
 /** مندوبو المدير العلميون (بلا المسوّقين). */
-async function teamReps(u) {
+export async function teamReps(u) {
   const roster = await getManagerRoster(u);
   const rows = await prisma.user.findMany({
     where: { id: { in: roster.reps.map(r => r.userId) }, isActive: true, role: 'scientific_rep', NOT: { linkedRep: { is: { repKind: 'pharmacy' } } } },

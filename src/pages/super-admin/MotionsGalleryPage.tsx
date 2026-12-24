@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from 'react';
 import PharmacyNetLoader, { MapScene, LOADER_CSS } from '../../components/PharmacyNetLoader';
 import PharmacyNetTubes, { TUBES_CSS } from '../../components/PharmacyNetTubes';
 import { DoctorOrb } from '../../components/roleplay/VisitStage';
+import LectureDemo from '../../components/roleplay/lecture/LectureDemo';
 import '../RoleplayPage.css';
 import { SalesCoverageView } from '../../components/SalesCoverageStrip';
 import LoadingTrack, { type LoadStep } from '../../components/LoadingTrack';
@@ -68,6 +69,31 @@ const MOTIONS: Motion[] = [
     file: 'src/components/SalesCoverageStrip.tsx',
     render: () => <SalesCoverageView bySource={{ office: { first: '2026-12-01', last: '2026-12-21' }, mercato: { first: '2026-12-01', last: '2026-12-23' } }} />,
     loops: false, autoMs: 6000, wide: true,
+  },
+  {
+    id: 'lx-trainer', title: 'مدرّب المحاضرات «يوسف»',
+    where: 'محاكاة الزيارة ← المحاضرات: وضعياته ورمشه وتنفّسه (وفمه يتبع الصوت أثناء المحاضرة)',
+    file: 'src/components/roleplay/lecture/Trainer.tsx', render: () => <LectureDemo kind="trainer" />, loops: true,
+  },
+  {
+    id: 'lx-factory', title: 'معمل الوجع',
+    where: 'محاضرة Potafast، الفصل الثاني: المعمل يرسل رسائل الوجع للدماغ ثم يطفئه الدواء',
+    file: 'src/components/roleplay/lecture/Scenes.tsx', render: () => <LectureDemo kind="factory" />, loops: true,
+  },
+  {
+    id: 'lx-race', title: 'سباق الكيس والحبة',
+    where: 'محاضرة Potafast، الفصل الثالث: التفتت والذوبان والامتصاص حتى الدم',
+    file: 'src/components/roleplay/lecture/Scenes.tsx', render: () => <LectureDemo kind="race" />, loops: true,
+  },
+  {
+    id: 'lx-shield', title: 'البودي گارد وحامض المعدة',
+    where: 'محاضرة Potafast، الفصل الرابع: الدواء يتكتل بالحامض، ثم يحميه الـ bicarbonate',
+    file: 'src/components/roleplay/lecture/Scenes.tsx', render: () => <LectureDemo kind="shield" />, loops: true,
+  },
+  {
+    id: 'lx-dots', title: 'نقاط العلبة: من الوجع للراحة',
+    where: 'خلفية المحاضرة: تصغر وتخضرّ مع تقدّم المندوب، وتنبض مع صوت المدرّب',
+    file: 'src/components/roleplay/lecture/DotField.tsx', render: () => <LectureDemo kind="dots" />, loops: true,
   },
   {
     id: 'splash', title: 'شاشة الافتتاح ثلاثية الأبعاد',

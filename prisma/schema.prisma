@@ -4464,3 +4464,47 @@ model RoleplaySession {
   @@index([examId])
   @@map("roleplay_sessions")
 }
+
+// «المحاضرة الحيّة» — نصها وصوتها ملفات (server/modules/roleplay/lectures)، وهنا النشر والنتائج فقط
+model RoleplayLecture {
+  key           String    @id
+  publishedAt   DateTime? // فارغ = يراها المدراء فقط
+  publishedById Int?
+
+  @@map("roleplay_lectures")
+}
+
+model RoleplayLectureRun {
+  id         Int       @id @default(autoincrement())
+  key        String
+  userId     Int
+  chapter    Int       @default(0) // آخر فصل وصله
+  answers    Json
+  quizScore  Int       @default(0)
+  pitch      Json? // أفضل محاولة في «عشرين ثانية» — cleanPitch()
+  pitchTries Int       @default(0)
+  score      Int? // 0-100 عند الإكمال
+  seconds    Int       @default(0)
+  doneAt     DateTime?
+  createdAt  DateTime  @default(now())
+  updatedAt  DateTime  @updatedAt
+
+  @@index([userId, key])
+  @@map("roleplay_lecture_runs")
+}
+
+model RoleplayLectureQuestion {
+  id        Int      @id @default(autoincrement())
+  key       String
+  runId     Int
+  userId    Int
+  chapter   Int      @default(0)
+  question  String
+  answer    String
+  known     Boolean  @default(true) // false = الجواب ليس في المرجع، يظهر للمدير أولاً
+  createdAt DateTime @default(now())
+
+  @@index([userId, createdAt])
+  @@index([key, known])
+  @@map("roleplay_lecture_questions")
+}

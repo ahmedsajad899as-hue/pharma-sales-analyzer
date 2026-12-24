@@ -7,6 +7,7 @@ import VisitStage from '../components/roleplay/VisitStage';
 import VisitReport, { SessionList } from '../components/roleplay/VisitReport';
 import { CardView, CardsTab } from '../components/roleplay/CardEditor';
 import { ExamsTab, TeamTab } from '../components/roleplay/TeamTabs';
+import LecturesTab from '../components/roleplay/lecture/LecturesTab';
 import { VisitFields, type VisitForm } from '../components/roleplay/VisitFields';
 import { ErrorNote, ScoreBadge, fmtDate, useRoleplayApi, type Boot, type MyExam, type RpItem, type SessionFull, type SessionRow, type Started } from '../components/roleplay/shared';
 import './RoleplayPage.css';
@@ -16,7 +17,7 @@ import './RoleplayPage.css';
 // ثم يأخذ تقييماً مفصّلاً. المدير يكتب بطاقات الايتمات، يرسل اختبارات، ويرى نتائج فريقه.
 // ════════════════════════════════════════════════════════════════════════════
 
-type Tab = 'train' | 'mine' | 'cards' | 'team' | 'exams';
+type Tab = 'lectures' | 'train' | 'mine' | 'cards' | 'team' | 'exams';
 const PREF = 'roleplay_visit_prefs';
 const loadPrefs = (): Partial<VisitForm> => { try { return JSON.parse(localStorage.getItem(PREF) || '{}'); } catch { return {}; } };
 
@@ -75,12 +76,17 @@ export default function RoleplayPage() {
   const open = (id: number) => setReport({ id });
   const left = boot ? Math.max(0, boot.limit.max - boot.limit.used) : 0;
   const tabs: [Tab, string][] = boot?.isManager
-    ? [['train', 'تدريب'], ['team', 'نتائج الفريق'], ['exams', 'الاختبارات'], ['cards', 'البطاقات العلمية'], ['mine', 'زياراتي']]
-    : [['train', 'تدريب'], ['mine', 'زياراتي'], ['cards', 'ادرس الايتم']];
+    ? [['train', 'تدريب'], ['lectures', 'المحاضرات'], ['team', 'نتائج الفريق'], ['exams', 'الاختبارات'], ['cards', 'البطاقات العلمية'], ['mine', 'زياراتي']]
+    : [['train', 'تدريب'], ['lectures', 'المحاضرات'], ['mine', 'زياراتي'], ['cards', 'ادرس الايتم']];
 
   let body = null;
   if (!boot || !form) body = error ? null : <div className="rp-loading"><span className="rp-spin" /></div>;
   else if (report) body = <VisitReport id={report.id} initial={report.data} boot={boot} onBack={() => { setReport(null); }} />;
+  else if (tab === 'lectures') body = <LecturesTab isManager={boot.isManager} call={call} onPractice={(itemId) => {
+    // من نهاية المحاضرة إلى طبيب عن نفس الايتم (إن كانت له بطاقة علمية)
+    if (boot.items.some(i => i.id === itemId && i.ready)) setForm(f => f && { ...f, itemId });
+    openTab('train');
+  }} />;
   else if (tab === 'cards') body = card
     ? <CardView key={card.id} item={card} isManager={boot.isManager} onBack={() => setCard(null)} onSaved={() => void load()} />
     : <CardsTab boot={boot} onOpen={setCard} />;

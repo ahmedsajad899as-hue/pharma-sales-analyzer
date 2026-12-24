@@ -27,6 +27,7 @@ const IGNORED = new Set([
   'RepFieldSurveyEntry', 'RepFieldSurveyConfirmation', 'RepSurveyNotSame', 'RegisteredClient', 'RegisteredClientRef', 'RegisteredClientName',
   'RegisteredClientLog', 'RegisteredDoctor', 'RegisteredDoctorRef',
   'RoleplayCard', 'RoleplayExam', 'RoleplayExamRep', 'RoleplaySession',
+  'RoleplayLecture', 'RoleplayLectureRun', 'RoleplayLectureQuestion',
   'SurveyAIAnalysis', 'SurveyExport', 'FilterPreset', 'YazenMatchRun', 'AiModelSetting',
 ]);
 const WRITE_ACTIONS = new Set([
