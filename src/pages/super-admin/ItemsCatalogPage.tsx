@@ -12,8 +12,10 @@ interface DupPair {
   a: { id: number; name: string; price: number | null; sales: number };
   b: { id: number; name: string; price: number | null; sales: number };
 }
-interface ReviewItem { id: number; name: string; userName: string | null; salesCount: number; confidence: string; suggestions: { id: number; name: string; sim: number }[]; companyId?: number; companyName?: string }
+interface ReviewItem { id: number; name: string; fileCompany?: string | null; userName: string | null; salesCount: number; confidence: string; suggestions: { id: number; name: string; sim: number }[]; companyId?: number; companyName?: string }
 interface CompanyAliasRow { id: number; fromKey?: string; fromName: string; companyId: number; officeId?: number; createdAt?: string }
+
+interface LinkTarget { id: number; name: string; companyId: number; companyName: string }
 
 type Tab = 'catalog' | 'aliases' | 'review' | 'import' | 'names';
 
@@ -55,6 +57,40 @@ const CONF_META: Record<string, { label: string; color: string; bg: string }> = 
   none:   { label: 'جديد',         color: '#64748b', bg: '#f1f5f9' },
 };
 
+// ── نافذة «ربط بايتم آخر»: كل ايتمات كل الشركات مع بحث بالاسم أو الشركة ──
+function LinkItemModal({ item, targets, busy, onPick, onClose }: {
+  item: ReviewItem; targets: LinkTarget[] | null; busy: boolean;
+  onPick: (t: LinkTarget) => void; onClose: () => void;
+}) {
+  const [q, setQ] = useState('');
+  const words = q.toLowerCase().split(/\s+/).filter(Boolean);
+  const list = (targets || []).filter(t => {
+    const hay = `${t.name} ${t.companyName}`.toLowerCase();
+    return words.every(w => hay.includes(w));
+  });
+  return (
+    <Modal title={`🔗 ربط «${item.name}» بايتم آخر`} onClose={onClose}>
+      <input autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="🔍 اكتب اسم الايتم أو الشركة…"
+        style={{ width: '100%', boxSizing: 'border-box', padding: '10px 12px', borderRadius: 8, border: '1.5px solid #c7d2fe', fontSize: 14, outline: 'none', fontFamily: 'inherit' }} />
+      <div style={{ fontSize: 11.5, color: '#94a3b8', margin: '8px 2px' }}>
+        {targets === null ? 'جارٍ التحميل…' : `${list.length} ايتم`}
+      </div>
+      <div style={{ maxHeight: '50vh', overflowY: 'auto', border: '1px solid #e8edf5', borderRadius: 10 }}>
+        {list.map(t => (
+          <button key={t.id} disabled={busy} onClick={() => onPick(t)}
+            style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, width: '100%', padding: '10px 12px', border: 'none', borderBottom: '1px solid #f1f5f9', background: '#fff', cursor: 'pointer', fontFamily: 'inherit', textAlign: 'right' }}>
+            <span dir="auto" style={{ fontSize: 13.5, fontWeight: 700, color: '#1e293b' }}>{t.name}</span>
+            <span dir="auto" style={{ fontSize: 11.5, color: '#64748b', flexShrink: 0 }}>🏢 {t.companyName}</span>
+          </button>
+        ))}
+        {targets !== null && list.length === 0 && (
+          <div style={{ padding: 20, textAlign: 'center', color: '#94a3b8', fontSize: 13 }}>لا يوجد ايتم بهذا الاسم</div>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
 export default function ItemsCatalogPage({ defaultAll = false }: { defaultAll?: boolean }) {
   const { token } = useSuperAdmin();
   const H = useCallback(() => ({ Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }), [token]);
@@ -70,6 +106,18 @@ export default function ItemsCatalogPage({ defaultAll = false }: { defaultAll?: 
   const [items, setItems]     = useState<Item[]>([]);
   const [aliases, setAliases] = useState<Alias[]>([]);
   const [review, setReview]   = useState<ReviewItem[]>([]);
+  // نافذة الربط: تُجلب ايتمات كل الشركات عند كل فتح كي تشمل ما أُضيف للتو
+  const [linkItem, setLinkItem] = useState<ReviewItem | null>(null);
+  const [linkTargets, setLinkTargets] = useState<LinkTarget[] | null>(null);
+  const openLink = async (r: ReviewItem) => {
+    setLinkItem(r); setLinkTargets(null); setErr('');
+    try {
+      const res = await fetch('/api/sa/companies/all-items', { headers: H() });
+      const d = await res.json();
+      if (!res.ok || !Array.isArray(d.data)) throw new Error();
+      setLinkTargets(d.data);
+    } catch { setLinkItem(null); setErr('تعذّر تحميل قائمة الايتمات'); }
+  };
 
   // ── دليل الأسماء (تبويب 'names') — مجمّع عبر كل الشركات دائماً، بمعزل عن
   // قائمة الشركة المنسدلة (متل تبويب الاستيراد الشامل، يتجاهلها كلياً) ──
@@ -802,14 +850,16 @@ export default function ItemsCatalogPage({ defaultAll = false }: { defaultAll?: 
               {filteredReview.map(r => {
                 const cm = CONF_META[r.confidence] || CONF_META.none;
                 const rCompanyId = r.companyId ?? (companyId as number);
-                const companyItems = r.companyId ? items.filter(i => i.companyId === r.companyId) : items;
                 return (
                   <div key={r.id} style={{ border: '1px solid #e8edf5', borderRadius: 12, padding: 14, background: '#fff' }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 10 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 4 }}>
                       <span style={{ fontWeight: 800, fontSize: 15, color: '#1e293b' }}>{r.name}</span>
                       <span style={{ fontSize: 11, fontWeight: 700, color: cm.color, background: cm.bg, padding: '2px 10px', borderRadius: 20 }}>{cm.label}</span>
                       {r.salesCount > 0 && <span style={{ fontSize: 11, color: '#64748b' }}>📊 {r.salesCount} مبيعة</span>}
                       {r.userName && <span style={{ fontSize: 11, color: '#94a3b8' }}>👤 {r.userName}</span>}
+                    </div>
+                    <div style={{ fontSize: 12.5, fontWeight: 700, color: r.fileCompany ? '#4338ca' : '#94a3b8', marginBottom: 10 }}>
+                      🏢 {r.fileCompany ? <>الشركة في الملف: <bdi>{r.fileCompany}</bdi></> : 'الشركة غير مذكورة في الملف'}
                     </div>
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                       {/* اقتراحات الربط */}
@@ -819,12 +869,11 @@ export default function ItemsCatalogPage({ defaultAll = false }: { defaultAll?: 
                           🔗 ربط بـ {s.name}
                         </button>
                       ))}
-                      {/* ربط يدوي بأي ايتم من كتالوج نفس الشركة */}
-                      <select defaultValue="" onChange={e => { if (e.target.value) resolveReview(rCompanyId, r.id, 'link', parseInt(e.target.value)); }}
-                        style={{ padding: '6px 10px', borderRadius: 8, border: '1.5px solid #e2e8f0', fontSize: 12 }} disabled={busy || companyItems.length === 0}>
-                        <option value="">🔗 ربط بايتم آخر…</option>
-                        {companyItems.map(i => <option key={i.id} value={i.id}>{i.name}</option>)}
-                      </select>
+                      {/* ربط يدوي بأي ايتم من كتالوج أي شركة */}
+                      <button onClick={() => openLink(r)} disabled={busy}
+                        style={{ padding: '6px 10px', borderRadius: 8, border: '1.5px solid #e2e8f0', background: '#fff', color: '#334155', fontSize: 12, fontWeight: 700, cursor: 'pointer', fontFamily: 'inherit' }}>
+                        🔗 ربط بايتم آخر…
+                      </button>
                       <button onClick={() => resolveReview(rCompanyId, r.id, 'add')} disabled={busy} style={btnStyle('#059669', true)}>➕ إضافة للكتالوج</button>
                       {/* نقل مباشر لكتالوج شركة أخرى — يوفّر تبديل الشركة المعروضة ثم البحث عن الايتم */}
                       <select
@@ -854,6 +903,14 @@ export default function ItemsCatalogPage({ defaultAll = false }: { defaultAll?: 
                 );
               })}
               {filteredReview.length === 0 && <div style={{ color: '#94a3b8', padding: 24, textAlign: 'center' }}>لا توجد ايتمات بحاجة مراجعة 🎉</div>}
+              {linkItem && (
+                <LinkItemModal item={linkItem} targets={linkTargets} busy={busy} onClose={() => setLinkItem(null)}
+                  onPick={async t => {
+                    if (!confirm(`ربط «${linkItem.name}» بـ «${t.name}» (${t.companyName})؟\n\nتنتقل مبيعاته إليه، ويُطبَّق الربط على الملفات القادمة.`)) return;
+                    await resolveReview(linkItem.companyId ?? (companyId as number), linkItem.id, 'link', t.id, t.companyId);
+                    setLinkItem(null);
+                  }} />
+              )}
             </div>
           )}
           {/* ── استيراد شامل من إكسل ── */}

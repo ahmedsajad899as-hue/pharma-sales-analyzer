@@ -8,7 +8,7 @@ import {
   importCompanyItems, importCompanyItemsJson,
   getCompanyOrg,
   listCompanyAliases, createCompanyAlias, deleteCompanyAlias,
-  getReviewQueue, resolveReviewItem,
+  getReviewQueue, resolveReviewItem, listAllCatalogItems,
   getItemMergeSuggestions, mergeCatalogItems,
 } from './companies.controller.js';
 import { listCompanyNameAliases, createCompanyNameAlias, deleteCompanyNameAlias } from './company-name-alias.controller.js';
@@ -22,6 +22,7 @@ router.use(requireSuperAdmin);
 
 // Static routes first (must be before /:id)
 router.get('/all-lines',  getAllLines);
+router.get('/all-items',  listAllCatalogItems);
 router.get('/yazen-match/status', getYazenMatchStatus);
 router.post('/yazen-match/rerun', rerunYazenMatch);
 

@@ -59,6 +59,23 @@ export function normalizeItemKey(name) {
 }
 
 // ─── تحميل سياق الشركة (كتالوج + aliases) دفعةً واحدة ────────────────────────────
+const ALIAS_SELECT = {
+  fromKey: true, toItemId: true, toName: true,
+  toItem: { select: { id: true, name: true, scientificCompanyId: true, isTemp: true } },
+};
+
+/**
+ * قاعدة قد تشير لايتم في كتالوج شركة أخرى (ربط يدوي من طابور المراجعة). نضيف
+ * الهدف إلى catalogById وحده — فتعمل القاعدة عند الرفع القادم — دون إدخاله في
+ * catalog كي لا يدخل المطابقة الضبابية لشركة لا تخصّه.
+ */
+function addForeignAliasTargets(catalogById, aliasRows, ids) {
+  for (const { toItem: t } of aliasRows) {
+    if (!t || t.isTemp || !t.scientificCompanyId || ids.includes(t.scientificCompanyId)) continue;
+    if (!catalogById.has(t.id)) catalogById.set(t.id, { id: t.id, name: t.name, scientificCompanyId: t.scientificCompanyId });
+  }
+}
+
 /**
  * يحمّل كتالوج الشركة/الشركات وقواعد التوحيد مرة واحدة، لتفادي استعلامات متكرّرة
  * عند توحيد قائمة أسماء (وضع الدُّفعة). يُستحسن استدعاؤه مرة لكل طلب/رفع.
@@ -78,11 +95,12 @@ export async function loadCompanyContext(scientificCompanyIds = []) {
     }),
     prisma.itemMergeRule.findMany({
       where: { scientificCompanyId: { in: ids } },
-      select: { fromKey: true, toItemId: true, toName: true },
+      select: ALIAS_SELECT,
     }),
   ]);
 
   const catalogById = new Map(catalog.map(c => [c.id, c]));
+  addForeignAliasTargets(catalogById, aliasRows, ids);
   const aliasMap = new Map();
   for (const a of aliasRows) {
     if (!aliasMap.has(a.fromKey)) aliasMap.set(a.fromKey, { toItemId: a.toItemId, toName: a.toName });
@@ -160,7 +178,7 @@ export async function loadResolutionContext({ scientificCompanyIds = [], userId 
       ? prisma.item.findMany({ where: { userId, isTemp: false }, select: { id: true, name: true } })
       : Promise.resolve([]),
     ids.length > 0
-      ? prisma.itemMergeRule.findMany({ where: { scientificCompanyId: { in: ids } }, select: { fromKey: true, toItemId: true, toName: true } })
+      ? prisma.itemMergeRule.findMany({ where: { scientificCompanyId: { in: ids } }, select: ALIAS_SELECT })
       : Promise.resolve([]),
   ]);
 
@@ -173,6 +191,7 @@ export async function loadResolutionContext({ scientificCompanyIds = [], userId 
     catalog.push(it);
   }
   const catalogById = new Map(catalog.map(c => [c.id, c]));
+  addForeignAliasTargets(catalogById, aliasRows, ids);
   const aliasMap = new Map();
   for (const a of aliasRows) {
     if (!aliasMap.has(a.fromKey)) aliasMap.set(a.fromKey, { toItemId: a.toItemId, toName: a.toName });

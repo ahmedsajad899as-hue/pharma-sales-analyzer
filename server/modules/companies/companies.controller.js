@@ -4,6 +4,7 @@ import { normalizeItemKey, loadCompanyContext, resolveItemName } from '../../lib
 import { mergeItems } from '../sales/sales.repository.js';
 import { areSimilar, similarity } from '../../lib/fuzzyMatch.js';
 import { syncOfficeScopedUsersForOffice, autoAssignNewCatalogItems } from '../../lib/officeScope.js';
+import { companyNamesFromRows } from '../../lib/rawCompany.js';
 import { syncProvinceLeadersForOffice } from '../../lib/provinceScope.js';
 
 // ── List companies (optionally filtered by officeId) ──────────────────────
@@ -239,6 +240,18 @@ export async function deleteCompanyAlias(req, res) {
 // السوبر أدمن يقرّر: إضافة للكتالوج / ربط بموجود (alias) / حذف.
 // ════════════════════════════════════════════════════════════════════════════
 
+// ── كل ايتمات الكتالوج لكل الشركات — لقائمة «ربط بايتم آخر» ────────────────
+export async function listAllCatalogItems(req, res) {
+  const rows = await prisma.item.findMany({
+    where: { isTemp: false, scientificCompanyId: { not: null } },
+    select: { id: true, name: true, scientificCompanyId: true, scientificCompany: { select: { name: true } } },
+    orderBy: { name: 'asc' },
+  });
+  res.json({ success: true, data: rows.map(i => ({
+    id: i.id, name: i.name, companyId: i.scientificCompanyId, companyName: i.scientificCompany?.name ?? '',
+  })) });
+}
+
 // ── List unmatched temp items for a company (with resolver suggestions) ────
 export async function getReviewQueue(req, res) {
   const companyId = parseInt(req.params.id);
@@ -251,6 +264,7 @@ export async function getReviewQueue(req, res) {
     select: {
       id: true, name: true, userId: true,
       user: { select: { displayName: true, username: true } },
+      company: { select: { name: true } },
       _count: { select: { sales: true } },
     },
     orderBy: { name: 'asc' },
@@ -260,7 +274,14 @@ export async function getReviewQueue(req, res) {
   const ctx = await loadCompanyContext([companyId]);
   const data = await Promise.all(temps.map(async t => {
     const r = await resolveItemName(t.name, ctx);
+    // اسم الشركة كما ورد في الملف المرفوع — عيّنة صفوف تكفي، والاحتياطي هو
+    // الشركة التي ربطها الرفع بالايتم (Item.company)
+    const rows = await prisma.sale.findMany({
+      where: { itemId: t.id, rawData: { not: null } }, select: { rawData: true }, take: 20,
+    });
+    const fileCompanies = companyNamesFromRows(rows.map(x => x.rawData));
     return {
+      fileCompany: fileCompanies.join(' / ') || t.company?.name || null,
       id: t.id, name: t.name, userId: t.userId,
       userName: t.user?.displayName || t.user?.username || null,
       salesCount: t._count?.sales ?? 0,
@@ -311,8 +332,8 @@ export async function resolveReviewItem(req, res) {
   // المؤقت يُنشأ بمفتاح (الاسم + userId)، فكل مندوب رفع نفس الاسم غير المعروف
   // يحصل على صفّه الخاص بطابور المراجعة. بدون هذا التنظيف، حلّ نسخة مندوب واحد
   // لا يمسح نسخ البقية، فيبدو الايتم وكأنه "يتكرر" رغم أنه دُمج فعلاً.
-  const mergeSiblingTemps = async (fromKey, toItem) => {
-    const userRows = await prisma.userCompanyAssignment.findMany({ where: { companyId: destCompanyId }, select: { userId: true } });
+  const mergeSiblingTemps = async (fromKey, toItem, scopeIds = [destCompanyId]) => {
+    const userRows = await prisma.userCompanyAssignment.findMany({ where: { companyId: { in: scopeIds } }, select: { userId: true } });
     const userIds = userRows.map(r => r.userId);
     if (userIds.length === 0) return;
     const siblings = await prisma.item.findMany({
@@ -333,7 +354,10 @@ export async function resolveReviewItem(req, res) {
     if (!target || target.id === temp.id) return res.status(400).json({ error: 'الهدف غير صالح' });
     await mergeItems(temp.id, target.id);   // نُبقي الكتالوج
     await rememberAlias(target);
-    await mergeSiblingTemps(normalizeItemKey(temp.name), target);
+    // الهدف في شركة أخرى: تُحفظ القاعدة لشركة الايتم أيضاً، وإلا عاد الاسم
+    // للطابور مع كل رفع من مستخدم لا يرتبط بشركة الهدف.
+    if (destCompanyId !== companyId) await rememberAlias(target, companyId);
+    await mergeSiblingTemps(normalizeItemKey(temp.name), target, [...new Set([destCompanyId, companyId])]);
     return res.json({ success: true, action: 'link' });
   }
 
