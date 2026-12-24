@@ -3,6 +3,7 @@ import PharmacyNetLoader, { MapScene, LOADER_CSS } from '../../components/Pharma
 import PharmacyNetTubes, { TUBES_CSS } from '../../components/PharmacyNetTubes';
 import { DoctorOrb } from '../../components/roleplay/VisitStage';
 import '../RoleplayPage.css';
+import { SalesCoverageView } from '../../components/SalesCoverageStrip';
 import LoadingTrack, { type LoadStep } from '../../components/LoadingTrack';
 import { UI } from './OfficesPage';
 import { Toggle, ghost } from './saKit';
@@ -60,6 +61,13 @@ const MOTIONS: Motion[] = [
     file: 'src/components/roleplay/VisitStage.tsx',
     render: () => <div style={{ display: 'grid', placeItems: 'center', padding: 60, background: '#0f1e35', borderRadius: 12 }}><DoctorOrb gender="male" levels={fakeTalk} /></div>,
     loops: true,
+  },
+  {
+    id: 'sales-coverage', title: 'المبيع مرفوع لغاية…',
+    where: 'التقارير — ورقة تقويم بآخر يوم مبيع مرفوع وشريط أيام الشهر يمتلئ حتى ذلك اليوم',
+    file: 'src/components/SalesCoverageStrip.tsx',
+    render: () => <SalesCoverageView bySource={{ office: { first: '2026-12-01', last: '2026-12-21' }, mercato: { first: '2026-12-01', last: '2026-12-21' }, condition: { first: '2026-12-01', last: '2026-12-23' } }} />,
+    loops: false, autoMs: 6000, wide: true,
   },
   {
     id: 'splash', title: 'شاشة الافتتاح ثلاثية الأبعاد',

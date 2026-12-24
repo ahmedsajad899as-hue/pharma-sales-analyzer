@@ -16,6 +16,7 @@ import SourceLinesModal from '../components/SourceLinesModal';
 import { useExternalRepLinks, ExternalLinkMark } from '../components/ExternalLinkMark';
 import RepLinkPrompt from '../components/RepLinkPrompt';
 import { useRepPeriods, periodName, startsAfter, RepPeriodNote, type RepPeriod } from '../components/RepPeriods';
+import SalesCoverageStrip from '../components/SalesCoverageStrip';
 import MonthChips, { useSalesMonths, monthDateRange, MONTH_CUSTOM } from '../components/MonthChips';
 
 /* Normalise Arabic area/name text so spelling variants collapse: unify alef/teh-marbuta,
@@ -4847,6 +4848,8 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
           </div>
 
         </div>
+        {/* آخر يوم مبيع مرفوع ضمن الفترة المختارة */}
+        <SalesCoverageStrip fileIds={monthFileIds} token={token} month={selMonth} fromDate={fromDate} toDate={toDate} ready={monthsReady} />
         {/* شركات/أقسام ثم مندوبوها — بعرض البطاقة كاملاً: لكل تيم ليدر سطران فقط لمندوبيه */}
         {mode === 'scientific' && (() => {
           const groups = groupRepsByTeam(sciReps).filter(g => g.company);
@@ -4959,6 +4962,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                 <button key={c} type="button" onClick={() => setFileCurrencyMode(c)} style={{ padding: '5px 14px', border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 700, background: fileCurrencyMode === c ? '#0f172a' : 'transparent', color: fileCurrencyMode === c ? '#fff' : '#475569' }}>{c === 'IQD' ? 'د.ع' : '$'}</button>
               ))}
             </div>
+            <SalesCoverageStrip fileIds={activeFileIds} token={token} month={selMonth} fromDate={fromDate} toDate={toDate} ready={monthsReady} />
           </div>
           {provCondMsg && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '10px 0 0', padding: '8px 12px', borderRadius: 10, background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#065f46', fontSize: 13, fontWeight: 600 }}>

@@ -587,7 +587,8 @@ export async function getSalesMonths(req, res, next) {
 /**
  * GET /api/sales/date-range?fileIds=1,2&month=2026-12  (أو startDate/endDate)
  * أول وآخر يوم فيه مبيع مرفوع داخل الملفات المفعّلة ضمن الفترة — «المبيع من 1-12 إلى 10-12»
- * في «مندوبين المحافظات». bySource: أول/آخر يوم لكل مصدر (المكتب / ميركاتو / اللكوديشن).
+ * في شريط صفحة التقارير (SalesCoverageStrip). المبيع فقط بلا إرجاعات، ولا يتجاوز اليوم:
+ * تاريخ مستقبلي (خطأ إدخال أو صف سُجّل بآخر الشهر) ليس «آخر يوم مرفوع». bySource: أول/آخر يوم لكل مصدر (المكتب / ميركاتو / اللكوديشن).
  */
 export async function getSalesDateRange(req, res, next) {
   try {
@@ -602,9 +603,9 @@ export async function getSalesDateRange(req, res, next) {
     const ed = req.query.endDate ? new Date(String(req.query.endDate)) : null;
     if (!range && sd && !isNaN(sd) && ed && !isNaN(ed)) range = { startDate: sd, endDate: new Date(ed.getTime() + 86400000 - 1) };
     const from = range && range.startDate > UNDATED_CUTOFF ? range.startDate : UNDATED_CUTOFF;
-    const params = [from];
-    let to = '';
-    if (range) { params.push(range.endDate); to = 'AND s."saleDate" <= $2'; }
+    const today = new Date(Date.now() + 3 * 3600000); // بتوقيت بغداد
+    today.setUTCHours(23, 59, 59, 999);
+    const params = [from, range && range.endDate < today ? range.endDate : today];
     const rows = await prisma.$queryRawUnsafe(
       `SELECT CASE WHEN f."mergeGroup" LIKE '%|condition' THEN 'condition'
                    WHEN f."sourceSystem" = 'mercato' THEN 'mercato' ELSE 'office' END AS src,
@@ -614,7 +615,8 @@ export async function getSalesDateRange(req, res, next) {
          JOIN uploaded_files f ON f.id = s."uploadedFileId"
         WHERE s."uploadedFileId" IN (${allowed.join(',')})
           AND s."isHidden" = false
-          AND s."saleDate" >= $1 ${to}
+          AND s."recordType" = 'sale'
+          AND s."saleDate" >= $1 AND s."saleDate" <= $2
         GROUP BY 1`, ...params);
     const bySource = {};
     let first = null, last = null;
