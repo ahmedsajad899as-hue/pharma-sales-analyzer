@@ -1339,14 +1339,14 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     const foot: React.CSSProperties = { padding: isMobile ? '5px 3px' : '5px 8px', fontSize: isMobile ? 15.5 : 13.5, fontWeight: 900, background: '#f1f5f9', borderTop: '1px solid #94a3b8', borderBottom: 'none' };
     const valColor = (v: number | null) => (v != null && v < 0 ? '#be123c' : undefined);
     const dash = <span style={{ color: '#cbd5e1' }}>—</span>;
-    const pctTag = (p: number) => <span style={{ fontSize: 11, fontWeight: 600, color: '#64748b', marginInlineEnd: 6 }}>{pctTxt(p)}</span>;
+    const pctTag = (p: number) => <span style={{ fontSize: 11, fontWeight: 600, color: '#64748b', marginInlineEnd: isMobile ? 8 : 22 }}>{pctTxt(p)}</span>;
     // العلميون: النسبة = تحقيق التارگت (طلب 2026-12-24)؛ المسوقون: اللكوديشن من المبيع كما كانت
     const achTag = (rs: NameRep[]) => {
       const a = achOf(rs);
       if (!a) return null;
       const p = pctOf(a.aq, a.tq);
       const nf = (n: number) => Math.round(n).toLocaleString('en-US');
-      return <span title={`تحقيق التارگت: ${nf(a.aq)} من ${nf(a.tq)} قطعة`} style={{ fontSize: 11, fontWeight: 700, color: p >= 100 ? '#0f766e' : '#64748b', marginInlineEnd: 6 }}>{pctTxt(p)}</span>;
+      return <span title={`تحقيق التارگت: ${nf(a.aq)} من ${nf(a.tq)} قطعة`} style={{ fontSize: 11, fontWeight: 700, color: p >= 100 ? '#0f766e' : '#64748b', marginInlineEnd: isMobile ? 8 : 22 }}>{pctTxt(p)}</span>;
     };
     return (
       <div style={{ background: '#fff', border: '1px solid #e2e8f0', borderRadius: 12, padding: 10 }}>
