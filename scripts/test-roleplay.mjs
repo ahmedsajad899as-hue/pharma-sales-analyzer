@@ -10,6 +10,9 @@ assert.deepEqual(card.keyMessages, ['جرعة أسبوعية', 'يصحح الن�
 assert.equal(card.objections.length, 1);
 assert.deepEqual(card.competitors, []);
 assert.equal('extra' in card, false);
+// المصنّعة في البطاقة تغلب شركة الكتالوج
+assert.ok(P.cardText({ name: 'X', company: 'CAT' }, { manufacturer: 'Mipharm' }).includes('Mipharm') && !P.cardText({ name: 'X', company: 'CAT' }, { manufacturer: 'Mipharm' }).includes('CAT'));
+assert.ok(P.cardText({ name: 'X', company: 'CAT' }, card).includes('CAT'));
 assert.equal(P.cardReady(card), true);
 assert.equal(P.cardReady(P.cleanCard({ keyMessages: ['x'] })), false);
 assert.equal(P.cardReady(P.cleanCard(null)), false);

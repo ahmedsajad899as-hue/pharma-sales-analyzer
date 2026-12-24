@@ -93,7 +93,7 @@ export async function bootstrap(u) {
     isManager: u.isManager,
     items: items.map(i => {
       const c = cards.get(i.id);
-      return { id: i.id, name: i.name, scientificName: i.scientificName, dosage: i.dosage, form: i.form, company: i.company,
+      return { id: i.id, name: i.name, scientificName: i.scientificName, dosage: i.dosage, form: i.form, company: P.cleanCard(c?.data).manufacturer || i.company,
         ready: P.cardReady(c?.data), cardAt: c?.updatedAt ?? null, cardBy: c ? by.get(c.updatedById) ?? null : null };
     }),
     personas: Object.entries(P.PERSONAS).map(([id, p]) => ({ id, label: p.label, emoji: p.emoji, hint: p.hint })),

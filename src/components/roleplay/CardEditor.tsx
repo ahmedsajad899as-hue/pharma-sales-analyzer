@@ -72,7 +72,7 @@ export function CardView({ item, isManager, onBack, onSaved }: { item: RpItem; i
       if (file) form.append('file', file);
       if (src.trim()) form.append('text', src.trim());
       const d = await call<{ card: Card; fromKnowledge: boolean }>(`/cards/${item.id}/draft`, { form });
-      setCard(d.card); setDirty(true);
+      setCard(c => ({ ...d.card, manufacturer: d.card.manufacturer || c?.manufacturer || '' })); setDirty(true);
       setNote(d.fromKnowledge
         ? 'مسودة من معلومات عامة عن المادة الفعالة، وليست من مادة الشركة. راجع كل سطر، خصوصاً الجرعة والموانع، قبل الحفظ.'
         : 'المسودة جاهزة ولم تُحفظ بعد. راجعها ثم اضغط «حفظ البطاقة».');
@@ -89,7 +89,7 @@ export function CardView({ item, isManager, onBack, onSaved }: { item: RpItem; i
       <button className="btn btn--secondary rp-back" onClick={back}>رجوع</button>
       <section className="rp-panel">
         <h2>{item.name}</h2>
-        <p className="rp-muted">{[item.scientificName, item.dosage, item.form, item.company].filter(Boolean).join(' · ')}</p>
+        <p className="rp-muted">{[item.scientificName, item.dosage, item.form, card?.manufacturer || item.company].filter(Boolean).join(' · ')}</p>
       </section>
       {isManager && card && (
         <section className="rp-panel rp-stack">
@@ -108,6 +108,7 @@ export function CardView({ item, isManager, onBack, onSaved }: { item: RpItem; i
       {note && <div className="rp-note" role="status">{note}</div>}
       {!card ? !error && <div className="rp-loading"><span className="rp-spin" /></div> : (
         <section className="rp-panel rp-stack">
+          {isManager && <label className="rp-field"><b>الشركة المصنّعة</b><small className="rp-muted">تظهر بدل اسم شركة الكتالوج في هذه الصفحة وعند الطبيب الافتراضي.</small><input className="form-input" value={card.manufacturer} placeholder={item.company ?? ''} onChange={e => patch({ manufacturer: e.target.value })} /></label>}
           <Lines label="الرسائل الأساسية" hint="ما يجب أن يوصله المندوب في كل زيارة، من 3 إلى 5. يُحاسَب عليها في التقييم." value={card.keyMessages} readOnly={!isManager} onChange={v => patch({ keyMessages: v })} />
           <Lines label="نقاط القوة" value={card.strengths} readOnly={!isManager} onChange={v => patch({ strengths: v })} />
           {TEXTS.map(([k, label]) => (isManager

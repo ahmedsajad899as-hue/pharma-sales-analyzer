@@ -61,7 +61,8 @@ export function cardText(item, card) {
   const out = [`الاسم التجاري: ${item.name}`];
   const add = (label, v) => { if (v && String(v).trim()) out.push(`${label}: ${String(v).trim()}`); };
   add('الاسم العلمي', item.scientificName);
-  add('الشركة', item.company);
+  // المصنّعة في البطاقة تحل محل شركة الكتالوج: قد تكون الأخيرة اسم الموزّع أو التيم لا المصنع
+  if (c.manufacturer) add('الشركة المصنّعة', c.manufacturer); else add('الشركة', item.company);
   add('التركيز', item.dosage);
   add('الشكل الدوائي', item.form);
   add('التركيب وآلية العمل', c.composition);
@@ -180,7 +181,7 @@ ${fromKnowledge
 
 اكتب بالعربية مع إبقاء المصطلحات والأسماء العلمية بالإنكليزية. الرسائل الأساسية من 3 إلى 5، كل واحدة جملة قصيرة يقولها المندوب للطبيب.
 أعد JSON فقط:
-{"composition":"","indications":"","posology":"","contraindications":"","sideEffects":"","keyMessages":[""],"strengths":[""],"competitors":[{"name":"","diff":""}],"objections":[{"q":"","a":""}],"notes":""}`;
+{"manufacturer":"الشركة المصنّعة وبلدها إن ذُكرا","composition":"","indications":"","posology":"","contraindications":"","sideEffects":"","keyMessages":[""],"strengths":[""],"competitors":[{"name":"","diff":""}],"objections":[{"q":"","a":""}],"notes":""}`;
 }
 
 /** أول كائن JSON في رد النموذج (قد يُغلَّف بـ```json). */
@@ -200,6 +201,7 @@ export function cleanCard(raw) {
   const pairs = (v, a, b) => (Array.isArray(v) ? v : [])
     .map(x => ({ [a]: str(x?.[a], 400), [b]: str(x?.[b], 1200) })).filter(x => x[a]).slice(0, 20);
   return {
+    manufacturer: str(c.manufacturer, 200),
     composition: str(c.composition, 4000), indications: str(c.indications, 4000), posology: str(c.posology, 4000),
     contraindications: str(c.contraindications, 4000), sideEffects: str(c.sideEffects, 4000), notes: str(c.notes, 4000),
     keyMessages: strs(c.keyMessages, 10, 500), strengths: strs(c.strengths, 15, 500),

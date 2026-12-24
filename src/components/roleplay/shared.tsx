@@ -20,6 +20,7 @@ export interface Boot {
   limit: { used: number; max: number }; myExams: MyExam[];
 }
 export interface Card {
+  manufacturer: string;
   composition: string; indications: string; posology: string; contraindications: string; sideEffects: string; notes: string;
   keyMessages: string[]; strengths: string[]; competitors: { name: string; diff: string }[]; objections: { q: string; a: string }[];
 }
