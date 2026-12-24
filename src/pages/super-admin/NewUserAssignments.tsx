@@ -9,7 +9,8 @@ import { TabPill, Note, PickerBar, GroupCard, ChipGrid, Chip, Empty, setMany, ic
 
 interface Named { id: number; name: string }
 interface AreaRow extends Named { parentId?: number | null; provinceId?: number | null; subProvinceId?: number | null }
-interface SubRow extends Named { provinceId: number }
+/** whole=false: قسم لا يملكه المُنشئ كاملاً — تُختار مناطقه مفردة */
+interface SubRow extends Named { provinceId: number; whole?: boolean }
 interface ItemRow extends Named { companyId: number; companyName: string }
 interface UserLite {
   id: number; username: string; displayName?: string; role: string; officeId?: number; isActive: boolean;
@@ -96,7 +97,7 @@ function UserGroups({ list, selected, onChange, forceOpen, roles, emptyText, bul
   );
 }
 
-export default function NewUserAssignments({ form, setForm, role, companies, offices, users, roles, token, isOfficeRole, isMarketer, geo, companyItemsUrl, hideSubs, loadManagerTemplate }: {
+export default function NewUserAssignments({ form, setForm, role, companies, offices, users, roles, token, isOfficeRole, isMarketer, geo, companyItemsUrl, hideSubs, onlyTabs, loadManagerTemplate }: {
   form: any; setForm: any;
   role: string;            // الدور الفعلي (بعد تحويل خيارات الفارمسي)
   companies: (Named & { officeId: number })[];
@@ -112,6 +113,8 @@ export default function NewUserAssignments({ form, setForm, role, companies, off
   companyItemsUrl?: (companyIds: number[]) => string;
   /** إخفاء تبويب «التابعون» (نموذج إدارة المكتب ينشئ مندوبين فقط) */
   hideSubs?: boolean;
+  /** يقصر التبويبات الظاهرة (تعديل شركات وايتمات مسوّق موجود) */
+  onlyTabs?: Key[];
   /** يُحمّل شركات وايتمات مدير الشركة؛ وجوده يُظهر شريط «الشركات الرئيسية» أعلى الشركات */
   loadManagerTemplate?: (managerId: number) => Promise<ManagerTemplate | null>;
 }) {
@@ -247,7 +250,7 @@ export default function NewUserAssignments({ form, setForm, role, companies, off
   };
   const toggleAreaGroup = (g: AreaGroup, on: boolean) => {
     const ids = g.areas.map(a => a.id);
-    if (g.sub) {
+    if (g.sub && g.sub.whole !== false) {
       set({ subProvinceIds: setMany(subProvinceIds, [g.sub.id], on), areaIds: setMany(areaIds, ids, false) });
     } else {
       set({ areaIds: toggleAreaIds(areaIds, ids, on, areas) });
@@ -280,7 +283,7 @@ export default function NewUserAssignments({ form, setForm, role, companies, off
     { key: 'managers',  icon: '⬆️', label: 'المدراء',  count: managerIds.length,   show: true },
     { key: 'subs',      icon: '⬇️', label: 'التابعون', count: subIds.length,       show: canHaveSubs },
   ];
-  const visibleTabs = tabs.filter(t => t.show);
+  const visibleTabs = tabs.filter(t => t.show && (!onlyTabs || onlyTabs.includes(t.key)));
   const active: Key = visibleTabs.some(t => t.key === tab) ? tab : 'companies';
   // اللوحات تبقى مركّبة مخفية كي لا يضيع طيّ المجموعات عند التنقل بين التبويبات.
   const panel = (k: Key): CSSProperties => ({ display: active === k ? 'flex' : 'none', flexDirection: 'column', flex: 1, minHeight: 0 });

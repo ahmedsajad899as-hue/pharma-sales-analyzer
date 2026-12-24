@@ -607,6 +607,9 @@ export async function listAreaChanges(req, res) {
         newName:     d.newName ?? null,
         isActive:    typeof d.isActive === 'boolean' ? d.isActive : null,
         deleteRequested: d.deleteRequested === true,
+        // مدير المسوقين عدّل ايتمات مسوّقه (0 = كل ايتمات شركاته)
+        itemsFrom:   Number.isInteger(d.itemsFrom) ? d.itemsFrom : null,
+        itemsTo:     Number.isInteger(d.itemsTo) ? d.itemsTo : null,
         ...(r.action === 'member_create' ? {
           created: {
             kind: d.kind === 'marketer' ? 'marketer' : 'scientific',

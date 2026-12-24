@@ -25,6 +25,8 @@ interface AreaChange {
   isActive?: boolean | null;
   /** المدير طلب حذف الحساب نهائياً */
   deleteRequested?: boolean;
+  itemsFrom?: number | null;
+  itemsTo?: number | null;
 }
 
 const ROLE_LABEL: Record<string, string> = {
@@ -192,6 +194,14 @@ export default function AreaChangesPage() {
                   <div style={{ marginTop: 8, fontSize: 12.5, fontWeight: 800, color: r.isActive ? '#059669' : '#dc2626' }}>
                     {r.isActive ? '✅ تفعيل الحساب' : '🚫 تعطيل الحساب'}
                   </div>
+                )}
+                {r.itemsTo != null && (
+                  <div style={{ marginTop: 8, fontSize: 12.5, fontWeight: 800, color: '#4f46e5' }}>
+                    💊 الايتمات: {r.itemsFrom || 'الكل'} ← {r.itemsTo || 'الكل'}
+                  </div>
+                )}
+                {r.kind === 'profile' && (r.added.length > 0 || r.removed.length > 0) && (
+                  <div style={{ marginTop: 8, fontSize: 12.5, fontWeight: 800, color: '#4f46e5' }}>🏭 الشركات</div>
                 )}
                 {r.deleteRequested && (
                   <div style={{ marginTop: 8, fontSize: 12.5, fontWeight: 900, color: '#fff', background: '#dc2626', borderRadius: 8, padding: '6px 10px', display: 'inline-block' }}>

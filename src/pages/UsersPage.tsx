@@ -10,6 +10,7 @@ import ExternalIdentityFields, { externalIdentityDiff, type ExternalIdentity } f
 
 // «إضافة مستخدم» لإدارة المكتب — تُحمَّل عند الفتح فقط (تسحب مكوّنات نموذج السوبر أدمن)
 const OfficeNewUserModal = lazy(() => import('../components/OfficeNewUserModal'));
+const MarketerWorkModal = lazy(() => import('../components/MarketerWorkModal'));
 
 interface ScientificRep { id: number; name: string; repKind?: string | null; }
 
@@ -264,7 +265,10 @@ export default function UsersPage() {
   // رقم/اسما دوفايد وميركاتو: موظفو المكتب، ومدير الشركة لمندوبيه (الخادم يفرض النطاق — canLinkRepIdentity)
   const canEditExternal = isOfficeView || currentUser?.role === 'company_manager' || currentUser?.role === 'team_leader';
   // إنشاء مندوب/مسوّق من إدارة المكتب — ميزة اشتراك يفعّلها السوبر أدمن (users_create)
-  const canCreateUsers = isOfficeView && hasFeature('users_create');
+  // ومدير مسوقي المحافظات: صلاحية منصبه (يقررها الخادم)، لمسوقيه فقط
+  const [canManageMarketers, setCanManageMarketers] = useState(false);
+  const [workMember, setWorkMember] = useState<CompanyMember | null>(null);
+  const canCreateUsers = (isOfficeView && hasFeature('users_create')) || canManageMarketers;
   const [createOpen, setCreateOpen] = useState(false);
 
   const [users, setUsers]     = useState<User[]>([]);
@@ -350,6 +354,7 @@ export default function UsersPage() {
         setCompanyMembers(j.data ?? []);
         setTeamLeaders(Array.isArray(j.teamLeaders) ? j.teamLeaders : []);
         setCanEditMembers(j.canEdit !== false);
+        setCanManageMarketers(j.canManageMarketers === true);
         setMembersNoOffice(j.reason === 'no_office');
       } catch (err: any) { setMembersError(err.message || 'فشل تحميل أعضاء الشركة'); }
       finally { setMembersLoading(false); }
@@ -624,7 +629,7 @@ export default function UsersPage() {
     const headerButtons = (
       <>
         {canCreateUsers && (
-          <button onClick={() => setCreateOpen(true)} style={{ fontSize: 11.5, fontWeight: 700, padding: '4px 10px', background: '#0f172a', color: '#fff', border: 'none', borderRadius: 7, cursor: 'pointer', whiteSpace: 'nowrap' }}>{isMobile ? '＋ إضافة' : '＋ إضافة مستخدم'}</button>
+          <button onClick={() => setCreateOpen(true)} style={{ fontSize: 11.5, fontWeight: 700, padding: '4px 10px', background: '#0f172a', color: '#fff', border: 'none', borderRadius: 7, cursor: 'pointer', whiteSpace: 'nowrap' }}>{isMobile ? '＋ إضافة' : canManageMarketers ? '＋ إضافة مسوّق' : '＋ إضافة مستخدم'}</button>
         )}
         <button onClick={load} title="تحديث" aria-label="تحديث" style={{ fontSize: 11.5, padding: '4px 10px', background: '#f1f5f9', border: '1px solid #e2e8f0', borderRadius: 7, cursor: 'pointer' }}>{isMobile ? '🔄' : '🔄 تحديث'}</button>
       </>
@@ -636,6 +641,14 @@ export default function UsersPage() {
         {createOpen && (
           <Suspense fallback={null}>
             <OfficeNewUserModal token={token} onClose={() => setCreateOpen(false)} onCreated={load} />
+          </Suspense>
+        )}
+
+        {workMember && (
+          <Suspense fallback={null}>
+            <MarketerWorkModal token={token} userId={workMember.id} name={workMember.displayName || workMember.username}
+              onClose={() => setWorkMember(null)}
+              onSaved={companies => { setCompanyMembers(prev => prev.map(m => m.id === workMember.id ? { ...m, companies } : m)); setWorkMember(null); }} />
           </Suspense>
         )}
 
@@ -770,6 +783,12 @@ export default function UsersPage() {
                               padding: '3px 8px', fontSize: 11, fontWeight: 700, background: '#eef2ff', color: '#4f46e5',
                               border: '1px solid #c7d2fe', borderRadius: 6, cursor: 'pointer', whiteSpace: 'nowrap',
                             }}>✏️ تعديل المناطق</button>
+                            {canManageMarketers && isMarketerMember(member) && (
+                              <button onClick={() => setWorkMember(member)} style={{
+                                padding: '3px 8px', fontSize: 11, fontWeight: 700, background: '#fffbeb', color: '#92400e',
+                                border: '1px solid #fde68a', borderRadius: 6, cursor: 'pointer', whiteSpace: 'nowrap',
+                              }}>🏢 الشركات والايتمات</button>
+                            )}
                           </>
                         )}
                       </div>

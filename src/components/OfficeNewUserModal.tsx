@@ -6,6 +6,7 @@ import { Note } from '../pages/super-admin/AssignUI';
 
 // ════════════════════════════════════════════════════════════════════════════
 // «إضافة مستخدم» لإدارة المكتب (مدير/HR/موظف مكتب) — مندوب علمي أو مسوّق.
+// ولمدير مسوقي المحافظات (opts.self): مسوّق فقط، يبدأ بشركاته وايتماته وهو المدير.
 // نفس تبويبات نموذج السوبر أدمن (NewUserAssignments) لكن بيانات مكتب المُنشئ فقط،
 // والحفظ طلب واحد إلى POST /api/company-members/new-user الذي يمرّر كل خطوة بمعالجات
 // السوبر أدمن نفسها (server/modules/company-members/company-members.create.js).
@@ -21,13 +22,16 @@ interface Manager {
 interface Options {
   office: Named | null;
   companies: (Named & { officeId: number })[];
-  provinces: Named[];
-  subProvinces: (Named & { provinceId: number })[];
+  /** whole=false: ليست كاملة ضمن نطاق مدير المسوقين، فتُختار مناطقها فقط */
+  provinces: (Named & { whole?: boolean })[];
+  subProvinces: (Named & { provinceId: number; whole?: boolean })[];
   areas: (Named & { provinceId?: number | null; subProvinceId?: number | null })[];
   managers: Manager[];
   provinceLeaders: { provinceId: number; userId: number; name: string }[];
   marketerManagers: { userId: number; name: string; handlesProvinces: boolean }[];
   baghdadName: string;
+  /** المُنشئ مدير مسوقي المحافظات */
+  self?: { id: number; name: string; limitedItems: boolean };
 }
 interface Created { id: number; username: string; displayName: string; kind: Kind; areaCount: number }
 
@@ -54,14 +58,30 @@ export default function OfficeNewUserModal({ token, onClose, onCreated }: {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [created, setCreated] = useState<Created | null>(null);
+  /** مدير المسوقين: شركاته وايتماته وهو مديراً — بداية كل حساب جديد */
+  const [preset, setPreset] = useState<any>({});
 
   useEffect(() => {
     fetch('/api/company-members/new-user/options', { headers: H })
       .then(async r => {
         const j = await r.json().catch(() => ({}));
         if (!r.ok) throw new Error(j.error || 'تعذّر تحميل بيانات المكتب');
-        setOpts(j as Options);
-        setForm((f: any) => ({ ...f, officeId: j.office?.id ?? null }));
+        const o = j as Options;
+        let start: any = {};
+        if (o.self) {
+          const companyIds = o.companies.map(c => c.id);
+          let itemIds: number[] = [];
+          if (o.self.limitedItems && companyIds.length) {
+            const ir = await fetch(ITEMS_URL(companyIds), { headers: H });
+            const ij = await ir.json().catch(() => ({}));
+            if (!ir.ok) throw new Error(ij.error || 'تعذّر تحميل الايتمات');
+            itemIds = (ij.data ?? []).map((i: { id: number }) => i.id);
+          }
+          start = { kind: 'marketer', companyIds, primaryCompanyId: companyIds[0] ?? null, itemIds, managerIds: [o.self.id] };
+        }
+        setPreset(start);
+        setOpts(o);
+        setForm((f: any) => ({ ...f, officeId: o.office?.id ?? null, ...start }));
       })
       .catch(e => setLoadErr(e.message || 'تعذّر تحميل بيانات المكتب'));
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -157,7 +177,7 @@ export default function OfficeNewUserModal({ token, onClose, onCreated }: {
 
   const again = () => {
     setCreated(null); setError(''); setUsernameTouched(false); setNameTouched(false);
-    setForm(emptyForm(opts?.office?.id ?? null, kind));
+    setForm({ ...emptyForm(opts?.office?.id ?? null, kind), ...preset });
   };
 
   // ── بعد الإنشاء: بيانات الدخول لتسليمها للمندوب ────────────────────────────
@@ -182,7 +202,7 @@ export default function OfficeNewUserModal({ token, onClose, onCreated }: {
     );
   }
 
-  const title = `إضافة مستخدم${opts?.office ? ` — ${opts.office.name}` : ''}`;
+  const title = `${opts?.self ? 'إضافة مسوّق' : 'إضافة مستخدم'}${opts?.office ? ` — ${opts.office.name}` : ''}`;
   if (!opts) {
     return (
       <Modal onClose={onClose} title={title}>
@@ -226,11 +246,13 @@ export default function OfficeNewUserModal({ token, onClose, onCreated }: {
     <Modal onClose={onClose} title={title} maxWidth={1040} footer={footer}>
       <div className="m-nu-layout" style={{ display: 'grid', gridTemplateColumns: '300px minmax(0, 1fr)', gap: 22, height: 'min(calc(90vh - 170px), 620px)', minHeight: 360 }}>
         <form className="m-nu-col" autoComplete="off" onSubmit={e => e.preventDefault()} style={{ minHeight: 0, overflowY: 'auto', paddingInlineEnd: 4 }}>
-          <div style={sec}>نوع الحساب</div>
-          <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
-            {kindBtn('scientific', '🩺', 'مندوب علمي', 'أطباء وصيدليات · شركة رئيسية')}
-            {kindBtn('marketer', '🏪', 'مسوّق', 'صيدليات فقط · للمكتب كله')}
-          </div>
+          {!opts.self && <>
+            <div style={sec}>نوع الحساب</div>
+            <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+              {kindBtn('scientific', '🩺', 'مندوب علمي', 'أطباء وصيدليات · شركة رئيسية')}
+              {kindBtn('marketer', '🏪', 'مسوّق', 'صيدليات فقط · للمكتب كله')}
+            </div>
+          </>}
 
           <div style={sec}>الحساب</div>
           <div style={{ display: 'grid', gap: 10, marginBottom: 14 }}>
@@ -256,11 +278,12 @@ export default function OfficeNewUserModal({ token, onClose, onCreated }: {
             <label style={lbl}>المحافظة</label>
             <select style={inp} value={form.provinceId ?? ''} onChange={e => set({ provinceId: e.target.value ? Number(e.target.value) : null })}>
               <option value="">— بلا محافظة كاملة (مناطق محددة) —</option>
-              {opts.provinces.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+              {opts.provinces.filter(p => p.whole !== false).map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
           </div>
           <div style={{ fontSize: 11.5, color: '#0e7490', lineHeight: 1.7, marginBottom: 12 }}>
-            {!province && 'اختر المناطق أو القسم (الكرخ / الرصافة) من تبويب «المناطق».'}
+            {!province && opts.self && 'اختر محافظة كاملة، أو حدّد مناطق معيّنة من تبويب «المناطق».'}
+            {!province && !opts.self && 'اختر المناطق أو القسم (الكرخ / الرصافة) من تبويب «المناطق».'}
             {province && !isProvinceOutsideBaghdad && 'تُضاف كل مناطق بغداد. لقسم واحد (الكرخ أو الرصافة) اترك المحافظة فارغة واختر القسم من تبويب «المناطق».'}
             {isProvinceOutsideBaghdad && !isMarketer && (provinceLeader
               ? <>تُضاف كل مناطق {province!.name}، ويُسجَّل في فريقها ويُربط تلقائياً بقائدها <b>{provinceLeader.name}</b> مديراً له.</>
@@ -278,7 +301,7 @@ export default function OfficeNewUserModal({ token, onClose, onCreated }: {
             users={managers} roles={roleLabels} token={token ?? undefined}
             isOfficeRole={false} isMarketer={isMarketer}
             geo={geo} companyItemsUrl={ITEMS_URL} hideSubs
-            loadManagerTemplate={loadManagerTemplate} />
+            loadManagerTemplate={opts.self ? undefined : loadManagerTemplate} />
         </div>
       </div>
     </Modal>

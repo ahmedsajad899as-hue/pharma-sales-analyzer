@@ -102,3 +102,12 @@ export async function loadMarketersManagerScope(userId) {
   }
   return marketersManagerCoverage({ areaCounts });
 }
+
+/**
+ * منصب «مدير مسوقي المحافظات»: مدير مسوقين في نطاقه محافظة خارج بغداد (طلب 2026-12-24 —
+ * يضيف مسوقيه ويعدّلهم من «المستخدمين» بلا تفعيل ميزة). مدير مسوقي بغداد وحدها ليس منه.
+ */
+export async function managesProvinceMarketersPosition(userId) {
+  const scope = await loadMarketersManagerScope(userId);
+  return !!scope && scope.provinces.length > 0;
+}

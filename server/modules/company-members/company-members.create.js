@@ -1,5 +1,6 @@
 // ════════════════════════════════════════════════════════════════════════════
-// إضافة مستخدم من إدارة المكتب (مدير/HR/موظف مكتب) — مندوب علمي أو مسوّق.
+// إضافة مستخدم من إدارة المكتب (مدير/HR/موظف مكتب) — مندوب علمي أو مسوّق —
+// ومن مدير مسوقي المحافظات (2026-12-24): مسوّق فقط، تحته هو، وضمن شركاته وايتماته ومناطقه.
 //
 // كل كتابة تمرّ بمعالجات السوبر أدمن نفسها (admin-users.controller): الإنشاء، الشركات،
 // الايتمات، الأقسام، المناطق، المدراء، المحافظة — بنفس ترتيب نموذج «إضافة مستخدم»
@@ -22,6 +23,10 @@ import {
   createUser as saCreateUser, setUserCompanies, setUserItems, setUserSubProvinces,
   setUserAreas, setUserManagers, setUserProvinces,
 } from '../admin-users/admin-users.controller.js';
+import { managesProvinceMarketersPosition } from '../../lib/marketersManagerScope.js';
+import { resolveEffectiveItemIds } from '../../lib/itemScope.js';
+import { userHasAllAreas } from '../../lib/areaScope.js';
+import { canManage, companyManagerMemberIds, managerScope } from './company-members.controller.js';
 
 export const CREATE_FEATURE = 'users_create';
 const CREATOR_ROLES = new Set(['office_manager', 'office_hr', 'office_employee']);
@@ -39,17 +44,55 @@ const isMarketerRow = (u) => u.linkedRep?.repKind === PHARMACY_KIND;
 
 /** المُنشئ: دور مكتبي، مربوط بمكتب، والميزة مفعّلة له من السوبر أدمن (اشتراك). */
 async function loadCreator(req) {
-  if (!CREATOR_ROLES.has(req.user?.role)) throw httpError(403, 'إضافة المستخدمين متاحة لإدارة المكتب فقط.');
+  // مدير مسوقي المحافظات: صلاحية المنصب نفسه، لا ميزة اشتراك.
+  const isMarketersManager = req.user?.role === 'company_manager' && await managesProvinceMarketersPosition(req.user.id);
+  if (!isMarketersManager && !CREATOR_ROLES.has(req.user?.role)) {
+    throw httpError(403, 'إضافة المستخدمين متاحة لإدارة المكتب ومدير مسوقي المحافظات فقط.');
+  }
   const me = await prisma.user.findUnique({
     where: { id: req.user.id },
-    select: { id: true, officeId: true, permissions: true, isActive: true },
+    select: { id: true, officeId: true, permissions: true, isActive: true, username: true, displayName: true },
   });
   if (!me?.isActive) throw httpError(403, 'حسابك غير نشط.');
   if (!me.officeId) throw httpError(400, 'حسابك غير مربوط بمكتب — يحدّده السوبر أدمن أولاً.');
+  if (isMarketersManager) return { ...me, limits: await loadManagerLimits(req.user, me.officeId) };
   if (!userFeatureOn(me, CREATE_FEATURE, { optIn: true })) {
     throw httpError(403, 'ميزة «إضافة مستخدمين» غير مفعّلة لحسابك — يفعّلها السوبر أدمن من «المميزات».');
   }
   return me;
+}
+
+/** حدود مدير مسوقي المحافظات: ما عنده هو فقط. itemIds=null ← كل ايتمات شركاته. */
+async function loadManagerLimits(user, officeId) {
+  const [companies, effectiveItems, scope, allAreas, provinces, subs, members] = await Promise.all([
+    prisma.userCompanyAssignment.findMany({ where: { userId: user.id, company: { officeId } }, select: { companyId: true } }),
+    resolveEffectiveItemIds(user.id),
+    managerScope(user),
+    userHasAllAreas(user.id),
+    prisma.userProvinceAssignment.findMany({ where: { userId: user.id }, select: { provinceId: true } }),
+    prisma.userSubProvinceAssignment.findMany({ where: { userId: user.id }, select: { subProvinceId: true } }),
+    companyManagerMemberIds(user),
+  ]);
+  return {
+    companyIds: new Set(companies.map(c => c.companyId)),
+    itemIds: effectiveItems ? new Set(effectiveItems) : null,
+    areaOk: name => scope.all || scope.names.has(normalizeAreaName(name)),
+    // محافظة أو قسم كامل يُعطى فقط إن كان كاملاً عنده
+    provinceOk: id => allAreas || provinces.some(p => p.provinceId === id),
+    subOk: s => allAreas || subs.some(x => x.subProvinceId === s.id) || provinces.some(p => p.provinceId === s.provinceId),
+    memberIds: members.ids,
+  };
+}
+
+/** ايتمات كتالوج هذه الشركات، مقصورة على ايتمات مدير المسوقين إن كان هو الطالب. */
+async function catalogItems(me, companyIds) {
+  const rows = await prisma.item.findMany({
+    where: { scientificCompanyId: { in: companyIds }, isTemp: false },
+    select: { id: true, name: true, scientificCompanyId: true, scientificCompany: { select: { name: true } } },
+    orderBy: [{ scientificCompanyId: 'asc' }, { name: 'asc' }],
+  });
+  const only = me.limits?.itemIds;
+  return only ? rows.filter(i => only.has(i.id)) : rows;
 }
 
 /**
@@ -86,7 +129,8 @@ export async function newUserOptions(req, res, next) {
   try {
     const me = await loadCreator(req);
     const officeId = me.officeId;
-    const [office, companies, provinces, subProvinces, areaRows, managerRows, teams, marketerManagers] = await Promise.all([
+    const lim = me.limits;
+    let [office, companies, provinces, subProvinces, areaRows, managerRows, teams, marketerManagers] = await Promise.all([
       prisma.scientificOffice.findUnique({ where: { id: officeId }, select: { id: true, name: true } }),
       prisma.scientificCompany.findMany({ where: { officeId }, select: { id: true, name: true, officeId: true }, orderBy: { name: 'asc' } }),
       prisma.province.findMany({ select: { id: true, name: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] }),
@@ -111,6 +155,16 @@ export async function newUserOptions(req, res, next) {
       }),
       loadMarketerManagers([officeId]),
     ]);
+
+    if (lim) {
+      companies = companies.filter(c => lim.companyIds.has(c.id));
+      provinces = provinces.map(p => ({ ...p, whole: lim.provinceOk(p.id) }));
+      subProvinces = subProvinces.map(s => ({ ...s, whole: lim.subOk(s) }));
+      areaRows = areaRows.filter(a => lim.areaOk(a.name));
+      managerRows = managerRows.filter(u => u.id === me.id || (lim.memberIds.has(u.id) && isMarketerRow(u)));
+      teams = [];
+      marketerManagers = marketerManagers.filter(m => m.userId === me.id);
+    }
 
     const managers = managerRows.map(u => {
       const marketer = isMarketerRow(u);
@@ -138,6 +192,8 @@ export async function newUserOptions(req, res, next) {
         .map(t => ({ provinceId: t.provinceId, userId: t.leader.id, name: nameOf(t.leader) })),
       marketerManagers: marketerManagers.map(m => ({ userId: m.userId, name: m.name, handlesProvinces: m.handlesProvinces })),
       baghdadName: BAGHDAD_PROVINCE,
+      // مدير المسوقين: النموذج للمسوقين فقط، ويبدأ بشركاته وايتماته وهو المدير
+      ...(lim ? { self: { id: me.id, name: nameOf(me), limitedItems: !!lim.itemIds } } : {}),
     });
   } catch (err) {
     if (err.status) return res.status(err.status).json({ error: err.message });
@@ -154,13 +210,9 @@ export async function newUserCompanyItems(req, res, next) {
     const companies = await prisma.scientificCompany.findMany({
       where: { id: { in: requested }, officeId: me.officeId }, select: { id: true },
     });
-    const companyIds = companies.map(c => c.id);
+    const companyIds = companies.map(c => c.id).filter(id => !me.limits || me.limits.companyIds.has(id));
     if (!companyIds.length) return res.json({ success: true, data: [] });
-    const items = await prisma.item.findMany({
-      where: { scientificCompanyId: { in: companyIds }, isTemp: false },
-      select: { id: true, name: true, scientificCompanyId: true, scientificCompany: { select: { name: true } } },
-      orderBy: [{ scientificCompanyId: 'asc' }, { name: 'asc' }],
-    });
+    const items = await catalogItems(me, companyIds);
     res.json({
       success: true,
       data: items.map(i => ({ id: i.id, name: i.name, companyId: i.scientificCompanyId, companyName: i.scientificCompany?.name ?? '—' })),
@@ -173,7 +225,8 @@ export async function newUserCompanyItems(req, res, next) {
 
 /** يتحقق من الطلب كاملاً قبل إنشاء أي شيء. */
 async function validateCreate(me, b) {
-  const kind = KINDS.has(b.kind) ? b.kind : null;
+  const lim = me.limits;
+  const kind = lim ? 'marketer' : KINDS.has(b.kind) ? b.kind : null;
   if (!kind) throw httpError(400, 'حدّد نوع الحساب: مندوب علمي أو مسوّق.');
 
   const username = cleanText(b.username);
@@ -190,11 +243,13 @@ async function validateCreate(me, b) {
   const companyIds = idList(b.companyIds);
   if (!companyIds.length) throw httpError(400, 'اختر شركة واحدة على الأقل من تبويب «الشركات».');
   if (companyIds.some(id => !officeCompanyIds.has(id))) throw httpError(400, 'بعض الشركات المختارة ليست من شركات مكتبك.');
+  if (lim && companyIds.some(id => !lim.companyIds.has(id))) throw httpError(400, 'بعض الشركات المختارة ليست من شركاتك.');
   let primaryCompanyId = Number(b.primaryCompanyId);
   if (!companyIds.includes(primaryCompanyId)) primaryCompanyId = companyIds[0];
 
-  const itemIds = idList(b.itemIds);
-  if (itemIds.length) {
+  let itemIds = idList(b.itemIds);
+  if (lim) itemIds = await limitedItems(me, companyIds, itemIds);
+  else if (itemIds.length) {
     const n = await prisma.item.count({ where: { id: { in: itemIds }, scientificCompanyId: { in: companyIds }, isTemp: false } });
     if (n !== itemIds.length) throw httpError(400, 'بعض الايتمات المختارة لا تتبع الشركات المختارة — حدّث النافذة وأعد الاختيار.');
   }
@@ -206,23 +261,29 @@ async function validateCreate(me, b) {
       ? await prisma.province.findUnique({ where: { id: provinceId }, select: { id: true, name: true } })
       : null;
     if (!province) throw httpError(400, 'المحافظة المختارة غير موجودة.');
+    if (lim && !lim.provinceOk(province.id)) throw httpError(400, `محافظة «${province.name}» ليست ضمن محافظاتك — اختر المناطق من تبويب «المناطق».`);
   }
   const subProvinceIds = idList(b.subProvinceIds);
   const subRows = subProvinceIds.length
-    ? await prisma.subProvince.findMany({ where: { id: { in: subProvinceIds } }, select: { id: true, name: true } })
+    ? await prisma.subProvince.findMany({ where: { id: { in: subProvinceIds } }, select: { id: true, name: true, provinceId: true } })
     : [];
   if (subRows.length !== subProvinceIds.length) throw httpError(400, 'بعض الأقسام المختارة لم تعد موجودة — حدّث النافذة.');
+  if (lim && subRows.some(s => !lim.subOk(s))) throw httpError(400, 'بعض الأقسام المختارة ليست ضمن نطاقك.');
   const areaIds = idList(b.areaIds);
   if (areaIds.length) {
-    const n = await prisma.area.count({ where: { id: { in: areaIds } } });
-    if (n !== areaIds.length) throw httpError(400, 'بعض المناطق المختارة لم تعد موجودة — حدّث النافذة.');
+    const rows = await prisma.area.findMany({ where: { id: { in: areaIds } }, select: { name: true } });
+    if (rows.length !== areaIds.length) throw httpError(400, 'بعض المناطق المختارة لم تعد موجودة — حدّث النافذة.');
+    const outside = lim ? rows.filter(a => !lim.areaOk(a.name)) : [];
+    if (outside.length) throw httpError(400, `مناطق خارج نطاقك: ${outside.map(a => a.name).join('، ')}`);
   }
   if (!province && !subRows.length && !areaIds.length) {
     throw httpError(400, 'حدّد مناطق عمله: محافظة، أو قسم (الكرخ/الرصافة)، أو مناطق من تبويب «المناطق».');
   }
 
   // المدير: من نفس المكتب، دور إداري، ومن نفس الجهة — لا صلة بين المسوقين والعلميين.
-  const managerIds = idList(b.managerIds);
+  // مدير المسوقين مديرُ كل من يضيفه دائماً، ومعه قائد من فريقه إن اختاره.
+  const managerIds = idList(lim ? [me.id, ...idList(b.managerIds)] : b.managerIds);
+  if (lim && managerIds.some(id => id !== me.id && !lim.memberIds.has(id))) throw httpError(400, 'المدير المختار ليس ضمن فريقك.');
   const managers = managerIds.length
     ? await prisma.user.findMany({
         where: { id: { in: managerIds } },
@@ -247,6 +308,22 @@ async function validateCreate(me, b) {
     province, subRows, areaIds, managers,
     companyNames: officeCompanies.filter(c => companyIds.includes(c.id)).map(c => c.name),
   };
+}
+
+/**
+ * ايتمات يختارها مدير المسوقين لمسوّقه: من ايتماته فقط. بلا اختيار = كل ما عنده في هذه الشركات
+ * (قائمة صريحة إن كانت له قائمة، وإلا فارغة = كل ايتمات الشركات).
+ */
+async function limitedItems(me, companyIds, itemIds) {
+  const allowed = (await catalogItems(me, companyIds)).map(i => i.id);
+  if (!itemIds.length) {
+    if (!me.limits.itemIds) return [];
+    if (!allowed.length) throw httpError(400, 'لا توجد لديك ايتمات في الشركات المختارة.');
+    return allowed;
+  }
+  const set = new Set(allowed);
+  if (itemIds.some(id => !set.has(id))) throw httpError(400, 'بعض الايتمات المختارة ليست من ايتماتك في هذه الشركات — حدّث النافذة وأعد الاختيار.');
+  return itemIds;
 }
 
 /** حذف حساب لم يكتمل (وسجل المندوب الذي أُنشئ له للتو). */
@@ -324,6 +401,119 @@ export async function createMemberUser(req, res, next) {
       success: true,
       data: { id: userId, username: v.username, displayName: v.displayName, kind: v.kind, areaCount },
     });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    next(err);
+  }
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// تعديل شركات وايتمات وهاتف مسوّق من مدير مسوقي المحافظات (2026-12-24).
+// ما أعطاه السوبر أدمن للمسوّق خارج شركات/ايتمات المدير يبقى كما هو، والكتابة بمعالجات
+// السوبر أدمن نفسها. (الاسم والتفعيل والمناطق: updateMember / setMemberAreas.)
+// ════════════════════════════════════════════════════════════════════════════
+
+async function loadWork(req) {
+  const me = await loadCreator(req);
+  if (!me.limits) throw httpError(403, 'هذا التعديل متاح لمدير مسوقي المحافظات فقط.');
+  const userId = Number(req.params.userId);
+  if (!Number.isInteger(userId) || !(await canManage(req.user, userId))) throw httpError(403, 'ليس لديك صلاحية لتعديل هذا المستخدم.');
+  const target = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true, phone: true, linkedRep: { select: { repKind: true } },
+      companyAssignments: { select: { companyId: true, company: { select: { name: true } } } },
+      itemAssignments: { select: { itemId: true, item: { select: { scientificCompanyId: true } } } },
+    },
+  });
+  if (!target || !isMarketerRow(target)) throw httpError(400, 'هذا التعديل للمسوقين فقط.');
+  const companyIds = target.companyAssignments.map(c => c.companyId);
+  const mine = companyIds.filter(id => me.limits.companyIds.has(id));
+  const visible = new Set((await catalogItems(me, mine)).map(i => i.id));
+  return { me, target, companyIds, mine, myItems: target.itemAssignments.map(i => i.itemId).filter(id => visible.has(id)) };
+}
+
+/** GET /api/company-members/:userId/work */
+export async function getMemberWork(req, res, next) {
+  try {
+    const w = await loadWork(req);
+    res.json({
+      success: true,
+      phone: w.target.phone ?? '', companyIds: w.mine, itemIds: w.myItems,
+      otherCompanies: w.target.companyAssignments.filter(c => !w.mine.includes(c.companyId)).map(c => c.company.name),
+    });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    next(err);
+  }
+}
+
+const sameIds = (a, b) => a.length === b.length && a.every(x => b.includes(x));
+
+/** PUT /api/company-members/:userId/work { phone?, companyIds, itemIds } */
+export async function setMemberWork(req, res, next) {
+  try {
+    const { me, target, companyIds: before, mine, myItems } = await loadWork(req);
+    const b = req.body ?? {};
+    const picked = idList(b.companyIds);
+    if (picked.some(id => !me.limits.companyIds.has(id))) throw httpError(400, 'بعض الشركات المختارة ليست من شركاتك.');
+    const after = [...before.filter(id => !mine.includes(id)), ...picked];
+    if (!after.length) throw httpError(400, 'اختر شركة واحدة على الأقل.');
+
+    const companiesChanged = !sameIds(picked, mine);
+    const wanted = idList(b.itemIds);
+    const itemsChanged = companiesChanged || !sameIds(wanted, myItems);
+    const oldItems = target.itemAssignments.map(i => i.itemId);
+    let nextItems = oldItems;
+    // بلا قائمة قبلُ ولا الآن = «كل ايتمات شركاته»: تبديل الشركات وحده لا يحوّلها إلى قائمة ثابتة.
+    if (itemsChanged && (oldItems.length || wanted.length)) {
+      let chosen = picked.length ? await limitedItems(me, picked, wanted) : [];
+      // خارج ما يراه المدير: يبقى، إلا ايتمات شركة أزالها هو الآن
+      const kept = target.itemAssignments
+        .filter(i => !myItems.includes(i.itemId) && !(mine.includes(i.item.scientificCompanyId) && !picked.includes(i.item.scientificCompanyId)))
+        .map(i => i.itemId);
+      // «كل الايتمات» مع بقايا محفوظة: القائمة الفارغة لا تصلح (ستقصره على البقايا وحدها)
+      if (!chosen.length && kept.length && picked.length) chosen = (await catalogItems(me, picked)).map(i => i.id);
+      nextItems = [...new Set([...kept, ...chosen])];
+      // إزالة شركة لا تعني «كل الايتمات»: القائمة الفارغة تفتح له كل شيء
+      if (!nextItems.length && !picked.length) throw httpError(400, 'لن يبقى للمسوّق أي ايتم — اختر شركة واحدة على الأقل من شركاتك.');
+    }
+
+    const phone = b.phone !== undefined ? cleanText(b.phone) || null : target.phone;
+    if (phone && phone.length > 30) throw httpError(400, 'رقم الهاتف طويل جداً.');
+
+    const run = async (handler, body) => {
+      try { return (await runSaHandler(handler, target.id, body)).ok; }
+      catch (e) { console.error('[member-work]', target.id, e.message); return false; }
+    };
+    if (companiesChanged && !(await run(setUserCompanies, { companyIds: after }))) {
+      return res.status(500).json({ error: 'تعذّر حفظ الشركات — لم يتغيّر شيء. حاول مرة أخرى.' });
+    }
+    if (!sameIds(nextItems, oldItems) && !(await run(setUserItems, { itemIds: nextItems }))) {
+      if (companiesChanged) await run(setUserCompanies, { companyIds: before });
+      return res.status(500).json({ error: 'تعذّر حفظ الايتمات — لم يتغيّر شيء. حاول مرة أخرى.' });
+    }
+    if (phone !== target.phone) await prisma.user.update({ where: { id: target.id }, data: { phone } });
+
+    const rows = await prisma.scientificCompany.findMany({ where: { id: { in: [...new Set([...before, ...after])] } }, select: { id: true, name: true } });
+    const names = ids => rows.filter(c => ids.includes(c.id)).map(c => c.name);
+    const added = names(after.filter(id => !before.includes(id)));
+    const removed = names(before.filter(id => !after.includes(id)));
+    const itemsDiffer = !sameIds(nextItems, oldItems);
+    if (added.length || removed.length || itemsDiffer) {
+      await prisma.activityLog.create({
+        data: {
+          userId: me.id, action: 'rep_profile_update', module: 'company-members',
+          details: JSON.stringify({
+            targetUserId: target.id, added, removed,
+            ...(itemsDiffer ? { itemsFrom: oldItems.length, itemsTo: nextItems.length } : {}),
+          }),
+        },
+      }).catch(e => console.warn('[member-work] activity log failed (non-fatal):', e.message));
+    }
+
+    const companies = rows.filter(c => after.includes(c.id)).map(c => ({ ...c, isPrimary: true }));
+    res.json({ success: true, companies, itemCount: nextItems.length });
   } catch (err) {
     if (err.status) return res.status(err.status).json({ error: err.message });
     next(err);

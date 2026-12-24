@@ -9,6 +9,7 @@ import {
 import { syncOfficeScopedCompanies } from '../../lib/officeScope.js';
 import { loadSeatManagers } from '../../lib/provinceSeats.js';
 import { PHARMACY_KIND } from '../../lib/pharmacyRep.js';
+import { managesProvinceMarketersPosition } from '../../lib/marketersManagerScope.js';
 import { pickExternalIdentity, applyExternalIdentity } from '../../lib/externalRepIdentity.js';
 import { repTeamCompany } from '../province-teams/province-teams.rules.js';
 
@@ -110,7 +111,7 @@ async function unassignedCompanyRepIds(manager) {
  * «مدير المسوقين» (company_manager بسجل repKind='pharmacy') يرى المسوقين وحدهم: لا مندوب
  * علمي ولا تيم ليدر علمي، ولو كان مربوطاً به أو شركته الرئيسية من شركاته (طلب 2026-12-16).
  */
-async function companyManagerMemberIds(manager) {
+export async function companyManagerMemberIds(manager) {
   const [me, subs] = await Promise.all([
     prisma.user.findUnique({ where: { id: manager.id }, select: { linkedRep: { select: { repKind: true } } } }),
     hierarchySubordinateIds(manager.id),
@@ -147,7 +148,7 @@ export async function canLinkRepIdentity(user, targetUserId) {
   return !!(sub || province);
 }
 
-async function canManage(manager, targetUserId) {
+export async function canManage(manager, targetUserId) {
   if (!targetUserId || targetUserId === manager.id) return false;
   if (READ_ONLY_ROLES.has(manager.role)) return false;
   if (manager.role === 'office_employee') {
@@ -198,7 +199,7 @@ const withProvince = (areas, provMap) =>
 
 /** نطاق المدير: { all: bool, names: Set<norm>|null }
  *  أدوار المكتب (مدير/HR/موظف) تشرف على كل شركات المكتب بغداد والمحافظات ⇒ كل المناطق. */
-async function managerScope(manager) {
+export async function managerScope(manager) {
   if (isOfficeWide(manager.role)) return { all: true, names: null };
   const managerId = manager.id;
   if (await userHasAllAreas(managerId)) return { all: true, names: null };
@@ -463,13 +464,15 @@ export async function listCompanyMembers(req, res, next) {
 
     let where;
     let unassignedIds = new Set();
+    // مدير مسوقي المحافظات يضيف مسوقيه ويعدّل شركاتهم وايتماتهم (company-members.create.js)
+    const canManageMarketers = req.user.role === 'company_manager' && await managesProvinceMarketersPosition(managerId);
     if (req.user.role === 'company_manager') {
       // فقط من تحته في التسلسل الإداري
       // + المندوبون الجدد في شركته بلا تيم ليدر (يعيّن لهم تيم ليدر من هنا)
       const visible = await companyManagerMemberIds(req.user);
       unassignedIds = visible.unassigned;
       const subIds = [...visible.ids];
-      if (subIds.length === 0) return res.json({ success: true, data: [] });
+      if (subIds.length === 0) return res.json({ success: true, data: [], canManageMarketers });
       where = { id: { in: subIds } };
     } else {
       const companyIds = await getManagerCompanyIds(managerId, req.user.role);
@@ -545,7 +548,7 @@ export async function listCompanyMembers(req, res, next) {
           .map(m => ({ id: m.id, name: m.displayName || m.username, role: m.role }))
       : [];
 
-    res.json({ success: true, data, teamLeaders, canEdit: !READ_ONLY_ROLES.has(req.user.role) });
+    res.json({ success: true, data, teamLeaders, canEdit: !READ_ONLY_ROLES.has(req.user.role), canManageMarketers });
   } catch (err) { next(err); }
 }
 
