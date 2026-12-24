@@ -768,25 +768,25 @@ export default function UsersPage() {
                         })()}
                         {!isMobile && member.areas.length > 0 && (
                           <button onClick={toggle} style={{
-                            padding: '3px 8px', fontSize: 11, fontWeight: 600, background: '#f8fafc', color: '#475569',
-                            border: '1px solid #e2e8f0', borderRadius: 6, cursor: 'pointer', whiteSpace: 'nowrap',
+                            padding: isMobile ? '3px 8px' : '1px 6px', fontSize: isMobile ? 11 : 9.5, fontWeight: 600, background: '#f8fafc', color: '#475569',
+                            border: '1px solid #e2e8f0', borderRadius: 5, cursor: 'pointer', whiteSpace: 'nowrap',
                           }}>{expanded ? '▴ إخفاء' : '▾ عرض'}</button>
                         )}
                         {canEditMembers && !(currentUser?.role === 'office_employee'
                           && ['office_manager', 'office_hr', 'office_employee', 'admin', 'super_admin'].includes(member.role)) && (
                           <>
                             <button onClick={() => openAccountModal(member)} style={{
-                              padding: '3px 8px', fontSize: 11, fontWeight: 700, background: '#f8fafc', color: '#334155',
-                              border: '1px solid #e2e8f0', borderRadius: 6, cursor: 'pointer', whiteSpace: 'nowrap',
+                              padding: isMobile ? '3px 8px' : '1px 6px', fontSize: isMobile ? 11 : 9.5, fontWeight: 700, background: '#f8fafc', color: '#334155',
+                              border: '1px solid #e2e8f0', borderRadius: 5, cursor: 'pointer', whiteSpace: 'nowrap',
                             }}>👤 تعديل الحساب</button>
                             <button onClick={() => openAreasModal(member)} style={{
-                              padding: '3px 8px', fontSize: 11, fontWeight: 700, background: '#eef2ff', color: '#4f46e5',
-                              border: '1px solid #c7d2fe', borderRadius: 6, cursor: 'pointer', whiteSpace: 'nowrap',
+                              padding: isMobile ? '3px 8px' : '1px 6px', fontSize: isMobile ? 11 : 9.5, fontWeight: 700, background: '#eef2ff', color: '#4f46e5',
+                              border: '1px solid #c7d2fe', borderRadius: 5, cursor: 'pointer', whiteSpace: 'nowrap',
                             }}>✏️ تعديل المناطق</button>
                             {canManageMarketers && isMarketerMember(member) && (
                               <button onClick={() => setWorkMember(member)} style={{
-                                padding: '3px 8px', fontSize: 11, fontWeight: 700, background: '#fffbeb', color: '#92400e',
-                                border: '1px solid #fde68a', borderRadius: 6, cursor: 'pointer', whiteSpace: 'nowrap',
+                                padding: isMobile ? '3px 8px' : '1px 6px', fontSize: isMobile ? 11 : 9.5, fontWeight: 700, background: '#fffbeb', color: '#92400e',
+                                border: '1px solid #fde68a', borderRadius: 5, cursor: 'pointer', whiteSpace: 'nowrap',
                               }}>🏢 الشركات والايتمات</button>
                             )}
                           </>
