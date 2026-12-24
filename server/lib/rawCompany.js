@@ -41,6 +41,11 @@ export const extractCompanyFromRaw = (rawData) => {
     for (const key of companyAliasesFor(isMercato)) {
       if (raw[key] && String(raw[key]).trim() && !isPlaceholderCompanyValue(raw[key])) return String(raw[key]).trim();
     }
+    // ملفات المكتب: «القسم» يحمل اسم الشركة (AROMA) و«الصنف» نوع الزبون (مذخر).
+    // بعد أعمدة الشركة الصريحة وقبل أكواد المواد؛ والترويسة قد تأتي بمسافات زائدة.
+    for (const [k, v] of Object.entries(raw)) {
+      if (/^(ال)?قسم$/.test(k.trim()) && !isPlaceholderCompanyValue(v)) return String(v).trim();
+    }
     // Priority 2: known "item/material code" columns, which on some files
     // carry the company name instead (e.g. "رقم المادة" → "HUMANISTurkeyN/A").
     for (const key of COMPANY_CODE_KEYS) {
