@@ -7,6 +7,7 @@ import ManualSalesModal, { type PendingOrderDetail } from '../components/ManualS
 import ViberImportPanel from '../components/rep-orders/ViberImportPanel';
 import WarehouseGapImportModal from '../components/WarehouseGapImportModal';
 import RepNameMatchModal from '../components/RepNameMatchModal';
+import { readDeferred, markDeferred, reviewQueue } from '../lib/deferredOrders';
 import { AreaLinkBanner, checkNewAreas } from '../components/AreaLinkPrompt';
 import CumulativeAuditModal from '../components/CumulativeAuditModal';
 import ConditionFileModal from '../components/ConditionFileModal';
@@ -255,8 +256,8 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
    * طلبية في نافذة منفصلة. limit = أقدم N فقط (زر «10» الصغير). الجلب بدفعات صغيرة كي لا يُغرَق الخادم بعشرات الطلبات.
    */
   const reviewAllOrders = useCallback(async (limit?: number) => {
-    const ids = [...pendingOrders]
-      .sort((x, y) => String(x.createdAt).localeCompare(String(y.createdAt)))
+    // الدفعة: ما لم يُعرض أولاً، والمؤجَّل من دفعات سابقة آخر الدور (lib/deferredOrders.ts)
+    const ids = reviewQueue(pendingOrders, limit ? readDeferred(user?.id) : {})
       .map(o => o.id as number)
       .slice(0, limit ?? pendingOrders.length);
     if (!ids.length) return;
@@ -274,6 +275,7 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
       }
       if (!out.length) throw new Error('تعذّر فتح الطلبيات');
       if (failed) setError(`تعذّر فتح ${failed} طلبية — بقيت في القائمة.`);
+      if (limit) markDeferred(user?.id, ids, pendingOrders.map(o => o.id as number));
       setOrderDetails(out);
       setBotPanel(true);
     } catch (e: any) {
@@ -281,7 +283,7 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
     } finally {
       setLoadingOrder(null);
     }
-  }, [pendingOrders, fetchOrderDetail]);
+  }, [pendingOrders, fetchOrderDetail, user?.id]);
 
   // بلا confirm هنا عمداً — كل نقطة استدعاء (الشريط أو زر المودال) تؤكّد بنفسها.
   const cancelPendingOrders = useCallback(async (ids: number[]) => {
@@ -1341,7 +1343,7 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
                 </button>
                 {pendingOrders.length > REVIEW_CHUNK && (
                   <button onClick={() => reviewAllOrders(REVIEW_CHUNK)} disabled={loadingOrder != null}
-                    title={`مراجعة أقدم ${REVIEW_CHUNK} طلبيات فقط — بعد حفظها اضغط مجدداً للدفعة التالية`}
+                    title={`مراجعة ${REVIEW_CHUNK} طلبيات فقط — اضغط مجدداً للدفعة التالية، وما لم تحفظه يُؤجَّل إلى الآخر`}
                     style={{ padding: '7px 12px', background: 'rgba(255,255,255,.18)', color: '#fff', border: 'none', borderInlineStart: '1px solid rgba(255,255,255,.45)', fontWeight: 800, fontSize: 12.5, cursor: 'pointer', whiteSpace: 'nowrap' }}>
                     {REVIEW_CHUNK} فقط
                   </button>
