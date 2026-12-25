@@ -50,6 +50,7 @@ export function errorHandler(err, req, res, _next) {
       success: false,
       code: err.code,
       message: err.message,
+      error: err.message, // شاشات كثيرة تقرأ error لا message
     });
   }
 

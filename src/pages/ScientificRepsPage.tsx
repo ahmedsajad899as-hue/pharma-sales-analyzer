@@ -130,7 +130,6 @@ export default function ScientificRepsPage({ activeFileIds = [] }: { activeFileI
   const [allAreas, setAllAreas]             = useState<NamedItem[]>([]);
   const [allItems, setAllItems]             = useState<NamedItem[]>([]);
   const [allCommercial, setAllCommercial]   = useState<NamedItem[]>([]);
-  const [newAreaName, setNewAreaName]       = useState('');
   const [newItemName, setNewItemName]       = useState('');
   const [search, setSearch]                 = useState('');
   const [saving, setSaving]                 = useState(false);
@@ -644,7 +643,6 @@ export default function ScientificRepsPage({ activeFileIds = [] }: { activeFileI
     setSelCommercial(rep.commercialReps ?? []);
     setAssignTab('areas');
     setSearch('');
-    setNewAreaName('');
     setNewItemName('');
     setAreaViewMode('flat');
     setSelectedCommRepId(null);
@@ -802,13 +800,6 @@ export default function ScientificRepsPage({ activeFileIds = [] }: { activeFileI
 
   const toggleCommercial = (c: NamedItem) =>
     setSelCommercial(prev => prev.some(x => x.id === c.id) ? prev.filter(x => x.id !== c.id) : [...prev, c]);
-
-  const addCustomArea = () => {
-    const name = newAreaName.trim();
-    if (!name || selAreas.some(a => normalizeAr(a.name) === normalizeAr(name))) return;
-    setSelAreas(prev => [...prev, { id: Date.now(), name }]);
-    setNewAreaName('');
-  };
 
   const addCustomItem = () => {
     const name = newItemName.trim();
@@ -1985,13 +1976,6 @@ export default function ScientificRepsPage({ activeFileIds = [] }: { activeFileI
                         <input className="form-input" style={{ marginBottom: '8px', fontSize: '13px' }}
                           placeholder={t.sciReps.searchAreas}
                           value={search} onChange={e => setSearch(e.target.value)} />
-                        <div className="input-row" style={{ marginBottom: '8px' }}>
-                          <input className="form-input" style={{ fontSize: '13px' }} value={newAreaName}
-                            onChange={e => setNewAreaName(e.target.value)}
-                            onKeyDown={e => e.key === 'Enter' && addCustomArea()}
-                            placeholder={t.sciReps.addNewArea} />
-                          <button className="btn btn--primary" onClick={addCustomArea} style={{ whiteSpace: 'nowrap', fontSize: '12px', padding: '6px 10px' }}>{t.sciReps.addBtnShort}</button>
-                        </div>
                         {(() => {
                           const filtered = allAreas.filter(a => a.name.toLowerCase().includes(search.toLowerCase()));
                           if (filtered.length === 0) return null;

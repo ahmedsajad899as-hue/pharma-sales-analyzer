@@ -74,7 +74,7 @@ export function saleValueUSD(sale) {
 }
 
 /**
- * Find or create an Area by name in the SHARED catalog (mirrors how Items/
+ * Find (or, with create:true, create) an Area by name in the SHARED catalog (mirrors how Items/
  * Companies work — one canonical row, users are just LINKED to it via
  * UserAreaAssignment) — and link it to userId.
  *
@@ -88,12 +88,11 @@ export function saleValueUSD(sale) {
  * @param {string} name
  * @param {number} userId
  * @param {number|null} provinceId
- * @param {{create?: boolean}} [opts] create:false ⇒ null لاسم غير معروف بدل إنشائه (المبيعات — saleAreaLink.js)
+ * @param {{create?: boolean}} [opts] الافتراضي false ⇒ null لاسم غير معروف؛ المناطق تُنشأ من السوبر أدمن فقط (2026-12-25)
  */
-export async function findOrCreateArea(name, userId, provinceId = null, { create = true } = {}) {
-  // المطابقة نفسها (تام → alias محفوظ → ضبابي بثقة عالية → إنشاء جديد
-  // معلَّم للمراجعة) موحّدة الآن في areaResolver.js، يشاركها ensureGlobalArea
-  // في surveyDoctors.js. هنا نُبقي فقط ما يخص هذا المسار تحديداً: تعارض
+export async function findOrCreateArea(name, userId, provinceId = null, { create = false } = {}) {
+  // المطابقة نفسها (تام → alias محفوظ → ضبابي بثقة عالية) موحّدة في
+  // areaResolver.js. هنا نُبقي فقط ما يخص هذا المسار تحديداً: تعارض
   // المحافظة وربط المستخدم بالمنطقة.
   const hit = await resolveAreaByName(name, { provinceId, create });
   if (!hit && !create) return null;

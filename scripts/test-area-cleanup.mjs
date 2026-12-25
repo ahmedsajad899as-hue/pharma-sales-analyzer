@@ -109,7 +109,8 @@ await assert.rejects(undoAreaMerge(prisma, logId), /سبق التراجع/);
   await mergeAreaInto(prisma, old.id, shifa.id);
   assert.equal((await resolveAreaByName('حي الشفاء الاول', { provinceId: nin.id })).area.id, shifa.id);
   assert.equal((await resolveAreaByName('حي الشفاء الاول', { provinceId: babil.id, create: false })), null);
-  const other = (await resolveAreaByName('حي الشفاء الاول', { provinceId: babil.id })).area;
+  assert.equal(await resolveAreaByName('حي الشفاء الاول', { provinceId: babil.id }), null); // الافتراضي: لا إنشاء (12-25)
+  const other = (await resolveAreaByName('حي الشفاء الاول', { provinceId: babil.id, create: true })).area;
   assert.deepEqual([other.provinceId, other.needsReview], [babil.id, true]);
   assert.equal((await resolveAreaByName('حي الشفاء الاول', { provinceId: babil.id })).area.id, other.id); // الملف التالي لا يكرّرها
   assert.equal((await resolveAreaByName('حي الشفاء الاول')).area.id, shifa.id); // بلا محافظة: كما كان

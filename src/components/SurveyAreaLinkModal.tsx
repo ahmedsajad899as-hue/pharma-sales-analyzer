@@ -48,8 +48,8 @@ export default function SurveyAreaLinkModal({ name, records, link, catalog, onSa
   useEffect(() => {
     if (!catalog) return;
     const row = catalog.areas.find(a => a.id === link?.id);
-    setMode('inside');
-    setPicked(guess?.id ?? null);
+    setMode(link ? 'inside' : 'same');
+    setPicked(link ? guess?.id ?? null : null);
     setProvince(guess?.provinceId ?? row?.provinceId ?? '');
     setSub(row?.subProvinceId ?? '');
   }, [catalog, link, guess]);
@@ -103,11 +103,12 @@ export default function SurveyAreaLinkModal({ name, records, link, catalog, onSa
             <>
               <div className="rfs-link-modes" role="radiogroup" aria-label="نوع الربط">
                 {([['inside', 'داخل محافظة أو منطقة', 'اختيار المنطقة غير إلزامي'], ['same', 'نفس منطقة موجودة', 'دمج الاسمين']] as const).map(([m, label, hint]) => (
-                  <button key={m} type="button" role="radio" aria-checked={mode === m} disabled={busy} className={mode === m ? 'is-on' : ''} onClick={() => pickMode(m)}>
+                  <button key={m} type="button" role="radio" aria-checked={mode === m} disabled={busy || (m === 'inside' && !link)} className={mode === m ? 'is-on' : ''} onClick={() => pickMode(m)}>
                     <b>{label}</b><small>{hint}</small>
                   </button>
                 ))}
               </div>
+              {!link && <p className="rfs-muted">«{name}» غير موجودة ضمن مناطق التطبيق. اربطها بمنطقة موجودة، أو اطلب إضافتها من السوبر أدمن.</p>}
               <div className="rfs-link-place">
                 <select className="form-input" aria-label="المحافظة" value={province} disabled={busy}
                   onChange={e => { setProvince(e.target.value ? Number(e.target.value) : ''); setSub(''); setPicked(null); }}>

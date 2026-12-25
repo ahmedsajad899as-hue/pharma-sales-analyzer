@@ -1,5 +1,5 @@
 import prisma from '../../lib/prisma.js';
-import { createSurveyDoctor, updateSurveyDoctor as updateSurveyDoctorLib, deactivateSurveyDoctor, reactivateSurveyDoctor, classifySurveyDoctorRows, saveSurveyDoctorAlias, ensureGlobalArea, loadAreaNameIndex, resolveAreaScope } from '../../lib/surveyDoctors.js';
+import { createSurveyDoctor, updateSurveyDoctor as updateSurveyDoctorLib, deactivateSurveyDoctor, reactivateSurveyDoctor, classifySurveyDoctorRows, saveSurveyDoctorAlias, isKnownArea, loadAreaNameIndex, resolveAreaScope } from '../../lib/surveyDoctors.js';
 import { createSurveyPharmacy, updateSurveyPharmacy as updateSurveyPharmacyLib, deactivateSurveyPharmacy, reactivateSurveyPharmacy, mergeSurveyPharmacies, findPharmacyMergeSuggestions, previewPharmacyNameCleanup, applyPharmacyNameCleanup, pharmacyDedupKey } from '../../lib/surveyPharmacies.js';
 import { normalizeAreaName } from '../../lib/itemResolver.js';
 import { areaIdsOfProvinces, areaIdsOfSubProvinces } from '../../lib/areaScope.js';
@@ -156,6 +156,15 @@ export async function extractDoctorImport(req, res, next) {
   } catch (e) { console.error('[extractDoctorImport]', e.message, e.code); next(e); }
 }
 
+async function unknownAreaNames(rows) {
+  const known = await loadAreaNameIndex();
+  const out = [];
+  for (const name of new Set(rows.map(r => String(r?.areaName ?? '').trim()).filter(Boolean))) {
+    if (!await isKnownArea(name, known)) out.push(name);
+  }
+  return out;
+}
+
 export async function commitDoctorImport(req, res, next) {
   try {
     const surveyId = parseInt(req.params.id);
@@ -216,7 +225,7 @@ export async function commitDoctorImport(req, res, next) {
       created++;
     }
 
-    res.status(201).json({ success: true, created, matched });
+    res.status(201).json({ success: true, created, matched, unknownAreas: await unknownAreaNames(rows) });
   } catch (e) { console.error('[commitDoctorImport]', e.message, e.code); next(e); }
 }
 
@@ -331,7 +340,7 @@ export async function coverageCheck(req, res, next) {
 // ── Survey Pharmacies ────────────────────────────────────────
 // addPharmacy/updatePharmacy/deletePharmacy/mergePharmacies تُفوَّض لمكتبة
 // surveyPharmacies.js المشتركة (نفس نمط أطباء السيرفي في surveyDoctors.js):
-// ensureGlobalArea يضمن ظهور صيدلية بمنطقة جديدة كلياً لكل الفرق فوراً، وتعديل/
+// المنطقة يجب أن تكون موجودة (assertAreaExists)، وتعديل/
 // حذف/دمج الاسم يُطبَّق تلقائياً على الأطباء المرتبطين وزيارات الصيدليات
 // المسجَّلة بالاسم القديم — فيتطابق ما يظهر عند جميع المستخدمين في صفحة
 // السيرفي وتحليل الزيارات مباشرة مع لوحة السوبر أدمن، بلا أي انتظار.
@@ -480,12 +489,9 @@ export async function bulkImportPharmacies(req, res, next) {
     const { pharmacies } = req.body;
     if (!Array.isArray(pharmacies) || pharmacies.length === 0)
       return res.status(400).json({ success: false, error: 'لا يوجد بيانات' });
-    // ensureGlobalArea لكل منطقة جديدة في الملف — بدون هذا، صيدلية بمنطقة لم
-    // تُستخدم من قبل تبقى غير مرئية لأي مستخدم للأبد (نفس فخ استيراد الأطباء).
-    const areaCache = await loadAreaNameIndex();
-    for (const p of pharmacies) {
-      if (p.areaName?.trim()) await ensureGlobalArea(p.areaName, areaCache);
-    }
+    // منطقة غير موجودة لا تُنشأ (2026-12-25): الصيدلية تُحفظ بنصّها، والأسماء تُعاد
+    // للسوبر أدمن ليضيفها أو يصحّحها — وإلا بقيت غير مرئية للفرق بلا تفسير.
+    const unknownAreas = await unknownAreaNames(pharmacies);
     // منع تكرار حرفي: صف بنفس الاسم+المنطقة (بعد التطبيع) موجود مسبقاً في هذا
     // السيرفي — أو مكرَّر داخل نفس دفعة الاستيراد — يُستبعد بدل إدراج نسخة
     // جديدة. يسمح بإعادة استيراد نفس ملف السيرفي بأمان دون تكديس صفوف متطابقة
@@ -513,7 +519,7 @@ export async function bulkImportPharmacies(req, res, next) {
       });
     }
     const result = data.length ? await prisma.masterSurveyPharmacy.createMany({ data }) : { count: 0 };
-    res.status(201).json({ success: true, count: result.count, skipped });
+    res.status(201).json({ success: true, count: result.count, skipped, unknownAreas });
   } catch (e) { next(e); }
 }
 

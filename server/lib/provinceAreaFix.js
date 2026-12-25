@@ -54,7 +54,7 @@ export async function fixSavedProvinceAreas({ dryRun = true } = {}) {
   let done = 0;
   for (const c of changes) {
     const key = `${c.ownerId}|${c.province}|${c.to}`;
-    if (!areaCache.has(key)) areaCache.set(key, (await findOrCreateArea(c.to, c.ownerId, provId.get(c.province) ?? null)).id);
+    if (!areaCache.has(key)) areaCache.set(key, (await findOrCreateArea(c.to, c.ownerId, provId.get(c.province) ?? null, { create: true })).id); // اسم معتمد أو مركز المحافظة
     const raw = { ...c.raw, _areaBefore: c.raw._areaBefore ?? c.text, [AREA_HEADER]: c.to };
     await prisma.sale.update({ where: { id: c.id }, data: { areaId: areaCache.get(key), rawData: JSON.stringify(raw) } });
     done++;

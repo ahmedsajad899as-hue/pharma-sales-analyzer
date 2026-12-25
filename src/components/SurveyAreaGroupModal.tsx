@@ -15,7 +15,6 @@ export default function SurveyAreaGroupModal({ rows, initialParent, seeds, onClo
   const [parent, setParent] = useState(initialParent);
   const [search, setSearch] = useState('');
   const [changes, setChanges] = useState<Map<string, boolean>>(new Map()); // key -> تابعة؟
-  const [extra, setExtra] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -37,9 +36,8 @@ export default function SurveyAreaGroupModal({ rows, initialParent, seeds, onClo
   const q = areaKey(search);
   const visible = q ? list.filter(r => r.key.includes(q)) : list;
   const isOn = (r: { key: string; rank: number }) => changes.get(r.key) ?? r.rank === 0;
-  const add = [...list.filter(r => r.rank !== 0 && isOn(r)).map(r => r.area), ...extra];
+  const add = list.filter(r => r.rank !== 0 && isOn(r)).map(r => r.area);
   const remove = list.filter(r => r.rank === 0 && !isOn(r)).map(r => r.area);
-  const canAddNew = !!q && !rows.some(r => r.key === q) && !extra.some(x => areaKey(x) === q) && q !== pKey;
 
   const save = async () => {
     setBusy(true); setError('');
@@ -57,7 +55,7 @@ export default function SurveyAreaGroupModal({ rows, initialParent, seeds, onClo
         <div className="modal-body">
           <label className="rfs-muted" htmlFor="sag-parent">المنطقة الرئيسية (مثل: الدورة)</label>
           <input id="sag-parent" className="form-input" list="sag-mains" value={parent} disabled={busy}
-            onChange={e => { setParent(e.target.value); setChanges(new Map()); }} placeholder="اختر أو اكتب اسم المنطقة الرئيسية" />
+            onChange={e => { setParent(e.target.value); setChanges(new Map()); }} placeholder="اختر المنطقة الرئيسية" />
           <datalist id="sag-mains">{mains.map(n => <option key={n} value={n} />)}</datalist>
 
           {parentRow?.parent ? (
@@ -67,15 +65,7 @@ export default function SurveyAreaGroupModal({ rows, initialParent, seeds, onClo
               <p className="rfs-muted" style={{ margin: '10px 0 6px' }}>
                 أشّر المناطق والشوارع الواقعة داخل «{parent.trim()}». كل اسم يبقى كما هو، ومن عُيّنت له «{parent.trim()}» يرى كل ما داخلها.
               </p>
-              <input className="form-input" value={search} disabled={busy} onChange={e => setSearch(e.target.value)} placeholder="ابحث، أو اكتب اسماً جديداً لإضافته" />
-              {canAddNew && (
-                <button type="button" className="rfs-add-more" onClick={() => { setExtra(x => [...x, search.trim()]); setSearch(''); }}>+ إضافة «{search.trim()}» داخل «{parent.trim()}»</button>
-              )}
-              {extra.length > 0 && (
-                <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 8 }}>
-                  {extra.map(x => <button key={x} type="button" className="btn btn--secondary btn--sm" title="إزالة" onClick={() => setExtra(l => l.filter(y => y !== x))}>{x} ✕</button>)}
-                </div>
-              )}
+              <input className="form-input" value={search} disabled={busy} onChange={e => setSearch(e.target.value)} placeholder="ابحث عن منطقة" />
               <div className="rfs-area-pick">
                 {visible.map(r => (
                   <label key={r.key} className={isOn(r) ? 'is-on' : ''}>

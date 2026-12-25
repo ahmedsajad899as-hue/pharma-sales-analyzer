@@ -221,7 +221,7 @@ export async function removePharmacyLink(req, res) {
  * تسجيل صيدلية «مفتوحة في الملف» داخل السيرفي النشط بمنطقتها — الإجراء المقابل
  * لحالة «معروفة من الزيارات فقط / غير موجودة إطلاقاً»: الربط لا ينفع لأن لا صفّ
  * لها أصلاً، فالحل أن تُسجَّل مرة واحدة فيراها كل الحسابات ويصير بالإمكان إضافة
- * أطبائها لاحقاً. createSurveyPharmacy يتكفّل بمنع التكرار + ensureGlobalArea + السجل.
+ * أطبائها لاحقاً. createSurveyPharmacy يتكفّل بمنع التكرار + فحص المنطقة + السجل.
  */
 export async function registerPharmacyInSurvey(req, res) {
   try {
@@ -244,8 +244,8 @@ export async function registerPharmacyInSurvey(req, res) {
       pharmacy: { id: ph.id, name: ph.name, areaName: ph.areaName },
     });
   } catch (e) {
-    console.error('[smart-monthly-plans] registerPharmacyInSurvey', e);
-    fail(res, 500, e.message);
+    if (!e.isOperational) console.error('[smart-monthly-plans] registerPharmacyInSurvey', e);
+    fail(res, e.statusCode ?? 500, e.message);
   }
 }
 

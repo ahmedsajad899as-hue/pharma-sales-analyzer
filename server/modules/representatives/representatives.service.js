@@ -7,6 +7,7 @@
 import * as repRepo  from './representatives.repository.js';
 import * as salesRepo from '../sales/sales.repository.js';
 import { findOrCreateArea } from '../sales/sales.repository.js';
+import { unknownAreaError } from '../../lib/areaResolver.js';
 import { AppError }  from '../../middleware/errorHandler.js';
 import prisma from '../../lib/prisma.js';
 import { resolveEffectiveAreaIds } from '../../lib/areaScope.js';
@@ -112,14 +113,16 @@ export async function assignAreas(repId, areaIds) {
 }
 
 /**
- * Find-or-create areas by name, then assign them to the rep.
+ * Find areas by name (unknown names are rejected), then assign them to the rep.
  * @param {number}   repId
  * @param {string[]} areaNames
  */
 export async function assignAreasByName(repId, areaNames, userId = null) {
   await assertExists(repId);
-  // resolve each name to an area ID (creates if missing)
+  // المناطق تُنشأ من السوبر أدمن فقط: اسم غير موجود يُرفض قبل أي حفظ
   const areas = await Promise.all(areaNames.map(name => findOrCreateArea(name, userId)));
+  const unknown = areaNames.filter((_, i) => !areas[i]);
+  if (unknown.length) throw unknownAreaError(unknown);
   const areaIds = areas.map(a => a.id);
   await repRepo.setRepresentativeAreas(repId, areaIds);
   return getRepresentativeById(repId);

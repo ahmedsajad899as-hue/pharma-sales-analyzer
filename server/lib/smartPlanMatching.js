@@ -928,7 +928,7 @@ export async function lookupPharmacyEverywhere(plan, rawName) {
  *
  * الاسم المُسجَّل يُفضَّل أخذه من زيارات الصيدليات إن وُجدت زيارة بنفس الاسم في
  * نفس المنطقة — كي تلتحم الزيارات السابقة بالصف الجديد بدل بقائها اسماً حراً.
- * createSurveyPharmacy يتكفّل بمنع التكرار وإعادة تفعيل صفّ معطَّل وensureGlobalArea
+ * createSurveyPharmacy يتكفّل بمنع التكرار وإعادة تفعيل صفّ معطَّل وفحص المنطقة
  * والسجل، فتكرار الضغط لا يُنتج نسخاً.
  */
 export async function registerOpenPharmaciesInSurvey(plan, editedById) {
@@ -965,14 +965,13 @@ export async function registerOpenPharmaciesInSurvey(plan, editedById) {
     if (!prev || count > prev.count) visitNameByKey.set(key, { name: nm, count });
   }
 
-  const areaCache = new Map();
   let created = 0, duplicate = 0, failed = 0;
   const names = [];
   for (const t of targets) {
     const key = `${pharmacyLooseKey(t.name)}|${normalizeAreaName(t.areaName)}`;
     const name = visitNameByKey.get(key)?.name || t.name;
     try {
-      const ph = await createSurveyPharmacy(survey.id, { name, areaName: t.areaName }, editedById, areaCache);
+      const ph = await createSurveyPharmacy(survey.id, { name, areaName: t.areaName }, editedById);
       if (ph?._duplicate) duplicate++; else { created++; names.push(`${name} — ${t.areaName}`); }
     } catch (e) {
       failed++;

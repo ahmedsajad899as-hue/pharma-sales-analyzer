@@ -158,7 +158,7 @@ export async function addDoctor(req, res, next) {
     await assertVisible(surveyId, req.user, res);
     const { name, specialty, areaName, pharmacyName, className, zoneName, phone, notes } = req.body;
     if (!name?.trim()) return res.status(400).json({ success: false, error: 'اسم الطبيب مطلوب' });
-    // الإنشاء + ensureGlobalArea + السجل كلها في المكتبة (مصدر واحد مشترك مع
+    // الإنشاء + فحص المنطقة + السجل كلها في المكتبة (مصدر واحد مشترك مع
     // لوحة السوبر أدمن)؛ النشر في جداول Doctor يتم أدناه.
     const doc = await createSurveyDoctor(surveyId, { name, specialty, areaName, pharmacyName, className, zoneName, phone, notes }, req.user.id);
 
@@ -186,10 +186,10 @@ export async function updateDoctor(req, res, next) {
   } catch (e) { next(e); }
 }
 
-// ── Helper: find or create Area by name (shared catalog), link to user ──────
+// ── Helper: find Area by name (shared catalog), link to user ──────
 async function resolveAreaId(areaName, userId) {
   if (!areaName?.trim()) return null;
-  return (await findOrCreateArea(areaName, userId)).id;
+  return (await findOrCreateArea(areaName, userId))?.id ?? null;
 }
 
 // ── Helper: get linked userId for a rep ──────────────────────
@@ -338,7 +338,7 @@ export async function importDoctor(req, res, next) {
 
 // ── POST /api/master-surveys/:id/pharmacies ──────────────────
 // مفوَّض لـ createSurveyPharmacy (surveyPharmacies.js) — نفس نمط addDoctor
-// أعلاه: ensureGlobalArea يضمن ظهور صيدلية بمنطقة جديدة كلياً لكل الفرق فوراً.
+// أعلاه: المنطقة يجب أن تكون موجودة (assertAreaExists).
 export async function addPharmacy(req, res, next) {
   try {
     const surveyId = parseInt(req.params.id);

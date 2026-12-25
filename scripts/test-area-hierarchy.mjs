@@ -88,6 +88,8 @@ assert.equal(r.updated, 4);
 assert.equal(await prisma.repFieldSurveyEntry.count({ where: { areaName: 'الحارثية' } }), 5);
 assert.equal((await S.renameSurveyArea(emp, { from: 'المهدية', to: 'المهدية' })).updated, 1); // توحيد صيغ فقط
 await assert.rejects(S.renameSurveyArea(emp, { from: 'المهدية', to: 'المهدية' }), /مطابق/);
+await assert.rejects(S.setSurveySubAreas(emp, { parent: 'الدورة', add: ['ابو طيارة'] }), /السوبر أدمن/); // 12-25: لا إنشاء من السيرفي
+await area('ابو طيارة');
 await S.setSurveySubAreas(emp, { parent: 'الدورة', add: ['ابو طيارة'] });
 const listed = await S.listEntries(emp, {});
 const parents = listed.areaParents ?? {};

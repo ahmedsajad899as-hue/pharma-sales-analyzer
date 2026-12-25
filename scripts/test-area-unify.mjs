@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 if (!/127\.0\.0\.1:5543\d/.test(process.env.DATABASE_URL || '')) { console.error('قاعدة اختبار مؤقتة فقط (127.0.0.1:5543x)'); process.exit(1); }
 const { default: prisma } = await import('../server/lib/prisma.js');
-const { renameArea } = await import('../server/lib/areaUnify.js');
+const { renameArea, linkArea } = await import('../server/lib/areaUnify.js');
 const { mergeAreaInto } = await import('../server/lib/mergeAreas.js');
 const { resolveAreaByName } = await import('../server/lib/areaResolver.js');
 const { getAreaOrigins } = await import('../server/lib/areaOrigins.js');
@@ -28,7 +28,11 @@ await area('شارع 60', { provinceId: bg.id, parentId: dora.id });
 
 // 1) المثال المطلوب: «الحلة - شارع 60» داخل الحلة / بابل
 for (const a of ['الحلة - شارع 60', 'الحلة - شارع 60', 'الحلة - شارع الاطباء', 'المسيب القديم', 'سده']) await entry(a);
-await S.linkSurveyArea(emp, { name: 'الحلة - شارع 60', parentId: hilla.id });
+// المناطق تُنشأ من السوبر أدمن فقط (2026-12-25): الاسم الجديد يُرفض من السيرفي، ثم يضيفه هو
+await assert.rejects(S.linkSurveyArea(emp, { name: 'الحلة - شارع 60', parentId: hilla.id }), /السوبر أدمن/);
+await assert.rejects(S.setSurveySubAreas(emp, { parent: 'الحلة', add: ['شارع مجهول'] }), /السوبر أدمن/);
+assert.equal(await byName('الحلة - شارع 60'), null);
+await linkArea({ name: 'الحلة - شارع 60', parentId: hilla.id });
 const h60 = await byName('الحلة - شارع 60');
 assert.deepEqual([h60.parentId, h60.provinceId, h60.needsReview], [hilla.id, babil.id, false]);
 let list = await S.listEntries(emp, {});
@@ -43,7 +47,8 @@ await S.linkSurveyArea(emp, { name: 'الحلة - شارع الاطباء', pare
 assert.equal((await byName('الحلة - شارع الاطباء')).provinceId, babil.id);
 
 // 2) منطقة مستقلة داخل محافظة
-await S.linkSurveyArea(emp, { name: 'سده', provinceId: babil.id });
+await assert.rejects(S.linkSurveyArea(emp, { name: 'سده', provinceId: babil.id }), /السوبر أدمن/);
+await linkArea({ name: 'سده', provinceId: babil.id });
 assert.equal((await byName('سده')).provinceId, babil.id);
 
 // 3) «هي نفسها»: دمج، والسجلات تأخذ اسم التطبيق، والملفات القادمة كذلك
@@ -89,6 +94,8 @@ const coords = { latitude: 33, longitude: 44, accuracy: 5 };
 await S.createPharmacyEntry(rep, { name: 'صيدلية أ', areaName: 'مسيب', ...coords });
 assert.equal(await count('المسيب'), 5);
 await assert.rejects(S.createPharmacyEntry(rep, { name: 'صيدلية ب', areaName: 'المدحتية', ...coords }), /ليست من مناطقك/);
+assert.equal(await byName('المدحتية'), null);
+await assert.rejects(S.createPharmacyEntry(emp, { name: 'صيدلية ج', areaName: 'المدحتية', ...coords }));
 assert.equal(await byName('المدحتية'), null);
 
 // 8) الاسم المكرر بمحافظتين: لا تُنقل سجلات إلى نص يشير لمنطقة أخرى

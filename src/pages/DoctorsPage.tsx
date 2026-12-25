@@ -100,7 +100,8 @@ interface VisitRecord {
 interface VisitDoctor {
   id: number; name: string; specialty?: string;
   pharmacyName?: string; className?: string | null;
-  area?: { id: number; name: string };
+  area?: { id: number; name: string } | null;
+  rawArea?: string | null; // نص المنطقة كما ورد في الملف — خانة «منطقة غير معلومة»
   targetItem?: Item; isActive: boolean;
   visited: boolean; isWriting: boolean;
   visits: VisitRecord[];
@@ -109,6 +110,8 @@ interface HiddenVisit {
   id: number; visitDate: string; repName: string | null;
   doctorName: string | null; areaName: string | null; linkedToSurvey: boolean;
 }
+/** خانة «منطقة غير معلومة» (server/lib/unknownAreaVisits.js) */
+const UNKNOWN_AREA_ID = -1;
 interface VisitArea {
   id: number | null; name: string;
   totalDoctors: number; visitedCount: number; writingCount: number; totalVisits: number;
@@ -622,7 +625,7 @@ export default function DoctorsPage() {
   // pharmacy visits state
   interface PharmVisitItem { id: number; name: string; }
   interface PharmVisitRecord { id: number; visitDate: string; notes?: string | null; items: PharmVisitItem[]; }
-  interface PharmEntry { name: string; visits: PharmVisitRecord[]; }
+  interface PharmEntry { name: string; rawArea?: string | null; visits: PharmVisitRecord[]; }
   interface PharmAreaGroup { id: number | null; name: string; pharmacies: PharmEntry[]; totalPharmacies: number; totalVisits: number; }
   const [pharmVisitAreas, setPharmVisitAreas]       = useState<PharmAreaGroup[]>([]);
   const [pharmVisitLoading, setPharmVisitLoading]   = useState(false);
@@ -1859,7 +1862,8 @@ export default function DoctorsPage() {
       let resolvedAreaId = fAreaId;
       if (fAreaName.trim() && !resolvedAreaId) {
         const r = await fetch(`${API}/api/areas`, { method: 'POST', headers: H(), body: JSON.stringify({ name: fAreaName.trim() }) });
-        if (r.ok) { const j = await r.json(); resolvedAreaId = String(j.id); setAreas(prev => prev.some(a => a.id === j.id) ? prev : [...prev, j].sort((a, b) => a.name.localeCompare(b.name))); window.dispatchEvent(new Event('areas-changed')); }
+        if (!r.ok) throw new Error((await r.json().catch(() => null))?.error ?? 'تعذّر حفظ المنطقة');
+        { const j = await r.json(); resolvedAreaId = String(j.id); setAreas(prev => prev.some(a => a.id === j.id) ? prev : [...prev, j].sort((a, b) => a.name.localeCompare(b.name))); window.dispatchEvent(new Event('areas-changed')); }
       } else if (!fAreaName.trim()) { resolvedAreaId = ''; }
       // Resolve or create item
       let resolvedItemId = fItemId;
@@ -1995,7 +1999,7 @@ export default function DoctorsPage() {
   // للمكوّن — بما فيها إعادة رسم لا علاقة لها بهذا التبويب إطلاقاً (فتح لوحة
   // جانبية، كتابة حرف في حقل آخر) — وهذا هو المصدر الرئيسي للتقطّع عند التنقّل.
   const visitAreasSorted = useMemo(
-    () => [...visitAreas].sort((a, b) => b.totalDoctors - a.totalDoctors),
+    () => [...visitAreas].sort((a, b) => Number(b.id === UNKNOWN_AREA_ID) - Number(a.id === UNKNOWN_AREA_ID) || b.totalDoctors - a.totalDoctors),
     [visitAreas],
   );
   const visitDoctorsByArea = useMemo(() => {
@@ -3002,7 +3006,7 @@ export default function DoctorsPage() {
             <div style={{ marginTop: -8, marginBottom: 16, border: '1px solid #fde68a', background: '#fffbeb', borderRadius: 10, padding: '8px 12px', direction: 'rtl' }}>
               <button onClick={() => setShowHiddenVisits(v => !v)}
                 style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0, fontSize: 12.5, fontWeight: 700, color: '#92400e', fontFamily: 'inherit', textAlign: 'right' }}>
-                ⚠️ {hiddenVisits.length} زيارة محفوظة لا تظهر في القائمة — طبيبها خارج مناطق هذا النطاق أو غير مربوط بالسيرفي {showHiddenVisits ? '▲' : '▼'}
+                ⚠️ {hiddenVisits.length} زيارة محفوظة لا تظهر في القائمة — طبيبها معطَّل أو غير مربوط بالسيرفي {showHiddenVisits ? '▲' : '▼'}
               </button>
               {showHiddenVisits && (
                 <div style={{ marginTop: 8, maxHeight: 260, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -3453,11 +3457,11 @@ export default function DoctorsPage() {
                       </span>
                     </div>
                   </div>
-                  <button onClick={e => { e.stopPropagation(); openAddDoctorToArea(key, area.name); }}
+                  {area.id !== UNKNOWN_AREA_ID && <button onClick={e => { e.stopPropagation(); openAddDoctorToArea(key, area.name); }}
                     title="إضافة طبيب جديد لهذه المنطقة"
                     style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28, borderRadius: 8, border: '1.5px solid var(--c-accent)', background: 'var(--c-accent-light)', color: 'var(--c-accent)', cursor: 'pointer', flexShrink: 0 }}>
                     <Icon name="add" size={14} />
-                  </button>
+                  </button>}
                   {canSeePharmNet && (() => {
                     const stats = visitAreaStatsMap.get(area.name);
                     if (!stats || stats.total === 0) return null;
@@ -3513,6 +3517,7 @@ export default function DoctorsPage() {
                                   {doc.name}
                                 </span>
                               </div>
+                              {area.id === UNKNOWN_AREA_ID && <div style={{ fontSize: 11, color: 'var(--c-warning)', marginTop: 1 }}>المنطقة في الملف: {doc.rawArea || 'فارغة'}</div>}
                               {doc.specialty && <div style={{ fontSize: 11, color: 'var(--c-text-muted)', marginTop: 1 }}>{doc.specialty}</div>}
                               {doc.pharmacyName && (
                                 <div style={{ fontSize: 11, color: 'var(--c-text-muted)', marginTop: 1, display: 'flex', alignItems: 'center', gap: 4 }}>
@@ -3533,7 +3538,7 @@ export default function DoctorsPage() {
                             </div>
 
                             {/* Wish button */}
-                            {canSeeWishlist && (
+                            {canSeeWishlist && doc.id > 0 && (
                               <button onClick={e => { e.stopPropagation(); toggleWish(doc.id, doc.name, { specialty: doc.specialty, pharmacyName: doc.pharmacyName, areaName: doc.area?.name }); }} title={isWished ? 'إزالة من القائمة' : 'أضف للبلان'} style={{
                                 background: isWished ? 'var(--c-accent-light)' : 'transparent', border: `1.5px solid ${isWished ? 'var(--c-accent)' : 'var(--c-border)'}`,
                                 borderRadius: 8, width: 30, height: 30, cursor: 'pointer', fontSize: 15,
@@ -3547,10 +3552,10 @@ export default function DoctorsPage() {
                                 (MasterSurveyDoctor) مباشرة عبر نفس آلية تبويب الأرشيف: يُطبَّق
                                 فوراً على كل المستخدمين المرتبطين بهذا الطبيب + يُسجَّل بسجل
                                 تعديلات السيرفي الذي يراه السوبر أدمن. */}
-                            {!isFieldRep && (
+                            {!isFieldRep && doc.id > 0 && (
                               <button onClick={e => { e.stopPropagation(); openEditDoc({
                                 surveyDoctorId: doc.id, name: doc.name,
-                                specialty: doc.specialty ?? null, areaName: doc.area?.name ?? null,
+                                specialty: doc.specialty ?? null, areaName: doc.area?.name ?? doc.rawArea ?? null,
                                 pharmacyName: doc.pharmacyName ?? null, className: doc.className ?? null,
                               }); }} title="تعديل بيانات الطبيب" style={{
                                 background: 'transparent', border: '1.5px solid var(--c-border)',
@@ -3858,7 +3863,7 @@ export default function DoctorsPage() {
                     {isOpen && (
                       <div style={{ borderTop: '1px solid var(--c-border-light)', padding: '4px 0 8px' }}>
                         {filteredPharmas.map(pharm => {
-                          const pharmKey = `${key}-${pharm.name}`;
+                          const pharmKey = `${key}-${pharm.name}-${pharm.rawArea ?? ''}`;
                           const isExpanded = expandedPharma.has(pharmKey);
                           return (
                             <div key={pharmKey} style={{ borderBottom: '1px solid var(--c-border-light)' }}>
@@ -3867,7 +3872,10 @@ export default function DoctorsPage() {
                                 padding: '10px 18px', direction: 'rtl',
                               }}>
                                 <span style={{ width: 8, height: 8, borderRadius: '50%', flexShrink: 0, background: 'var(--c-accent)' }} />
-                                <div style={{ flex: 1, fontSize: 13, fontWeight: 600, color: 'var(--c-text-primary)' }}>{pharm.name}</div>
+                                <div style={{ flex: 1, fontSize: 13, fontWeight: 600, color: 'var(--c-text-primary)' }}>
+                                  {pharm.name}
+                                  {area.id === UNKNOWN_AREA_ID && <div style={{ fontSize: 11, fontWeight: 400, color: 'var(--c-warning)', marginTop: 1 }}>المنطقة في الملف: {pharm.rawArea || 'فارغة'}</div>}
+                                </div>
                                 {pharm.visits.length > 0 ? (
                                   <button onClick={() => setExpandedPharma(prev => {
                                     const next = new Set(prev);
@@ -4752,7 +4760,11 @@ export default function DoctorsPage() {
 
       {/* ── New Custom Doctor Modal ────────────────────────── */}
       {showNewDocForm && (() => {
-        const areaOptions = [...new Set((newDocOrigin === 'visits' ? visitAreas : archiveAreas).map(a => a.name))].sort();
+        // المناطق تُنشأ من السوبر أدمن فقط: الاختيار من الموجود، بلا كتابة حرة
+        const areaOptions = [...new Set([
+          ...(newDocOrigin === 'visits' ? visitAreas.filter(a => a.id !== UNKNOWN_AREA_ID) : archiveAreas).map(a => a.name),
+          ...areas.map(a => a.name).filter(n => n !== 'غير محدد'),
+        ])].sort((a, b) => a.localeCompare(b, 'ar'));
         const normN = (s: string) => s.trim().toLowerCase()
           .replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي')
           .replace(/[ًٌٍَُِّْ]/g, '').replace(/\s+/g, ' ').trim();
@@ -4814,17 +4826,11 @@ export default function DoctorsPage() {
                       style={{ width: '100%', padding: '7px 10px', borderRadius: 7, border: '1px solid var(--c-border)', fontSize: 13, outline: 'none', background: 'var(--c-bg)', color: newDocArea ? 'var(--c-text-primary)' : 'var(--c-text-muted)' }}>
                       <option value="">— اختر منطقة —</option>
                       {areaOptions.map(a => <option key={a} value={a}>{a}</option>)}
-                      <option value="__custom__">أخرى (أكتب يدوياً)</option>
                     </select>
                   ) : (
                     <input value={newDocArea} onChange={e => setNewDocArea(e.target.value)}
                       style={{ width: '100%', padding: '7px 10px', borderRadius: 7, border: '1px solid var(--c-border)', fontSize: 13, outline: 'none', boxSizing: 'border-box', background: 'var(--c-bg)' }}
                       placeholder="اسم المنطقة" />
-                  )}
-                  {newDocArea === '__custom__' && (
-                    <input autoFocus value="" onChange={e => setNewDocArea(e.target.value)}
-                      style={{ width: '100%', marginTop: 6, padding: '7px 10px', borderRadius: 7, border: '1px solid var(--c-text-muted)', fontSize: 13, outline: 'none', boxSizing: 'border-box', background: 'var(--c-bg)' }}
-                      placeholder="اكتب اسم المنطقة..." />
                   )}
                 </div>
 
@@ -5052,7 +5058,7 @@ export default function DoctorsPage() {
                     onFocus={() => { if (fAreaSugg.length > 0) setFAreaShowSugg(true); }}
                   />
                   {fAreaId && <Icon name="check" size={13} style={{ position: 'absolute', left: 8, top: '50%', transform: 'translateY(-50%)', color: 'var(--c-success)' }} />}
-                  {!fAreaId && fAreaName.trim() && <span style={{ position: 'absolute', left: 8, top: '50%', transform: 'translateY(-50%)', fontSize: 10, color: 'var(--c-warning)', fontWeight: 600 }}>جديد</span>}
+                  {!fAreaId && fAreaName.trim() && <span style={{ position: 'absolute', left: 8, top: '50%', transform: 'translateY(-50%)', fontSize: 10, color: 'var(--c-warning)', fontWeight: 600 }}>غير موجودة</span>}
                   {fAreaShowSugg && fAreaSugg.length > 0 && (
                     <div style={{ position: 'absolute', top: '100%', right: 0, left: 0, zIndex: 300, background: '#fff', border: '1px solid var(--c-border)', borderRadius: 8, boxShadow: '0 4px 16px rgba(0,0,0,0.1)', marginTop: 2, overflow: 'hidden' }}>
                       {fAreaSugg.map(a => (

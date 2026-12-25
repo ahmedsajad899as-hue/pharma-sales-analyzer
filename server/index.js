@@ -1345,6 +1345,9 @@ app.post('/api/sa/areas', requireSuperAdmin, async (req, res) => {
       invalidateAreaSnapshot();
     }
     const finalAreas = await prisma.area.findMany({ select: AREA_SA_SELECT, orderBy: { name: 'asc' } });
+    // زيارات كانت بهذا الاسم في «منطقة غير معلومة» تنتقل إليها
+    try { const { settleGeneralArea } = await import('./lib/generalAreas.js'); await settleGeneralArea(areaId); }
+    catch (e) { console.warn('[area-create] settle:', e.message); }
     res.json({ success: true, data: finalAreas, count: finalAreas.length, areaId, adopted });
   } catch (err) {
     console.error('[area-create]', err);
@@ -1894,6 +1897,8 @@ app.post('/api/areas', async (req, res) => {
     // المشترك المستعملة في رفع المبيعات والسيرفي (تام → alias → ضبابي → جديد
     // معلَّم للمراجعة)، ويُسجَّل المستخدم كارتباط لا كمالك.
     const area = await findOrCreateArea(trimmed, userId);
+    // المناطق تُنشأ من السوبر أدمن فقط (2026-12-25)
+    if (!area) return res.status(400).json({ error: `«${trimmed}» غير موجودة ضمن المناطق. اختر منطقة موجودة، أو اطلب إضافتها من السوبر أدمن.` });
     res.json({ id: area.id, name: area.name });
   } catch (err) { res.status(500).json({ error: err.message }); }
 });

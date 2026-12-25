@@ -14,7 +14,7 @@ import { AppError } from '../../middleware/errorHandler.js';
 import { getManagerRoster } from '../../lib/managerRoster.js';
 import { resolveEffectiveAreaNames } from '../../lib/areaScope.js';
 import { provinceAreaIdsByUser, provinceIdsByMember } from '../../lib/provinceScope.js';
-import { resolveAreaByName, buildKnownAreaLookup } from '../../lib/areaResolver.js';
+import { resolveAreaByName, requireKnownArea, unknownAreaError, buildKnownAreaLookup } from '../../lib/areaResolver.js';
 import { addSubAreas, detachSubAreas, areaLinksFor } from '../../lib/areaHierarchy.js';
 import { linkArea, ownAreaRow, renameArea } from '../../lib/areaUnify.js';
 import { normAreaText, surveyAreaRenameMap, surveyAreaNames, rewriteSurveyNames, surveyLabelOf } from '../../lib/surveyAreaSync.js';
@@ -120,10 +120,10 @@ async function surveySpecialty(value, current = null) {
 async function surveyAreaName(value) {
   const s = normAreaText(requireText(value, 'المنطقة مطلوبة'));
   const name = (await surveyAreaRenameMap()).get(s) ?? s;
-  // كتالوج المناطق واحد: صيغة أخرى لاسم موجود تأخذ كتابته، والاسم الجديد يُضاف إليه
-  // (بانتظار المراجعة) فيظهر في صفحة المناطق فوراً.
-  const known = (await resolveAreaByName(name))?.area;
-  return known && normalizeAreaName(known.name) === normalizeAreaName(name) ? known.name : name;
+  // كتالوج المناطق واحد: صيغة أخرى لاسم موجود تأخذ كتابته، والاسم غير الموجود يُرفض
+  // (المناطق تُنشأ من السوبر أدمن فقط، 2026-12-25).
+  const known = await requireKnownArea(name);
+  return normalizeAreaName(known.name) === normalizeAreaName(name) ? known.name : name;
 }
 
 // ─── سيرفي 15-12: هاتف، صورة، وحالة الإغلاق ─────────────────────────────────
@@ -1345,7 +1345,7 @@ export async function linkSurveyArea(user, body) {
   const id = v => (Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
   const args = { name: requireText(body?.name, 'اسم المنطقة مطلوب'), sameAsId: id(body?.sameAsId), parentId: id(body?.parentId), provinceId: id(body?.provinceId), subProvinceId: id(body?.subProvinceId) };
   let data;
-  try { data = await linkArea(args, user.id ?? null); }
+  try { data = await linkArea(args, user.id ?? null, { create: false }); }
   catch (e) { throw e.status ? new AppError(e.message, e.status, 'VALIDATION_ERROR') : e; }
   await logAreaChange(user, { link: args });
   return data;
@@ -1370,8 +1370,9 @@ export async function setSurveySubAreas(user, body) {
     return a && normalizeAreaName(a.name) === normalizeAreaName(name) ? a : null;
   };
   const lookup = await buildKnownAreaLookup();
-  let parent = lookup(parentName);
-  if (!parent) parent = (await resolveAreaByName(parentName)).area;
+  const parent = lookup(parentName) ?? await requireKnownArea(parentName);
+  const missing = add.filter(n => !exact(lookup, n));
+  if (missing.length) throw unknownAreaError(missing);
 
   let detached = 0;
   const removeIds = remove.map(n => exact(lookup, n)).filter(a => a?.parentId === parent.id).map(a => a.id);

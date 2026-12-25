@@ -15,14 +15,13 @@
 //      مختلفة فعلاً (مثال: "المنصور" و"المنصورية" ليسا نفس المكان) خلافاً
 //      لأسماء الأدوية حيث نمط البادئة المشتركة نادراً ما يعني كياناً مختلفاً.
 //      عند تطابق: يُحفظ في AreaAlias فوراً (confidence: 'fuzzy').
-//   4) لا شيء مما سبق → تُنشأ منطقة جديدة فعلاً، لكن بعلامة needsReview=true
-//      بدل الإضافة الصامتة — تظهر في طابور المراجعة (AreasPage) ليقرر
-//      السوبر أدمن دمجها أو تأكيدها كمنطقة جديدة حقيقية.
+//   4) لا شيء مما سبق → null. المناطق تُنشأ من السوبر أدمن فقط (2026-12-25).
 // ════════════════════════════════════════════════════════════════════════════
 
 import prisma from './prisma.js';
 import { normalizeAreaName } from './itemResolver.js';
 import { areSimilar, similarity } from './fuzzyMatch.js';
+import { AppError } from '../middleware/errorHandler.js';
 import { provinceNameKeys, findOrCreateProvinceCenter } from './provinceNameCollision.js';
 
 // عتبات الربط التلقائي الصامت — أشد من fuzzyMatch الافتراضي (0.85/0.55/0.8)
@@ -103,14 +102,15 @@ let gate = Promise.resolve();
 
 /**
  * يطابق اسم منطقة قادم من ملف/سيرفي مقابل كتالوج Area، بالترتيب:
- * تطابق تام → alias محفوظ → ضبابي بثقة عالية (يُحفظ alias) → إنشاء جديد
- * (بعلامة needsReview). الاستدعاءات المتوازية تُنفَّذ واحدة تلو الأخرى.
+ * تطابق تام → alias محفوظ → ضبابي بثقة عالية (يُحفظ alias) → null.
+ * المناطق تُنشأ من السوبر أدمن فقط (قاعدة المستخدم 2026-12-25)، فالافتراضي create:false؛
+ * create:true لصفوف النظام وحدها («غير محدد» ومركز المحافظة). الاستدعاءات المتوازية تُنفَّذ واحدة تلو الأخرى.
  *
  * @param {string} rawName
  * @returns {Promise<{ area: {id:number,name:string,provinceId:number|null}, matched: 'exact'|'alias'|'fuzzy'|'new' }|null>}
  *          null إن كان الاسم فارغاً.
  */
-export function resolveAreaByName(rawName, { provinceId = null, create = true } = {}) {
+export function resolveAreaByName(rawName, { provinceId = null, create = false } = {}) {
   inFlight++;
   const run = () => resolveAreaByNameSerial(rawName, provinceId, create);
   const result = gate.then(run, run);
@@ -121,7 +121,7 @@ export function resolveAreaByName(rawName, { provinceId = null, create = true } 
   return result;
 }
 
-async function resolveAreaByNameSerial(rawName, provinceId = null, create = true) {
+async function resolveAreaByNameSerial(rawName, provinceId = null, create = false) {
   const trimmed = String(rawName ?? '').trim();
   if (!trimmed) return null;
   const norm = normalizeAreaName(trimmed);
@@ -217,8 +217,8 @@ async function resolveAreaByNameSerial(rawName, provinceId = null, create = true
     return { area: best, matched: 'fuzzy' };
   }
 
-  // 4) لا تطابق البتة — منطقة جديدة فعلاً، لكن بعلامة مراجعة بدل إضافة صامتة.
-  // create:false (زيارات بغداد — «المناطق العامة» 2026-12-21) ⇒ لا إنشاء.
+  // 4) لا تطابق البتة.
+  // create:false (الافتراضي) ⇒ لا إنشاء.
   if (!create) return null;
   const created = await prisma.area.create({
     data: { name: trimmed, userId: null, needsReview: true },
@@ -228,6 +228,21 @@ async function resolveAreaByNameSerial(rawName, provinceId = null, create = true
   // «التطابق التام» بدل أن ينشئ نسخة ثانية منها.
   if (snapshot) snapshot.push(created);
   return { area: created, matched: 'new' };
+}
+
+/**
+ * إدخال تفاعلي (نموذج) يحمل اسم منطقة: موجودة وإلا خطأ واضح للمستخدم.
+ * @returns {Promise<{id:number,name:string,provinceId:number|null}>}
+ */
+export async function requireKnownArea(name) {
+  const hit = await resolveAreaByName(name);
+  if (!hit) throw unknownAreaError([name]);
+  return hit.area;
+}
+
+export function unknownAreaError(names) {
+  const list = names.map(n => `«${String(n ?? '').trim()}»`).join('، ');
+  return new AppError(`${list} غير موجودة ضمن المناطق. اختر منطقة موجودة، أو اطلب إضافتها من السوبر أدمن.`, 400, 'UNKNOWN_AREA');
 }
 
 /**

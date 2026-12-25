@@ -11,6 +11,7 @@ import prisma from './prisma.js';
 import { normalizeAreaName } from './itemResolver.js';
 import { invalidateAreaSnapshot } from './areaResolver.js';
 import { bumpDataVersion } from './dataVersion.js';
+import { BAGHDAD_PROVINCE } from './pharmacyRep.js';
 
 const keyOf = (s) => normalizeAreaName(String(s ?? '').trim());
 
@@ -75,7 +76,7 @@ export async function listGeneralAreas() {
  *   • pharmacyName: زيارات تلك الصيدلية بهذا النص فقط (لا alias).
  *   • doctorId: ذلك الطبيب فقط (لا alias).
  */
-export async function assignGeneralArea({ key, areaId, pharmacyName = null, doctorId = null }, actorLabel = 'SA') {
+export async function assignGeneralArea({ key, areaId, pharmacyName = null, doctorId = null, alias = true }, actorLabel = 'SA') {
   const k = keyOf(key);
   const area = await prisma.area.findUnique({ where: { id: Number(areaId) }, select: { id: true, name: true, needsReview: true } });
   if (!k && !doctorId) throw Object.assign(new Error('اسم المنطقة مطلوب'), { status: 400 });
@@ -91,7 +92,7 @@ export async function assignGeneralArea({ key, areaId, pharmacyName = null, doct
   const ownerIds = [...new Set([...visits.map(v => v.userId), ...doctors.map(d => d.userId)].filter(Boolean))];
 
   await prisma.$transaction(async (tx) => {
-    if (whole) {
+    if (whole && alias) {
       await tx.areaAlias.upsert({
         where: { fromKey: k },
         update: { areaId: area.id, fromName: String(sample).trim(), confidence: 'confirmed' },
@@ -115,6 +116,16 @@ export async function assignGeneralArea({ key, areaId, pharmacyName = null, doct
   try { bumpDataVersion('general-area-assign'); } catch { /* best-effort */ }
   console.log(`[general-areas] ${actorLabel}: «${sample}»${pharmacyName ? ` / صيدلية «${pharmacyName}»` : ''}${doctorId ? ` / طبيب ${doctorId}` : ''} → «${area.name}» (id ${area.id})${whole ? ' + alias' : ''} — زيارات صيدليات ${visits.length}، أطباء ${doctors.length}`);
   return { area: { id: area.id, name: area.name }, pharmacyVisits: visits.length, doctors: doctors.length, alias: whole };
+}
+
+/** منطقة أضافها السوبر أدمن للتو: الزيارات المحفوظة باسمها نصاً تنتقل إليها. زيارات
+ *  «المناطق العامة» من بغداد، فاسم أُضيف لمحافظة أخرى لا يأخذها. */
+export async function settleGeneralArea(areaId) {
+  const area = await prisma.area.findUnique({ where: { id: areaId }, select: { id: true, name: true, needsReview: true, province: { select: { name: true } } } });
+  if (!area || area.needsReview || (area.province && area.province.name !== BAGHDAD_PROVINCE)) return null;
+  const key = keyOf(area.name);
+  if (!(await listGeneralAreas()).some(g => g.key === key)) return null;
+  return assignGeneralArea({ key, areaId, alias: false }, 'إضافة منطقة');
 }
 
 // ─── المناطق الوهمية القديمة ← المناطق العامة ─────────────────────────────────

@@ -25,6 +25,8 @@ function provinceOptsOf(req, repUserId) {
 }
 import { getStandards, listOverrides, effectiveFor } from '../../lib/followupStandards.js';
 import * as importVisits from './doctor-visits-import.js';
+import { requireKnownArea } from '../../lib/areaResolver.js';
+import { UNKNOWN_AREA, UNKNOWN_AREA_ID, loadVisitAreaLookup, doctorVisitArea, placeOutOfScopeVisits } from '../../lib/unknownAreaVisits.js';
 
 // Field reps never own Doctor rows under their own userId — doctors belong to
 // the rep's manager (via ScientificRepresentative.userId) or, failing that, the
@@ -116,6 +118,15 @@ export async function visitsByArea(req, res, next) {
       }
     }
 
+    // زيارات محفوظة لطبيب ليس ضمن أطباء مناطق النطاق: منطقة غير موجودة في النظام ⇒ خانة
+    // «منطقة غير معلومة»، ومنطقة موجودة ⇒ بطاقتها. فحين تُربط المنطقة تنتقل زياراتها وحدها.
+    const areaOf = await loadVisitAreaLookup();
+    const attachedIds = new Set();
+    for (const d of doctors) for (const v of d.visits) attachedIds.add(v.id);
+    const scopeVisits = overlay.all.filter(v => !isForeignAreaVisit(scope, doctorVisitArea(v.doctor, areaOf)?.name ?? v.areaName));
+    const { hidden: hiddenVisits, unknown } = placeOutOfScopeVisits(
+      scopeVisits.filter(v => !attachedIds.has(v.id) && onDay(v)), areaMap, areaOf);
+
     const toStats = g => ({
       ...g,
       totalDoctors: g.doctors.length,
@@ -131,6 +142,7 @@ export async function visitsByArea(req, res, next) {
 
     const areas = filteredAreaEntries.map(([, g]) => toStats(g))
       .sort((a, b) => b.visitedCount - a.visitedCount);
+    if (unknown) areas.unshift(toStats(unknown));
 
     const noAreaStats = {
       total:   noAreaDocs.length,
@@ -138,14 +150,6 @@ export async function visitsByArea(req, res, next) {
       writing: noAreaDocs.filter(d => d.isWriting).length,
       totalVisits: noAreaDocs.reduce((s, d) => s + (d.visits?.length ?? 0), 0),
     };
-
-    // زيارات محفوظة فعلاً في النطاق لكن طبيبها ليس ضمن أطباء مناطق النطاق (منطقة
-    // غير معيَّنة للمندوب، أو طبيب غير مربوط بالسيرفي) — لا تظهر في أي منطقة أعلاه،
-    // فكان عدد الشاشة يقلّ عن الإكسل بلا تفسير. تُعاد صراحةً ليعرضها الفرونت.
-    const attachedIds = new Set();
-    for (const d of doctors) for (const v of d.visits) attachedIds.add(v.id);
-    const scopeVisits = overlay.all.filter(v => !isForeignAreaVisit(scope, v.areaName));
-    const hiddenVisits = scopeVisits.filter(v => !attachedIds.has(v.id) && onDay(v));
 
     // شريط أيام الشهر في الواجهة: عدد الزيارات لكل يوم (بنفس توقيت فلتر الشهر أعلاه).
     const dayCounts = {};
@@ -352,6 +356,7 @@ export async function pharmacyVisitsByArea(req, res, next) {
     const scope = await resolveAreaScope(req.user, { repUserId, companyId, ...provinceOptsOf(req, repUserId) });
     const scopedPharms = await getScopedSurveyPharmacies(scope);
 
+    const areaOf = await loadVisitAreaLookup();
     const orClauses = pharmacyVisitOrClauses(scope);
     const visits = (orClauses.length ? await prisma.pharmacyVisit.findMany({
       where: { OR: orClauses, isActive: true, ...(dateFilter ? { visitDate: dateFilter } : {}) },
@@ -360,7 +365,7 @@ export async function pharmacyVisitsByArea(req, res, next) {
         items: { include: { item: { select: { id: true, name: true } } } },
       },
       orderBy: { visitDate: 'desc' },
-    }) : []).filter(v => !isForeignAreaVisit(scope, v.area?.name ?? v.areaName));
+    }) : []).filter(v => !isForeignAreaVisit(scope, areaOf(v.area?.name ?? v.areaName)?.name ?? v.area?.name ?? v.areaName));
 
     const toEntry = v => ({
       id: v.id, visitDate: v.visitDate, notes: v.notes,
@@ -414,14 +419,16 @@ export async function pharmacyVisitsByArea(req, res, next) {
 
     for (const v of visits) {
       if (claimedVisitIds.has(v.id)) continue;
-      const areaLabel = v.area?.name ?? v.areaName ?? 'بدون منطقة';
-      const areaKey = canonAreaKey(areaLabel);
-      if (!areaMap.has(areaKey)) areaMap.set(areaKey, newAreaGroup(v.area?.id ?? null, areaLabel));
+      const rawArea = v.area?.name ?? v.areaName ?? '';
+      const known = areaOf(rawArea) && (v.area ?? areaOf(rawArea));
+      const areaKey = known ? canonAreaKey(known.name) : UNKNOWN_AREA;
+      if (!areaMap.has(areaKey)) areaMap.set(areaKey, known ? newAreaGroup(known.id, known.name) : newAreaGroup(UNKNOWN_AREA_ID, UNKNOWN_AREA));
       const g = areaMap.get(areaKey);
-      const nameKey = normPharm(v.pharmacyName);
+      // في خانة «غير معلومة» نفس اسم الصيدلية بنصّي منطقة مختلفين = صيدليتان
+      const nameKey = known ? normPharm(v.pharmacyName) : `${normPharm(v.pharmacyName)}|${normArea(rawArea)}`;
       let entry = g.pharmNameKeys.get(nameKey);
       if (!entry) {
-        entry = { name: v.pharmacyName, visits: [] };
+        entry = { name: v.pharmacyName, visits: [], ...(known ? {} : { rawArea: v.areaName?.trim() || null }) };
         g.pharmacies.push(entry);
         g.pharmNameKeys.set(nameKey, entry);
       }
@@ -447,7 +454,7 @@ export async function pharmacyVisitsByArea(req, res, next) {
         totalPharmacies: pharmacies.length,
         totalVisits: pharmacies.reduce((s, p) => s + p.visits.length, 0),
       };
-    }).sort((a, b) => b.totalVisits - a.totalVisits);
+    }).sort((a, b) => (b.id === UNKNOWN_AREA_ID) - (a.id === UNKNOWN_AREA_ID) || b.totalVisits - a.totalVisits);
 
     // TEMP DEBUG — تشخيص فرق "68 صيدلية" في الرأس مقابل 8 صيدليات ظاهرة عند
     // الفتح. يُحذف بعد التأكد. راجع PM2 logs.
@@ -880,10 +887,10 @@ export async function create(req, res, next) {
     const { name, specialty, areaId, areaName, pharmacyName, targetItemId, notes } = req.body;
     if (!name) return res.status(400).json({ error: 'name required' });
 
-    // Resolve areaId from areaName if only text was provided — findOrCreateArea
-    // matches against the shared area catalog (no more per-user duplicate rows).
+    // Resolve areaId from areaName if only text was provided (shared catalog; unknown names are rejected)
     let resolvedAreaId = areaId ? parseInt(areaId) : null;
     if (!resolvedAreaId && areaName?.trim()) {
+      await requireKnownArea(areaName);
       resolvedAreaId = (await findOrCreateArea(areaName, userId)).id;
     }
 
@@ -974,6 +981,7 @@ export async function update(req, res, next) {
     const { name, specialty, areaId, areaName, pharmacyName, targetItemId, notes, isActive } = req.body;
     let resolvedAreaId = areaId !== undefined ? (areaId ? parseInt(areaId) : null) : undefined;
     if (resolvedAreaId === undefined && areaName?.trim()) {
+      await requireKnownArea(areaName);
       resolvedAreaId = (await findOrCreateArea(areaName, userId)).id;
     }
 
@@ -1717,12 +1725,19 @@ export async function computeRepsVisitsSummary(user, {
       const bag = perRep.get(repUserId);
       const key = areaNameRaw ? normalizeAreaName(areaNameRaw) : '';
       if (!bag.areas.has(key)) bag.areas.set(key, {
-        areaName: areaNameRaw || 'بدون منطقة',
+        areaName: areaNameRaw || UNKNOWN_AREA,
         totalDoctors: 0, visitedDocKeys: new Set(), doctorVisitCount: 0,
         totalPharmacies: 0, pharmacyVisitCount: 0, visitedPharmKeys: new Set(),
         lastVisitAt: null,
       });
       return bag.areas.get(key);
+    };
+    // منطقة الزيارة للعرض: غير الموجودة في النظام ⇒ خانة واحدة «منطقة غير معلومة» لكل مندوب (null)
+    const areaOf = await loadVisitAreaLookup();
+    const visitArea = (repUserId, raw) => {
+      const known = areaOf(raw);
+      if (!known) return null;
+      return perRep.get(repUserId).areas.has(normalizeAreaName(raw)) ? raw : known.name;
     };
     // يوم الزيارة بالشهر (1..31) — لتوزيع عدد الكولات على أيام الشهر بدل مناطقه
     // بالجدول المحوري («جدول (يوم × مندوب)»).
@@ -1750,7 +1765,7 @@ export async function computeRepsVisitsSummary(user, {
     for (const v of doctorVisits) {
       const rep = findRepForVisit(v);
       if (!rep) continue;
-      const areaName = v.doctor?.masterSurveyDoctor?.areaName || v.doctor?.area?.name || null;
+      const areaName = visitArea(rep.userId, areaOf(v.doctor?.masterSurveyDoctor?.areaName) ? v.doctor.masterSurveyDoctor.areaName : v.doctor?.area?.name ?? null);
       const bucket = getAreaBucket(rep.userId, areaName);
       bucket.doctorVisitCount++;
       if (!bucket.lastVisitAt || v.visitDate > bucket.lastVisitAt) bucket.lastVisitAt = v.visitDate;
@@ -1763,7 +1778,7 @@ export async function computeRepsVisitsSummary(user, {
     for (const v of pharmacyVisits) {
       const rep = findRepForVisit(v);
       if (!rep) continue;
-      const areaName = v.area?.name || v.areaName || null;
+      const areaName = visitArea(rep.userId, v.area?.name || v.areaName || null);
       const bucket = getAreaBucket(rep.userId, areaName);
       bucket.pharmacyVisitCount++;
       if (!bucket.lastVisitAt || v.visitDate > bucket.lastVisitAt) bucket.lastVisitAt = v.visitDate;

@@ -61,12 +61,12 @@ export async function resolveSaleAreas(names, userId, provinceMap = {}) {
     // اسم محافظة في عمود المنطقة ليس منطقة جديدة
     const named = provinces.find(p => provinceNameKeys(p).has(key));
     const namedCenter = !named ? null
-      : named.name !== BAGHDAD_PROVINCE ? await centerOf(named) : (noArea ??= await findOrCreateArea(NO_AREA, userId)).id; // «بغداد» وحدها = بلا منطقة
+      : named.name !== BAGHDAD_PROVINCE ? await centerOf(named) : (noArea ??= await findOrCreateArea(NO_AREA, userId, null, { create: true })).id; // «بغداد» وحدها = بلا منطقة
     if (namedCenter) { areaMap[name] = namedCenter; continue; }
 
     const province = byId.get(provinceId);
     let holdAreaId = province && province.name !== BAGHDAD_PROVINCE ? await centerOf(province) : null;
-    if (!holdAreaId) holdAreaId = (noArea ??= await findOrCreateArea(NO_AREA, userId)).id;
+    if (!holdAreaId) holdAreaId = (noArea ??= await findOrCreateArea(NO_AREA, userId, null, { create: true })).id;
     areaMap[name] = holdAreaId;
     held.set(name, { token: tokenOf(key, provinceId), key, provinceId, holdAreaId });
   }

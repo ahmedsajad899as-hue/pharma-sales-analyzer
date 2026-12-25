@@ -14,7 +14,7 @@
 
 import prisma from './prisma.js';
 import { findOrCreateArea } from '../modules/sales/sales.repository.js';
-import { resolveAreaByName } from './areaResolver.js';
+import { resolveAreaByName, requireKnownArea } from './areaResolver.js';
 import { normalizeAreaName } from './itemResolver.js';
 import { resolveEffectiveAreaIds } from './areaScope.js';
 import { OFFICE_SCOPED_ROLES, isOfficeWideRosterRole, getRosterCompanyIds } from './officeScope.js';
@@ -569,7 +569,7 @@ export async function buildVisitOverlay(scope, dateFilter) {
     select: {
       id: true, visitDate: true, feedback: true, feedbackSource: true, notes: true, itemName: true, geoCorrect: true,
       item: { select: { id: true, name: true } },
-      doctor: { select: { masterSurveyDoctorId: true, name: true, area: { select: { name: true } }, masterSurveyDoctor: { select: { areaName: true } } } },
+      doctor: { select: { id: true, masterSurveyDoctorId: true, name: true, specialty: true, pharmacyName: true, area: { select: { name: true } }, masterSurveyDoctor: { select: { areaName: true, isActive: true } } } },
       scientificRep: { select: { name: true } },
       user: { select: { displayName: true, username: true } },
     },
@@ -589,6 +589,7 @@ export async function buildVisitOverlay(scope, dateFilter) {
       doctorName: v.doctor?.name ?? null,
       areaName: v.doctor?.masterSurveyDoctor?.areaName || v.doctor?.area?.name || null,
       linkedToSurvey: v.doctor?.masterSurveyDoctorId != null,
+      entry, doctor: v.doctor ?? null, // للسيرفر فقط (placeOutOfScopeVisits)
     });
     const msId = v.doctor?.masterSurveyDoctorId;
     if (msId != null) {
@@ -703,18 +704,19 @@ export function logSurveyEdit(surveyId, entryType, entryId, action, oldData, new
   });
 }
 
-// إيجاد/إنشاء منطقة بالاسم (كتالوج مشترك) وربطها بحساب المستخدم — لمزامنة areaId عند cascade
+// إيجاد منطقة بالاسم (كتالوج مشترك) وربطها بحساب المستخدم — لمزامنة areaId عند cascade
 async function resolveAreaIdForUser(areaName, userId) {
   if (!areaName?.trim()) return null;
-  return (await findOrCreateArea(areaName, userId)).id;
+  return (await findOrCreateArea(areaName, userId))?.id ?? null;
 }
 
-// ── ensureGlobalArea / loadAreaNameIndex ──────────────────────────────────────
+// ── isKnownArea / assertAreaExists / loadAreaNameIndex ──────────────────────────────────────
 // طبيب سيرفي بمنطقة اسمها جديد كلياً (لم تُستخدم من قبل في أي حساب) يبقى غير
 // مرئي للجميع إلى الأبد: getScopedSurveyDoctors تطابق بالاسم المطبَّع مقابل
 // مناطق Area الموجودة فعلاً — واسم بلا أي صف Area مطابق لا يمكن أن يُسنَد لفريق
-// أصلاً. المطابقة الفعلية (تام → alias محفوظ → ضبابي بثقة عالية → إنشاء جديد
-// معلَّم needsReview) موحّدة الآن في areaResolver.js — هنا فقط نضيف مساراً
+// أصلاً. المناطق تُنشأ من السوبر أدمن فقط (2026-12-25): الإدخال التفاعلي يُرفض باسم غير
+// موجود (assertAreaExists)، والاستيراد الجماعي يحفظ النص ويُرجع الأسماء غير المعروفة.
+// المطابقة الفعلية (تام → alias محفوظ → ضبابي بثقة عالية) في areaResolver.js — هنا فقط نضيف مساراً
 // سريعاً لتفادي إعادة نفس المطابقة لكل صف داخل دفعة استيراد إكسل واحدة
 // (knownNames يُمرَّر جاهزاً من commitDoctorImport عبر loadAreaNameIndex).
 export async function loadAreaNameIndex() {
@@ -722,13 +724,20 @@ export async function loadAreaNameIndex() {
   return new Set(rows.map(r => normalizeAreaName(r.name)));
 }
 
-export async function ensureGlobalArea(areaName, knownNames = null) {
+/** @returns {Promise<boolean>} هل الاسم لمنطقة موجودة؟ */
+export async function isKnownArea(areaName, knownNames = null) {
   const trimmed = String(areaName ?? '').trim();
-  if (!trimmed) return;
+  if (!trimmed) return true;
   const norm = normalizeAreaName(trimmed);
-  if (knownNames?.has(norm)) return;
-  await resolveAreaByName(trimmed);
-  if (knownNames) knownNames.add(norm);
+  if (knownNames?.has(norm)) return true;
+  const hit = await resolveAreaByName(trimmed);
+  if (hit) knownNames?.add(norm);
+  return !!hit;
+}
+
+/** إدخال مفرد (بلا knownNames): اسم غير موجود يُرفض. جماعي: يُحفظ النص كما هو. */
+export async function assertAreaExists(areaName, knownNames = null) {
+  if (!knownNames && String(areaName ?? '').trim()) await requireKnownArea(areaName);
 }
 
 // ── createSurveyDoctor — إنشاء طبيب سيرفي موحّد (log + notify) ────────────────
@@ -737,8 +746,8 @@ export async function ensureGlobalArea(areaName, knownNames = null) {
 // المناطق عند كل صف في استيراد جماعي — commitDoctorImport يمرّره جاهزاً.
 export async function createSurveyDoctor(surveyId, fields, editedById, areaCache = null, { ensureArea = true } = {}) {
   // ensureArea:false — استيراد الزيارات (2026-12-21): اسم منطقة غير معروف يبقى نصاً في
-  // «المناطق العامة» بدل إنشاء Area جديدة (server/lib/generalAreas.js).
-  if (fields.areaName && ensureArea) await ensureGlobalArea(fields.areaName, areaCache);
+  // «المناطق العامة» بدل رفض الصف (server/lib/generalAreas.js).
+  if (ensureArea) await assertAreaExists(fields.areaName, areaCache);
   const doc = await prisma.masterSurveyDoctor.create({
     data: {
       surveyId,
@@ -823,7 +832,8 @@ export async function updateSurveyDoctor(surveyId, docId, fields, editedById, ar
   for (const key of ['name', 'specialty', 'areaName', 'pharmacyName', 'className', 'zoneName', 'phone', 'notes']) {
     if (fields[key] !== undefined) data[key] = key === 'name' ? String(fields[key]).trim() : fields[key];
   }
-  if (data.areaName) await ensureGlobalArea(data.areaName, areaCache);
+  // نص قديم غير معروف لا يمنع تعديل باقي الحقول
+  if (normalizeAreaName(data.areaName ?? '') !== normalizeAreaName(old.areaName ?? '')) await assertAreaExists(data.areaName, areaCache);
 
   const updated = await prisma.masterSurveyDoctor.update({ where: { id: docId }, data });
   await logSurveyEdit(surveyId, 'doctor', docId, 'update', old, updated, editedById);

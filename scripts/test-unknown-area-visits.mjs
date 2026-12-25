@@ -1,0 +1,112 @@
+// المناطق من السوبر أدمن فقط + خانة «منطقة غير معلومة» في تحليل الزيارات (2026-12-25).
+// على قاعدة **فارغة مؤقتة** خاصة بك (الاختبار يمسح الجداول):
+//   DATABASE_URL=postgresql://t@127.0.0.1:55439/t1 npm run test:unknown-area
+import assert from 'node:assert/strict';
+if (!/127\.0\.0\.1:5543\d/.test(process.env.DATABASE_URL || '')) { console.error('قاعدة اختبار مؤقتة فقط (127.0.0.1:5543x)'); process.exit(1); }
+const { default: prisma } = await import('../server/lib/prisma.js');
+const D = await import('../server/modules/doctors/doctors.controller.js');
+const { assignGeneralArea, settleGeneralArea } = await import('../server/lib/generalAreas.js');
+const { mergeAreaInto } = await import('../server/lib/mergeAreas.js');
+const SD = await import('../server/lib/surveyDoctors.js');
+const SP = await import('../server/lib/surveyPharmacies.js');
+const reps = await import('../server/modules/representatives/representatives.service.js');
+const sci = await import('../server/modules/scientific-reps/scientific-reps.service.js');
+
+const tables = (await prisma.$queryRaw`SELECT tablename FROM pg_tables WHERE schemaname = 'public'`).map(t => `"${t.tablename}"`);
+await prisma.$executeRawUnsafe(`TRUNCATE ${tables.join(', ')} RESTART IDENTITY CASCADE`);
+const log = console.log; console.log = () => {};
+
+const bg = await prisma.province.create({ data: { name: 'بغداد', sortOrder: 1 } });
+const area = (name, data = {}) => prisma.area.create({ data: { name, provinceId: bg.id, ...data } });
+const mansour = await area('المنصور'), dora = await area('الدورة');
+const survey = await prisma.masterSurvey.create({ data: { name: 'سيرفي', isActive: true } });
+const mgr = await prisma.user.create({ data: { username: 'mgr', passwordHash: 'x', role: 'company_manager' } });
+const mkRep = async (n) => {
+  const rep = await prisma.scientificRepresentative.create({ data: { name: n, userId: mgr.id } });
+  const user = await prisma.user.create({ data: { username: n, passwordHash: 'x', role: 'scientific_rep', linkedRepId: rep.id } });
+  await prisma.userAreaAssignment.create({ data: { userId: user.id, areaId: mansour.id } });
+  await prisma.userManagerAssignment.create({ data: { userId: user.id, managerId: mgr.id } });
+  return { rep, user };
+};
+const A = await mkRep('مندوب أ'), B = await mkRep('مندوب ب');
+const at = new Date(2026, 11, 5, 12);
+const docVisit = async (r, name, areaName, { areaId = null, linked = true, n = 1 } = {}) => {
+  const sd = linked ? await prisma.masterSurveyDoctor.create({ data: { surveyId: survey.id, name, areaName } }) : null;
+  const d = await prisma.doctor.create({ data: { name, areaId, userId: mgr.id, masterSurveyDoctorId: sd?.id ?? null } });
+  for (let i = 0; i < n; i++) await prisma.doctorVisit.create({ data: { doctorId: d.id, scientificRepId: r.rep.id, userId: mgr.id, visitDate: at, feedback: 'pending' } });
+  return d;
+};
+const phVisit = (r, pharmacyName, areaName, areaId = null) => prisma.pharmacyVisit.create({ data: { pharmacyName, areaName, areaId, scientificRepId: r.rep.id, userId: mgr.id, visitDate: at } });
+const call = async (fn, user, query = {}) => {
+  let out; await fn({ user, query: { month: '12', year: '2026', ...query } }, { json: j => { out = j; }, status() { return this; } }, e => { throw e; });
+  return out;
+};
+const brief = (areas, k) => Object.fromEntries(areas.filter(a => a[k]).map(a => [a.name, a[k]]));
+const U = 'منطقة غير معلومة';
+
+await docVisit(A, 'سامر كريم جواد', 'المنصور', { areaId: mansour.id });
+const x1 = await docVisit(A, 'زيد حارث نوري', 'شارع الكويتي', { n: 2 });
+await docVisit(A, 'ليث عماد فاضل', '', { linked: false });
+await docVisit(B, 'مهند راضي سلمان', 'محلة ٩٩');
+await docVisit(B, 'وسام ناظم شاكر', 'الدورة', { areaId: dora.id }); // موجودة وليست من مناطقه
+await phVisit(A, 'صيدلية النور', 'شارع الكويتي'); await phVisit(A, 'صيدلية النور', 'محلة ٩٩'); await phVisit(A, 'صيدلية الشفاء', null, mansour.id);
+
+// 1) لكل مندوب خانته، ولا زيارة تضيع
+let a = await call(D.visitsByArea, A.user);
+assert.deepEqual(brief(a.areas, 'totalVisits'), { [U]: 3, 'المنصور': 1 });
+assert.equal(a.areas[0].name, U); assert.equal(a.areas[0].id, -1);
+assert.deepEqual(a.areas[0].doctors.map(d => [d.name, d.rawArea, d.id > 0]).sort(), [['زيد حارث نوري', 'شارع الكويتي', true], ['ليث عماد فاضل', null, false]].sort());
+assert.equal(a.hiddenVisits.length, 0);
+let b = await call(D.visitsByArea, B.user);
+assert.deepEqual(brief(b.areas, 'totalVisits'), { [U]: 1, 'الدورة': 1 });
+assert.deepEqual(brief((await call(D.visitsByArea, mgr, { repUserId: String(B.user.id) })).areas, 'totalVisits'), { [U]: 1, 'الدورة': 1 });
+const all = await call(D.visitsByArea, mgr);
+assert.equal(all.areas.reduce((s, x) => s + x.totalVisits, 0), 6);
+assert.ok(!('doctor' in (all.hiddenVisits[0] ?? {})));
+
+// 2) الصيدليات: اسم واحد بنصّي منطقة = صيدليتان
+let p = await call(D.pharmacyVisitsByArea, A.user);
+assert.deepEqual(brief(p.areas, 'totalVisits'), { [U]: 2, 'المنصور': 1 });
+assert.deepEqual(p.areas[0].pharmacies.map(x => x.rawArea).sort(), ['شارع الكويتي', 'محلة ٩٩'].sort());
+
+// 3) جدول كل المندوبين: خانة واحدة لكل مندوب
+const sum = async () => Object.fromEntries((await D.computeRepsVisitsSummary(mgr, { month: 12, year: 2026 })).reps.map(r => [r.name, Object.fromEntries(r.areas.filter(x => x.doctorVisitCount + x.pharmacyVisitCount).map(x => [x.areaName, x.doctorVisitCount + x.pharmacyVisitCount]))]));
+assert.deepEqual(await sum(), { 'مندوب أ': { [U]: 5, 'المنصور': 2 }, 'مندوب ب': { [U]: 1, 'الدورة': 1 } });
+
+// 4) الربط بمنطقة موجودة ينقلها، ولو لم تكن من مناطق المندوب
+await assignGeneralArea({ key: 'شارع الكويتي', areaId: dora.id });
+a = await call(D.visitsByArea, A.user);
+assert.deepEqual(brief(a.areas, 'totalVisits'), { [U]: 1, 'المنصور': 1, 'الدورة': 2 });
+p = await call(D.pharmacyVisitsByArea, A.user);
+assert.deepEqual(brief(p.areas, 'totalVisits'), { [U]: 1, 'المنصور': 1, 'الدورة': 1 });
+
+// 5) ربط الاسم من مكان آخر (alias فقط، كملفات المبيعات)، والتراجع يعيدها
+const al = await prisma.areaAlias.create({ data: { fromKey: (await import('../server/lib/itemResolver.js')).normalizeAreaName('محلة ٩٩'), fromName: 'محلة ٩٩', areaId: mansour.id } });
+assert.deepEqual(brief((await call(D.visitsByArea, B.user)).areas, 'visitedCount'), { 'المنصور': 1, 'الدورة': 1 });
+await prisma.areaAlias.delete({ where: { id: al.id } });
+assert.equal(brief((await call(D.visitsByArea, B.user)).areas, 'totalVisits')[U], 1);
+
+// 6) السوبر أدمن يضيف المنطقة بالاسم: تنتقل، ثم تُدمج فتتبعها
+const m99 = await area('محلة ٩٩'); await settleGeneralArea(m99.id);
+assert.equal(brief((await call(D.visitsByArea, B.user)).areas, 'totalVisits')['محلة ٩٩'], 1);
+assert.equal(await prisma.pharmacyVisit.count({ where: { areaId: m99.id } }), 1);
+await mergeAreaInto(prisma, m99.id, mansour.id);
+assert.deepEqual(brief((await call(D.visitsByArea, B.user)).areas, 'visitedCount'), { 'المنصور': 1, 'الدورة': 1 });
+assert.deepEqual(brief((await call(D.pharmacyVisitsByArea, A.user)).areas, 'totalVisits'), { 'المنصور': 2, 'الدورة': 1 });
+
+// 7) لا مسار ينشئ منطقة
+const n = await prisma.area.count();
+const no = /غير موجودة ضمن المناطق/;
+await assert.rejects(SD.createSurveyDoctor(survey.id, { name: 'ط', areaName: 'حي خيالي' }, mgr.id), no);
+await assert.rejects(SP.createSurveyPharmacy(survey.id, { name: 'ص', areaName: 'حي خيالي' }, mgr.id), no);
+const bulk = await SD.createSurveyDoctor(survey.id, { name: 'ط٢', areaName: 'حي خيالي' }, null, await SD.loadAreaNameIndex());
+assert.equal(bulk.areaName, 'حي خيالي');
+assert.equal((await SD.updateSurveyDoctor(survey.id, bulk.id, { name: 'ط٣', areaName: 'حي خيالي' }, null)).updated.name, 'ط٣'); // نص قديم لا يمنع التعديل
+await assert.rejects(SD.updateSurveyDoctor(survey.id, bulk.id, { areaName: 'حي خيالي ثان' }, null), no);
+const comm = await prisma.medicalRepresentative.create({ data: { name: 'تجاري' } });
+await assert.rejects(reps.assignAreasByName(comm.id, ['المنصور', 'حي خيالي'], mgr.id), no);
+await assert.rejects(sci.assignAreasByName(A.rep.id, ['حي خيالي'], mgr.id), no);
+await assert.rejects(call((q, r, nx) => D.create({ ...q, body: { name: 'ط', areaName: 'حي خيالي' } }, r, nx), mgr), no);
+assert.equal(await prisma.area.count(), n);
+console.log = log; console.log('✅ unknown area visits: all passed');
+await prisma.$disconnect();

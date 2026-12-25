@@ -94,7 +94,7 @@ export async function syncProvinceUsers(provinceIds, subProvinceIds) {
  *   parentId: منطقة/شارع داخل هذه المنطقة الرئيسية (يرث محافظتها وقسمها).
  *   provinceId (+ subProvinceId): منطقة مستقلة داخل المحافظة.
  */
-export async function linkArea({ name: rawName, sameAsId = null, parentId = null, provinceId = null, subProvinceId = null }, userId = null) {
+export async function linkArea({ name: rawName, sameAsId = null, parentId = null, provinceId = null, subProvinceId = null }, userId = null, { create = true } = {}) {
   const name = normAreaText(rawName);
   const key = normalizeAreaName(name);
   if (!key) throw fail('اسم المنطقة مطلوب');
@@ -116,6 +116,9 @@ export async function linkArea({ name: rawName, sameAsId = null, parentId = null
     const updated = written;
     return { areaId: target.id, name: target.name, merged: !!own, updated };
   }
+
+  // create:false (سيرفي المندوب): المناطق تُنشأ من السوبر أدمن فقط (2026-12-25)
+  if (!own && !create) throw fail(`«${name}» غير موجودة ضمن المناطق. اختر «نفس منطقة موجودة»، أو اطلب إضافتها من السوبر أدمن.`);
 
   if (parentId) {
     const parent = await prisma.area.findUnique({ where: { id: parentId }, select: ROW });

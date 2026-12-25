@@ -244,6 +244,11 @@ function ModalOverlay({ children, onClose }: { children: React.ReactNode; onClos
 }
 
 // ── Main Component ────────────────────────────────────────────
+/** المناطق لا تُنشأ من ملفات الاستيراد: أسماء تبقى غير مرئية للفرق حتى تُضاف من صفحة المناطق */
+function warnUnknownAreas(names: Set<string>) {
+  if (names.size) alert(`⚠️ ${names.size} منطقة غير موجودة في صفحة المناطق. حُفظت السجلات، ولا تظهر للفرق حتى تضيف المنطقة أو تصحّح اسمها:\n\n${[...names].slice(0, 40).join('، ')}${names.size > 40 ? '…' : ''}`);
+}
+
 export default function MasterSurveyPage() {
   const { token } = useSuperAdmin();
   const H = useCallback(() => ({ Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }), [token]);
@@ -519,6 +524,7 @@ export default function MasterSurveyPage() {
     setImporting(true);
     const BATCH = 500;
     const total = rowsPayload.length;
+    const unknownAreas = new Set<string>();
     try {
       for (let i = 0; i < total; i += BATCH) {
         const chunk = rowsPayload.slice(i, i + BATCH);
@@ -526,8 +532,11 @@ export default function MasterSurveyPage() {
         const r = await fetch(`/api/super-admin/surveys/${selectedSurvey.id}/doctors/bulk/commit`, {
           method: 'POST', headers: H(), body: JSON.stringify({ rows: chunk }),
         });
-        if (!r.ok) { const d = await r.json(); throw new Error(d.error || d.message || `خطأ ${r.status}`); }
+        const d = await r.json();
+        if (!r.ok) throw new Error(d.error || d.message || `خطأ ${r.status}`);
+        (d.unknownAreas ?? []).forEach((a: string) => unknownAreas.add(a));
       }
+      warnUnknownAreas(unknownAreas);
       setShowDoctorsImport(false); setImportDoctorsPreview([]); setDocClassification(null); setDocMatchChoice({});
       fetchSurvey(selectedSurvey.id);
     } catch (e: any) {
@@ -542,6 +551,7 @@ export default function MasterSurveyPage() {
     const BATCH = 500;
     const total = importPharmasPreview.length;
     let totalSkipped = 0;
+    const unknownAreas = new Set<string>();
     try {
       for (let i = 0; i < total; i += BATCH) {
         const chunk = importPharmasPreview.slice(i, i + BATCH);
@@ -552,7 +562,9 @@ export default function MasterSurveyPage() {
         const d = await r.json();
         if (!r.ok) throw new Error(d.error || d.message || `خطأ ${r.status}`);
         totalSkipped += d.skipped || 0;
+        (d.unknownAreas ?? []).forEach((a: string) => unknownAreas.add(a));
       }
+      warnUnknownAreas(unknownAreas);
       setShowPharmasImport(false); setImportPharmasPreview([]);
       fetchSurvey(selectedSurvey.id);
       if (totalSkipped > 0) alert(`✅ تم الاستيراد. تم تجاهل ${totalSkipped} صيدلية لأنها مكررة (نفس الاسم والمنطقة موجودان مسبقاً).`);
@@ -588,6 +600,7 @@ export default function MasterSurveyPage() {
     setFillingFromDoctors(true);
     const BATCH = 500;
     let totalSkipped = 0;
+    const unknownAreas = new Set<string>();
     try {
       for (let i = 0; i < newPharmacies.length; i += BATCH) {
         const chunk = newPharmacies.slice(i, i + BATCH);
@@ -597,7 +610,9 @@ export default function MasterSurveyPage() {
         const d = await r.json();
         if (!r.ok) throw new Error(d.error || d.message || `خطأ ${r.status}`);
         totalSkipped += d.skipped || 0;
+        (d.unknownAreas ?? []).forEach((a: string) => unknownAreas.add(a));
       }
+      warnUnknownAreas(unknownAreas);
       fetchSurvey(selectedSurvey.id);
       if (totalSkipped > 0) alert(`✅ تمت الإضافة. تم تجاهل ${totalSkipped} صيدلية لأنها مكررة (نفس الاسم والمنطقة موجودان مسبقاً).`);
     } catch (e: any) {

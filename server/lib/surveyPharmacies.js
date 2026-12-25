@@ -11,7 +11,7 @@
 import prisma from './prisma.js';
 import { normalizeAreaName } from './itemResolver.js';
 import { areSimilar, similarity, normalizeStr } from './fuzzyMatch.js';
-import { ensureGlobalArea, logSurveyEdit } from './surveyDoctors.js';
+import { assertAreaExists, logSurveyEdit } from './surveyDoctors.js';
 
 // Common prefixes/titles typed before a pharmacy name (same set the invoice-
 // extraction path in sales.service.js strips) — stripped before comparing
@@ -297,15 +297,12 @@ export function pharmacyDedupKey(name, areaName) {
 }
 
 // ── createSurveyPharmacy — إنشاء صيدلية سيرفي موحّد (log + منطقة عامة) ───────
-// نظير createSurveyDoctor: ensureGlobalArea يضمن ظهور صيدلية بمنطقة جديدة
-// كلياً لكل الفرق فوراً (بدل أن تبقى غير مرئية للأبد — كانت هذه الخطوة مفقودة
-// من مسار الصيدليات أصلاً وهي سبب رئيسي لعدم تطابق العدد بين لوحة السوبر أدمن
-// وما يظهر عند المستخدمين).
+// نظير createSurveyDoctor: المنطقة يجب أن تكون موجودة (assertAreaExists).
 // منع تكرار حرفي: صيدلية بنفس الاسم+المنطقة (بعد التطبيع) موجودة مسبقاً في هذا
 // السيرفي تُعاد كما هي (_duplicate: true) بدل إنشاء نسخة جديدة — هذا بالضبط ما
 // كان يُنتج صفوفاً متطابقة تُعرض لاحقاً في «اقتراحات دمج ذكية».
 export async function createSurveyPharmacy(surveyId, fields, editedById, areaCache = null) {
-  if (fields.areaName?.trim()) await ensureGlobalArea(fields.areaName, areaCache);
+  await assertAreaExists(fields.areaName, areaCache);
   const key = pharmacyDedupKey(fields.name, fields.areaName);
   if (key.split('::')[0]) {
     const existingRows = await prisma.masterSurveyPharmacy.findMany({
@@ -348,7 +345,7 @@ export async function updateSurveyPharmacy(surveyId, pharmaId, fields, editedByI
   for (const key of ['name', 'ownerName', 'pharmacyName', 'phone', 'address', 'areaName', 'notes']) {
     if (fields[key] !== undefined) data[key] = key === 'name' ? String(fields[key]).trim() : fields[key];
   }
-  if (data.areaName?.trim()) await ensureGlobalArea(data.areaName, areaCache);
+  if (normalizeAreaName(data.areaName ?? '') !== normalizeAreaName(old.areaName ?? '')) await assertAreaExists(data.areaName, areaCache);
 
   const updated = await prisma.masterSurveyPharmacy.update({ where: { id: pharmaId }, data });
   await logSurveyEdit(surveyId, 'pharmacy', pharmaId, 'update', old, updated, editedById);

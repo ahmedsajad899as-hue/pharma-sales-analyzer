@@ -19,6 +19,7 @@ import { PHARMACY_KIND, repSideOf, marketerHomeProvinces, pickMarketerLeaders, i
 import { applyItemTiersToRows, TIER_SECONDARY } from '../../lib/itemTiers.js';
 import { normalizeAreaName } from '../../lib/itemResolver.js';
 import { loadRepLocations, provinceByAreaName } from '../../lib/repLocation.js';
+import { unknownAreaError } from '../../lib/areaResolver.js';
 import { dedupCrossFile } from '../../lib/crossFileDedup.js';
 import { dateRangeWhere, dropConditionRowsFoundInMercato, assignProvince, isInDateRange, isLiquidationRow, isPureMercatoRow, widenDateRange } from '../../lib/repLiquidation.js';
 import { loadMarketersManagerScope } from '../../lib/marketersManagerScope.js';
@@ -486,11 +487,13 @@ export async function getMySharedItems(userId) {
 // ─── Assignments ─────────────────────────────────────────────
 
 /**
- * Assign areas by NAME (creates if missing), then set.
+ * Assign areas by NAME (unknown names are rejected), then set.
  */
 export async function assignAreasByName(id, areaNames, userId = null) {
   await assertExists(id);
   const areas = await Promise.all(areaNames.map(name => findOrCreateArea(name, userId)));
+  const unknown = areaNames.filter((_, i) => !areas[i]);
+  if (unknown.length) throw unknownAreaError(unknown);
   await repo.setAreas(id, areas.map(a => a.id));
   return getById(id);
 }
