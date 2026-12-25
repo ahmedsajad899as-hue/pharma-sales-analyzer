@@ -1067,7 +1067,7 @@ export default function AreasPage() {
   };
 
   const linkReviewItem = async (id: number, targetAreaId: number, name: string, targetName: string) => {
-    if (!confirm(`ربط "${name}" بمنطقة "${targetName}" الموجودة؟ ستُنقل كل بياناتها وتُحذف "${name}"، ويُتذكَّر هذا الربط تلقائياً مستقبلاً. يمكن التراجع من «سجل الدمج».`)) return;
+    if (!confirm(`ربط "${name}" بمنطقة "${targetName}" الموجودة؟ ستُنقل كل بياناتها وتُحذف "${name}"، ويُتذكَّر هذا الربط تلقائياً مستقبلاً. يمكن التراجع من «سجل المناطق».`)) return;
     setReviewBusy(true);
     try {
       const r = await sendMerge(`/api/sa/areas/review-queue/${id}/link`, 'POST', { targetAreaId });
@@ -1288,7 +1288,7 @@ export default function AreasPage() {
   };
 
   const mergeInto = async (fromId: number, toId: number, fromName: string, toName: string): Promise<boolean> => {
-    if (!confirm(`دمج "${fromName}" داخل "${toName}"؟ ستُنقل كل بياناتها (مبيعات، أطباء، ...) ثم تُحذف "${fromName}". يمكن التراجع من «سجل الدمج».`)) return false;
+    if (!confirm(`دمج "${fromName}" داخل "${toName}"؟ ستُنقل كل بياناتها (مبيعات، أطباء، ...) ثم تُحذف "${fromName}". يمكن التراجع من «سجل المناطق».`)) return false;
     setBusy(true);
     try {
       const r = await sendMerge('/api/sa/areas/merge', 'POST', { fromId, toId });
@@ -1589,7 +1589,7 @@ export default function AreasPage() {
   const narrowed = !!q || !!flag;
   const anyBusy = busy || mergeBusy || reviewBusy;
   const tools = [
-    { icon: '↩️', title: 'سجل الدمج', desc: 'كل دمج سابق، مع زر التراجع عنه', run: () => setMergeLogOpen(true) },
+    { icon: '↩️', title: 'سجل المناطق', desc: 'كل دمج وطي وحذف ونقل، مع زر التراجع', run: () => setMergeLogOpen(true) },
     { icon: '🌳', title: 'مناطق رئيسية وفرعية', desc: 'يقترح ما يقع داخل المناطق الكبيرة مثل الدورة ومدينة الصدر', run: loadHierSuggestions },
     { icon: '🧹', title: 'دمج المكررات', desc: 'يوحّد الأسماء المتطابقة مثل الحارثية/الحارثيه بلا فقدان بيانات', run: mergeDuplicates },
     { icon: '🔍', title: 'اقتراحات الدمج', desc: 'أسماء متشابهة (غير متطابقة) لمراجعتها يدوياً', run: loadMergeSuggestions },
@@ -1707,12 +1707,12 @@ export default function AreasPage() {
       </div>
 
       {scanOpen && (
-        <AreaScanPanel token={token} provinces={provincesSorted} onClose={() => setScanOpen(false)}
+        <AreaScanPanel token={token} provinces={provincesSorted} onClose={() => setScanOpen(false)} onChanged={load}
           onOpenArea={id => { setScanOpen(false); setInspectId(id); }} />
       )}
       {mergeLogOpen && (
         <AreaMergeLogPanel token={token} onClose={() => setMergeLogOpen(false)}
-          onUndone={(data, name) => { setAreas(data as Area[]); loadReviewQueue(); showToast(`↩️ عادت «${name}» منطقة مستقلة`); }} />
+          onUndone={(data, name) => { setAreas(data as Area[]); loadReviewQueue(); showToast(`↩️ تم التراجع، وعادت «${name}» كما كانت`); }} />
       )}
       {generalOpen && (
         <GeneralAreasPanel

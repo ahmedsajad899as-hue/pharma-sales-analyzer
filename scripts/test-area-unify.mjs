@@ -1,7 +1,7 @@
 // توحيد مناطق التطبيق وسيرفي المندوب بالاتجاهين — على قاعدة **فارغة مؤقتة**.
 //   DATABASE_URL=postgresql://t@127.0.0.1:55432/t node scripts/test-area-unify.mjs
 import assert from 'node:assert/strict';
-if (!/127\.0\.0\.1:55432/.test(process.env.DATABASE_URL || '')) { console.error('قاعدة اختبار مؤقتة فقط (127.0.0.1:55432)'); process.exit(1); }
+if (!/127\.0\.0\.1:5543\d/.test(process.env.DATABASE_URL || '')) { console.error('قاعدة اختبار مؤقتة فقط (127.0.0.1:5543x)'); process.exit(1); }
 const { default: prisma } = await import('../server/lib/prisma.js');
 const { renameArea } = await import('../server/lib/areaUnify.js');
 const { mergeAreaInto } = await import('../server/lib/mergeAreas.js');

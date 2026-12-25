@@ -1,5 +1,5 @@
 // ════════════════════════════════════════════════════════════════════════════
-// areaCleanup.js — «فحص المناطق»: قراءة فقط، يقترح قراراً لكل منطقة (طلب 2026-12-25).
+// areaCleanup.js — «فحص المناطق»: قراءة فقط (التنفيذ في areaActions.js)، يقترح قراراً لكل منطقة (طلب 2026-12-25).
 // ────────────────────────────────────────────────────────────────────────────
 // القواعد التي اعتمدها المستخدم:
 //   • اسم مكرر أو مكتوب غلط داخل نفس المحافظة ⇒ دمج.
@@ -18,6 +18,7 @@ import { provinceNameKeys } from './provinceNameCollision.js';
 import { provinceIdsByMember } from './provinceScope.js';
 import { suggestAreaProvinces } from './provinces.js';
 import { BAGHDAD_PROVINCE } from './pharmacyRep.js';
+import { areaDecisions, pairKey } from './areaActions.js';
 
 const PLACEHOLDER = normalizeAreaName('غير محدد');
 const REP_ROLES = ['scientific_rep', 'team_leader', 'commercial_rep'];
@@ -55,8 +56,10 @@ function betterFirst(a, b) {
 /**
  * دالة نقية: تصنّف كل منطقة. areas: { id, name, provinceId, parentId, needsReview, addedManually,
  * provinceConflict, stats, childCount, aliasCount, reps, guess? } — guess: { provinceId, via }.
+ * decisions: قرارات المستخدم السابقة (areaDecisions) — لا يُعاد اقتراح ما حسمه.
  */
-export function classifyAreas({ areas, provinces }) {
+export function classifyAreas({ areas, provinces, decisions = { keep: new Set(), different: new Set() } }) {
+  const isDifferent = (a, b) => decisions.different.has(pairKey(a.id, b.id));
   const provById = new Map(provinces.map(p => [p.id, p]));
   const keysOf = new Map(provinces.map(p => [p.id, provinceNameKeys(p)]));
   const isBaghdad = id => provById.get(id)?.name === BAGHDAD_PROVINCE;
@@ -70,14 +73,15 @@ export function classifyAreas({ areas, provinces }) {
     };
   });
 
-  // مركز كل محافظة: الصف الذي يحمل اسمها، وإلا أول اسم بديل لها (الديوانية ← القادسية)
+  // مركز كل محافظة: الصف الذي يحمل اسمها. البديل (الديوانية) فقط حين يكون اسمها حيّاً في
+  // محافظة أخرى (القادسية) — لا أي اسم بديل: «تلعفر» و«الفلوجة» قضاءان لا مركزان.
   const centers = new Map();
   for (const p of provinces) {
     const own = rows.filter(r => r.provinceId === p.id);
     const official = normalizeAreaName(p.name);
-    const shared = rows.some(r => r.provinceId !== p.id && r.norm === official);
+    const shared = rows.some(r => r.provinceId != null && r.provinceId !== p.id && r.norm === official);
     let center = shared ? null : own.find(r => r.norm === official);
-    if (!center) for (const k of keysOf.get(p.id)) { center = k === official ? null : own.find(r => r.norm === k); if (center) break; }
+    if (shared) for (const k of keysOf.get(p.id)) { center = k === official ? null : own.find(r => r.norm === k); if (center) break; }
     if (center) centers.set(p.id, center);
   }
   const centerIds = new Set([...centers.values()].map(c => c.id));
@@ -100,7 +104,7 @@ export function classifyAreas({ areas, provinces }) {
   for (const list of groups.values()) {
     if (list.length < 2) continue;
     const [keep, ...rest] = [...list].sort((a, b) => (centerIds.has(b.id) - centerIds.has(a.id)) || betterFirst(a, b));
-    for (const r of rest) mergeInto.set(r.id, keep);
+    for (const r of rest) if (!decisions.keep.has(r.id) && !isDifferent(r, keep)) mergeInto.set(r.id, keep);
   }
 
   // المتشابهات: داخل المحافظة نفسها فقط، وتحتاج تأكيداً دائماً
@@ -111,11 +115,12 @@ export function classifyAreas({ areas, provinces }) {
   for (const list of byProv.values()) {
     for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
       const a = list[i], b = list[j];
-      if (a.parentId === b.id || b.parentId === a.id || digitsOf(a.name) !== digitsOf(b.name)) continue;
+      if (isDifferent(a, b) || a.parentId === b.id || b.parentId === a.id || digitsOf(a.name) !== digitsOf(b.name)) continue;
       const x = a.keys.loose, y = b.keys.loose;
       const score = x === y ? 1 : Math.min(x.length, y.length) >= 4 ? similarity(x, y) : 0;
       if (score < SIMILAR_MIN) continue;
       const [keep, drop] = [a, b].sort(betterFirst);
+      if (decisions.keep.has(drop.id)) continue;
       const had = similarTo.get(drop.id);
       if (!had || score > had.score) similarTo.set(drop.id, { keep, score });
     }
@@ -137,6 +142,9 @@ export function classifyAreas({ areas, provinces }) {
     const bare = !hasData && !r.reps && !r.aliasCount && !r.addedManually;
     if (bare) return { group: 'delete', reason: 'لا توجد عليها أي بيانات' };
     const provinceId = r.provinceId ?? r.guess?.provinceId ?? null;
+    if (r.provinceId == null && provinceId != null && r.norm === normalizeAreaName(provById.get(provinceId).name)) {
+      return { group: 'needProvince', reason: 'اسم المحافظة نفسها وبلا محافظة', provinceId, via: r.guess.via };
+    }
     if (provinceId != null && !isBaghdad(provinceId)) {
       return {
         group: 'fold', provinceId, via: r.provinceId == null ? r.guess.via : null,
@@ -157,6 +165,7 @@ export function classifyAreas({ areas, provinces }) {
     let v;
     if (r.norm === PLACEHOLDER) v = { group: 'keep', reason: 'تُستعمل للمبيعات التي بلا منطقة' };
     else if (r.provinceConflict) v = { group: 'conflict', reason: `محفوظة في ${provById.get(r.provinceId)?.name ?? 'بلا محافظة'} ووردت في ملف بمحافظة ${r.provinceConflict}` };
+    else if (decisions.keep.has(r.id)) v = { group: 'keep', reason: 'اعتمدتها بنفسك' };
     else if (mergeInto.has(r.id)) {
       const keep = mergeInto.get(r.id);
       v = { group: 'merge', targetId: keep.id, targetName: keep.name, reason: r.keys.repeated ? 'الاسم مكتوب مرتين' : r.keys.suffixed !== keep.keys.suffixed ? 'نفس الاسم مع اسم المحافظة' : 'نفس الاسم بكتابة أخرى' };
@@ -166,7 +175,8 @@ export function classifyAreas({ areas, provinces }) {
       v = { group: 'similar', targetId: s.keep.id, targetName: s.keep.name, reason: `اسم قريب من «${s.keep.name}»`, otherwise: otherwise.group };
     } else v = base(r);
     return {
-      id: r.id, name: r.name, provinceId: r.provinceId, needsReview: !!r.needsReview, stats: r.stats, reps: r.reps,
+      id: r.id, name: r.name, provinceId: r.provinceId, needsReview: !!r.needsReview, stats: r.stats, reps: r.reps, childCount: r.childCount,
+      conflictProvinceId: r.provinceConflict ? provinces.find(p => p.name === r.provinceConflict)?.id ?? null : null,
       blockedBy: r.blockedBy ?? [], targetId: null, targetName: null, suggestedProvinceId: v.provinceId ?? null, via: v.via ?? null, otherwise: null,
       ...Object.fromEntries(Object.entries(v).filter(([k]) => !['provinceId', 'via'].includes(k))),
     };
@@ -205,10 +215,11 @@ export async function scanAreas() {
   const joinBy = (model) => prisma[model].groupBy({ by: ['areaId'], _count: { _all: true } }).then(r => new Map(r.map(x => [x.areaId, x._count._all])));
   const names = (model, where = {}) => prisma[model].groupBy({ by: ['areaName'], where, _count: { _all: true } });
 
-  const [areas, provinces, lookup] = await Promise.all([
+  const [areas, provinces, lookup, decisions] = await Promise.all([
     prisma.area.findMany({ include: { _count: { select: { children: true, aliases: true } } }, orderBy: { id: 'asc' } }),
     prisma.province.findMany({ orderBy: { sortOrder: 'asc' } }),
     buildKnownAreaLookup(),
+    areaDecisions(),
   ]);
   // على دفعات: الخادم بمعالج واحد، والمبيعات أكبر جدول
   const [sales, doctors, visits, pharmacies] = await Promise.all([joinBy('sale'), by('doctor'), by('pharmacyVisit', { isActive: true }), by('pharmacy')]);
@@ -255,7 +266,7 @@ export async function scanAreas() {
     const p = fromFiles.resolved.get(a.id);
     a.guess = p != null ? { provinceId: p, via: fromFiles.fromSales.has(a.id) ? 'ملفات المبيعات' : 'الاسم' } : fromReps.get(a.id) ?? null;
   }
-  const result = classifyAreas({ areas: list, provinces });
+  const result = classifyAreas({ areas: list, provinces, decisions });
   const tally = {};
   for (const r of result) tally[r.group] = (tally[r.group] ?? 0) + 1;
   console.log(`[area-scan] ${result.length} منطقة، ${Date.now() - t0}ms: ${JSON.stringify(tally)}`);

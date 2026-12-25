@@ -34,7 +34,7 @@ import { heavyGetCache, bumpOnWrite, getDataVersion, startHeavyCachePersistence 
 import { activityMiddleware } from './lib/activityLogger.js';
 import { buildNormalizationMap, areSimilar, normalizeStr, similarity } from './lib/fuzzyMatch.js';
 import { normalizeItemKey, normalizeAreaName, loadCompanyContext, resolveItemName } from './lib/itemResolver.js';
-import { mergeAreaInto, mergeDuplicateAreasByName, listAreaMerges, undoAreaMerge } from './lib/mergeAreas.js';
+import { mergeAreaInto, mergeDuplicateAreasByName, listAreaMerges } from './lib/mergeAreas.js';
 import { renameArea, linkArea, ownAreaRow } from './lib/areaUnify.js';
 import { surveyNamesOf } from './lib/surveyAreaSync.js';
 import { invalidateAreaSnapshot, buildKnownAreaLookup } from './lib/areaResolver.js';
@@ -669,27 +669,9 @@ app.get('/api/sa/areas', requireSuperAdmin, async (req, res) => {
     distinct: ['areaName'],
   });
   const surveyNames = [...new Set(surveyRows.map(r => r.areaName.trim()).filter(Boolean))].sort();
-  // Ensure each survey area exists — but match by Arabic-normalised name so spelling
-  // variants (الحارثية/الحارثيه) collapse onto a single canonical Area row instead of
-  // re-creating a duplicate every time this endpoint runs.
-  // المطابقة تشمل ذاكرة AreaAlias أيضاً: اسم سيرفي دمجه السوبر أدمن في منطقة
-  // أخرى (فحُذف صفّه) يجب أن يُعاد للمنطقة الباقية — لا أن يُعاد إنشاؤه هنا بلا
-  // محافظة فيرجع تحت «غير محدد» كلما فُتحت صفحة المستخدمين.
-  let lookup = await buildKnownAreaLookup();
-  const toCreate = [];
-  const pendingKeys = new Set();
-  for (const n of surveyNames) {
-    if (lookup(n)) continue;
-    const key = normalizeAreaName(n);
-    if (pendingKeys.has(key)) continue;
-    pendingKeys.add(key);
-    toCreate.push(n);
-  }
-  if (toCreate.length > 0) {
-    await prisma.area.createMany({ data: toCreate.map(name => ({ name })), skipDuplicates: true });
-    invalidateAreaSnapshot();
-    lookup = await buildKnownAreaLookup();
-  }
+  // مطابقة فقط (اسم أو اسم مدموج) بلا إنشاء: كان فتح صفحة المستخدمين ينشئ منطقة بلا محافظة
+  // لكل نص مجهول في السيرفي، فتعود المناطق التي أزالها السوبر أدمن (قاعدة 2026-12-21).
+  const lookup = await buildKnownAreaLookup();
   // Return one canonical area per survey name (deduped by resolved area id).
   const seenIds = new Set();
   const result = [];
@@ -751,7 +733,9 @@ app.post('/api/sa/areas/reset-from-survey', requireSuperAdmin, async (req, res) 
     // منها في الدفعة نفسها.
     // + ذاكرة AreaAlias: اسم دُمج سابقاً لا يُعاد إنشاؤه.
     const knownArea = await buildKnownAreaLookup();
-    const existingNorms = new Set();
+    // وما أزاله السوبر أدمن من «فحص المناطق» لا يعود
+    const { areaDecisions } = await import('./lib/areaActions.js');
+    const existingNorms = (await areaDecisions()).removedNames;
     const toCreate = [];
     for (const n of surveyNames) {
       const key = normalizeAreaName(n);
@@ -889,7 +873,23 @@ app.get('/api/sa/areas/cleanup-scan', requireSuperAdmin, async (req, res) => {
   }
 });
 
-// GET /api/sa/areas/merges — سجل الدمج · POST /api/sa/areas/merges/:id/undo — التراجع عنه
+// POST /api/sa/areas/cleanup-action { action, id, targetId?, provinceId?, carryBlocks? } — areaActions.js
+app.post('/api/sa/areas/cleanup-action', requireSuperAdmin, async (req, res) => {
+  try {
+    const { applyAreaAction } = await import('./lib/areaActions.js');
+    const b = req.body ?? {};
+    const id = Number(b.id);
+    if (!Number.isInteger(id)) return res.status(400).json({ success: false, error: 'معرّف غير صالح' });
+    res.json({ success: true, ...await applyAreaAction({
+      action: String(b.action ?? ''), id, targetId: Number(b.targetId) || null, provinceId: Number(b.provinceId) || null, carryBlocks: b.carryBlocks === true,
+    }, req.superAdmin?.username ?? null) });
+  } catch (err) {
+    if (!err.status) console.error('[area-action]', err);
+    res.status(err.status || 500).json({ success: false, error: err.message, blocked: err.blocked });
+  }
+});
+
+// GET /api/sa/areas/merges — سجل الدمج والإجراءات · POST /api/sa/areas/merges/:id/undo — التراجع عنه
 app.get('/api/sa/areas/merges', requireSuperAdmin, async (req, res) => {
   try {
     res.json({ success: true, data: await listAreaMerges(prisma) });
@@ -900,7 +900,8 @@ app.get('/api/sa/areas/merges', requireSuperAdmin, async (req, res) => {
 });
 app.post('/api/sa/areas/merges/:id/undo', requireSuperAdmin, async (req, res) => {
   try {
-    const undone = await undoAreaMerge(prisma, Number(req.params.id));
+    const { undoAreaAction } = await import('./lib/areaActions.js');
+    const undone = await undoAreaAction(Number(req.params.id));
     const data = await prisma.area.findMany({ select: AREA_SA_SELECT, orderBy: { name: 'asc' } });
     res.json({ success: true, data, undone });
   } catch (err) {

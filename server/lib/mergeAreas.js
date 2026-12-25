@@ -27,15 +27,16 @@ import { bumpDataVersion } from './dataVersion.js';
 // جداول تحمل areaId مباشرةً: تُنقل بالمعرّفات كي يُعرف ما يُعاد عند التراجع
 const DIRECT = ['sale', 'doctor', 'pharmacyVisit', 'pharmacy', 'dailyPlanEntry', 'invoiceSheet'];
 // جداول الربط (معرّف × منطقة)
-const JOINS = [
+export const JOINS = [
   ['userAreaAssignment', 'userId'],
   ['scientificRepArea', 'scientificRepId'],
   ['representativeArea', 'representativeId'],
   ['repSurveyExtraArea', 'userId'],
   ['planArea', 'planId'],
 ];
+export const JOIN_OWNERS = { userAreaAssignment: 'user', scientificRepArea: 'scientificRepresentative', representativeArea: 'medicalRepresentative', repSurveyExtraArea: 'user', planArea: 'monthlyPlan' };
 const CHUNK = 10_000; // حدّ معاملات الاستعلام في Postgres
-const TX = { maxWait: 20_000, timeout: 180_000 };
+export const TX = { maxWait: 20_000, timeout: 180_000 };
 
 const chunks = (list) => Array.from({ length: Math.ceil(list.length / CHUNK) }, (_, i) => list.slice(i * CHUNK, (i + 1) * CHUNK));
 
@@ -295,7 +296,6 @@ export async function undoAreaMerge(prisma, logId) {
       for (const part of chunks(ids)) await tx[model].updateMany({ where: { id: { in: part }, areaId: canonicalId }, data: { areaId: oldId } });
     }
 
-    const owners = { userAreaAssignment: 'user', scientificRepArea: 'scientificRepresentative', representativeArea: 'medicalRepresentative', repSurveyExtraArea: 'user', planArea: 'monthlyPlan' };
     for (const [model, key] of JOINS) {
       const j = snap.joins[model];
       const extra = (snap.pairsAdded?.[model] ?? []).map(p => p.split(':').map(Number));
@@ -304,7 +304,7 @@ export async function undoAreaMerge(prisma, logId) {
         await tx[model].deleteMany({ where: { areaId, [key]: { in: drop.filter(d => d[1] === areaId).map(d => d[0]) } } });
       }
       if (!j) continue;
-      const alive = await tx[owners[model]].findMany({ where: { id: { in: j.rows } }, select: { id: true } });
+      const alive = await tx[JOIN_OWNERS[model]].findMany({ where: { id: { in: j.rows } }, select: { id: true } });
       if (alive.length) await tx[model].createMany({ data: alive.map(r => ({ [key]: r.id, areaId: oldId })), skipDuplicates: true });
     }
 

@@ -8,7 +8,7 @@
 // ════════════════════════════════════════════════════════════════════════════
 
 import prisma from './prisma.js';
-import { normalizeAreaName } from './itemResolver.js';
+import { normalizeAreaName, normalizeArabic } from './itemResolver.js';
 import { buildKnownAreaLookup, invalidateAreaSnapshot } from './areaResolver.js';
 import { addSubAreas, idsWithChildren } from './areaHierarchy.js';
 import { mergeAreaInto } from './mergeAreas.js';
@@ -45,6 +45,20 @@ async function rememberNames(names, areaId) {
   }
 }
 
+/** الحجب محفوظ بالاسم: من حجب المنطقة يبقى حاجباً لها باسمها الجديد. */
+async function carryBlocksOnRename(oldName, name) {
+  const key = normalizeArabic(oldName);
+  if (key === normalizeArabic(name)) return;
+  const [areas, repAreas] = await Promise.all([
+    prisma.blockedArea.findMany({ select: { userId: true, name: true, enabled: true } }),
+    prisma.blockedRepArea.findMany({ select: { userId: true, commercialRepName: true, areaName: true, enabled: true } }),
+  ]);
+  const a = areas.filter(b => normalizeArabic(b.name) === key).map(b => ({ ...b, name }));
+  const r = repAreas.filter(b => normalizeArabic(b.areaName) === key).map(b => ({ ...b, areaName: name }));
+  if (a.length) await prisma.blockedArea.createMany({ data: a, skipDuplicates: true });
+  if (r.length) await prisma.blockedRepArea.createMany({ data: r, skipDuplicates: true });
+}
+
 /** @returns {Promise<number>} عدد سجلات السيرفي التي تغيّر اسم منطقتها */
 export async function renameArea(areaId, newName, userId = null) {
   const name = normAreaText(newName);
@@ -53,6 +67,7 @@ export async function renameArea(areaId, newName, userId = null) {
   if (!name) throw fail('اسم المنطقة مطلوب');
   const surveyNames = await surveyNamesOf(areaId);
   await prisma.area.update({ where: { id: areaId }, data: { name } });
+  await carryBlocksOnRename(area.name, name);
   if (normalizeAreaName(area.name) !== normalizeAreaName(name)) {
     await prisma.areaAlias.deleteMany({ where: { fromKey: normalizeAreaName(name) } });
     const withParent = (p, c) => [`${p} ${c}`, `${c} ${p}`];
@@ -63,7 +78,7 @@ export async function renameArea(areaId, newName, userId = null) {
   return pointSurveyNamesTo(surveyNames, areaId, userId);
 }
 
-async function syncProvinceUsers(provinceIds, subProvinceIds) {
+export async function syncProvinceUsers(provinceIds, subProvinceIds) {
   const uids = new Set([
     ...await userIdsAssignedToProvinces(provinceIds.filter(Boolean)),
     ...await userIdsAssignedToSubProvinces(subProvinceIds.filter(Boolean)),

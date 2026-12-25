@@ -2,7 +2,7 @@
 // على قاعدة **فارغة مؤقتة**:
 //   DATABASE_URL=postgresql://t@127.0.0.1:55432/t node scripts/test-area-cleanup.mjs
 import assert from 'node:assert/strict';
-if (!/127\.0\.0\.1:55432/.test(process.env.DATABASE_URL || '')) { console.error('قاعدة اختبار مؤقتة فقط (127.0.0.1:55432)'); process.exit(1); }
+if (!/127\.0\.0\.1:5543\d/.test(process.env.DATABASE_URL || '')) { console.error('قاعدة اختبار مؤقتة فقط (127.0.0.1:5543x)'); process.exit(1); }
 const { default: prisma } = await import('../server/lib/prisma.js');
 const { mergeAreaInto, undoAreaMerge, listAreaMerges } = await import('../server/lib/mergeAreas.js');
 const { resolveAreaByName } = await import('../server/lib/areaResolver.js');
@@ -153,6 +153,55 @@ assert.deepEqual([got.ubur2.targetId, got.risala2.targetId, got.talafar.targetId
 assert.deepEqual([got.noProvSale.suggestedProvinceId, got.noProvSale.via], [babil.id, 'ملفات المبيعات']);
 assert.deepEqual([got.noProvRep.suggestedProvinceId, got.noProvRep.via], [nin.id, 'المندوبين']);
 assert.equal(scan.totalSales, 7);
+
+// ── 5) الإجراءات: كل واحد يُطبَّق، ويخرج من الفحص، والتراجع يعيد الحالة ─────
+{
+  const { applyAreaAction: act, undoAreaAction: undo } = await import('../server/lib/areaActions.js');
+  const { renameArea } = await import('../server/lib/areaUnify.js');
+  const groupOf = async id => (await scanAreas()).areas.find(r => r.id === id)?.group;
+  const full = async () => ({ ...await state(), visits: await prisma.pharmacyVisit.findMany({ select: { id: true, areaId: true, areaName: true }, orderBy: { id: 'asc' } }) });
+  await prisma.userAreaAssignment.create({ data: { userId: rep2.id, areaId: A.center.id } }); // صاحب المركز يصل للمطوية
+  const s0 = await full();
+  const round = async (body, expected) => {
+    const { logId } = await act(body, 'sa');
+    assert.equal(await groupOf(body.id), expected, body.action);
+    await undo(logId);
+    assert.deepEqual(await full(), s0, body.action);
+    await assert.rejects(undo(logId), /سبق التراجع/);
+  };
+  await round({ action: 'fold', id: A.talafar.id, provinceId: nin.id }, 'keep');
+  await round({ action: 'fold', id: A.noProvRep.id, provinceId: nin.id }, 'keep');
+  await round({ action: 'province', id: A.noProvSale.id, provinceId: babil.id }, 'keep');
+  await round({ action: 'province', id: A.conflict.id, provinceId: babil.id }, 'keep');
+  await round({ action: 'keep', id: A.bgNew.id }, 'keep');
+  await round({ action: 'different', id: A.aysar2.id, targetId: A.aysar.id }, 'fold');
+  await round({ action: 'different', id: A.ubur2.id, targetId: A.ubur.id }, 'fold');
+  await round({ action: 'delete', id: A.empty.id }, undefined);
+  await round({ action: 'delete', id: A.assigned.id }, undefined);
+  await round({ action: 'general', id: A.noProvRep.id }, undefined);
+  const f = await act({ action: 'fold', id: A.talafar.id, provinceId: nin.id });
+  assert.ok(await prisma.userAreaAssignment.findFirst({ where: { userId: rep2.id, areaId: A.talafar.id } }));
+  assert.equal((await resolveAreaByName('تلعفر')).area.id, A.talafar.id); // الاسم يبقى معروفاً
+  await undo(f.logId);
+  // الرفض لا يغيّر شيئاً
+  for (const [body, re] of [
+    [{ action: 'delete', id: A.talafar.id }, /أطباء أو زيارات/], [{ action: 'general', id: A.ubur.id }, /مبيعات/],
+    [{ action: 'general', id: A.noProvDoc.id }, /خارج السيرفي/], [{ action: 'fold', id: A.bgDoc.id, provinceId: bg.id }, /بغداد/],
+    [{ action: 'merge', id: A.risala.id, targetId: A.risalaBg.id }, /محافظتين/], [{ action: 'delete', id: A.placeholder.id }, /غير محدد/],
+    [{ action: 'fold', id: A.center.id, provinceId: nin.id }, /نفسها/],
+  ]) await assert.rejects(act(body), re);
+  assert.deepEqual(await full(), s0);
+  // محافظة بلا منطقة باسمها: تُنشأ
+  await prisma.area.update({ where: { id: A.noProvDoc.id }, data: { provinceId: babil.id } });
+  await act({ action: 'fold', id: A.noProvDoc.id, provinceId: babil.id });
+  const kidRow = await prisma.area.findUnique({ where: { id: A.noProvDoc.id }, include: { parent: true } });
+  assert.deepEqual([kidRow.parent.name, kidRow.parent.provinceId], ['بابل', babil.id]);
+  // إعادة التسمية لا تُسقط الحجب
+  await prisma.blockedArea.create({ data: { userId: mgr.id, name: 'الحارثية' } });
+  await renameArea(A.bgDoc.id, 'حارثية بغداد');
+  assert.ok(await prisma.blockedArea.findFirst({ where: { userId: mgr.id, name: 'حارثية بغداد' } }));
+  assert.equal((await scanAreas()).totalSales, 7);
+}
 
 console.log('✅ area cleanup: all passed');
 await prisma.$disconnect(); process.exit(0);
