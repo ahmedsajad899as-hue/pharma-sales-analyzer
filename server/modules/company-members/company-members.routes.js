@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import { listCompanyMembers, getMemberAreas, setMemberAreas, getRepAreas, setRepAreas, updateMember, setMemberTeamLeader } from './company-members.controller.js';
 import { newUserOptions, newUserCompanyItems, createMemberUser, getMemberWork, setMemberWork } from './company-members.create.js';
+import { getMemberScope, setMemberScope, previewBroadcast, runBroadcast } from './company-members.scope.js';
 import { requireAuth } from '../../middleware/authMiddleware.js';
 
 const router = Router();
@@ -29,6 +30,11 @@ router.put('/:userId/areas',        setMemberAreas);
 // مدير مسوقي المحافظات: شركات وايتمات وهاتف مسوّقه
 router.get('/:userId/work',         getMemberWork);
 router.put('/:userId/work',         setMemberWork);
+// شركات وايتمات العضو (أو مدير الشركة لنفسه) من شركات المكتب + تعميمها على التيم
+router.get('/:userId/scope',        getMemberScope);
+router.put('/:userId/scope',        setMemberScope);
+router.get('/:userId/broadcast',    previewBroadcast);
+router.post('/:userId/broadcast',   runBroadcast);
 router.put('/:userId/team-leader',  setMemberTeamLeader);
 router.patch('/:userId',            updateMember);
 

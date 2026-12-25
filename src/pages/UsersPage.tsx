@@ -11,6 +11,8 @@ import ExternalIdentityFields, { externalIdentityDiff, type ExternalIdentity } f
 // «إضافة مستخدم» لإدارة المكتب — تُحمَّل عند الفتح فقط (تسحب مكوّنات نموذج السوبر أدمن)
 const OfficeNewUserModal = lazy(() => import('../components/OfficeNewUserModal'));
 const MarketerWorkModal = lazy(() => import('../components/MarketerWorkModal'));
+const MemberScopeModal = lazy(() => import('../components/MemberScopeModal'));
+const ScopeBroadcastModal = lazy(() => import('../components/ScopeBroadcastModal'));
 
 interface ScientificRep { id: number; name: string; repKind?: string | null; }
 
@@ -70,6 +72,8 @@ interface CompanyMember {
   displayName?: string | null;
   areas: AreaItem[];
   companies: { id: number; name: string; isPrimary?: boolean }[];
+  /** 0 = بلا تحديد: كل ايتمات شركاته (وللمندوب العلمي ايتمات مديره) */
+  itemCount?: number;
   managerIds?: number[];
   isProvinceMember?: boolean;
   isProvinceLeader?: boolean;
@@ -81,6 +85,12 @@ interface CompanyMember {
   /** التيم ليدر الحالي (تيم ليدر الشركة أو المحافظة) */
   teamLeader?: { id: number; name: string } | null;
 }
+
+/** مدير شركة في صف «شركات وايتمات المدراء» أعلى الصفحة. */
+interface ManagerRow { id: number; username: string; displayName?: string | null; companies: CompanyMember['companies']; itemCount?: number }
+
+const itemsLabel = (m: { role?: string; itemCount?: number; linkedRep?: ScientificRep | null }) => m.itemCount ? `${m.itemCount} ايتم`
+  : m.role === 'scientific_rep' && !isMarketerMember(m) ? 'ايتمات مديره' : 'كل ايتمات شركاته';
 
 interface AreaItem {
   id: number; name: string; parentId?: number | null;
@@ -268,6 +278,11 @@ export default function UsersPage() {
   // ومدير مسوقي المحافظات: صلاحية منصبه (يقررها الخادم)، لمسوقيه فقط
   const [canManageMarketers, setCanManageMarketers] = useState(false);
   const [workMember, setWorkMember] = useState<CompanyMember | null>(null);
+  // شركات وايتمات أي حساب + تعميم شركات وايتمات المدير على تيمه
+  const [scopeUser, setScopeUser] = useState<{ id: number; name: string } | null>(null);
+  const [broadcastId, setBroadcastId] = useState<number | null>(null);
+  const [selfManager, setSelfManager] = useState<ManagerRow | null>(null);
+  const [managersOpen, setManagersOpen] = useState(false);
   const canCreateUsers = (isOfficeView && hasFeature('users_create')) || canManageMarketers;
   const [createOpen, setCreateOpen] = useState(false);
 
@@ -314,6 +329,8 @@ export default function UsersPage() {
   // Back button: close open modals in priority order
   useBackHandler([
     [createOpen,                () => setCreateOpen(false)],
+    [scopeUser !== null,        () => setScopeUser(null)],
+    [broadcastId !== null,      () => setBroadcastId(null)],
     [accountMember !== null,    () => setAccountMember(null)],
     [areasModalMember !== null, () => setAreasModalMember(null)],
     [modal !== null,            () => setModal(null)],
@@ -355,6 +372,7 @@ export default function UsersPage() {
         setTeamLeaders(Array.isArray(j.teamLeaders) ? j.teamLeaders : []);
         setCanEditMembers(j.canEdit !== false);
         setCanManageMarketers(j.canManageMarketers === true);
+        setSelfManager(j.self ?? null);
         setMembersNoOffice(j.reason === 'no_office');
       } catch (err: any) { setMembersError(err.message || 'فشل تحميل أعضاء الشركة'); }
       finally { setMembersLoading(false); }
@@ -634,6 +652,37 @@ export default function UsersPage() {
         <button onClick={load} title="تحديث" aria-label="تحديث" style={{ fontSize: 11.5, padding: '4px 10px', background: '#f1f5f9', border: '1px solid #e2e8f0', borderRadius: 7, cursor: 'pointer' }}>{isMobile ? '🔄' : '🔄 تحديث'}</button>
       </>
     );
+    // مدير الشركة: صفّه هو. المكتب: كل مدراء الشركات (قائمتهم مطوية، لا يظهرون بين المندوبين)
+    const managerRows: ManagerRow[] = isOfficeView
+      ? companyMembers.filter(m => m.role === 'company_manager' && m.isActive)
+          .sort((a, b) => (a.displayName || a.username).localeCompare(b.displayName || b.username, 'ar'))
+      : selfManager ? [selfManager] : [];
+    const showManagers = !isOfficeView || managersOpen;
+    const managersCard = managerRows.length > 0 && canEditMembers && !membersLoading && (
+      <div className="umgr">
+        {isOfficeView && (
+          <button type="button" className="umgr-toggle" aria-expanded={managersOpen} onClick={() => setManagersOpen(o => !o)}>
+            <span>شركات وايتمات المدراء</span><small>{managerRows.length} مدير {managersOpen ? '▴' : '▾'}</small>
+          </button>
+        )}
+        {showManagers && managerRows.map(m => {
+          const name = m.displayName || m.username;
+          return (
+            <div key={m.id} className="umgr-row">
+              <div className="umgr-txt">
+                <b>{isOfficeView ? name : 'شركاتي وايتماتي'}</b>
+                <span>{m.companies.length ? m.companies.map(c => c.name).join('، ') : 'بلا شركات'}</span>
+                <span>{itemsLabel(m)}</span>
+              </div>
+              <div className="umgr-acts">
+                <button type="button" onClick={() => setScopeUser({ id: m.id, name })}>تعديل</button>
+                <button type="button" className="is-main" onClick={() => setBroadcastId(m.id)}>تعميم على التيم</button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    );
     return (
       <div className="page">
         {!isMobile && <div className="page-header" style={{ justifyContent: 'flex-end', gap: 6 }}>{headerButtons}</div>}
@@ -648,11 +697,28 @@ export default function UsersPage() {
           <Suspense fallback={null}>
             <MarketerWorkModal token={token} userId={workMember.id} name={workMember.displayName || workMember.username}
               onClose={() => setWorkMember(null)}
-              onSaved={companies => { setCompanyMembers(prev => prev.map(m => m.id === workMember.id ? { ...m, companies } : m)); setWorkMember(null); }} />
+              onSaved={(companies, itemCount) => { setCompanyMembers(prev => prev.map(m => m.id === workMember.id ? { ...m, companies, itemCount } : m)); setWorkMember(null); }} />
+          </Suspense>
+        )}
+
+        {scopeUser && (
+          <Suspense fallback={null}>
+            <MemberScopeModal token={token} userId={scopeUser.id} name={scopeUser.name} onClose={() => setScopeUser(null)}
+              onSaved={v => {
+                setCompanyMembers(prev => prev.map(m => m.id === scopeUser.id ? { ...m, ...v } : m));
+                setSelfManager(prev => prev && prev.id === scopeUser.id ? { ...prev, ...v } : prev);
+                setScopeUser(null);
+              }} />
+          </Suspense>
+        )}
+        {broadcastId !== null && (
+          <Suspense fallback={null}>
+            <ScopeBroadcastModal token={token} managerId={broadcastId} onClose={() => setBroadcastId(null)} onDone={load} />
           </Suspense>
         )}
 
         {membersError && <div className="alert alert--error">{membersError}</div>}
+        {managersCard}
 
         {membersLoading ? (
           <div className="loading-spinner">جاري التحميل...</div>
@@ -705,7 +771,7 @@ export default function UsersPage() {
                 // ملخّص: عدد المناطق + توزيعها على المحافظات
                 const summary = (
                       <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                        {isMarketerMember(member) && member.companies.length > 0 && (
+                        {!isMobile && isMarketerMember(member) && member.companies.length > 0 && (
                           <span title={'شركات يعمل عليها (لا ينتمي لها):\n' + member.companies.map(c => c.name).join('\n')}
                             style={{ fontSize: 11, fontWeight: 700, color: '#92400e', background: '#fef3c7', padding: '3px 8px', borderRadius: 12, cursor: 'help' }}>
                             🏢 يعمل على {member.companies.length} شركة
@@ -725,6 +791,12 @@ export default function UsersPage() {
                             </span>
                           );
                         })()}
+                        {!isMobile && (
+                          <span title={'الشركات:\n' + (member.companies.map(c => c.name + (c.isPrimary && !isMarketerMember(member) ? ' (رئيسية)' : '')).join('\n') || 'بلا شركات')}
+                            style={{ fontSize: 11, fontWeight: 700, color: '#047857', background: '#ecfdf5', padding: '3px 8px', borderRadius: 12, whiteSpace: 'nowrap', cursor: 'help' }}>
+                            {!isMarketerMember(member) && `الشركات: ${member.companies.length} · `}{itemsLabel(member)}
+                          </span>
+                        )}
                         {member.areas.length === 0 ? (
                           <span style={{ fontSize: 12, color: '#94a3b8' }}>لا مناطق محددة</span>
                         ) : (
@@ -783,8 +855,9 @@ export default function UsersPage() {
                               padding: isMobile ? '3px 8px' : '1px 6px', fontSize: isMobile ? 11 : 9.5, fontWeight: 700, background: '#eef2ff', color: '#4f46e5',
                               border: '1px solid #c7d2fe', borderRadius: 5, cursor: 'pointer', whiteSpace: 'nowrap',
                             }}>✏️ تعديل المناطق</button>
-                            {canManageMarketers && isMarketerMember(member) && (
-                              <button onClick={() => setWorkMember(member)} style={{
+                            {!['office_manager', 'office_hr', 'office_employee', 'admin', 'super_admin'].includes(member.role) && (
+                              <button onClick={() => canManageMarketers && isMarketerMember(member)
+                                ? setWorkMember(member) : setScopeUser({ id: member.id, name: member.displayName || member.username })} style={{
                                 padding: isMobile ? '3px 8px' : '1px 6px', fontSize: isMobile ? 11 : 9.5, fontWeight: 700, background: '#fffbeb', color: '#92400e',
                                 border: '1px solid #fde68a', borderRadius: 5, cursor: 'pointer', whiteSpace: 'nowrap',
                               }}>🏢 الشركات والايتمات</button>
@@ -827,6 +900,10 @@ export default function UsersPage() {
                     {expanded && (
                       <div className="m-user-more">
                         {actions}
+                        <div className="m-user-cos" aria-label="الشركات والايتمات">
+                          {member.companies.map(c => <span key={c.id} className={c.isPrimary && !isMarketerMember(member) ? 'is-primary' : undefined}>{c.name}</span>)}
+                          <b>{itemsLabel(member)}</b>
+                        </div>
                         {summary}
                         {member.areas.length > 0 && regions}
                       </div>

@@ -4471,3 +4471,65 @@ button.rfs-link-tag:hover { border-color: var(--c-accent); color: var(--c-accent
   .rfs-prov-tabs { flex-wrap: nowrap; overflow-x: auto; }
   .rfs-prov-tabs button { flex-shrink: 0; }
 }
+
+/* ── شركات وايتمات المستخدم + التعميم على التيم (صفحة المستخدمين) ── */
+.modal.mscope { max-width: 680px; }
+.mscope-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 18px; border-bottom: 1px solid var(--c-border-light); flex-shrink: 0; }
+.mscope-bar input { flex: 1 1 200px; min-width: 0; padding: 8px 12px; border: 1px solid #e2e8f0; border-radius: 9px; font: inherit; font-size: 13px; }
+.mscope-bar [role=group] { display: inline-flex; gap: 2px; padding: 2px; border: 1px solid #e2e8f0; border-radius: 9px; background: #f8fafc; }
+.mscope-bar [role=group] button { padding: 5px 11px; border: none; border-radius: 7px; background: none; font: inherit; font-size: 12px; font-weight: 700; color: #475569; white-space: nowrap; cursor: pointer; }
+.mscope-bar [role=group] button[aria-pressed=true] { background: #4f46e5; color: #fff; }
+.modal.mscope > .mscope-body { flex: 1; padding: 14px 18px; gap: 8px; }
+.mscope-body > * { flex-shrink: 0; }
+.mscope-co { border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; }
+.mscope-co.is-on { border-color: #c7d2fe; }
+.mscope-co-head { display: flex; align-items: center; gap: 8px; padding: 0 12px; background: #f8fafc; }
+.mscope-co.is-on .mscope-co-head { background: #eef2ff; }
+.mscope-co-head > input { width: 16px; height: 16px; accent-color: #4f46e5; flex-shrink: 0; }
+.mscope-co-name { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 4px 0; border: none; background: none; font: inherit; font-size: 13.5px; font-weight: 700; color: #1e293b; text-align: start; cursor: pointer; }
+.mscope-co-name > span { overflow-wrap: anywhere; }
+.mscope-co-name > small { margin-inline-start: auto; font-size: 12px; font-weight: 700; color: #64748b; white-space: nowrap; }
+.mscope-co-name > small.is-warn { color: #b45309; }
+.mscope em { font-style: normal; font-size: 11px; font-weight: 700; color: #92400e; background: #fef3c7; border-radius: 6px; padding: 1px 7px; white-space: nowrap; }
+.mscope-star, .mscope-remove { flex-shrink: 0; border: none; background: none; font: inherit; cursor: pointer; padding: 4px 6px; }
+.mscope-star { font-size: 16px; color: #94a3b8; }
+.mscope-remove { font-size: 12px; font-weight: 700; color: #b91c1c; }
+.modal-footer.mscope-foot { align-items: center; justify-content: flex-end; }
+.mscope-sum { margin-inline-end: auto; font-size: 12.5px; font-weight: 700; color: #475569; }
+.mscope-err { flex: 1 0 100%; font-size: 12.5px; font-weight: 700; color: #b91c1c; }
+.mscope-list-title { padding: 8px 12px; background: #f8fafc; font-size: 12.5px; font-weight: 800; color: #334155; }
+.mscope-person { display: flex; align-items: center; gap: 10px; min-height: 44px; padding: 6px 12px; border-top: 1px solid #f1f5f9; cursor: pointer; }
+.mscope-person input { width: 16px; height: 16px; accent-color: #4f46e5; flex-shrink: 0; }
+.mscope-person b { font-size: 13px; color: #1e293b; margin-inline-end: 6px; }
+.mscope-person small { display: block; font-size: 11.5px; color: #64748b; }
+.mscope-muted { font-size: 12px; line-height: 1.8; color: #64748b; }
+/* صف المدراء أعلى «المستخدمين» */
+.umgr { border: 1px solid #e2e8f0; border-radius: 12px; background: #fff; margin-bottom: 14px; overflow: hidden; }
+.umgr-toggle { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 40px; padding: 6px 14px; border: none; background: none; font: inherit; font-size: 13px; font-weight: 800; color: #1e293b; cursor: pointer; }
+.umgr-toggle small { color: #64748b; font-size: 11.5px; font-weight: 700; }
+.umgr-row { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; padding: 10px 14px; }
+.umgr-row + .umgr-row, .umgr-toggle + .umgr-row { border-top: 1px solid #f1f5f9; }
+.umgr-txt { flex: 1 1 220px; min-width: 0; }
+.umgr-txt b { display: block; font-size: 13.5px; color: #1e293b; }
+.umgr-txt span { display: block; font-size: 11.5px; line-height: 1.7; color: #64748b; overflow-wrap: anywhere; }
+.umgr-acts { display: flex; gap: 6px; }
+.umgr-acts button { padding: 5px 12px; border: 1px solid #c7d2fe; border-radius: 7px; background: #eef2ff; color: #4338ca; font: inherit; font-size: 12px; font-weight: 700; white-space: nowrap; cursor: pointer; }
+.umgr-acts button.is-main { background: #4f46e5; border-color: #4f46e5; color: #fff; }
+.m-user-cos { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; font-size: 11.5px; color: #475569; }
+.m-user-cos span { padding: 3px 9px; border-radius: 7px; background: #f1f5f9; font-weight: 600; }
+.m-user-cos span.is-primary { background: #ede9fe; color: #5b21b6; }
+.m-user-cos b { padding: 3px 9px; border-radius: 7px; background: #ecfdf5; color: #047857; }
+@media (max-width: 767px) {
+  .modal.mscope { height: 92dvh; max-height: 92dvh; overflow: hidden; }
+  .mscope-bar { padding: 10px 14px; }
+  .mscope-bar input { flex-basis: 100%; font-size: 16px; }
+  .mscope-bar [role=group] { flex: 1; }
+  .mscope-bar [role=group] button { flex: 1; min-height: 34px; }
+  .modal.mscope > .mscope-body { padding: 10px 14px; }
+  .mscope-co-name { min-height: 46px; }
+  .mscope-star, .mscope-remove { min-height: 40px; }
+  .mscope-sum { flex: 1 0 100%; }
+  .modal-footer.mscope-foot { padding: 10px 14px calc(10px + env(safe-area-inset-bottom)); }
+  .umgr-acts { width: 100%; }
+  .umgr-acts button { flex: 1; min-height: 38px; }
+}

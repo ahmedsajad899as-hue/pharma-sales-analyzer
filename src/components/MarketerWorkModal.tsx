@@ -15,7 +15,7 @@ const NO_GEO = { areas: [], provinces: [], subProvinces: [] };
 
 export default function MarketerWorkModal({ token, userId, name, onClose, onSaved }: {
   token: string | null; userId: number; name: string;
-  onClose: () => void; onSaved: (companies: { id: number; name: string; isPrimary?: boolean }[]) => void;
+  onClose: () => void; onSaved: (companies: { id: number; name: string; isPrimary?: boolean }[], itemCount: number) => void;
 }) {
   const H = { Authorization: `Bearer ${token}` };
   const [companies, setCompanies] = useState<Company[] | null>(null);
@@ -50,7 +50,7 @@ export default function MarketerWorkModal({ token, userId, name, onClose, onSave
       });
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { setError(j.error || 'تعذّر الحفظ'); return; }
-      onSaved(j.companies);
+      onSaved(j.companies, j.itemCount);
     } catch { setError('تعذّر الاتصال بالخادم'); }
     finally { setSaving(false); }
   };

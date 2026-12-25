@@ -34,11 +34,11 @@ const CREATOR_ROLES = new Set(['office_manager', 'office_hr', 'office_employee']
 const MANAGER_ROLES = ['company_manager', 'team_leader', 'supervisor', 'product_manager'];
 const KINDS = new Set(['scientific', 'marketer']);
 
-function httpError(status, message, extra = {}) {
+export function httpError(status, message, extra = {}) {
   return Object.assign(new Error(message), { status, ...extra });
 }
 const cleanText = (v) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : '');
-const idList = (v) => [...new Set((Array.isArray(v) ? v : []).map(Number).filter(Number.isInteger))];
+export const idList = (v) => [...new Set((Array.isArray(v) ? v : []).map(Number).filter(Number.isInteger))];
 const nameOf = (u) => u.displayName || u.username;
 const isMarketerRow = (u) => u.linkedRep?.repKind === PHARMACY_KIND;
 
@@ -99,7 +99,7 @@ async function catalogItems(me, companyIds) {
  * يشغّل معالج السوبر أدمن نفسه على حساب ويُرجع { ok, status, body }.
  * المعالجات تقرأ req.params.id و req.body فقط وتكتب عبر res.status().json().
  */
-async function runSaHandler(handler, userId, body) {
+export async function runSaHandler(handler, userId, body) {
   let status = 200;
   let payload = null;
   const res = {

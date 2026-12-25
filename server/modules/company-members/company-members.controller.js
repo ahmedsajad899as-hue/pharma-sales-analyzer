@@ -456,6 +456,23 @@ async function provinceTeamCompanies(members) {
   return out;
 }
 
+/** مدير الشركة نفسه: شركاته وعدد ايتماته (يعدّلها ويعمّمها من أعلى الصفحة). */
+async function selfScope(userId) {
+  const u = await prisma.user.findUnique({
+    where: { id: userId },
+    select: {
+      id: true, username: true, displayName: true, officeId: true,
+      companyAssignments: { select: { isPrimary: true, company: { select: { id: true, name: true } } } },
+      _count: { select: { itemAssignments: true } },
+    },
+  });
+  if (!u?.officeId) return null;
+  return {
+    id: u.id, username: u.username, displayName: u.displayName, itemCount: u._count.itemAssignments,
+    companies: u.companyAssignments.map(a => ({ ...a.company, isPrimary: a.isPrimary })),
+  };
+}
+
 /** GET /api/company-members — list all users in the manager's companies */
 export async function listCompanyMembers(req, res, next) {
   try {
@@ -472,7 +489,7 @@ export async function listCompanyMembers(req, res, next) {
       const visible = await companyManagerMemberIds(req.user);
       unassignedIds = visible.unassigned;
       const subIds = [...visible.ids];
-      if (subIds.length === 0) return res.json({ success: true, data: [], canManageMarketers });
+      if (subIds.length === 0) return res.json({ success: true, data: [], canManageMarketers, self: await selfScope(managerId) });
       where = { id: { in: subIds } };
     } else {
       const companyIds = await getManagerCompanyIds(managerId, req.user.role);
@@ -504,6 +521,7 @@ export async function listCompanyMembers(req, res, next) {
         companyAssignments: {
           select: { isPrimary: true, company: { select: { id: true, name: true } } },
         },
+        _count: { select: { itemAssignments: true } },
         managersOfUser: { select: { managerId: true, manager: { select: { role: true, isActive: true, username: true, displayName: true } } } },
       },
       orderBy: { username: 'asc' },
@@ -527,6 +545,8 @@ export async function listCompanyMembers(req, res, next) {
       dofiedRepId: m.dofiedRepId, dofiedName: m.dofiedName, mercatoName: m.mercatoName,
       areas: withProvince(dedupeByName(effective.get(m.id)), provMap),
       companies: m.companyAssignments.map(a => ({ ...a.company, isPrimary: a.isPrimary })),
+      // 0 = بلا تحديد (كل ايتمات شركاته / ايتمات مديره)
+      itemCount: m._count.itemAssignments,
       managerIds: m.managersOfUser.map(a => a.managerId),
       isProvinceMember: provinceMembers.has(m.id),
       // تيم ليدر المحافظة لا يُحسب لشركة: يُصنَّف بمحافظته، ومندوبوه من شركات مختلفة تحته.
@@ -548,7 +568,8 @@ export async function listCompanyMembers(req, res, next) {
           .map(m => ({ id: m.id, name: m.displayName || m.username, role: m.role }))
       : [];
 
-    res.json({ success: true, data, teamLeaders, canEdit: !READ_ONLY_ROLES.has(req.user.role), canManageMarketers });
+    res.json({ success: true, data, teamLeaders, canEdit: !READ_ONLY_ROLES.has(req.user.role), canManageMarketers,
+      ...(req.user.role === 'company_manager' ? { self: await selfScope(managerId) } : {}) });
   } catch (err) { next(err); }
 }
 

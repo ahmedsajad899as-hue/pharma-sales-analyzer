@@ -610,6 +610,8 @@ export async function listAreaChanges(req, res) {
         // مدير المسوقين عدّل ايتمات مسوّقه (0 = كل ايتمات شركاته)
         itemsFrom:   Number.isInteger(d.itemsFrom) ? d.itemsFrom : null,
         itemsTo:     Number.isInteger(d.itemsTo) ? d.itemsTo : null,
+        // تعميم شركات وايتمات المدير على تيمه: أسماء من تغيّروا
+        broadcast:   Array.isArray(d.broadcast) ? d.broadcast : null,
         ...(r.action === 'member_create' ? {
           created: {
             kind: d.kind === 'marketer' ? 'marketer' : 'scientific',

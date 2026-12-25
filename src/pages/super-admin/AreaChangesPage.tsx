@@ -27,6 +27,7 @@ interface AreaChange {
   deleteRequested?: boolean;
   itemsFrom?: number | null;
   itemsTo?: number | null;
+  broadcast?: string[] | null;
 }
 
 const ROLE_LABEL: Record<string, string> = {
@@ -154,7 +155,7 @@ export default function AreaChangesPage() {
                 <div style={{ fontSize: 14.5, fontWeight: 700, color: '#1e293b', display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
                   <span>👔 {r.manager}</span>
                   {r.managerRole && <span style={roleChip}>{roleLabel(r.managerRole)}</span>}
-                  <span style={{ color: '#94a3b8', fontWeight: 500 }}>{r.kind === 'create' ? 'أنشأ حساب' : r.kind === 'item_create' ? 'أضاف ايتم' : r.kind === 'item' ? 'عدّل ايتم' : r.kind === 'profile' ? 'عدّل حساب' : 'عدّل مناطق'}</span>
+                  <span style={{ color: '#94a3b8', fontWeight: 500 }}>{r.kind === 'create' ? 'أنشأ حساب' : r.kind === 'item_create' ? 'أضاف ايتم' : r.kind === 'item' ? 'عدّل ايتم' : r.broadcast ? 'عمّم على التيم شركات وايتمات' : r.kind === 'profile' ? 'عدّل حساب' : 'عدّل مناطق'}</span>
                   <span>{isItemKind(r.kind) ? '💊' : '👤'} {r.target}</span>
                   {r.companyName && <span style={roleChip}>{r.companyName}</span>}
                   {r.created
@@ -193,6 +194,12 @@ export default function AreaChangesPage() {
                 {r.isActive != null && (
                   <div style={{ marginTop: 8, fontSize: 12.5, fontWeight: 800, color: r.isActive ? '#059669' : '#dc2626' }}>
                     {r.isActive ? '✅ تفعيل الحساب' : '🚫 تعطيل الحساب'}
+                  </div>
+                )}
+                {r.broadcast && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8, alignItems: 'center' }}>
+                    <span style={{ fontSize: 12, fontWeight: 800, color: '#4f46e5' }}>📢 شمل ({r.broadcast.length}):</span>
+                    {r.broadcast.map((n, i) => <span key={i} style={addChip}>{n}</span>)}
                   </div>
                 )}
                 {r.itemsTo != null && (
