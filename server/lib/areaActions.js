@@ -6,12 +6,12 @@
 //   different ليستا نفس المكان ⇒ لا يعود الاقتراح
 //   keep      منطقة صحيحة كما هي ⇒ معتمدة، وتخرج من المراجعة
 //   province  تحديد محافظتها      fold  طيّها تحت منطقة باسم محافظتها
-//   general   إعادتها نصّاً إلى «المناطق العامة»      delete  حذف الفارغة
+//   general   إعادتها نصّاً إلى «المناطق العامة»      delete  مسح (مبيعاتها تنتقل لاسم المحافظة أو «غير محدد»)
 //   link      اسم جديد في ملف مبيعات ربطه رافع الملف (saleAreaLink.js) — هنا التراجع عنه فقط
 // نوع القرار داخل counts.kind — بلا kind = دمج، فلا يلزم عمود جديد.
 // ════════════════════════════════════════════════════════════════════════════
 import prisma from './prisma.js';
-import { normalizeAreaName } from './itemResolver.js';
+import { normalizeAreaName, normalizeArabic } from './itemResolver.js';
 import { invalidateAreaSnapshot } from './areaResolver.js';
 import { addSubAreas } from './areaHierarchy.js';
 import { syncProvinceUsers } from './areaUnify.js';
@@ -96,38 +96,60 @@ async function restoreJoins(db, model, key, keys, areaId) {
   if (alive.length) await db[model].createMany({ data: alive.map(r => ({ [key]: r.id, areaId })), skipDuplicates: true });
 }
 
-/** حذف الفارغة، أو إعادة منطقة إلى نصّ في «المناطق العامة». */
+/** أين تذهب مبيعات منطقة تُمسح: منطقة باسم محافظتها، وإلا (بغداد/بلا محافظة) «غير محدد». */
+async function salesFallback(area) {
+  const province = area.provinceId ? await prisma.province.findUnique({ where: { id: area.provinceId } }) : null;
+  const center = province && province.name !== BAGHDAD_PROVINCE ? await provinceCenter(province) : null;
+  if (center && center.id !== area.id) return center;
+  const none = (await prisma.area.findMany({ where: { name: { contains: 'محدد' } }, orderBy: { id: 'asc' } })).find(a => normalizeAreaName(a.name) === normalizeAreaName('غير محدد'));
+  return none ?? prisma.area.create({ data: { name: 'غير محدد', userId: null } });
+}
+
+/** مسح المنطقة، أو إعادتها إلى نصّ في «المناطق العامة». أطباؤها وزياراتها يبقون ومعهم اسمها نصّاً. */
 async function remove(area, kind, actor) {
   const id = area.id;
+  const hasSales = await prisma.sale.count({ where: { areaId: id } });
+  if (hasSales && kind === 'general') throw fail(`«${area.name}» عليها ${hasSales} صف مبيعات — ادمجها أو اطوها بدلاً من ذلك`, 409);
+  if (hasSales) {
+    const key = normalizeArabic(area.name);
+    const [b1, b2] = await Promise.all([prisma.blockedArea.findMany({ select: { name: true } }), prisma.blockedRepArea.findMany({ select: { areaName: true } })]);
+    if ([...b1.map(b => b.name), ...b2.map(b => b.areaName)].some(n => normalizeArabic(n) === key)) throw fail(`«${area.name}» محجوبة عند أحد الحسابات، ومسحها يُظهر مبيعاتها عنده — ادمجها بدلاً من ذلك`, 409);
+  }
+  const to = hasSales ? await salesFallback(area) : null;
   return prisma.$transaction(async (tx) => {
     const ids = async (model) => (await tx[model].findMany({ where: { areaId: id }, select: { id: true } })).map(r => r.id);
-    const [sales, kids, plans] = await Promise.all([tx.sale.count({ where: { areaId: id } }), tx.area.count({ where: { parentId: id } }), tx.planArea.count({ where: { areaId: id } })]);
-    if (sales) throw fail(`«${area.name}» عليها ${sales} صف مبيعات — ادمجها أو اطوها بدلاً من ذلك`, 409);
+    const [kids, plans] = await Promise.all([tx.area.count({ where: { parentId: id } }), tx.planArea.count({ where: { areaId: id } })]);
     if (kids) throw fail(`«${area.name}» تحتها مناطق — انقل مناطقها أولاً`, 409);
     if (plans) throw fail(`«${area.name}» داخل خطط شهرية — ادمجها أو اطوها بدلاً من ذلك`, 409);
     const rows = { doctor: await ids('doctor'), pharmacyVisit: await ids('pharmacyVisit'), pharmacy: await ids('pharmacy'), dailyPlanEntry: await ids('dailyPlanEntry') };
-    const total = Object.values(rows).reduce((n, r) => n + r.length, 0);
-    if (kind === 'delete' && total) throw fail(`«${area.name}» عليها أطباء أو زيارات — انقلها إلى المناطق العامة أو ادمجها`, 409);
 
-    const snap = { kind, area, joins: await joinsOf(tx, id), aliases: await tx.areaAlias.findMany({ where: { areaId: id } }), rows, named: {}, surveyDoctors: [] };
-    if (kind === 'general') {
+    const snap = { kind, area, joins: await joinsOf(tx, id), aliases: await tx.areaAlias.findMany({ where: { areaId: id } }), rows, named: {}, surveyDoctors: [], sales: null };
+    if (to) {
+      const saleIds = await ids('sale');
+      await tx.sale.updateMany({ where: { areaId: id }, data: { areaId: to.id } });
+      const holds = (await tx.pendingSaleArea.findMany({ where: { holdAreaId: id }, select: { id: true } })).map(p => p.id);
+      if (holds.length) await tx.pendingSaleArea.updateMany({ where: { id: { in: holds } }, data: { holdAreaId: to.id } });
+      snap.sales = { to: to.id, ids: saleIds, holds };
+    }
+    {
       const docs = await tx.doctor.findMany({ where: { areaId: id }, select: { masterSurveyDoctorId: true } });
       const lost = docs.filter(d => d.masterSurveyDoctorId == null).length;
-      if (lost) throw fail(`«${area.name}» عليها ${lost} طبيب خارج السيرفي يضيع اسم منطقتهم — ادمجها أو اطوها تحت محافظة`, 409);
+      if (lost && kind === 'general') throw fail(`«${area.name}» عليها ${lost} طبيب خارج السيرفي يضيع اسم منطقتهم — ادمجها أو اطوها تحت محافظة`, 409);
       // النص يُكتب حيث لا نصّ؛ والموجود (ما كتبه المندوب فعلاً) يبقى
       const empty = { OR: [{ areaName: null }, { areaName: '' }] };
       for (const model of ['pharmacyVisit', 'pharmacy']) {
         snap.named[model] = (await tx[model].findMany({ where: { areaId: id, ...empty }, select: { id: true } })).map(r => r.id);
         await tx[model].updateMany({ where: { id: { in: snap.named[model] } }, data: { areaName: area.name } });
       }
-      const sd = docs.map(d => d.masterSurveyDoctorId);
+      const sd = docs.map(d => d.masterSurveyDoctorId).filter(x => x != null);
       snap.surveyDoctors = (await tx.masterSurveyDoctor.findMany({ where: { id: { in: sd }, ...empty }, select: { id: true } })).map(r => r.id);
       await tx.masterSurveyDoctor.updateMany({ where: { id: { in: snap.surveyDoctors } }, data: { areaName: area.name } });
     }
     for (const model of Object.keys(rows)) if (rows[model].length) await tx[model].updateMany({ where: { areaId: id }, data: { areaId: null } });
     for (const [model] of JOINS) await tx[model].deleteMany({ where: { areaId: id } });
     await tx.area.delete({ where: { id } }); // أسماؤها المدموجة تُحذف معها (محفوظة في snap)
-    return writeLog(tx, area, null, kind, Object.fromEntries(Object.entries(rows).map(([k, v]) => [k, v.length])), snap, actor);
+    const log = await writeLog(tx, area, to, kind, { sale: snap.sales?.ids.length ?? 0, ...Object.fromEntries(Object.entries(rows).map(([k, v]) => [k, v.length])) }, snap, actor);
+    return { ...log, sales: snap.sales?.ids.length ?? 0, salesTo: to?.name ?? null };
   }, TX);
 }
 
@@ -139,6 +161,10 @@ async function undoRemove(tx, snap) {
     ...a, userId: await exists('user', a.userId), officeId: await exists('scientificOffice', a.officeId), provinceId: await exists('province', a.provinceId),
     subProvinceId: await exists('subProvince', a.subProvinceId), parentId: await exists('area', a.parentId),
   } });
+  if (snap.sales) { // ما نُقل بعد المسح إلى منطقة أخرى يبقى هناك
+    for (let i = 0; i < snap.sales.ids.length; i += 10_000) await tx.sale.updateMany({ where: { id: { in: snap.sales.ids.slice(i, i + 10_000) }, areaId: snap.sales.to }, data: { areaId: a.id } });
+    if (snap.sales.holds.length) await tx.pendingSaleArea.updateMany({ where: { id: { in: snap.sales.holds }, holdAreaId: snap.sales.to }, data: { holdAreaId: a.id } });
+  }
   for (const [model, ids] of Object.entries(snap.rows)) if (ids.length) await tx[model].updateMany({ where: { id: { in: ids }, areaId: null }, data: { areaId: a.id } });
   for (const [model, ids] of Object.entries(snap.named)) if (ids.length) await tx[model].updateMany({ where: { id: { in: ids }, areaId: a.id, areaName: a.name }, data: { areaName: null } });
   if (snap.surveyDoctors.length) await tx.masterSurveyDoctor.updateMany({ where: { id: { in: snap.surveyDoctors }, areaName: a.name }, data: { areaName: null } });
@@ -199,7 +225,7 @@ export async function applyAreaAction({ action, id, targetId = null, provinceId 
 
   changed(`area-${action}`);
   console.log(`[area-action] ${actor ?? ''} ${action}: ${id}:«${row.name}»${other ? ` → ${other.id}:«${other.name}»` : ''}${province ? ` → ${province.name}` : ''} (سجل ${log.id})`);
-  return { logId: log.id };
+  return { logId: log.id, sales: log.sales ?? 0, salesTo: log.salesTo ?? null };
 }
 
 export async function undoAreaAction(logId) {

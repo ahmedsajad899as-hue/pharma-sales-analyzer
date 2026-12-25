@@ -32,7 +32,7 @@ const MOVED: Record<string, string> = {
 };
 const KIND: Record<string, (to: string) => string> = {
   merge: to => `دُمجت في «${to}»`, different: to => `مكان مختلف عن «${to}»`, keep: () => 'اعتُمدت كما هي', province: to => `محافظتها ${to}`,
-  fold: to => `طُويت تحت «${to}»`, general: () => 'نُقلت إلى المناطق العامة', delete: () => 'حُذفت',
+  fold: to => `طُويت تحت «${to}»`, general: () => 'نُقلت إلى المناطق العامة', delete: to => to ? `مُسحت، ومبيعاتها انتقلت إلى «${to}»` : 'مُسحت',
   link: to => `اسم من ملف مبيعات رُبط بـ«${to}»`,
 };
 const describe = (m: MergeRow) => `«${m.fromName}» ${KIND[m.counts.kind ?? 'merge']?.(m.toName)}`;
@@ -72,6 +72,7 @@ const CSS = `
 .acl-btn.is-danger:hover:not(:disabled) { background: #fef2f2; border-color: #f87171; color: #b91c1c; }
 .acl-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; font-size: 12.5px; color: ${UI.text}; line-height: 1.7; }
 .acl-head span { flex: 1; min-width: 200px; }
+.acl-status { position: sticky; top: 0; z-index: 2; }
 .acl-note { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; padding: 8px 12px; border: 1px solid #c7d2fe; border-radius: 8px; background: #eef2ff; color: ${UI.ink}; font-size: 13px; line-height: 1.7; }
 .acl-note > span { flex: 1; min-width: 180px; }
 .acl-note ul { flex-basis: 100%; margin: 0; padding-inline-start: 18px; max-height: 130px; overflow-y: auto; font-size: 12.5px; }
@@ -133,7 +134,7 @@ export function AreaScanPanel({ token, provinces, onClose, onOpenArea, onChanged
   const current = GROUPS.find(g => g.key === group)!;
 
   // ── التنفيذ ──────────────────────────────────────────────────────────────
-  const send = async (job: Job, carryBlocks = false): Promise<{ success: boolean; logId?: number; error?: string; blocked?: boolean }> => {
+  const send = async (job: Job, carryBlocks = false): Promise<{ success: boolean; logId?: number; sales?: number; salesTo?: string | null; error?: string; blocked?: boolean }> => {
     try {
       const r = await fetch('/api/sa/areas/cleanup-action', { method: 'POST', headers: H,
         body: JSON.stringify({ action: job.action, id: job.row.id, targetId: job.targetId, provinceId: job.provinceId, carryBlocks }) });
@@ -142,12 +143,10 @@ export function AreaScanPanel({ token, provinces, onClose, onOpenArea, onChanged
   };
 
   const run = async (job: Job) => {
-    if (job.action === 'delete' && job.row.reps > 0
-      && !window.confirm(`«${job.row.name}» محددة لـ${job.row.reps} مندوب، وتُزال من مناطقهم. حذفها؟`)) return;
     setBusy(true); setNotice(null);
     let j = await send(job);
     if (j.blocked && window.confirm(`${j.error}.\n\nهل تريد المتابعة بالدمج؟`)) j = await send(job, true);
-    if (j.success) { dirty.current = true; setOpenId(null); setNotice({ text: job.done, logId: j.logId }); await scan(); }
+    if (j.success) { dirty.current = true; setOpenId(null); setNotice({ text: j.salesTo ? `${job.done} مبيعاتها (${num(j.sales ?? 0)} صف) انتقلت إلى «${j.salesTo}».` : job.done, logId: j.logId }); await scan(); }
     else setNotice({ text: 'لم يُنفَّذ الإجراء.', failed: [{ name: job.row.name, error: j.error || 'خطأ غير معروف' }] });
     setBusy(false);
   };
@@ -178,7 +177,7 @@ export function AreaScanPanel({ token, provinces, onClose, onOpenArea, onChanged
   const provJob = (r: ScanRow, pid: number, label = `اعتماد ${provName(pid)}`): Job => ({ action: 'province', row: r, provinceId: pid, label, done: `«${r.name}» صارت في ${provName(pid)}.` });
   const keepJob = (r: ScanRow): Job => ({ action: 'keep', row: r, label: 'تأكيد كما هي', done: `اعتُمدت «${r.name}» كما هي.` });
   const generalJob = (r: ScanRow): Job => ({ action: 'general', row: r, label: 'إلى المناطق العامة', done: `نُقلت «${r.name}» إلى المناطق العامة.` });
-  const deleteJob = (r: ScanRow): Job => ({ action: 'delete', row: r, label: 'حذف', done: `حُذفت «${r.name}».` });
+  const deleteJob = (r: ScanRow): Job => ({ action: 'delete', row: r, label: 'مسح', done: `مُسحت «${r.name}».` });
 
   /** الإجراء المقترح للصف — نفسه الذي ينفّذه زر المجموعة. */
   const proposed = (r: ScanRow): Job | null => {
@@ -206,8 +205,7 @@ export function AreaScanPanel({ token, provinces, onClose, onOpenArea, onChanged
 
   const bulk = shown.map(proposed).filter((j): j is Job => !!j);
   const runBulk = async () => {
-    const reps = group === 'delete' ? bulk.filter(j => j.row.reps > 0).length : 0;
-    if (!window.confirm(`${current.label}: تنفيذ الإجراء المقترح على ${bulk.length} منطقة${province === 'all' ? '' : ` (${province === 'none' ? 'بلا محافظة' : provName(Number(province))})`}؟\n${reps ? `${reps} منها محددة لمندوبين وتُزال من مناطقهم.\n` : ''}كل إجراء يُحفظ في سجل المناطق ويمكن التراجع عنه.`)) return;
+    if (group !== 'delete' && !window.confirm(`${current.label}: تنفيذ الإجراء المقترح على ${bulk.length} منطقة${province === 'all' ? '' : ` (${province === 'none' ? 'بلا محافظة' : provName(Number(province))})`}؟\nكل إجراء يُحفظ في سجل المناطق ويمكن التراجع عنه.`)) return;
     const before = totalSales;
     const failed: { name: string; error: string }[] = [];
     let ok = 0;
@@ -300,6 +298,7 @@ export function AreaScanPanel({ token, provinces, onClose, onOpenArea, onChanged
                       </div>
                       <div className="acl-acts">
                         {quick(r).map((j, i) => <button key={j.label} className={`acl-btn${i === 0 ? ' is-main' : ''}`} disabled={busy} title={j.label} onClick={() => run(j)}>{j.label}</button>)}
+                        {r.name.trim() !== 'غير محدد' && r.group !== 'delete' && <button className="acl-btn is-danger" disabled={busy} title={`مسح «${r.name}»${r.stats.sales ? '، ومبيعاتها تنتقل إلى اسم محافظتها أو «غير محدد»' : ''}`} onClick={() => run(deleteJob(r))}>مسح</button>}
                         <button className="acl-btn" disabled={busy} aria-expanded={open} onClick={() => setOpenId(open ? null : r.id)}>إجراء آخر {open ? '▴' : '▾'}</button>
                       </div>
                     </div>
@@ -307,7 +306,7 @@ export function AreaScanPanel({ token, provinces, onClose, onOpenArea, onChanged
                       <RowTools key={r.id} row={r} rows={rows} provinces={provinces} busy={busy} provName={provName}
                         onMerge={to => run(mergeJob(r, to))} onFold={pid => run(foldJob(r, pid))} onProvince={pid => run(provJob(r, pid))}
                         onRename={name => rename(r, name)} onOpen={() => openArea(r.id)}
-                        simple={[...(r.group !== 'decide' ? [keepJob(r)] : []), ...(r.group !== 'general' && !r.stats.sales ? [generalJob(r)] : []), ...(r.group !== 'delete' && !r.stats.sales ? [deleteJob(r)] : [])]}
+                        simple={[...(r.group !== 'decide' ? [keepJob(r)] : []), ...(r.group !== 'general' && !r.stats.sales ? [generalJob(r)] : [])]}
                         onRun={run} />
                     )}
                   </div>
@@ -321,7 +320,7 @@ export function AreaScanPanel({ token, provinces, onClose, onOpenArea, onChanged
   );
 }
 
-/** كل الإجراءات الأخرى لصف واحد: دمج مع أي منطقة، محافظة، طي، اسم، تأكيد، نقل، حذف. */
+/** كل الإجراءات الأخرى لصف واحد: دمج مع أي منطقة، محافظة، طي، اسم، تأكيد، نقل. */
 function RowTools({ row, rows, provinces, busy, provName, onMerge, onFold, onProvince, onRename, onOpen, simple, onRun }: {
   row: ScanRow; rows: ScanRow[]; provinces: { id: number; name: string }[]; busy: boolean; provName: (id: number | null) => string;
   onMerge: (to: ScanRow) => void; onFold: (pid: number) => void; onProvince: (pid: number) => void; onRename: (name: string) => void; onOpen: () => void;
@@ -362,7 +361,7 @@ function RowTools({ row, rows, provinces, busy, provName, onMerge, onFold, onPro
       </div>
       <div className="acl-tool">
         <label>أو</label>
-        {simple.map(j => <button key={j.action} className={`acl-btn${j.action === 'delete' ? ' is-danger' : ''}`} disabled={busy} onClick={() => onRun(j)}>{j.label}</button>)}
+        {simple.map(j => <button key={j.action} className="acl-btn" disabled={busy} onClick={() => onRun(j)}>{j.label}</button>)}
         <button className="acl-btn" disabled={busy} onClick={onOpen}>فتح نافذة المنطقة</button>
       </div>
     </div>

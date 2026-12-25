@@ -179,13 +179,27 @@ assert.equal(scan.totalSales, 7);
   await round({ action: 'delete', id: A.empty.id }, undefined);
   await round({ action: 'delete', id: A.assigned.id }, undefined);
   await round({ action: 'general', id: A.noProvRep.id }, undefined);
+  await round({ action: 'delete', id: A.talafar.id }, undefined); // عليها أطباء
+  // مسح منطقة عليها مبيعات: الصفوف تنتقل ولا يضيع منها شيء
+  await round({ action: 'delete', id: A.noProvSale.id }, undefined);
+  await round({ action: 'delete', id: A.ubur.id }, undefined);
+  {
+    const n = await prisma.sale.count(), mine = await prisma.sale.count({ where: { areaId: A.ubur.id } });
+    const d1 = await act({ action: 'delete', id: A.ubur.id }), d2 = await act({ action: 'delete', id: A.noProvSale.id });
+    assert.ok(mine > 0); assert.deepEqual([d1.sales, d1.salesTo, d2.salesTo], [mine, A.center.name, 'غير محدد']);
+    assert.equal(await prisma.sale.count(), n);
+    await undo(d1.logId); await undo(d2.logId); assert.deepEqual(await full(), s0);
+    const b = await prisma.blockedArea.create({ data: { userId: mgr.id, name: A.ubur.name } });
+    await assert.rejects(act({ action: 'delete', id: A.ubur.id }), /محجوبة/);
+    await prisma.blockedArea.delete({ where: { id: b.id } });
+  }
   const f = await act({ action: 'fold', id: A.talafar.id, provinceId: nin.id });
   assert.ok(await prisma.userAreaAssignment.findFirst({ where: { userId: rep2.id, areaId: A.talafar.id } }));
   assert.equal((await resolveAreaByName('تلعفر')).area.id, A.talafar.id); // الاسم يبقى معروفاً
   await undo(f.logId);
   // الرفض لا يغيّر شيئاً
   for (const [body, re] of [
-    [{ action: 'delete', id: A.talafar.id }, /أطباء أو زيارات/], [{ action: 'general', id: A.ubur.id }, /مبيعات/],
+    [{ action: 'general', id: A.ubur.id }, /مبيعات/],
     [{ action: 'general', id: A.noProvDoc.id }, /خارج السيرفي/], [{ action: 'fold', id: A.bgDoc.id, provinceId: bg.id }, /بغداد/],
     [{ action: 'merge', id: A.risala.id, targetId: A.risalaBg.id }, /محافظتين/], [{ action: 'delete', id: A.placeholder.id }, /غير محدد/],
     [{ action: 'fold', id: A.center.id, provinceId: nin.id }, /نفسها/],
