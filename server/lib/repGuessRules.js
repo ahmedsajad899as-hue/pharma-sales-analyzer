@@ -85,6 +85,30 @@ export function candidateCoversRow(c, { areaIds, provinceId }) {
 }
 
 /**
+ * نطاق صف طلبية كروب **معروف المحافظة** (WaGroupLink.provinceId، 2026-12-25). اسم المحافظة قد
+ * يكون اسم حيّ في محافظة أخرى («المثنى» حيّ في النجف ومحافظة السماوة) فكان الحيّ يغلب ويُقترح
+ * مندوبو النجف. المحافظة هنا بالمعرّف لا بالاسم، فلا لبس:
+ *  • المنطقة تُقبل فقط إن كانت داخل محافظة الكروب، وإلا فالمحافظة كلها.
+ *  • المندوب من المحافظة: معيَّن لها/لفريقها، أو له منطقة مسجّلة فيها (home). إن لم يوجد أحد
+ *    فمن تُنسب منطقته لها بالاسم.
+ *  • بغداد (soft): كروبها يستقبل طلبيات محافظات، فمنطقة/محافظة مكتوبة خارجها ⇒ null (القاعدة العامة).
+ * @returns {{ coverage:{areaIds:Set<number>,provinceId:number|null}, scope:object[], pool:object[] }|null}
+ */
+export function boundRowScope({ provinceId, soft = false, areaIds, namedProvinceId = null, provinceOfArea, provinceAreaIds, candidates }) {
+  const inside = [...areaIds].filter(id => provinceOfArea(id) === provinceId);
+  if (soft && !inside.length && (areaIds.size > 0 || (namedProvinceId != null && namedProvinceId !== provinceId))) return null;
+  const whole = { areaIds: new Set(provinceAreaIds || []), provinceId };
+  const home = candidates.filter(c => c.home?.has(provinceId));
+  const scope = home.length ? home : candidates.filter(c => candidateCoversRow(c, whole));
+  if (inside.length) {
+    const coverage = { areaIds: new Set(inside), provinceId: null };
+    const pool = scope.filter(c => candidateCoversRow(c, coverage));
+    if (pool.length) return { coverage, scope, pool };
+  }
+  return { coverage: whole, scope, pool: scope };
+}
+
+/**
  * هل الصنف مُعيَّن لهذا المندوب بعينه؟ (قرار صاحب المشروع 2026-11-06) تعيين الايتم هو
  * المعيار في بغداد والمحافظات، لا الشركة التي ينتمي لها المندوب: من عُيِّن له الصنف يغلب من
  * يغطّيه بتعيين الشركة. المصدران: تعيين الحساب (items) وتعيين الفريق/السجلّ (ownedItems)،

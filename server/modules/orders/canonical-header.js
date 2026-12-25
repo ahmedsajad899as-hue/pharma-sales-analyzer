@@ -20,7 +20,7 @@ const CACHE_MS = 10 * 60_000;
 const strictKey = (s) => normalizeArabic(String(s ?? '')).toLowerCase();
 
 let cache = null;
-async function loadPlaces() {
+export async function loadPlaces() {
   if (cache && Date.now() - cache.at < CACHE_MS) return cache;
   const [provinces, areas] = await Promise.all([
     prisma.province.findMany({ select: { id: true, name: true, aliases: true } }),
@@ -63,7 +63,7 @@ export function provinceOfAreaText(raw, places) {
 }
 
 /** المحافظة التي يسمّيها اسم الكروب (أو منطقة فيه)، أو null. */
-function groupProvince(chatTitle, places) {
+export function groupProvince(chatTitle, places) {
   if (!String(chatTitle ?? '').trim()) return null;
   const hit = areaFromTitle(chatTitle, new Map(), places.loose);
   return hit?.provinceId != null ? places.byId.get(hit.provinceId) ?? null : null;
@@ -72,15 +72,16 @@ function groupProvince(chatTitle, places) {
 /**
  * يوحّد المنطقة (اسم المحافظة) والمذخر (اسم القاعدة) في صفوف طلبية. لا يرمي.
  * @param {object[]} rows
- * @param {{ chatTitle?: string|null, user?: { id:number, officeId?: number|null } }} ctx
+ * @param {{ chatTitle?: string|null, user?: { id:number, officeId?: number|null },
+ *           province?: { id:number, name:string }|null }} ctx  province = محافظة الكروب المعيَّنة (تغلب اسمه)
  */
-export async function canonicalizeOrderHeader(rows, { chatTitle = null, user = null } = {}) {
+export async function canonicalizeOrderHeader(rows, { chatTitle = null, user = null, province = null } = {}) {
   const live = (rows || []).filter(Boolean);
   if (!live.length) return { area: 0, warehouse: 0 };
   let areaN = 0, whN = 0;
   try {
     const places = await loadPlaces();
-    const gp = groupProvince(chatTitle, places);
+    const gp = province ?? groupProvince(chatTitle, places);
     for (const r of live) {
       const raw = String(r.area ?? '').trim();
       // كروب محافظة (غير بغداد) ⇒ اسمها حتى لو فارغة المنطقة أو كُتب حيّ داخلها.

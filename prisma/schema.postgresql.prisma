@@ -2252,6 +2252,7 @@ model WaGroupLink {
   id            Int      @id @default(autoincrement())
   jid           String   @unique // معرّف الكروب من واتساب (…@g.us)
   numberId      Int?     // رقم الكروبات الذي يقرأ هذا الكروب (WaGroupNumber.id)؛ null = الأساسي 1
+  provinceId    Int?     // محافظة الكروب (Province.id): طلبياته تُسجَّل لها ومندوبوها فقط يُقترحون؛ null = من اسم الكروب
   name          String?
   isActive      Boolean  @default(true)
   orderTextMode String   @default("all") // off | trigger | all — كروب مبيعات مخصّص فـall افتراضياً

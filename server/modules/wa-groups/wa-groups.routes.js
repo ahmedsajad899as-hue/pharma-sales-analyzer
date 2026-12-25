@@ -24,6 +24,7 @@ import {
 } from './wa-groups.numbers.js';
 import { listenLinkFor, handleListenGroupMessage, invalidateListenCache, LISTEN_SOURCE, listRetryingByJid } from './wa-groups.listen.js';
 import { BOT_TO_CONDITION } from '../orders/bot-order-flow.js';
+import { provinceFromTitle } from '../orders/group-province.js';
 import { resolveSharedConditionOwner } from '../sales/sales.service.js';
 import { loadItemOwnerManagers } from '../../lib/itemOwnerManager.js';
 import { CONDITION_VARIANT } from '../../lib/saleFingerprint.js';
@@ -227,7 +228,11 @@ saRouter.get('/links', async (_req, res) => {
   })).map(u => [u.id, u.displayName?.trim() || u.username]));
   const pendingByJid = {};
   for (const p of pending) (pendingByJid[p.chatId] ||= []).push({ userId: p.userId, name: names.get(p.userId) || `#${p.userId}`, count: p._count._all });
-  res.json({ success: true, links, numberByJid, warehouses, warehouseSwitches, pending: pendingByJid, retrying: listRetryingByJid() });
+  // المحافظات للاختيار + ما يُفهم من اسم كل كروب (يُستعمل ما دامت محافظته غير معيَّنة)
+  const provinces = await prisma.province.findMany({ select: { id: true, name: true }, orderBy: [{ sortOrder: 'asc' }, { name: 'asc' }] });
+  const titleProvince = {};
+  for (const l of links) titleProvince[l.jid] = l.name ? await provinceFromTitle(l.name).catch(() => null) : null;
+  res.json({ success: true, links, provinces, titleProvince, numberByJid, warehouses, warehouseSwitches, pending: pendingByJid, retrying: listRetryingByJid() });
 });
 
 // ─── كروب مذخر من نفس الصفحة: نوع كل كروب يُحدَّد عند إضافة الرقم له ─────────
@@ -367,7 +372,7 @@ saRouter.get('/destination', async (req, res) => {
 });
 
 saRouter.put('/links', wrap(async (req, res) => {
-  const { jid, name, userId, numberId: wantNumber, orderTextMode, isActive, allowedSenders, aiMode, imageMode } = req.body || {};
+  const { jid, name, userId, numberId: wantNumber, orderTextMode, isActive, allowedSenders, aiMode, imageMode, provinceId } = req.body || {};
   if (aiMode !== undefined && !pickAiMode(aiMode)) return res.status(400).json({ error: 'وضع التحليل غير صالح' });
   if (imageMode !== undefined && !pickImageMode(imageMode)) return res.status(400).json({ error: 'وضع تحليل الصور غير صالح' });
   let senders;
@@ -380,6 +385,10 @@ saRouter.put('/links', wrap(async (req, res) => {
     }).filter(Boolean))].slice(0, 100);
   }
   if (!/@g\.us$/.test(String(jid || ''))) return res.status(400).json({ error: 'معرّف كروب غير صالح' });
+  // null = بلا تعيين (تُفهم من اسم الكروب)
+  if (provinceId != null && !(await prisma.province.findUnique({ where: { id: Number(provinceId) || 0 }, select: { id: true } }))) {
+    return res.status(400).json({ error: 'المحافظة غير موجودة' });
+  }
   const mode = orderTextMode === undefined ? undefined : String(orderTextMode);
   if (mode !== undefined && !ORDER_TEXT_MODES.includes(mode)) return res.status(400).json({ error: 'وضع القراءة غير صالح' });
   const used = await prisma.orderWarehouse.findFirst({ where: { channel: 'group', groupJid: String(jid) }, select: { name: true } });
@@ -396,6 +405,7 @@ saRouter.put('/links', wrap(async (req, res) => {
   const data = {
     userId: uid,
     ...(numberId ? { numberId } : {}),
+    ...(provinceId !== undefined ? { provinceId: provinceId == null ? null : Number(provinceId) } : {}),
     ...(name !== undefined ? { name: String(name || '').slice(0, 200) || null } : {}),
     ...(mode !== undefined ? { orderTextMode: mode } : {}),
     ...(aiMode !== undefined ? { aiMode: pickAiMode(aiMode) } : {}),

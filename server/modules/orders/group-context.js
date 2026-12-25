@@ -203,6 +203,7 @@ export function pickSenderAmongOwners(senderName, owners) {
 
 // ─── التطبيق على صفوف الطلبية ────────────────────────────────────────────────
 
+const BAGHDAD = 'بغداد';
 const CACHE_MS = 10 * 60_000;
 let provinceCache = null; // { at, byKey: Map<key,{id,name}> }
 async function loadProvinceIndex() {
@@ -281,13 +282,18 @@ async function loadOfficeReps(user) {
  *  • row.area الفارغة ← منطقة/محافظة من اسم الكروب (_areaSource = 'group').
  *  • row.scientificRep الفارغة ← المندوب الذي يطابق اسمُه اسمَ المرسل (_repSource = 'sender').
  * يُستدعى مرتين: للمنطقة قبل تخمين المندوب، وللمندوب بعده.
+ * province = المحافظة المعيَّنة للكروب (group-province.js) — تغلب ما يُفهم من اسمه.
  */
-export async function fillAreaFromGroup(rows, chatTitle) {
-  if (!rows?.length || !String(chatTitle ?? '').trim()) return null;
+export async function fillAreaFromGroup(rows, chatTitle, province = null) {
+  if (!rows?.length || (!province && !String(chatTitle ?? '').trim())) return null;
   try {
     const [areaIndex, provinceIndex] = await Promise.all([loadKnownAreaIndex(), loadProvinceIndex()]);
-    const hit = areaFromTitle(chatTitle, areaIndex, provinceIndex);
+    const hit = province && province.name !== BAGHDAD
+      ? { area: province.name, provinceId: province.id, kind: 'province' }
+      : areaFromTitle(chatTitle, areaIndex, provinceIndex);
     if (!hit) return null;
+    // كروب بغداد: مناطقها من نص الطلبية، والاسم لا يُسند الطلبية لمحافظة أخرى.
+    if (province && hit.provinceId != null && hit.provinceId !== province.id) return null;
     for (const r of rows) if (!r.area) { r.area = hit.area; r._areaSource = 'group'; }
     await preferGroupArea(rows, hit, areaIndex, provinceIndex);
     return hit;
@@ -354,12 +360,16 @@ const senderCovers = (rep, r) => Boolean(rep && r && (rep.items?.size
 const repNameKey = (s) => normalizeAreaName(String(s ?? '')).replace(/\s+/g, ' ').trim();
 const senderMayOverride =(r) => r && r._repSource !== 'sender' && r._repPick !== 'memory';
 
-export async function fillRepFromSenderName(rows, { user, senderName, chatTitle }) {
+/** province = محافظة الكروب المعروفة: المرسل يُطابَق بمندوبيها (أو بمندوب بلا محافظة مسجّلة بعد). */
+export async function fillRepFromSenderName(rows, { user, senderName, chatTitle, province = null }) {
   if (!rows?.length || !user || !String(senderName ?? '').trim()) return null;
   try {
-    const [candidates, provinceIndex, areaIndex] = await Promise.all([loadOfficeReps(user), loadProvinceIndex(), loadKnownAreaIndex()]);
-    const hit = areaFromTitle(chatTitle, areaIndex, provinceIndex);
-    let provinceId = hit?.provinceId ?? null;
+    const [officeReps, provinceIndex, areaIndex] = await Promise.all([loadOfficeReps(user), loadProvinceIndex(), loadKnownAreaIndex()]);
+    const candidates = province && province.name !== BAGHDAD
+      ? officeReps.filter(c => c.provinces.has(province.id) || c.provinces.size === 0)
+      : officeReps;
+    const hit = province ? null : areaFromTitle(chatTitle, areaIndex, provinceIndex);
+    let provinceId = province?.id ?? hit?.provinceId ?? null;
     if (hit?.kind === 'area') {
       const a = await prisma.area.findFirst({ where: { name: hit.area, provinceId: { not: null } }, select: { provinceId: true } });
       provinceId = a?.provinceId ?? null;

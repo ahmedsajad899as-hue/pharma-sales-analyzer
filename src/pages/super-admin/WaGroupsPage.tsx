@@ -10,12 +10,13 @@ import WaNumbersPanel, { serves, type Kind, type WaNumber } from './WaNumbersPan
 interface Group { jid: string; name: string; size: number; numbers: number[] }
 interface UserOption { id: number; username: string; displayName?: string | null; role: string }
 interface ListenLink {
-  jid: string; name: string | null; userId: number; isActive: boolean; orderTextMode: OrderTextMode; aiMode?: AiMode; imageMode?: ImageMode | null; user?: UserOption;
+  jid: string; name: string | null; userId: number; isActive: boolean; orderTextMode: OrderTextMode; aiMode?: AiMode; imageMode?: ImageMode | null; provinceId?: number | null; user?: UserOption;
   messageCount: number; orderCount: number; attachedCount: number; failedCount: number; lastMessageAt: string | null; lastOrderAt: string | null;
   skippedCount?: number; allowedSenders?: string[] | null; knownSenders?: Record<string, KnownSender> | null;
 }
 interface KnownSender { name: string | null; count: number; lastAt: string }
-interface LinkForm { jid: string; name: string; userId?: number; orderTextMode: OrderTextMode; isNew: boolean; senders: string[]; known: Record<string, KnownSender>; numberId?: number }
+interface LinkForm { jid: string; name: string; userId?: number; orderTextMode: OrderTextMode; isNew: boolean; senders: string[]; known: Record<string, KnownSender>; numberId?: number; provinceId: number | null }
+interface ProvinceOpt { id: number; name: string }
 interface WarehouseOption { id: number; name: string; province: string | null; phone: string; channel: string; groupJid: string | null; owner: string | null }
 interface WhSwitches { send: boolean; read: boolean }
 interface WhForm { jid: string; name: string; warehouseId?: number; q: string; numberId?: number }
@@ -166,6 +167,8 @@ export default function WaGroupsPage() {
   const [error, setError]   = useState('');
   const [groups, setGroups] = useState<Group[] | null>(null);
   const [links, setLinks]   = useState<Record<string, ListenLink>>({});
+  const [provinces, setProvinces] = useState<ProvinceOpt[]>([]);
+  const [titleProvince, setTitleProvince] = useState<Record<string, ProvinceOpt | null>>({}); // ما يُفهم من اسم الكروب
   const [whByJid, setWhByJid] = useState<Record<string, string[]>>({});
   const [whSw, setWhSw] = useState<Record<string, WhSwitches>>({});
   const [users, setUsers]   = useState<UserOption[]>([]);
@@ -198,6 +201,8 @@ export default function WaGroupsPage() {
     fetch('/api/sa/wa-groups/links', { headers: H() }).then(r => r.json()).then(d => {
       if (!d.success) return;
       setLinks(Object.fromEntries((d.links as ListenLink[]).map(l => [l.jid, l])));
+      setProvinces(d.provinces || []);
+      setTitleProvince(d.titleProvince || {});
       setWhByJid(d.warehouses || {});
       setNumberByJid(d.numberByJid || {});
       setWhSw(d.warehouseSwitches || {});
@@ -233,7 +238,7 @@ export default function WaGroupsPage() {
     if (!form.userId) { setFormError('اختر الحساب الذي تُسجَّل عليه المبيعات'); return; }
     setSaving(true); setFormError('');
     try {
-      await putLink({ jid: form.jid, name: form.name, userId: form.userId, orderTextMode: form.orderTextMode, allowedSenders: form.senders, ...(form.numberId && form.numberId !== numberByJid[form.jid] ? { numberId: form.numberId } : {}), ...(form.isNew ? { isActive: true } : {}) });
+      await putLink({ jid: form.jid, name: form.name, userId: form.userId, orderTextMode: form.orderTextMode, allowedSenders: form.senders, provinceId: form.provinceId, ...(form.numberId && form.numberId !== numberByJid[form.jid] ? { numberId: form.numberId } : {}), ...(form.isNew ? { isActive: true } : {}) });
       setForm(null); loadLinks();
     } catch (e: any) { setFormError(e.message); } finally { setSaving(false); }
   };
@@ -247,6 +252,12 @@ export default function WaGroupsPage() {
   };
   const setImageMode = async (l: ListenLink, imageMode: ImageMode) => {
     try { await putLink({ jid: l.jid, imageMode }); await loadLinks(); } catch (e: any) { setError(e.message); }
+  };
+  const setProvince = async (l: ListenLink, provinceId: number | null) => {
+    setError('');
+    setLinks(m => ({ ...m, [l.jid]: { ...l, provinceId } }));
+    try { await putLink({ jid: l.jid, provinceId }); } catch (e: any) { setError(e.message); }
+    loadLinks();
   };
   const removeLink = async (l: ListenLink) => {
     if (!window.confirm(`إلغاء القراءة الصامتة لكروب «${l.name || l.jid}»؟ لن تُسجَّل رسائله بعد الآن.`)) return;
@@ -323,6 +334,26 @@ export default function WaGroupsPage() {
     );
   };
 
+  /** محافظة الكروب: طلبياته تُسجَّل لها ومندوبوها فقط يظهرون في المراجعة. */
+  const provinceOptions = (jid: string) => {
+    const auto = titleProvince[jid];
+    return <>
+      <option value="">{auto ? `من اسم الكروب (${auto.name})` : '-- اختر المحافظة --'}</option>
+      {provinces.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}
+    </>;
+  };
+  const provincePicker = (l: ListenLink) => (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+      <span style={{ fontSize: 11.5, color: UI.muted, minWidth: 64 }}>المحافظة</span>
+      <select value={l.provinceId ?? ''} onChange={e => setProvince(l, e.target.value ? Number(e.target.value) : null)}
+        title="طلبيات الكروب تُسجَّل لهذه المحافظة ويظهر مندوبوها فقط"
+        style={{ padding: '4px 8px', border: `1px solid ${UI.line}`, borderRadius: 7, fontSize: 12, fontFamily: 'inherit', color: UI.ink, background: '#fff' }}>
+        {provinceOptions(l.jid)}
+      </select>
+      {l.provinceId == null && !titleProvince[l.jid] && <span style={tag('#b45309', '#fffbeb')}>غير محددة</span>}
+    </div>
+  );
+
   /** اختيار الرقم داخل نافذة الربط. */
   const numberField = (jid: string, kind: Kind, value: number | undefined, onChange: (v: number) => void) => {
     const opts = candidates(jid, kind);
@@ -354,8 +385,8 @@ export default function WaGroupsPage() {
   const openRepForm = (g: Group, l?: ListenLink) => {
     setFormError('');
     setForm(l
-      ? { jid: g.jid, name: g.name, userId: l.userId, orderTextMode: l.orderTextMode, isNew: false, senders: l.allowedSenders || [], known: l.knownSenders || {}, numberId: numberByJid[g.jid] }
-      : { jid: g.jid, name: g.name, orderTextMode: 'all', isNew: true, senders: [], known: {}, numberId: defaultNumber(g, 'reps') });
+      ? { jid: g.jid, name: g.name, userId: l.userId, orderTextMode: l.orderTextMode, isNew: false, senders: l.allowedSenders || [], known: l.knownSenders || {}, numberId: numberByJid[g.jid], provinceId: l.provinceId ?? null }
+      : { jid: g.jid, name: g.name, orderTextMode: 'all', isNew: true, senders: [], known: {}, numberId: defaultNumber(g, 'reps'), provinceId: null });
   };
 
   const metaOf = (g: Group) => g.size ? `${g.size} عضو` : undefined;
@@ -418,6 +449,7 @@ export default function WaGroupsPage() {
                       {limited && <span style={tag(UI.text, UI.bg)}>{l.allowedSenders!.length} أشخاص فقط</span>}
                     </div>
                     {numberPicker(g, 'reps')}
+                    {provincePicker(l)}
                     <div style={{ fontSize: 11.5, color: UI.muted }}>
                       {l.messageCount} رسالة · {l.orderCount} طلبية{l.attachedCount > 0 ? ` · ${l.attachedCount} مثبّتة` : ''}
                       {limited && l.skippedCount ? ` · ${l.skippedCount} متجاهلة` : ''} · آخر رسالة {ago(l.lastMessageAt)}
@@ -466,6 +498,13 @@ export default function WaGroupsPage() {
               style={{ width: '100%', padding: '8px 12px', border: '1px solid #d8dee8', borderRadius: 8, fontSize: 13.5, boxSizing: 'border-box', outline: 'none', color: UI.ink }}>
               <option value="">-- اختر حساباً --</option>
               {users.map(u => <option key={u.id} value={u.id}>{userLabel(u)} ({u.role})</option>)}
+            </select>
+          </div>
+          <div style={{ marginBottom: 14 }}>
+            <label style={{ display: 'block', fontSize: 12.5, fontWeight: 600, color: UI.text, marginBottom: 5 }}>محافظة الكروب</label>
+            <select value={form.provinceId ?? ''} onChange={e => setForm(f => f && ({ ...f, provinceId: e.target.value ? Number(e.target.value) : null }))}
+              style={{ width: '100%', padding: '8px 12px', border: '1px solid #d8dee8', borderRadius: 8, fontSize: 13.5, boxSizing: 'border-box', color: UI.ink, fontFamily: 'inherit' }}>
+              {provinceOptions(form.jid)}
             </select>
           </div>
           {numberField(form.jid, 'reps', form.numberId, v => setForm(f => f && ({ ...f, numberId: v })))}

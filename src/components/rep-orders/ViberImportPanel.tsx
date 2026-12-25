@@ -39,6 +39,8 @@ export interface BotOrder {
   imageCount?: number; createdAt?: string;
   /** اسم كروب الواتساب/التلكرام الذي وصلت منه */
   chatTitle?: string | null;
+  /** محافظة الكروب (المعيَّنة في «رقم الكروبات» أو من اسمه) — الخادم حصر المندوبين بها */
+  groupProvince?: { id: number; name: string } | null;
 }
 /** خيار في خانة المندوب لطلبية البوت: مندوبو المحافظة مع شركة كل واحد؛ star = مرشّح (صاحب الصنف × المنطقة). */
 interface RepOpt { id: number; name: string; company?: string | null; star?: boolean }
@@ -47,7 +49,7 @@ interface Draft {
   // المذاخر كما كُتبت في الرسالة، والمذخر المحفوظ في اللكوديشن (نص حرّ لا اختيار من الدليل)
   writtenWarehouses?: string[]; whText?: string;
   // طلبية بوت: رقمها ومصدرها وحساب الكروب، وتاريخ الفاتورة ورقمها من صفوفها
-  bot?: { orderId: number; source: string; repAccount: string | null; createdAt?: string; chat?: string | null };
+  bot?: { orderId: number; source: string; repAccount: string | null; createdAt?: string; chat?: string | null; province?: string | null };
   // طلبية البوت: مندوبو محافظة الطلبية فقط (null = المحافظة غير معروفة ⇒ الفريق كله)
   repOptions?: RepOpt[] | null;
   date?: string; invoiceNumber?: string;
@@ -191,7 +193,7 @@ function botDrafts(o: BotOrder): Draft[] {
       repUserId: null, repName: String(first.scientificRep ?? '') || null, repWhy: null, repNote: null,
       repCandidates: [], sourceHash: null, duplicateOf: null, dupInBatch: false, warnings: [], include: true,
       date: first.date ? String(first.date) : undefined, invoiceNumber: first.invoiceNumber ? String(first.invoiceNumber) : undefined,
-      bot: { orderId: o.id, source: o.source, repAccount: o.repName ?? null, createdAt: o.createdAt, chat: o.chatTitle ?? null },
+      bot: { orderId: o.id, source: o.source, repAccount: o.repName ?? null, createdAt: o.createdAt, chat: o.chatTitle ?? null, province: o.groupProvince?.name ?? null },
       // مرشّحو الخادم للبطاقة (أسماء) — تُطابَق بأعضاء الفريق بعد تحميله. قائمة المحافظة:
       // مرشّحو كل أصناف البطاقة أولاً، ثم بقية مندوبي المحافظة.
       ...({
@@ -507,7 +509,8 @@ export default function ViberImportPanel({ api, token, warehouses, reps, canSend
       });
       if (extra.length) setTeam(prev => [...prev, ...extra.filter(x => !prev.some(p => p.id === x.id))]);
       setDrafts(built);
-      for (const d of built) if (!d.repUserId && d.areaName) resolveRep(d.key, d.areaName, d);
+      // كروب معروف المحافظة: الخادم حصر المرشّحين بها، والبحث بالاسم وحده يعيد لبس «المثنى/النجف»
+      for (const d of built) if (!d.repUserId && d.areaName && !d.bot?.province) resolveRep(d.key, d.areaName, d);
     })();
     return () => { alive = false; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -598,6 +601,7 @@ export default function ViberImportPanel({ api, token, warehouses, reps, canSend
           item: line?.itemName ?? '', company: line?.companyName ?? null, quantity: line?.quantity ?? null,
           pharmacy: d.pharmacyName, area, invoiceNumber: d.invoiceNumber ?? null,
           senderName: d.sender ?? null, chatTitle: d.bot?.chat ?? null, // [sender-owner]
+          pendingOrderId: d.bot?.orderId ?? null, // محافظة الكروب
         } }),
       });
       const j = await res.json().catch(() => null);
@@ -612,7 +616,7 @@ export default function ViberImportPanel({ api, token, warehouses, reps, canSend
         ...(picked ? { repUserId: picked.id, repName: picked.name, repWhy: leader ? 'botLeader' as const : 'area' as const, repNote: leader ? r.repNote : null }
           : x.repWhy ? { repUserId: null, repName: null, repWhy: null, repNote: r.repNote } : {}),
       })));
-    } catch { resolveRep(key, area); }
+    } catch { if (!d.bot?.province) resolveRep(key, area); }
   };
 
   // المندوبون = علميّو فريق صاحب الحساب كما أعادهم الخادم (بلا مسوقين)؛ قائمة الصفحة احتياط فقط

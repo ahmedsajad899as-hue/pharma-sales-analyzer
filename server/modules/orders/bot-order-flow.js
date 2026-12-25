@@ -61,6 +61,7 @@ import { matchBotInvoice, attachBotInvoice } from '../rep-orders/rep-orders.invo
 import { userFeatureOn } from '../../lib/userFeatures.js';
 import { fillAreaFromGroup, fillRepFromSenderName, fillAreaFromRep, repSlotOpen } from './group-context.js';
 import { canonicalizeOrderHeader } from './canonical-header.js';
+import { groupProvinceOf } from './group-province.js';
 
 // نوعا ما يصل للبوت (طلب صاحب المشروع 2026-10-31)، لكلٍّ مفتاح في «المميزات» لكل حساب:
 //  • BOT_TO_CONDITION — طلبيات/فواتير البوت ← ملف الكوديشن (مفعّلة افتراضياً، السلوك القديم).
@@ -244,12 +245,14 @@ export async function handleIncomingOrderMessage({
     await enrichRowsFromCatalog(rows, user.id);
     // طلبية بلا منطقة في كروب يسمّي منطقته/محافظته («ديوانية مكتب النسق») ← منطقة الكروب.
     // قبل مطابقة الصيدلية كي تُطابَق داخل تلك المنطقة لا بصيدلية بنفس الاسم في بغداد.
-    await fillAreaFromGroup(rows, chatTitle);
+    // محافظة الكروب المعيَّنة في «رقم الكروبات» (وإلا من اسمه) تحكم المنطقة والمندوبين معاً.
+    const province = await groupProvinceOf({ chatId, chatTitle, link });
+    await fillAreaFromGroup(rows, chatTitle, province);
     // الصيدلية/المنطقة المقروءة ← الأسماء القانونية من الماستر أدمن («منصور» ←
     // «المنصور»). قبل التخمين لأن المندوب العلمي يُستنتج من المنطقة.
     await matchInvoiceCustomers(rows);
     // التخمين بعد المطابقة لأنه يعتمد على معرّف الصنف وشركته العلمية.
-    await attachScientificRepGuess(rows, user);
+    await attachScientificRepGuess(rows, user, { province });
     // بديل التخمين: الصفوف التي لم تُحسم من المنطقة/الشركة/الصنف تُسجَّل باسم المندوب
     // الذي أرسلها فعلاً إن كان مربوطاً بحسابه من لوحة الماستر أدمن (👥 الأعضاء).
     // لا تَطغى على تخمين حُسم، ولا تُطبَّق إن لم يوجد ربط.
@@ -267,11 +270,11 @@ export async function handleIncomingOrderMessage({
     }
     // رقم غير مربوط: اسم المرسل في واتساب/تلكرام («Ameer Madher») ← المندوب المسجّل
     // بنفس الاسم («امير مضر») في محافظة الكروب. للصفوف غير المحسومة فقط.
-    await fillRepFromSenderName(rows, { user, senderName, chatTitle });
+    await fillRepFromSenderName(rows, { user, senderName, chatTitle, province });
     // لا منطقة من النص ولا من الكروب ← محافظة المندوب (إن كان في محافظة واحدة).
     await fillAreaFromRep(rows, { user });
     // المنطقة = اسم المحافظة، والمذخر = اسمه في قاعدة المذاخر (2026-12-22).
-    await canonicalizeOrderHeader(rows, { chatTitle, user });
+    await canonicalizeOrderHeader(rows, { chatTitle, user, province });
 
     if (!rows.length) {
       // صورة مُرسَلة عمداً تستحق ردّاً حتى بلا كلمة مفتاحية؛ أما نصّ التقطه وضع

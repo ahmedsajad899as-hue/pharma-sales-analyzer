@@ -20,12 +20,13 @@ import { cleanPharmacyName } from '../../lib/surveyPharmacies.js';
 import { matchInvoiceCustomers } from '../../lib/invoiceCustomerMatch.js';
 import { REP_ROLES } from '../../lib/areaScope.js';
 import { isPharmacyRep } from '../../lib/pharmacyRep.js';
-import { isManagementRepRecord, candidateOwnsItem, candidateHoldsItem, provinceIdByNameKey, rowCoverage, candidateCoversRow, pickRepOrLeader, areaProvinceResolver } from '../../lib/repGuessRules.js';
+import { isManagementRepRecord, candidateOwnsItem, candidateHoldsItem, provinceIdByNameKey, rowCoverage, candidateCoversRow, pickRepOrLeader, areaProvinceResolver, boundRowScope } from '../../lib/repGuessRules.js';
 import { similarity, routesOf, hasDifferentRoutes, truncatedDose, differentAdrenaline } from '../../lib/fuzzyMatch.js';
 import { arabicBrandWord, crossScriptFamily } from '../../lib/drugSkeleton.js';
 import { applyTextParse, TEXT_PARSE_VERSION, parseOrderRowsWithoutAi } from './order-extract.js';
 import { fillRepFromSenderName, fillAreaFromGroup, fillAreaFromRep } from './group-context.js';
 import { canonicalizeOrderHeader } from './canonical-header.js';
+import { groupProvinceOf, reviewProvince, BAGHDAD } from './group-province.js';
 import { loadItemOwnerManagers } from '../../lib/itemOwnerManager.js';
 import { loadSeatManagers } from '../../lib/provinceSeats.js';
 import { repTeamCompany } from '../province-teams/province-teams.rules.js';
@@ -415,13 +416,15 @@ function sameRepKey(a, b) {
  * لمندوب خاطئ أسوأ من خانة فارغة، وهو خطأ لا يظهر إلا بعد شهور في التقارير.
  *
  * النطاق: مندوبو **نفس المكتب العلمي** للحساب المربوط بالكروب فقط.
+ * province = محافظة الكروب المعروفة (group-province.js): مندوبوها وحدهم (boundRowScope).
  */
-export async function attachScientificRepGuess(rows, actingUser) {
+export async function attachScientificRepGuess(rows, actingUser, { province = null } = {}) {
   if (!Array.isArray(rows) || rows.length === 0 || !actingUser) return rows;
 
   const areaNames = [...new Set(rows.map(r => r.area).filter(Boolean).map(normalizeAreaName).filter(Boolean))];
   const hasItemEvidence = rows.some(r => r._itemId || String(r.company ?? '').trim());
-  if (!hasItemEvidence && areaNames.length === 0) return rows;
+  if (!hasItemEvidence && areaNames.length === 0 && !province) return rows;
+  const needPlaces = areaNames.length > 0 || Boolean(province);
 
   try {
     const officeWhere = actingUser.officeId ? { officeId: actingUser.officeId } : { id: actingUser.id };
@@ -437,7 +440,7 @@ export async function attachScientificRepGuess(rows, actingUser) {
           itemAssignments:    { select: { itemId: true } },
         },
       }),
-      areaNames.length ? prisma.area.findMany({ select: { id: true, name: true, provinceId: true } }) : Promise.resolve([]),
+      needPlaces ? prisma.area.findMany({ select: { id: true, name: true, provinceId: true } }) : Promise.resolve([]),
       // ذاكرة الدمج («دورة جمعه» ← «الدورة») — القراءة من الصورة كثيراً ما تكون
       // الاسم القديم أو المركَّب لا القانوني.
       areaNames.length ? prisma.areaAlias.findMany({ select: { fromKey: true, areaId: true } }) : Promise.resolve([]),
@@ -471,7 +474,7 @@ export async function attachScientificRepGuess(rows, actingUser) {
         where: { ...officeWhere, role: { notIn: [...REP_ROLES] } },
         select: { username: true, displayName: true },
       }),
-      areaNames.length ? prisma.province.findMany({ select: { id: true, name: true, aliases: true } }) : Promise.resolve([]),
+      needPlaces ? prisma.province.findMany({ select: { id: true, name: true, aliases: true } }) : Promise.resolve([]),
       // تعيين محافظة = كل مناطقها (areaScope.js)؛ مندوبو المحافظات بلا صفوف مناطق غالباً.
       prisma.userProvinceAssignment.findMany({
         where: { user: { role: 'scientific_rep', isActive: true, ...officeWhere } },
@@ -590,6 +593,10 @@ export async function attachScientificRepGuess(rows, actingUser) {
     }
     // [1211b] المناطق المعيَّنة صراحةً قبل توسيعها بالمحافظة — لحسم صاحبَين للصنف (أدناه).
     for (const c of index) c.ownAreas = new Set(c.areas);
+    // محافظات المندوب المسجّلة فعلاً (تعيين/فريق/منطقة مربوطة بمحافظة) — بلا الاستنتاج من الأسماء.
+    if (province) for (const c of index) {
+      c.home = new Set([...c.provinces, ...[...c.ownAreas].map(id => areaById.get(id)?.provinceId).filter(id => id != null)]);
+    }
     for (const c of index) {
       for (const pid of c.provinces) for (const id of areaIdsByProvince.get(pid) || []) c.areas.add(id);
     }
@@ -666,7 +673,13 @@ export async function attachScientificRepGuess(rows, actingUser) {
         });
         if (keep.length < rowAreaIds.size) rowAreaIds = new Set(keep);
       }
-      const coverage = rowCoverage({
+      const bound = province ? boundRowScope({
+        provinceId: province.id, soft: province.name === BAGHDAD,
+        areaIds: areaKey ? (areaIdsByName.get(areaKey) ?? new Set()) : new Set(), namedProvinceId: namedProv ?? null,
+        provinceOfArea: id => (areaById.has(id) ? provinceOfAreaRow(areaById.get(id)) : null),
+        provinceAreaIds: areaIdsByProvince.get(province.id), candidates: index,
+      }) : null;
+      const coverage = bound ? bound.coverage : rowCoverage({
         areaIds: rowAreaIds,
         areaKey, provinceByKey, areaIdsByProvince,
       });
@@ -677,7 +690,9 @@ export async function attachScientificRepGuess(rows, actingUser) {
       let candidates = index;
       // المنطقة أقوى دليل — تُطبَّق أولاً حين نعرفها فعلاً، وبصرامة: مندوب لا
       // يغطّي المنطقة لا يُقترح لها ولو طابقت شركته.
-      if (areaIds.size > 0 || coverage.provinceId != null) {
+      if (bound) {
+        candidates = bound.pool;
+      } else if (areaIds.size > 0 || coverage.provinceId != null) {
         candidates = candidates.filter(c => candidateCoversRow(c, coverage));
       }
       // مندوبو المنطقة قبل تضييق الصنف — لشرح سبب الرجوع للتيم ليدر (_repNote أدناه).
@@ -717,13 +732,15 @@ export async function attachScientificRepGuess(rows, actingUser) {
         const storedKey = repCoreKey(row.scientificRep);
         const stored = index.find(c => repCoreKey(c.name) === storedKey);
         if (nonRepNameKeys.has(storedKey)
+          // مندوب خُمِّن من محافظة أخرى قبل تعيين محافظة الكروب.
+          || (bound && row._repSource !== 'sender' && stored && !bound.scope.includes(stored))
           || (row._repSource !== 'sender' && !stored && marketerNameKeys.has(storedKey))
           || (row._repSource !== 'sender' && stored && (!candidateOwnsItem(stored, ownership) || (holders.length && !holders.includes(stored))))) {
           row.scientificRep = null;
         }
       }
 
-      ctxByRow.set(row, { candidates, areaIds, provinceId: coverage.provinceId, itemKey, brand, sciId, itemEvidence: Boolean(itemId || sciId != null), areaPool });
+      ctxByRow.set(row, { candidates, areaIds, provinceId: coverage.provinceId, itemKey, brand, sciId, itemEvidence: Boolean(itemId || sciId != null), areaPool, scope: bound?.scope ?? null });
     }
 
     // ── سجلّ ميركاتو: من باع هذا الصنف في هذه المنطقة فعلاً ──
@@ -1005,7 +1022,7 @@ export async function attachScientificRepGuess(rows, actingUser) {
       const provIds = new Set(ctx.provinceId != null ? [ctx.provinceId]
         : [...ctx.areaIds].map(id => provinceIdOfArea.get(id)).filter(id => id != null));
       const provAreaIds = new Set([...provIds].flatMap(pid => areaIdsByProvince.get(pid) || []));
-      const inProvince = provIds.size
+      const inProvince = ctx.scope ? ctx.scope : provIds.size
         ? index.filter(c => [...provIds].some(pid => c.provinces.has(pid)) || [...c.areas].some(id => provAreaIds.has(id)))
         : (ctx.areaIds.size ? (ctx.areaPool || []) : []);
       if (!inProvince.length && !ctx.candidates.length) continue;
@@ -1142,10 +1159,13 @@ export async function refreshReviewRow(userId, { row, changed }) {
       Object.assign(r, keep); // لا نغيّر ما كتبه المراجِع — المعرّف وحده يكفي
     }
   }
-  if (user) await attachScientificRepGuess([r], user);
+  // طلبية كروب: محافظته تبقى حاكمة ما لم ينقلها المراجِع لمحافظة/منطقة خارجها.
+  const province = await reviewProvince(userId, row?.pendingOrderId, r.area)
+    .catch(e => { console.error('[orders] refresh province:', e?.message); return null; });
+  if (user) await attachScientificRepGuess([r], user, { province });
   // [sender-owner] تغيير المنطقة/الصنف في بطاقة طلبية كروب: المرسل يبقى أولى من احتياط التيم ليدر.
   if (user && String(row?.senderName ?? '').trim()) {
-    await fillRepFromSenderName([r], { user, senderName: String(row.senderName), chatTitle: row?.chatTitle ?? null });
+    await fillRepFromSenderName([r], { user, senderName: String(row.senderName), chatTitle: row?.chatTitle ?? null, province });
   }
   return {
     item: r.item || null,
@@ -1825,7 +1845,7 @@ async function refreshStoredRows(q, rows, user) {
       const unlinked = rows.filter(r => !r._itemId);
       if (unlinked.length) await enrichRowsFromCatalog(unlinked, user.id);
     }
-    if (rows.some(r => !r.scientificRep)) await attachScientificRepGuess(rows, user);
+    if (rows.some(r => !r.scientificRep)) await attachScientificRepGuess(rows, user, { province: await groupProvinceOf(q) });
   } catch (e) {
     console.error(`[orders] تعذّر إعادة قراءة الطلبية #${q.id}:`, e?.message);
   }
@@ -1951,6 +1971,8 @@ export async function getPendingOrder(userId, id) {
   const ownerId = row.userId;
   const payload = row.payload || {};
   const rows = Array.isArray(payload.rows) ? payload.rows : [];
+  // محافظة الكروب الحالية — تعيينها من «رقم الكروبات» يشفي الطلبيات المعلَّقة عند فتحها.
+  const province = await groupProvinceOf(row);
   // طلبية نصّية قُرئت قبل القراءة الحتمية للنص (2026-10-19) تُعاد قراءتها عند الفتح:
   // ترويسة متعدّدة الأسطر وكمية بين قوسين ← ثم إعادة مطابقة الكتالوج والماستر
   // والمندوب. في الذاكرة فقط كالمطابقة أدناه.
@@ -1962,7 +1984,7 @@ export async function getPendingOrder(userId, id) {
     await applyTextParse(live, row.sourceText);
     rows.splice(0, rows.length, ...live); // القراءة قد تحذف صفوفاً (سطر مذاخر قُرئ صنفاً)
     await enrichRowsFromCatalog(live, ownerId);
-    await fillAreaFromGroup(live, row.chatTitle); // «Basra nasq» ← البصرة (تعرّف لاتيني جديد)
+    await fillAreaFromGroup(live, row.chatTitle, province); // «Basra nasq» ← البصرة (تعرّف لاتيني جديد)
     await matchInvoiceCustomers(live);
     // مندوب خُمِّن من منطقة خاطئة يُمسح ليُعاد تخمينه من المنطقة المصحّحة أدناه.
     live.forEach((r, i) => { if (r.area !== areaBefore[i]) r.scientificRep = null; });
@@ -1974,7 +1996,7 @@ export async function getPendingOrder(userId, id) {
     // طلبية صورة بكابشن: ترويسة الكابشن تغلب قراءة الصورة (#228) — شفاء المعلَّقة قبل الإصلاح.
     if (row.kind !== 'text' && row.sourceText) {
       await applyTextParse(live, row.sourceText, { headerOnly: true });
-      await fillAreaFromGroup(live, row.chatTitle); // منطقة مُسحت (بديل مذخر) ← منطقة الكروب
+      await fillAreaFromGroup(live, row.chatTitle, province); // منطقة مُسحت (بديل مذخر) ← منطقة الكروب
     }
     await matchInvoiceCustomers(live);
     live.forEach((r, i) => { if (r.area !== areaBefore[i] && r._repSource !== 'sender') r.scientificRep = null; });
@@ -2001,16 +2023,16 @@ export async function getPendingOrder(userId, id) {
   // (أو إصلاح في التخمين) بلا إعادة إرسالها، ويُنفى مندوب مخزَّن لم يعد مؤهَّلاً.
   // كل الصفوف تُمرَّر (لا الفارغة وحدها): المحسومة منها دليل «اتّساق الفاتورة»
   // لبقية أصنافها، والتخمين لا يكتب فوق مندوب مؤهَّل.
-  if (user) await attachScientificRepGuess(rows.filter(Boolean), user);
+  if (user) await attachScientificRepGuess(rows.filter(Boolean), user, { province });
   // اسم المرسل في الكروب يغلب احتياط «التيم ليدر» عند الفتح أيضاً — فتُشفى الطلبيات
   // المعلَّقة التي كُتب فيها القائد قبل هذا الإصلاح (#220، 2026-11-17).
   if (user && row.senderName) {
-    await fillRepFromSenderName(rows.filter(Boolean), { user, senderName: row.senderName, chatTitle: row.chatTitle });
+    await fillRepFromSenderName(rows.filter(Boolean), { user, senderName: row.senderName, chatTitle: row.chatTitle, province });
   }
   // منطقة ما زالت فارغة ← محافظة المندوب (كروب البصرة، 2026-11-19).
   if (user) await fillAreaFromRep(rows.filter(Boolean), { user });
   // المنطقة = اسم المحافظة، والمذخر = اسم قاعدة المذاخر — يشفي المعلَّقة عند الفتح (2026-12-22).
-  await canonicalizeOrderHeader(rows, { chatTitle: row.chatTitle, user: user ?? { id: ownerId } });
+  await canonicalizeOrderHeader(rows, { chatTitle: row.chatTitle, user: user ?? { id: ownerId }, province });
   // درس المندوب (منطقة|صنف) يغلب كل تخمين — المراجِع اختاره صراحةً لنفس الحالة.
   if (learnScope) await applyRepLessons(rows, learnScope);
   unifyMessageRep(rows.filter(Boolean));
@@ -2025,6 +2047,7 @@ export async function getPendingOrder(userId, id) {
     sourceText: row.sourceText,
     senderName: row.senderName,
     chatTitle: row.chatTitle,
+    groupProvince: province ? { id: province.id, name: province.name } : null,
     imageCount: toImageList(row.imageFiles).length,
     createdAt: row.createdAt,
     // طلبية محوَّلة من حساب الكروب: الحفظ في ملف كوديشن ذلك الحساب.

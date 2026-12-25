@@ -1,5 +1,5 @@
 // قواعد أهلية المندوب المقترَح للطلبية. نقيّ بلا قاعدة بيانات: npm run test:rep-guess
-import { isManagementRepRecord, candidateOwnsItem, candidateHoldsItem, provinceIdByNameKey, rowCoverage, candidateCoversRow, pickRepOrLeader, areaProvinceResolver } from '../server/lib/repGuessRules.js';
+import { isManagementRepRecord, candidateOwnsItem, candidateHoldsItem, provinceIdByNameKey, rowCoverage, candidateCoversRow, pickRepOrLeader, areaProvinceResolver, boundRowScope } from '../server/lib/repGuessRules.js';
 import { normalizeAreaName } from '../server/lib/itemResolver.js';
 
 let fail = 0;
@@ -100,6 +100,19 @@ eq('لا مرشّحين ولا قائد ⇒ لا حسم', pickRepOrLeader([], le
   eq('سميّات بمحافظتين ⇒ لا حسم', of(areas[7]), null);
   eq('اسم مجهول ⇒ null', of(areas[8]), null);
   eq('provinceId المسجّل يبقى', of(areas[1]), 1);
+}
+
+// ── محافظة الكروب المعيَّنة (2026-12-25): «المثنى» حيّ في النجف (12) ومحافظة (18) ──
+{
+  const c = (name, home, areas = []) => ({ name, home: new Set(home), provinces: new Set(home), areas: new Set(areas) });
+  const najafRep = c('نجف', [12], [1]), samawa = c('سماوة', [18]), nameOnly = c('بالاسم', [], [7]);
+  const provinceOfArea = id => ({ 1: 12, 7: 18, 8: 18 })[id] ?? null;
+  const run = (o) => boundRowScope({ provinceId: 18, areaIds: new Set([1]), namedProvinceId: 18, provinceOfArea, provinceAreaIds: [7, 8], candidates: [najafRep, samawa, nameOnly], ...o });
+  const who = r => r && r.pool.map(x => x.name).join('،');
+  eq('حيّ النجف لا يُدخل مندوبيه', who(run({})), 'سماوة');
+  eq('بلا مندوب مسجّل ⇒ من تُنسب منطقته بالاسم', who(run({ candidates: [najafRep, nameOnly] })), 'بالاسم');
+  eq('منطقة داخل المحافظة بلا مندوب ⇒ المحافظة كلها', who(run({ areaIds: new Set([8]) })), 'سماوة');
+  eq('بغداد (soft): منطقة خارجها ⇒ القاعدة العامة', run({ soft: true }), null);
 }
 
 console.log(fail ? `\n✗ ${fail} فشل` : '\n✓ كلها نجحت');

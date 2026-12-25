@@ -650,7 +650,7 @@ export default function ManualSalesModal({ token, files, onClose, onSaved, initi
         const res = await fetch(`${API}/api/sales/manual/area-check`, {
           method: 'POST',
           headers: { ...authH, 'Content-Type': 'application/json' },
-          body: JSON.stringify({ rows: payloadRows.map(r => ({ area: r.area, scientificRep: r.scientificRep, repName: r.repName })) }),
+          body: JSON.stringify({ rows: payloadRows.map(r => ({ area: r.area, scientificRep: r.scientificRep, repName: r.repName, pendingOrderId: r.pendingOrderId ?? initialOrder?.id })) }),
         });
         const j = await res.json();
         const out: { status: string; area: string | null; options?: string[]; skipped?: boolean }[] = res.ok && Array.isArray(j.data) ? j.data : [];
@@ -881,6 +881,7 @@ export default function ManualSalesModal({ token, files, onClose, onSaved, initi
           item: r.item, company: r.company, quantity: Number(r.quantity) || null,
           unitPrice: r.unitPrice !== '' ? Number(r.unitPrice) : null,
           pharmacy: r.pharmacy, area: r.area, invoiceNumber: r.invoiceNumber,
+          pendingOrderId: r.orderId ?? initialOrder?.id ?? null, // محافظة الكروب
         } }),
       });
       const d = (await res.json())?.data;

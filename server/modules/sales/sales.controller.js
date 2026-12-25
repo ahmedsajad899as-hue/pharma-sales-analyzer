@@ -6,6 +6,7 @@
 
 import { matchInvoiceCustomers } from '../../lib/invoiceCustomerMatch.js';
 import { consumePendingOrder, enrichRowsFromCatalog, attachScientificRepGuess, loadOrderOrigins, claimPendingOrders } from '../orders/orders.service.js';
+import { stampGroupProvinces } from '../orders/group-province.js';
 import { resolveConditionAreas } from '../../lib/conditionAreaGuard.js';
 import { processUploadedFile, extractInvoiceRows, filterRowsToAssignedItems, insertManualSales,
   checkManualNames, buildWarehouseGapTemplateForUser, parseWarehouseGapFile, getWarehouseGapScope,
@@ -286,6 +287,7 @@ export async function addManualSales(req, res, next) {
     // لكوديشن: لا منطقة جديدة — منطقة موجودة أو اسم المحافظة، ومندوب بغداد بلا تطابق
     // يجب أن تُختار منطقته من مناطقه (conditionAreaGuard.js). يُفحص قبل أي حفظ.
     if (tgt.condition) {
+      await stampGroupProvinces(rows, reviewerId, orderIds); // طلبية كروب ⇒ محافظة كروبها
       const res = await resolveConditionAreas(rows, req.user?.id ?? null);
       const pick = res.map((x, i) => x.status === 'need_pick' ? i + 1 : 0).filter(Boolean);
       if (pick.length) {
@@ -638,6 +640,7 @@ export async function getSalesDateRange(req, res, next) {
 export async function checkManualAreas(req, res, next) {
   try {
     const rows = Array.isArray(req.body?.rows) ? req.body.rows.slice(0, 2000) : [];
+    await stampGroupProvinces(rows, req.user?.id ?? null);
     res.json({ success: true, data: await resolveConditionAreas(rows, req.user?.id ?? null) });
   } catch (e) { next(e); }
 }
