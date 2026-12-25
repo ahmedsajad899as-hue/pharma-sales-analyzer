@@ -348,7 +348,9 @@ async function loadOfficeRepScopes(officeId) {
 }
 async function buildOfficeRepScopes(officeId) {
   const users = await prisma.user.findMany({
-    where:  { officeId, isActive: true, linkedRepId: { not: null } },
+    // الدور شرط: موظف مكتب/مدير بقي له سجل مندوب قديم (أو أُنشئ له لإسناد مناطق) كان يُنسب له
+    // ترانزيت محافظته كأنه مندوب («مصطفى سمير» — 2026-12-25).
+    where:  { officeId, isActive: true, linkedRepId: { not: null }, role: { in: ACCOUNT_ROLES } },
     select: { id: true, displayName: true, username: true, linkedRepId: true, role: true, linkedRep: { select: { repKind: true, customerInfoLabels: true } } },
   });
   if (!users.length) return [];
