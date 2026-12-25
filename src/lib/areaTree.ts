@@ -19,6 +19,12 @@ const collator = new Intl.Collator('ar', { numeric: true });
 /** أبجدياً بلا «ال»: الحارثية تحت الحاء. */
 export const compareAreaNames = (a: string, b: string) => collator.compare(areaKey(a), areaKey(b)) || collator.compare(a, b);
 
+/** «الاسكان - النجف» داخل النجف ← «الاسكان»؛ يعيد null إن لم ينتهِ الاسم باسم المحافظة. */
+export function withoutProvince(name: string, province: string): string | null {
+  const m = String(name).trim().match(/^(.+?)\s*(?:[-–—،,/]\s*([^-–—،,/()]+)|\(\s*([^()]+?)\s*\))$/);
+  return m && areaKey(m[2] ?? m[3]) === areaKey(province) ? m[1].trim() : null;
+}
+
 export const childrenOf = <T extends TreeArea>(areas: T[], id: number): T[] => areas.filter(a => a.parentId === id);
 
 /** التأشيرات الفعلية: كل رئيسية مؤشَّرة ومعها فرعياتها. */

@@ -890,6 +890,17 @@ app.post('/api/sa/areas/cleanup-action', requireSuperAdmin, async (req, res) => 
   }
 });
 
+// GET /api/sa/areas/sales-counts — عدد أسطر المبيعات لكل منطقة { areaId: n } (نفس عدّ «فحص المناطق»)
+app.get('/api/sa/areas/sales-counts', requireSuperAdmin, async (req, res) => {
+  try {
+    const rows = await prisma.sale.groupBy({ by: ['areaId'], _count: { _all: true } });
+    res.json({ success: true, data: Object.fromEntries(rows.map(r => [r.areaId, r._count._all])) });
+  } catch (err) {
+    console.error('[area-sales-counts]', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // GET /api/sa/areas/merges — سجل الدمج والإجراءات · POST /api/sa/areas/merges/:id/undo — التراجع عنه
 app.get('/api/sa/areas/merges', requireSuperAdmin, async (req, res) => {
   try {

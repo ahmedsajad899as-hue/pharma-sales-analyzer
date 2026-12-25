@@ -2,7 +2,7 @@ import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useSta
 import type { DragEvent, ReactNode } from 'react';
 import { useSuperAdmin } from '../../context/SuperAdminContext';
 import { Modal, Spinner, UI, btnStyle } from './OfficesPage';
-import { areaTreeInfo, compareAreaNames } from '../../lib/areaTree';
+import { areaKey, areaTreeInfo, compareAreaNames, withoutProvince } from '../../lib/areaTree';
 import GeneralAreasPanel from './GeneralAreasPanel';
 import { AreaMergeLogPanel, AreaScanPanel } from './AreaCleanupPanel';
 
@@ -122,17 +122,16 @@ const CSS = `
 @keyframes ar-drawer { from { transform: translateX(-100%); } to { transform: none; } }
 @keyframes ar-pop { from { opacity: 0; transform: scale(.97) translateY(6px); } to { opacity: 1; transform: none; } }
 
-.ar-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 12px; }
+.ar-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
 .ar-search { position: relative; flex: 1; min-width: 240px; }
-.ar-search input { width: 100%; box-sizing: border-box; height: 44px; padding: 0 42px; border-radius: 12px; border: 1.5px solid #e2e8f0; background: #f8fafc; font-size: 14px; direction: rtl; outline: none; color: #1e293b; transition: border-color .15s, background .15s, box-shadow .15s; }
+.ar-search input { width: 100%; box-sizing: border-box; height: 38px; padding: 0 12px 0 42px; border-radius: 9px; border: 1.5px solid #e2e8f0; background: #f8fafc; font-size: 14px; direction: rtl; outline: none; color: #1e293b; transition: border-color .15s, background .15s, box-shadow .15s; }
 .ar-search input:focus { border-color: #818cf8; background: #fff; box-shadow: 0 0 0 3px rgba(99,102,241,.13); }
-.ar-search-ico { position: absolute; top: 50%; right: 14px; transform: translateY(-50%); font-size: 14px; opacity: .55; pointer-events: none; }
 .ar-search-x { position: absolute; top: 50%; left: 10px; transform: translateY(-50%); width: 26px; height: 26px; border-radius: 50%; border: none; background: #e2e8f0; color: #475569; cursor: pointer; font-size: 11px; }
 
-.ar-pills { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
-.ar-pill { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-radius: 8px; border: 1px solid #e2e8f0; background: #fff; color: #475569; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; transition: border-color .12s, background .12s; }
+.ar-head .ar-btn { height: 38px; padding: 0 14px; border-radius: 9px; font-size: 12.5px; }
+.ar-pills { display: flex; gap: 6px; flex-wrap: wrap; margin-bottom: 12px; }
+.ar-pill { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 11px; border-radius: 8px; border: 1px solid #e2e8f0; background: #fff; color: #475569; font-size: 12.5px; font-weight: 600; cursor: pointer; white-space: nowrap; transition: border-color .12s, background .12s; }
 .ar-pill:hover { border-color: #a5b4fc; }
-.ar-pill i { width: 7px; height: 7px; border-radius: 50%; }
 .ar-pill b { font-size: 13px; color: #0f172a; }
 .ar-pill.is-active { background: #eef2ff; border-color: #6366f1; color: #3730a3; }
 
@@ -150,7 +149,7 @@ const CSS = `
 .ar-tile.is-dim { opacity: .38; }
 .ar-tile.is-drop { outline: 2px dashed #4f46e5; outline-offset: 1px; transform: scale(1.05); }
 .ar-tile.is-pulse { animation: ar-pulse .9s ease-out; }
-.ar-rail-hint { margin-top: 10px; font-size: 11px; line-height: 1.6; color: #94a3b8; padding: 0 2px; }
+.ar-rail-hint { margin-top: 8px; font-size: 11.5px; font-weight: 700; color: #4f46e5; padding: 0 2px; }
 
 .ar-panel { min-width: 0; animation: ar-fade .18s ease-out; }
 .ar-panel-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; min-height: 30px; }
@@ -171,7 +170,9 @@ const CSS = `
 .ar-sec small { font-size: 11px; font-weight: 600; color: #94a3b8; }
 .ar-sec i { flex: 1; height: 1px; background: #eef1f6; }
 
-.ar-chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); grid-auto-flow: dense; gap: 7px; align-items: start; }
+.ar-chips { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); grid-auto-flow: dense; gap: 7px; align-items: start; }
+.ar-title { font-size: 15px; font-weight: 700; color: #0f172a; }
+.ar-title small { margin-inline-start: 6px; font-size: 12px; font-weight: 500; color: #64748b; }
 .ar-chip { min-width: 0; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; transition: border-color .12s, background .12s; }
 .ar-chip:hover { border-color: #a5b4fc; }
 .ar-chip.is-open { grid-column: 1 / -1; border-color: #c7d2fe; }
@@ -180,9 +181,12 @@ const CSS = `
 .ar-chip-row.is-checked { background: #eef2ff; }
 .ar-chip-row.is-flash { animation: ar-flash 1.8s ease-out; }
 .ar-chip-main { flex: 1; min-width: 0; min-height: 38px; padding: 5px 11px; padding-inline-end: 2px; background: none; border: none; text-align: start; cursor: pointer; color: #1e293b; font-size: 13px; font-weight: 600; direction: rtl; }
+.ar-chip-main:hover { box-shadow: none !important; transform: none !important; }
 .ar-chip-main:hover .ar-chip-name { color: #4338ca; }
 .ar-chip-line { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.ar-chip-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ar-chip-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.ar-chip-n { flex-shrink: 0; font-size: 11.5px; font-weight: 500; color: #64748b; font-variant-numeric: tabular-nums; }
+.ar-chip-row.is-main .ar-chip-name { font-weight: 800; }
 .ar-more { flex-shrink: 0; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border: none; border-radius: 6px; background: #f1f5f9; color: #475569; font-size: 11.5px; font-weight: 700; cursor: pointer; }
 .ar-more:hover { background: #e0e7ff; color: #3730a3; }
 .ar-caret { flex-shrink: 0; transition: transform .15s; }
@@ -215,7 +219,6 @@ const CSS = `
 .ar-fold-head:hover { background: #f8fafc; }
 .ar-fold-head small { flex: 1; min-width: 0; text-align: end; font-size: 12px; font-weight: 500; color: #64748b; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ar-fold-body { padding: 2px 18px 16px; }
-.ar-dot { flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; }
 .ar-origin { display: flex; align-items: center; gap: 4px; min-width: 0; margin-top: 3px; font-size: 10.5px; color: #475569; }
 .ar-origin b { flex-shrink: 0; padding: 0 5px; border-radius: 5px; font-weight: 700; line-height: 16px; }
 .ar-origin > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
@@ -382,31 +385,30 @@ const Caret = () => (
 
 // ── اسم منطقة: الضغط يفتح تفاصيلها، والسهم (للرئيسية) يعرض ما داخلها ─────────
 interface AreaChipProps {
-  a: Area; checked: boolean; flash: boolean; under: string | null; kids: number; kidsAlert: boolean; showOwner: boolean; open: boolean;
+  a: Area; label: string; sales: number | null; main: boolean; checked: boolean; flash: boolean; under: string | null; kids: number; showOwner: boolean; open: boolean;
   onActivate: (id: number) => void;
   onToggle: (id: number) => void;
   onExpand: (id: number) => void;
   onDragStart: (e: DragEvent, id: number) => void;
   onDragEnd: () => void;
 }
-const AreaChip = memo(function AreaChip({ a, checked, flash, under, kids, kidsAlert, showOwner, open, onActivate, onToggle, onExpand, onDragStart, onDragEnd }: AreaChipProps) {
+const AreaChip = memo(function AreaChip({ a, label, sales, main, checked, flash, under, kids, showOwner, open, onActivate, onToggle, onExpand, onDragStart, onDragEnd }: AreaChipProps) {
   return (
-    <div className={`ar-chip-row${checked ? ' is-checked' : ''}${flash ? ' is-flash' : ''}`} data-area-id={a.id}
+    <div className={`ar-chip-row${main ? ' is-main' : ''}${checked ? ' is-checked' : ''}${flash ? ' is-flash' : ''}`} data-area-id={a.id}
       draggable onDragStart={e => onDragStart(e, a.id)} onDragEnd={onDragEnd}>
       <button className="ar-chip-main" onClick={() => onActivate(a.id)} title={a.name}>
         <span className="ar-chip-line">
-          <span className="ar-chip-name">{a.name}</span>
-          {a.provinceConflict && <span className="ar-dot" style={{ background: '#ef4444' }} title={`تعارض محافظة: ${a.provinceConflict}`} />}
-          {a.needsReview && <span className="ar-dot" style={{ background: '#3b82f6' }} title="بانتظار المراجعة" />}
+          <span className="ar-chip-name">{label}</span>
+          {sales != null && <span className="ar-chip-n" title={`${sales.toLocaleString('en-US')} سطر مبيعات`}>{sales.toLocaleString('en-US')}</span>}
         </span>
+        {a.needsReview && <span className="ar-under">بانتظار المراجعة</span>}
         {under && <span className="ar-under">داخل {under}</span>}
         {showOwner && a.userId != null && <span className="ar-under">{a.user?.username ?? `#${a.userId}`}</span>}
       </button>
       <button className={`ar-check${checked ? ' is-on' : ''}`} aria-pressed={checked} aria-label={`تحديد ${a.name}`} title="تحديد" onClick={() => onToggle(a.id)}>{checked ? '✓' : ''}</button>
       {kids > 0 && (
         <button className="ar-more" aria-expanded={open} aria-label={`المناطق داخل ${a.name}`} title={`${kids} منطقة داخل ${a.name}`} onClick={() => onExpand(a.id)}>
-          {kidsAlert && <span className="ar-dot" style={{ background: '#f59e0b' }} title="داخلها منطقة تحتاج مراجعة" />}
-          {kids}<Caret />
+          +{kids}<Caret />
         </button>
       )}
     </div>
@@ -973,6 +975,7 @@ export default function AreasPage() {
   const [reviewBusy, setReviewBusy]   = useState(false);
   const [reviewOpen, setReviewOpen]   = useState(false);
 
+  const [salesById, setSalesById]     = useState<Record<number, number> | null>(null);
   const [origins, setOrigins]         = useState<Record<number, OriginSummary | null>>({});
   const [deleteInfo, setDeleteInfo]   = useState<DeleteInfo | null>(null);
   const [deleteTransferTo, setDeleteTransferTo] = useState<number | ''>('');
@@ -1006,6 +1009,16 @@ export default function AreasPage() {
     loadOrigins();
     fetch('/api/sa/general-areas', { headers: H() }).then(r => r.json()).then(j => { if (j?.success) setGeneralCount(j.data.length); }).catch(() => {});
   };
+
+  // عدد أسطر المبيعات لكل منطقة — يُعاد جلبه حين تختفي منطقة أو تعود (دمج/مسح/تراجع)
+  const areaTotal = areas.length;
+  useEffect(() => {
+    if (!areaTotal) return;
+    let off = false;
+    fetch('/api/sa/areas/sales-counts', { headers: H() }).then(r => r.json()).then(j => { if (!off && j?.success) setSalesById(j.data); }).catch(() => {});
+    return () => { off = true; };
+    /* eslint-disable-next-line react-hooks/exhaustive-deps */
+  }, [areaTotal]);
 
   // مصدر المناطق الجديدة (ميركاتو/مكتب/ارجاع/دوفايد/زيارة + المندوب) — لا يؤخر عرض الصفحة.
   const loadOrigins = async (fresh = false) => {
@@ -1470,9 +1483,26 @@ export default function AreasPage() {
     [provinces],
   );
   const subById = useMemo(() => new Map(subProvinces.map(s => [s.id, s])), [subProvinces]);
+  // الاسم المعروض بلا لاحقة المحافظة، إلا إن صار يطابق منطقة أخرى فيها؛ والتي تحمل اسم المحافظة أولاً
+  const { labels, mainIds } = useMemo(() => {
+    const provName = new Map(provinces.map(p => [p.id, p.name]));
+    const used = new Map<string, number>();
+    const rows = areas.map(a => {
+      const prov = a.provinceId == null ? undefined : provName.get(a.provinceId);
+      const short = prov ? withoutProvince(a.name, prov) : null;
+      const key = `${a.provinceId}|${areaKey(short ?? a.name)}`;
+      used.set(key, (used.get(key) ?? 0) + 1);
+      return { a, short, key, main: !!prov && areaKey(a.name) === areaKey(prov) };
+    });
+    return {
+      labels: new Map(rows.map(r => [r.a.id, r.short && used.get(r.key) === 1 ? r.short : r.a.name])),
+      mainIds: new Set(rows.filter(r => r.main).map(r => r.a.id)),
+    };
+  }, [areas, provinces]);
   const sortedAreas = useMemo(
-    () => areas.map(a => ({ a, key: normAr(a.name) })).sort((x, y) => compareAreaNames(x.a.name, y.a.name)),
-    [areas],
+    () => areas.map(a => ({ a, key: normAr(a.name) }))
+      .sort((x, y) => Number(mainIds.has(y.a.id)) - Number(mainIds.has(x.a.id)) || compareAreaNames(x.a.name, y.a.name)),
+    [areas, mainIds],
   );
   const tree = useMemo(() => areaTreeInfo(areas), [areas]);
   const areaById = useMemo(() => new Map(areas.map(a => [a.id, a])), [areas]);
@@ -1483,6 +1513,8 @@ export default function AreasPage() {
 
   const matches = useMemo(() => {
     let rows = sortedAreas;
+    // العرض العادي للمعتمدة فقط؛ غير المؤكدة لها قائمتها، ويجدها البحث
+    if (!q && !flag) rows = rows.filter(r => !r.a.needsReview);
     if (q) rows = rows.filter(r => r.key.includes(q));
     if (flag === 'review') rows = rows.filter(r => queueById.has(r.a.id));
     if (flag === 'conflict') rows = rows.filter(r => r.a.provinceConflict);
@@ -1492,9 +1524,11 @@ export default function AreasPage() {
 
   const tileCounts = useMemo(() => {
     const counts = new Map<string, number>();
-    for (const a of matches) { const k = a.provinceId == null ? 'none' : String(a.provinceId); counts.set(k, (counts.get(k) ?? 0) + 1); }
+    // الفرعية لا تُعدّ وحدها ما دامت مطوية داخل رئيسيتها
+    const byId = new Map(matches.map(a => [a.id, a]));
+    for (const a of matches) { if (!q && !flag && a.parentId && byId.get(a.parentId)?.provinceId === a.provinceId) continue; const k = a.provinceId == null ? 'none' : String(a.provinceId); counts.set(k, (counts.get(k) ?? 0) + 1); }
     return counts;
-  }, [matches]);
+  }, [matches, q, flag]);
 
   const panelSubs = useMemo(
     () => (typeof selected === 'number' ? subProvinces.filter(s => s.provinceId === selected) : [])
@@ -1508,8 +1542,11 @@ export default function AreasPage() {
       : matches.filter(a => a.provinceId === selected);
 
     const counts = new Map<string, number>();
+    const scopeById = new Map(inScope.map(a => [a.id, a]));
     for (const a of inScope) {
       const sid = effectiveSubId(a, subById);
+      const parent = !q && !flag && a.parentId ? scopeById.get(a.parentId) : undefined;
+      if (parent && effectiveSubId(parent, subById) === sid) continue;
       const k = sid == null ? 'direct' : String(sid);
       counts.set(k, (counts.get(k) ?? 0) + 1);
     }
@@ -1542,9 +1579,9 @@ export default function AreasPage() {
         : inScope.filter(a => effectiveSubId(a, subById) === subTab);
       if (rows.length > 0) out.push({ key: 'one', title: null, areas: rows });
     }
-    return { sections: out, subCounts: counts, visibleIds: out.flatMap(s => s.areas.map(a => a.id)), selectedTotal: inScope.length };
+    return { sections: out, subCounts: counts, visibleIds: out.flatMap(s => s.areas.map(a => a.id)), selectedTotal: q || flag ? inScope.length : inScope.filter(a => !(a.parentId && scopeById.has(a.parentId))).length };
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
-  }, [matches, selected, subTab, panelSubs, provincesSorted, subById, flag, queueById]);
+  }, [matches, selected, subTab, panelSubs, provincesSorted, subById, flag, queueById, q]);
 
   // الفرعية تظهر داخل رئيسيتها فقط؛ وإن غابت رئيسيتها عن العرض (بحث/فلتر) تظهر وحدها.
   const visibleSet = useMemo(() => new Set(visibleIds), [visibleIds]);
@@ -1589,13 +1626,13 @@ export default function AreasPage() {
   const narrowed = !!q || !!flag;
   const anyBusy = busy || mergeBusy || reviewBusy;
   const tools = [
-    { icon: '↩️', title: 'سجل المناطق', desc: 'كل دمج وطي وحذف ونقل، مع زر التراجع', run: () => setMergeLogOpen(true) },
-    { icon: '🌳', title: 'مناطق رئيسية وفرعية', desc: 'يقترح ما يقع داخل المناطق الكبيرة مثل الدورة ومدينة الصدر', run: loadHierSuggestions },
-    { icon: '🧹', title: 'دمج المكررات', desc: 'يوحّد الأسماء المتطابقة مثل الحارثية/الحارثيه بلا فقدان بيانات', run: mergeDuplicates },
-    { icon: '🔍', title: 'اقتراحات الدمج', desc: 'أسماء متشابهة (غير متطابقة) لمراجعتها يدوياً', run: loadMergeSuggestions },
-    { icon: '🗺️', title: 'مطابقة المحافظات', desc: 'يسند محافظة لكل منطقة بلا محافظة تلقائياً', run: autoMatchProvinces },
-    { icon: '🏙️', title: 'توزيع كرخ/رصافة', desc: 'يوزّع مناطق بغداد على الأقسام تلقائياً', run: autoMatchSubProvinces },
-    { icon: '🔄', title: 'تحديث من السيرفي', desc: 'يعيد تحميل القائمة من السيرفي الرئيسي، والمرتبطة ببيانات تبقى', run: resetFromSurvey },
+    { title: 'سجل المناطق', desc: 'كل دمج وطي وحذف ونقل، مع زر التراجع', run: () => setMergeLogOpen(true) },
+    { title: 'مناطق رئيسية وفرعية', desc: 'يقترح ما يقع داخل المناطق الكبيرة مثل الدورة ومدينة الصدر', run: loadHierSuggestions },
+    { title: 'دمج المكررات', desc: 'يوحّد الأسماء المتطابقة مثل الحارثية/الحارثيه بلا فقدان بيانات', run: mergeDuplicates },
+    { title: 'اقتراحات الدمج', desc: 'أسماء متشابهة (غير متطابقة) لمراجعتها يدوياً', run: loadMergeSuggestions },
+    { title: 'مطابقة المحافظات', desc: 'يسند محافظة لكل منطقة بلا محافظة تلقائياً', run: autoMatchProvinces },
+    { title: 'توزيع كرخ/رصافة', desc: 'يوزّع مناطق بغداد على الأقسام تلقائياً', run: autoMatchSubProvinces },
+    { title: 'تحديث من السيرفي', desc: 'يعيد تحميل القائمة من السيرفي الرئيسي، والمرتبطة ببيانات تبقى', run: resetFromSurvey },
   ];
 
   const tile = (key: string, sel: Sel, label: string, count: number, extra: string, style: React.CSSProperties, onDropIds?: (ids: number[]) => void) => (
@@ -1634,14 +1671,21 @@ export default function AreasPage() {
         onLink={item && (s => linkReviewItem(a.id, s.id, a.name, s.name))} onConfirm={item && (() => confirmReviewItem(a.id, a.name))} />
     );
   };
+  const isCard = (a: Area) => !(a.parentId && visibleSet.has(a.parentId));
+  const countOf = (rows: Area[]) => (narrowed ? rows.length : rows.filter(isCard).length);
+  const salesOf = (a: Area, kids: Area[]) => (salesById ? [a, ...kids].reduce((n, x) => n + (salesById[x.id] ?? 0), 0) : null);
+  const shownCount = countOf(sections.flatMap(s => s.areas));
+  const shownSales = salesById ? visibleIds.reduce((n, id) => n + (salesById[id] ?? 0), 0) : 0;
+  // غير المؤكدة في المحافظة المفتوحة — مخفية عن القائمة، ورابطها في رأسها
+  const waiting = narrowed || selected === 'all' ? 0 : areas.filter(a => a.needsReview && (selected === 'none' ? a.provinceId == null : a.provinceId === selected)).length;
   const renderChip = (a: Area, kids: Area[], open: boolean, nested: boolean) => (
-    <AreaChip key={a.id} a={a} checked={checked.has(a.id)} flash={flashId === a.id} under={nested ? null : tree.parentName(a)}
-      kids={kids.length} kidsAlert={kids.some(k => k.provinceConflict || k.needsReview)} showOwner={flag === 'legacy'} open={open}
+    <AreaChip key={a.id} a={a} label={flag ? a.name : labels.get(a.id) ?? a.name} sales={salesOf(a, kids)} main={mainIds.has(a.id)} checked={checked.has(a.id)} flash={flashId === a.id} under={nested ? null : tree.parentName(a)}
+      kids={kids.length} showOwner={flag === 'legacy'} open={open}
       onActivate={activateChip} onToggle={toggleChecked} onExpand={expandChip} onDragStart={chipDragStart} onDragEnd={chipDragEnd} />
   );
   const renderArea = (a: Area) => {
-    if (a.parentId && visibleSet.has(a.parentId)) return null;
-    const kids = tree.kidIds(a.id).map(id => areaById.get(id)!).sort((x, y) => compareAreaNames(x.name, y.name));
+    if (!isCard(a)) return null;
+    const kids = tree.kidIds(a.id).map(id => areaById.get(id)!).filter(k => narrowed || !k.needsReview).sort((x, y) => compareAreaNames(x.name, y.name));
     const open = kids.length > 0 && (narrowed && kids.some(k => visibleSet.has(k.id))) !== flipped.has(a.id);
     return (
       <div key={a.id} className={`ar-chip${open ? ' is-open' : ''}`}>
@@ -1658,13 +1702,8 @@ export default function AreasPage() {
       {anyBusy && <div className="ar-busy" />}
 
       <div className="ar-head">
-        <div>
-          <h2 style={{ margin: 0, fontSize: 19, fontWeight: 700, color: '#0f172a' }}>المحافظات والمناطق</h2>
-          <div style={{ marginTop: 2, fontSize: 12, color: UI.muted }}>{provinces.length} محافظة · {areas.length} منطقة</div>
-        </div>
         <div className="ar-search">
-          <span className="ar-search-ico">🔍</span>
-          <input type="text" value={search} placeholder="ابحث عن منطقة، أو اكتب اسماً جديداً لإضافته..." aria-label="بحث أو إضافة منطقة"
+          <input type="text" value={search} placeholder="ابحث عن منطقة أو أضف اسماً جديداً" aria-label="بحث أو إضافة منطقة"
             onChange={e => onSearchChange(e.target.value)}
             onKeyDown={e => {
               if (e.key === 'Escape') onSearchChange('');
@@ -1675,16 +1714,15 @@ export default function AreasPage() {
             }} />
           {search && <button className="ar-search-x" title="مسح" onClick={() => onSearchChange('')}>✕</button>}
         </div>
-        <button onClick={() => setScanOpen(true)} className="ar-btn is-primary" style={{ height: 44, padding: '0 16px', borderRadius: 12 }}>فحص المناطق</button>
+        <button onClick={() => setScanOpen(true)} className="ar-btn is-primary">فحص المناطق</button>
         <div className="ar-menu-wrap">
-          <button onClick={() => setToolsOpen(o => !o)} aria-expanded={toolsOpen} className="ar-btn" style={{ height: 44, padding: '0 16px', borderRadius: 12 }}>أدوات ذكية {toolsOpen ? '▴' : '▾'}</button>
+          <button onClick={() => setToolsOpen(o => !o)} aria-expanded={toolsOpen} className="ar-btn">أدوات {toolsOpen ? '▴' : '▾'}</button>
           {toolsOpen && (
             <>
               <div style={{ position: 'fixed', inset: 0, zIndex: 29 }} onClick={() => setToolsOpen(false)} />
               <div className="ar-menu">
                 {tools.map(t => (
                   <button key={t.title} disabled={anyBusy} onClick={() => { setToolsOpen(false); t.run(); }}>
-                    <span style={{ fontSize: 15 }}>{t.icon}</span>
                     <span><b>{t.title}</b><small>{t.desc}</small></span>
                   </button>
                 ))}
@@ -1694,17 +1732,17 @@ export default function AreasPage() {
         </div>
       </div>
 
-      <div className="ar-pills">
+      {(reviewQueue.length + conflictCount + legacyCount > 0 || flag) && <div className="ar-pills">
         {([
-          ['review', reviewQueue.length, 'بانتظار المراجعة', '#3b82f6', 'مناطق أُنشئت تلقائياً من ملفات/سيرفي بلا تطابق أكيد'],
-          ['conflict', conflictCount, 'تعارض محافظة', '#ef4444', 'ورد اسمها في ملف بمحافظة تختلف عن المحفوظة'],
-          ['legacy', legacyCount, 'مرتبطة بحساب', '#94a3b8', 'صفوف قديمة من قبل توحيد نظام المناطق، ما زالت مرتبطة بحساب'],
-        ] as const).filter(([f, n]) => n > 0 || flag === f).map(([f, n, label, color, title]) => (
+          ['review', reviewQueue.length, 'بانتظار المراجعة', 'مناطق أُنشئت تلقائياً من ملفات/سيرفي بلا تطابق أكيد'],
+          ['conflict', conflictCount, 'تعارض محافظة', 'ورد اسمها في ملف بمحافظة تختلف عن المحفوظة'],
+          ['legacy', legacyCount, 'مرتبطة بحساب', 'صفوف قديمة من قبل توحيد نظام المناطق، ما زالت مرتبطة بحساب'],
+        ] as const).filter(([f, n]) => n > 0 || flag === f).map(([f, n, label, title]) => (
           <button key={f} className={`ar-pill${flag === f ? ' is-active' : ''}`} aria-pressed={flag === f} title={title} onClick={() => toggleFlag(f)}>
-            <i style={{ background: color }} />{label}<b>{n}</b>{flag === f && <span>✕</span>}
+            {label}<b>{n}</b>{flag === f && <span>✕</span>}
           </button>
         ))}
-      </div>
+      </div>}
 
       {scanOpen && (
         <AreaScanPanel token={token} provinces={provincesSorted} onClose={() => setScanOpen(false)} onChanged={load}
@@ -1726,30 +1764,27 @@ export default function AreasPage() {
       <div className="ar-layout">
         <div className="ar-rail">
           <div className="ar-tiles">
-            {tile('all', 'all', 'كل المحافظات', matches.length, 'ar-tile-wide', {})}
+            {tile('all', 'all', 'كل المحافظات', [...tileCounts.values()].reduce((x, y) => x + y, 0), 'ar-tile-wide', {})}
             {provincesSorted.map(p => {
               const total = tileCounts.get(String(p.id)) ?? 0;
               return tile(String(p.id), p.id, p.name, tileCounts.get(String(p.id)) ?? 0, total === 0 ? 'is-zero' : '', {}, ids => moveAreas(ids, p.id, null));
             })}
             {tile('none', 'none', 'بلا محافظة', tileCounts.get('none') ?? 0, 'ar-tile-wide',
-              { background: '#fffbeb', borderColor: '#fde68a', color: '#92400e' }, ids => moveAreas(ids, null, null))}
+              tileCounts.get('none') ? { background: '#fffbeb', borderColor: '#fde68a', color: '#92400e' } : {}, ids => moveAreas(ids, null, null))}
             <button type="button" className="ar-tile ar-tile-wide" onClick={() => setGeneralOpen(true)}
-              title="أسماء مناطق وردت في الزيارات ولم تطابق أي منطقة — حدّد منطقتها الصحيحة"
-              style={{ background: '#f0fdf4', borderColor: '#bbf7d0', color: '#166534' }}>
-              <span>🧭 مناطق عامة</span><span className="ar-tile-n">{generalCount ?? '…'}</span>
+              title="أسماء مناطق وردت في الزيارات ولم تطابق أي منطقة — حدّد منطقتها الصحيحة">
+              <span>المناطق العامة</span><span className="ar-tile-n">{generalCount ?? '…'}</span>
             </button>
           </div>
-          <div className="ar-rail-hint">
-            {dragCount > 0
-              ? <b style={{ color: UI.accent }}>أفلت {dragCount > 1 ? `${dragCount} مناطق` : 'المنطقة'} على المحافظة أو القسم</b>
-              : 'اسحب أي منطقة إلى محافظة لنقلها.'}
-          </div>
+          {dragCount > 0 && <div className="ar-rail-hint">أفلت {dragCount > 1 ? `${dragCount} مناطق` : 'المنطقة'} على المحافظة أو القسم</div>}
         </div>
 
         <div className="ar-panel" key={`${selected}`}>
           <div className="ar-panel-head">
-            <div style={{ fontSize: 15, fontWeight: 700, color: UI.ink }}>
-              {panelTitle} <span style={{ fontSize: 12.5, fontWeight: 500, color: UI.muted }}>({visibleIds.length})</span>
+            <div className="ar-title">
+              {panelTitle}
+              <small>{shownCount} منطقة{shownSales > 0 && !asList && ` · ${shownSales.toLocaleString('en-US')} سطر مبيعات`}</small>
+              {waiting > 0 && <button className="ar-link" onClick={() => { const s = selected; toggleFlag('review'); setSelected(s); }}>{waiting} بانتظار المراجعة</button>}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             {selectedProvince && !narrowed && !addOpen && <button className="ar-btn is-primary" onClick={() => setAddOpen(true)}>+ إضافة منطقة</button>}
@@ -1788,7 +1823,7 @@ export default function AreasPage() {
 
           {q && !exactExists && (
             <div className="ar-add">
-              <span style={{ fontWeight: 600 }}>➕ إضافة «{search.trim()}»</span>
+              <span style={{ fontWeight: 600 }}>إضافة «{search.trim()}»</span>
               <span style={{ fontSize: 12 }}>إلى:</span>
               <select className="ar-select" value={newAreaProvince} disabled={busy} onChange={e => setNewAreaProvince(e.target.value === '' ? '' : Number(e.target.value))}>
                 <option value="">بلا محافظة</option>
@@ -1801,8 +1836,7 @@ export default function AreasPage() {
           {sections.length === 0 && (
             <div className="ar-empty">
               {narrowed ? 'لا توجد مناطق مطابقة.'
-                : subTab !== 'all' ? 'لا توجد مناطق في هذا القسم بعد — اسحب مناطق إلى تبويبه.'
-                : 'لا توجد مناطق هنا بعد — اضغط «إضافة منطقة»، أو اسحب منطقة إلى هذه المحافظة.'}
+                : 'لا توجد مناطق معتمدة هنا.'}
             </div>
           )}
 
@@ -1811,7 +1845,7 @@ export default function AreasPage() {
               {sec.title && (
                 <div className="ar-sec">
                   {sec.onOpen ? <button onClick={sec.onOpen}>{sec.title}</button> : <span>{sec.title}</span>}
-                  <small>{sec.areas.length}</small>
+                  <small>{countOf(sec.areas)}</small>
                   <i />
                   {sec.key === 'fresh' && freshIds.length > 1 && <button className="ar-link" disabled={anyBusy} onClick={() => confirmManyReview(freshIds)}>تأكيد الكل</button>}
                 </div>

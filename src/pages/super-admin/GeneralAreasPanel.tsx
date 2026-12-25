@@ -96,7 +96,7 @@ export default function GeneralAreasPanel({ token, areas, provinceName, onClose,
   const fmtDate = (s: string | null) => (s ? new Date(s).toLocaleDateString('ar-IQ') : '');
 
   return (
-    <Modal title="🧭 المناطق العامة — أسماء لم تطابق أي منطقة" onClose={onClose} maxWidth={860}>
+    <Modal title="المناطق العامة — أسماء لم تطابق أي منطقة" onClose={onClose} maxWidth={860}>
       <div style={{ fontSize: 12.5, color: UI.muted, marginBottom: 10, lineHeight: 1.7 }}>
         زيارات الصيدليات والأطباء التي ورد فيها اسم منطقة غير موجود في التطبيق ولا في الأسماء المدمجة. لا تُنشأ لها منطقة جديدة —
         حدّد المنطقة الصحيحة للاسم كله أو لصيدلية/طبيب بعينه، فتنتقل الزيارات والتفاصيل إليها ويُعتمد ذلك عند الجميع.
