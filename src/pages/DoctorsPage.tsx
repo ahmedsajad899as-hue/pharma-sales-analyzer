@@ -1325,38 +1325,40 @@ export default function DoctorsPage() {
 
   // (auto-open removed — panel is collapsed by default, user must click to open)
 
-  // Load Pharmacy Net data — filtered to pharmacy_net files only (managers only)
-  const loadNetPharmacies = useCallback(() => {
+  // بيانات المبيع لزر الصيدلية: ملفات Pharmacy Net + ملفات تحليل المبيعات المفعّلة (withSales)
+  // كصفحة Pharmacy Net نفسها. كانت الأولى وحدها، فيختفي الزر كلياً لحساب بلا ملف Pharmacy Net.
+  const netLoadedAtRef = useRef(0);
+  const loadNetPharmacies = useCallback(async () => {
     if (!canSeePharmNet) return;
-    // Step 1: get the list of pharmacy_net files for this user
-    fetch(`${API}/api/files?context=pharmacy_net`, { headers: H() })
-      .then(r => r.ok ? r.json() : { data: [] })
-      .then(async ({ data: files }) => {
-        const fileList: { id: number }[] = Array.isArray(files) ? files : [];
-        if (fileList.length === 0) {
-          setNetPharmacies([]);
-          setNetPharmFileIds('');
-          return;
-        }
-        const ids = fileList.map(f => f.id).join(',');
-        setNetPharmFileIds(ids);
-        // Step 2: load pharmacies filtered by those file IDs only
-        const r = await fetch(`${API}/api/pharmacy-analysis/pharmacies?fileIds=${ids}`, { headers: H() });
-        const d = r.ok ? await r.json() : { pharmacies: [] };
-        setNetPharmacies(d.pharmacies || []);
-      })
-      .catch(() => { setNetPharmacies([]); setNetPharmFileIds(''); });
+    // العودة للنافذة تُطلق هذا كل مرة؛ القائمة كبيرة فلا تُعاد خلال دقيقتين
+    if (Date.now() - netLoadedAtRef.current < 2 * 60 * 1000) return;
+    netLoadedAtRef.current = Date.now();
+    try {
+      const fr = await fetch(`${API}/api/files?context=pharmacy_net`, { headers: H() });
+      if (!fr.ok) throw new Error(`files ${fr.status}`);
+      const { data: files } = await fr.json();
+      const ids = (Array.isArray(files) ? files : []).map((f: { id: number }) => f.id).join(',');
+      const r = await fetch(`${API}/api/pharmacy-analysis/pharmacies?withSales=1&fileIds=${ids}`, { headers: H() });
+      if (!r.ok) throw new Error(`pharmacies ${r.status}`);
+      const d = await r.json();
+      setNetPharmFileIds(ids);
+      setNetPharmacies(d.pharmacies || []);
+    } catch (e) {
+      // انقطاع لحظي (إعادة تشغيل السيرفر) لا يمسح الأزرار الظاهرة؛ يُعاد عند العودة للنافذة
+      netLoadedAtRef.current = 0;
+      console.error('[pharmacy-net] load failed:', e);
+    }
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token, canSeePharmNet]);
 
+  // بعد ظهور الأطباء لا قبلهم: حساب المبيع أول مرة يأخذ ثوانٍ على السيرفر فلا يؤخّر الصفحة
+  const netNeeded = visitAreas.length > 0 || archiveAreas.length > 0;
   useEffect(() => {
+    if (!netNeeded) return;
     loadNetPharmacies();
-    // Re-fetch when the window regains focus — handles the case where files were
-    // deleted in the Pharmacy Net page while this page was already open.
     window.addEventListener('focus', loadNetPharmacies);
     return () => window.removeEventListener('focus', loadNetPharmacies);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [loadNetPharmacies]);
+  }, [loadNetPharmacies, netNeeded]);
 
   // Load detailed orders (all items + dates) for a specific pharmacy
   const loadPharmDetail = useCallback(async (pharmName: string) => {
@@ -1364,7 +1366,7 @@ export default function DoctorsPage() {
     setPharmDetail(null);
     setPharmDetailFor(pharmName);
     try {
-      const fileParam = netPharmFileIds ? `?fileIds=${netPharmFileIds}` : '';
+      const fileParam = `?withSales=1&fileIds=${netPharmFileIds}`;
       const r = await fetch(`${API}/api/pharmacy-analysis/pharmacy/${encodeURIComponent(pharmName)}${fileParam}`, { headers: H() });
       if (r.ok) setPharmDetail(await r.json());
     } catch {}
@@ -1383,7 +1385,7 @@ export default function DoctorsPage() {
 
   // معاينة صيدلية متشابهة — حالة مستقلة لا تستبدل تفاصيل الصيدلية الأساسية
   const fetchPharmPreview = useCallback(async (name: string): Promise<PharmDetailData | null> => {
-    const fileParam = netPharmFileIds ? `?fileIds=${netPharmFileIds}` : '';
+    const fileParam = `?withSales=1&fileIds=${netPharmFileIds}`;
     try {
       const r = await fetch(`${API}/api/pharmacy-analysis/pharmacy/${encodeURIComponent(name)}${fileParam}`, { headers: H() });
       return r.ok ? await r.json() : null;
@@ -1394,7 +1396,7 @@ export default function DoctorsPage() {
   // بعد الدمج أو فكّه: نُعيد جلب قائمة المبيع ونُعيد حساب المطابقة للنافذة المفتوحة
   const refreshNetAfterAlias = useCallback(async (popup: ComparePopupState) => {
     try {
-      const r = await fetch(`${API}/api/pharmacy-analysis/pharmacies?fileIds=${netPharmFileIds}`, { headers: H() });
+      const r = await fetch(`${API}/api/pharmacy-analysis/pharmacies?withSales=1&fileIds=${netPharmFileIds}`, { headers: H() });
       const d = r.ok ? await r.json() : { pharmacies: [] };
       const fresh: NetPharm[] = d.pharmacies || [];
       setNetPharmacies(fresh);
