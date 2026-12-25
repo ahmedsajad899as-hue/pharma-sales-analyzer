@@ -1,6 +1,8 @@
 // اختبار منطق «هل الفاتورة محفوظة سابقاً؟» (server/lib/manualDuplicateCheck.js) بلا قاعدة بيانات.
 // npm run test:manual-duplicates
-import { __test, flagConditionTransitDups } from '../server/lib/manualDuplicateCheck.js';
+import { __test, flagConditionTransitDups, flagConditionSelfDups } from '../server/lib/manualDuplicateCheck.js';
+import { buildDuplicateReview } from '../server/lib/duplicateReview.js';
+import { addKeep, removeKeep } from '../server/lib/dupKeep.js';
 
 const { compareOrder, buildIncomingOrder, pharmKey, areaKey, dayOf, realInvoice } = __test;
 let fail = 0;
@@ -142,6 +144,32 @@ check('ترانزيت: صف اللكوديشن يرى الايتم', condRow.tra
 check('ترانزيت: علامة الترانزيت في الطرف الآخر', condRow.transitMatch?.other?.transit, true);
 check('ترانزيت: كل نسخة ترى صف اللكوديشن', transitCopies.every(c => c.transitMatch?.other?.id === 1), true);
 check('ترانزيت: بونص الطرف الآخر', transitCopies[1].transitMatch?.other?.bonus, 2);
+
+// ── قرار «ليست مكررة — إبقاء» وقائمة «الطلبيات المكررة» ──
+const mk = (o) => ({ ...baseRow, date: '2026-10-12', rep: 'علي', source: 'بوت فايبر', ...o });
+const run = (rows) => { for (const r of rows) { delete r.transitMatch; delete r.selfDup; } flagConditionTransitDups([{ rows }]); flagConditionSelfDups([{ rows }]); return buildDuplicateReview({ sheets: [{ rows }], companySheet: { rows: rows.map(r => ({ ...r, transitMatch: undefined })) } }); };
+const c1 = mk({ id: 11 }), c2 = mk({ id: 12, item: 'Osetron 8mg 4ml 5 amp', quantity: 50 }), c3 = mk({ id: 13, item: 'Toinex amp', quantity: 20 });
+const t1 = mk({ id: 21, date: '2026-10-11', source: 'ترانزيت', transit: true, invoice: 'SAL1' }), t2 = mk({ id: 22, date: '2026-10-11', source: 'ترانزيت', transit: true, invoice: 'SAL1', item: 'Osetron 8mg 4ml 5 amp', quantity: 50 });
+let rv = run([c1, c2, c3, t1, t2]);
+check('المراجعة: صنفان لنفس الطلبيتين = بطاقة واحدة', rv.cases.length, 1);
+check('المراجعة: صنفان مطابقان', rv.cases[0].lines.length, 2);
+check('المراجعة: الصنف غير المكرر يُعرض ولا يُمسح', rv.cases[0].aRest.map(x => x.id).join(), '13');
+check('المراجعة: صف اللكوديشن يُمسح والترانزيت لا', `${rv.cases[0].a.deletable}/${rv.cases[0].b.deletable}`, 'true/false');
+for (const l of rv.cases[0].lines) { const row = [c1, c2].find(r => r.id === l.a.id); row.dupKeep = addKeep(row.dupKeep, { kind: l.keep.kind, id: l.keep.otherId, sig: l.keep.sig }); }
+rv = run([c1, c2, c3, t1, t2]);
+check('بعد الإبقاء: لا اشتباه', rv.cases.length, 0);
+check('بعد الإبقاء: تظهر في «تم إبقاؤها»', rv.kept.length, 2);
+t1.id = 921;
+check('إعادة رفع ملف المكتب بمعرّف جديد: يبقى القرار', run([c1, c2, c3, t1, t2]).cases.length, 0);
+c1.dupKeep = removeKeep(c1.dupKeep, 'transit', 21);
+check('التراجع يعيد الاشتباه', run([c1, c2, c3, t1, t2]).cases.length, 1);
+const s1 = mk({ id: 31 }), s2 = mk({ id: 32 });
+rv = run([s1, s2]);
+check('داخل الملف: زوج واحد لا اثنان', rv.cases.length === 1 && rv.cases[0].lines.length === 1, true);
+check('داخل الملف: يمكن مسح أي منهما', rv.cases[0].a.deletable && rv.cases[0].b.deletable, true);
+s1.dupKeep = [{ kind: 'self', id: 32, sig: '' }];
+check('داخل الملف: الإبقاء يُنهي الاشتباه على الطرفين', run([s1, s2]).cases.length, 0);
+check('داخل الملف: نسخة ثالثة جديدة تبقى مشتبهة', run([s1, s2, mk({ id: 33 })]).cases.length > 0, true);
 
 if (fail) { console.error(`\n${fail} اختبار فشل`); process.exit(1); }
 console.log('\nكل الاختبارات نجحت');

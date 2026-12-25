@@ -73,6 +73,14 @@ assert.equal(afterDedup([m1, condition('2026-10-10', 5, 'Amoklavin 1G', 10, {}, 
 assert.equal(afterDedup([m1, condition('2026-10-10', 5, 'Amoklavin 1G', 10, {}, { recordType: 'return' })]).length, 2, 'إرجاع اللكوديشن يبقى');
 assert.equal(afterDedup([m1, condition('2026-10-10', 5, 'Amoklavin 1G', 8, { bonus: 2 })]).length, 1, 'ميركاتو يعدّ البونص ضمن الكمية');
 
+// ── المراجِع أكّد «ليست مكررة» ⇒ تُحسب الطلبيتان ──
+{
+  const m = { ...m1, id: 500 };
+  assert.equal(afterDedup([m, condition('2026-10-11', 5, 'Amoklavin 1G', 10, { dupKeep: [{ kind: 'mercato', id: 500 }] })]).length, 2, 'الإبقاء يمنع الإسقاط');
+  assert.equal(afterDedup([m, condition('2026-10-11', 5, 'Amoklavin 1G', 10, { dupKeep: [{ kind: 'mercato', id: 501 }] })]).length, 1, 'إبقاء مع صف آخر لا يؤثر');
+  assert.equal(afterDedup([m, condition('2026-10-11', 5, 'Amoklavin 1G', 10, { dupKeep: [{ kind: 'transit', id: 500 }] })]).length, 1, 'إبقاء الترانزيت لا يخص ميركاتو');
+}
+
 // ── صفوف اليزن للمندوب العلمي: لا تُحسب لكنها تُسقط الطلبية نفسها (2026-11-20) ──
 {
   const { isOfficeWarehouseRow, IGNORE_YAZEN_FOR_SCIENTIFIC } = await import('../server/lib/pharmacyRep.js');

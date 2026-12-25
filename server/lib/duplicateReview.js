@@ -1,0 +1,148 @@
+// ════════════════════════════════════════════════════════════════════════════
+// duplicateReview.js — «الطلبيات المكررة»: يجمع أزواج الصفوف المشتبه بها في ملف اللكوديشن
+// (transitMatch / selfDup / mercatoMatch من manualDuplicateCheck) إلى طلبية مقابل طلبية،
+// وينفّذ قرار المراجِع: مسح المكرر أو إبقاؤه نهائياً (dupKeep.js).
+// ════════════════════════════════════════════════════════════════════════════
+
+import prisma from './prisma.js';
+import { matchHelpers } from './manualDuplicateCheck.js';
+import { refreshCumulativeFile } from './cumulativeFile.js';
+import { DUP_KINDS, addKeep, removeKeep } from './dupKeep.js';
+
+const bad = (message, status = 400) => Object.assign(new Error(message), { status });
+const parseRaw = (s) => { try { return JSON.parse(s || '{}') || {}; } catch { return {}; } };
+
+/** هوية الطلبية التي ينتمي إليها الصف: رقمها الحقيقي، وإلا الصيدلية + اليوم + المذخر + المصدر. */
+function orderKey(r) {
+  const inv = matchHelpers.realInvoice(r.invoice);
+  const base = `${r.source || ''}|${matchHelpers.pharmKey(r.pharmacy)}`;
+  return inv ? `${base}|i:${inv}` : `${base}|${r.date || ''}|${matchHelpers.whKey(r.warehouse)}|${r.invoice || ''}`;
+}
+const lineView = (r) => ({ id: r.id, item: r.item, company: r.company, quantity: r.quantity, bonus: r.bonus || 0, unitPrice: r.unitPrice || 0, total: r.total || 0 });
+const orderView = (r, deletable) => ({
+  source: r.transit ? 'ترانزيت (ملف المكتب)' : (r.source || 'اللكوديشن'),
+  date: r.date || '', invoice: /^BOT-/i.test(r.invoice || '') ? '' : (r.invoice || ''),
+  pharmacy: r.pharmacy || '', area: r.area || '', province: r.province || '', warehouse: r.warehouse || '',
+  rep: r.rep || '', deletable, currency: r.currency || null,
+});
+
+/**
+ * @param {{sheets: object[], companySheet: object|null}} view  ناتج condition-view (مقيَّد بنطاق المُشاهِد)
+ * @returns {{cases: object[], kept: object[]}}
+ */
+export function buildDuplicateReview({ sheets, companySheet }) {
+  // الصف قد يتكرّر في عدة شيتات وتحمل إحدى نسخه فقط العلامة.
+  const rows = new Map();
+  for (const s of [...sheets, ...(companySheet ? [companySheet] : [])]) for (const r of s.rows) {
+    const cur = rows.get(r.id);
+    if (!cur) { rows.set(r.id, { ...r }); continue; }
+    for (const k of ['transitMatch', 'selfDup', 'mercatoMatch']) if (!cur[k] && r[k]) cur[k] = r[k];
+  }
+  const byOrder = new Map();
+  for (const r of rows.values()) {
+    const k = orderKey(r);
+    if (!byOrder.has(k)) byOrder.set(k, []);
+    byOrder.get(k).push(r);
+  }
+
+  const pairs = [];
+  const seen = new Set();
+  for (const r of rows.values()) {
+    if (r.transit || r.foreign) continue;
+    const t = r.transitMatch;
+    if (t?.other) pairs.push({ kind: 'transit', a: r, b: t.other, level: t.level, reasons: t.reasons, keep: t.keep });
+    const m = r.mercatoMatch;
+    if (m?.line) pairs.push({ kind: 'mercato', a: r, b: m.line, level: m.level, reasons: m.reasons, keep: m.keep });
+    const d = r.selfDup;
+    if (d?.other) {
+      const [a, b] = r.id < d.otherId ? [r, rows.get(d.otherId) ?? d.other] : [rows.get(d.otherId) ?? d.other, r];
+      const k = `${a.id}|${b.id}`;
+      if (!seen.has(k)) { seen.add(k); pairs.push({ kind: 'self', a, b, level: d.level, reasons: d.reasons, keep: d.keep }); }
+    }
+  }
+
+  const cases = new Map();
+  for (const p of pairs) {
+    let { a, b } = p;
+    let ka = orderKey(a), kb = orderKey(b);
+    // صنفان من الطلبيتين نفسيهما بترتيب معكوس ⇒ بطاقة واحدة.
+    if (p.kind === 'self' && ka !== kb && cases.has(`self::${kb}::${ka}`)) { [a, b] = [b, a]; [ka, kb] = [kb, ka]; }
+    const key = `${p.kind}::${ka}::${kb}`;
+    if (!cases.has(key)) {
+      cases.set(key, {
+        key, kind: p.kind, level: 'possible', reasons: p.reasons, ka, kb,
+        a: orderView(a, !a.foreign && !a.transit), b: orderView(b, p.kind === 'self' && !b.foreign), lines: [],
+      });
+    }
+    const c = cases.get(key);
+    if (p.level === 'duplicate') c.level = 'duplicate';
+    c.lines.push({ a: lineView(a), b: lineView(b), level: p.level, reasons: p.reasons, keep: p.keep });
+  }
+
+  const out = [...cases.values()].map(({ ka, kb, ...c }) => {
+    const matched = new Set(c.lines.flatMap(l => [l.a.id, l.b.id]));
+    const rest = (k) => (byOrder.get(k) || []).filter(r => !matched.has(r.id)).slice(0, 40).map(lineView);
+    // صفوف ميركاتو ليست في الشيتات أصلاً — المعروض منها الأصناف المطابقة فقط.
+    return { ...c, aRest: rest(ka), bRest: c.kind === 'mercato' || ka === kb ? [] : rest(kb), total: c.lines.reduce((s, l) => s + l.a.total, 0) };
+  }).sort((x, y) => (y.level === 'duplicate') - (x.level === 'duplicate') || String(y.a.date).localeCompare(String(x.a.date)));
+
+  const kept = [];
+  for (const r of rows.values()) {
+    if (r.foreign || r.transit) continue;
+    for (const e of r.dupKeep || []) {
+      kept.push({ saleId: r.id, kind: e.kind, otherId: e.id, at: e.at || '', by: e.by || '', date: r.date, pharmacy: r.pharmacy, item: r.item, quantity: r.quantity, source: r.source });
+    }
+  }
+  kept.sort((a, b) => String(b.at).localeCompare(String(a.at)));
+  return { cases: out, kept };
+}
+
+/** يتحقق من صيغة الأزواج ومن أن كل صفوف اللكوديشن تخصّ هذا الملف. */
+async function loadPairs(fileId, pairs) {
+  if (!Array.isArray(pairs) || !pairs.length || pairs.length > 500) throw bad('لا توجد طلبيات محددة');
+  const clean = pairs.map(p => ({ saleId: Number(p?.saleId), otherId: Number(p?.otherId), kind: String(p?.kind || ''), sig: String(p?.sig || '').slice(0, 300) }));
+  if (clean.some(p => !Number.isInteger(p.saleId) || !Number.isInteger(p.otherId) || !DUP_KINDS.includes(p.kind))) throw bad('بيانات غير صالحة');
+  const ids = [...new Set(clean.map(p => p.saleId))];
+  const sales = await prisma.sale.findMany({ where: { id: { in: ids }, uploadedFileId: fileId } });
+  return { clean, ids, sales: new Map(sales.map(s => [s.id, s])) };
+}
+
+/**
+ * مسح صفوف مكررة. كل صف يُمسح مقابل نظيره (otherId): إن كان النظير قد مُسح أصلاً (مراجِع آخر)
+ * أو سيُمسح الآن أيضاً يُرفض الطلب — كي لا تضيع الطلبيتان معاً.
+ */
+export async function deleteDuplicateRows({ fileId, pairs, user }) {
+  const { clean, ids, sales } = await loadPairs(fileId, pairs);
+  const del = new Set(ids);
+  if (clean.some(p => del.has(p.otherId))) throw bad('لا يمكن مسح الطلبيتين معاً — اختر واحدة');
+  const others = [...new Set(clean.map(p => p.otherId))];
+  const alive = await prisma.sale.count({ where: { id: { in: others } } });
+  if (alive < others.length) throw bad('الطلبية المقابلة مُسحت مسبقاً، فلم يُمسح شيء. حدّث القائمة وراجعها من جديد.', 409);
+  const found = [...sales.values()];
+  if (found.length) {
+    // نسخة في سجل الخادم للاسترجاع عند الخطأ.
+    console.log(`[dup-review] delete file=${fileId} user=${user?.id}:`, JSON.stringify(found));
+    await prisma.sale.deleteMany({ where: { id: { in: found.map(s => s.id) }, uploadedFileId: fileId } });
+    await refreshCumulativeFile(fileId);
+  }
+  return { deleted: found.length };
+}
+
+/** keep=true يحفظ «ليست مكررة»، وfalse يتراجع عنه. */
+export async function setDuplicateKeep({ fileId, pairs, user, keep = true }) {
+  const { clean, ids, sales } = await loadPairs(fileId, pairs);
+  if (sales.size < ids.length) throw bad('إحدى الطلبيات لم تعد موجودة. حدّث القائمة.', 409);
+  const by = user?.displayName || user?.username || '';
+  const at = new Date().toISOString();
+  await prisma.$transaction(ids.map(id => {
+    const sale = sales.get(id);
+    const raw = parseRaw(sale.rawData);
+    for (const p of clean) {
+      if (p.saleId !== id) continue;
+      raw.dupKeep = keep ? addKeep(raw.dupKeep, { kind: p.kind, id: p.otherId, sig: p.sig, at, by }) : removeKeep(raw.dupKeep, p.kind, p.otherId);
+    }
+    if (!raw.dupKeep?.length) delete raw.dupKeep;
+    return prisma.sale.update({ where: { id }, data: { rawData: JSON.stringify(raw) } });
+  }));
+  return { saved: clean.length };
+}

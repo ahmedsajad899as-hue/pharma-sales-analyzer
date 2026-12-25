@@ -25,6 +25,7 @@ import { backfillMercatoManualRows } from './lib/backfillMercatoManualRows.js';
 import { backfillVisitImportDuplicates } from './lib/visitImportDedup.js';
 import { updateConditionRow, deleteConditionRow, canEditConditionFile } from './modules/sales/sales.service.js';
 import { loadConditionSheets, attachMarketerReportRows, scopeSheetsToRoster, buildCompanySheet, buildConditionWorkbook, migrateRowsToConditionFiles, transitSourceFiles, filterSheetsByProvince, renameConditionFiles, attachConditionTeams, filterConditionByTeam } from './lib/conditionFile.js';
+import { buildDuplicateReview, deleteDuplicateRows, setDuplicateKeep } from './lib/duplicateReview.js';
 import { flagConditionRowsInMercato, flagConditionTransitDups, flagConditionSelfDups } from './lib/manualDuplicateCheck.js';
 
 // ── New modules ──────────────────────────────────────────────
@@ -2719,27 +2720,55 @@ function refreshCondView(entry) {
     .finally(() => { entry.pending = null; });
   return entry.pending;
 }
+/** عرض الملف من المخبأ (أو محسوباً) — مشترك بين condition-view و«الطلبيات المكررة». */
+async function getCondView(user, id, month, fresh) {
+  const key = condKey(user?.id ?? 0, id, month);
+  let entry = condViewCache.get(key);
+  const isNew = !entry;
+  if (!entry) { entry = { user, id, month, ver: -1, at: 0, used: 0, data: null, pending: null }; condViewCache.set(key, entry); }
+  entry.user = user; entry.used = Date.now();
+  if (isNew) saveCondWarmList();
+  const stale = !entry.data || entry.ver !== getDataVersion() || Date.now() - entry.at > 10 * 60 * 1000;
+  if (entry.data && (!stale || !fresh)) {
+    if (stale) refreshCondView(entry).catch(e => console.error('[condition-cache] refresh:', e?.message));
+    return { data: entry.data, tag: stale ? 'stale' : 'hit' };
+  }
+  // حساب جارٍ بدأ قبل تعديل المستخدم يحمل القيمة القديمة: يُنتظر ثم يُعاد مرة واحدة.
+  const joined = fresh && !!entry.pending;
+  let data = await refreshCondView(entry);
+  if (joined && entry.ver !== getDataVersion()) data = await refreshCondView(entry);
+  return { data, tag: 'fresh' };
+}
 app.get('/api/files/:id/condition-view', requireAuth, async (req, res) => {
   const id = parseInt(req.params.id);
   if (isNaN(id)) return res.status(400).json({ error: 'معرّف غير صالح' });
-  const month = String(req.query.month || 'all');
   try {
-    const uid = req.user?.id ?? 0;
-    const key = condKey(uid, id, month);
-    let entry = condViewCache.get(key);
-    const isNew = !entry;
-    if (!entry) { entry = { user: req.user, id, month, ver: -1, at: 0, used: 0, data: null, pending: null }; condViewCache.set(key, entry); }
-    entry.user = req.user; entry.used = Date.now();
-    if (isNew) saveCondWarmList();
-    const stale = !entry.data || entry.ver !== getDataVersion() || Date.now() - entry.at > 10 * 60 * 1000;
-    if (entry.data && (!stale || req.query.fresh !== '1')) {
-      if (stale) refreshCondView(entry).catch(e => console.error('[condition-cache] refresh:', e?.message));
-      res.set('X-Cond-Cache', stale ? 'stale' : 'hit');
-      return res.json({ success: true, data: entry.data });
-    }
-    const data = await refreshCondView(entry);
+    const { data, tag } = await getCondView(req.user, id, String(req.query.month || 'all'), req.query.fresh === '1');
+    res.set('X-Cond-Cache', tag);
     res.json({ success: true, data });
   } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
+// ── «الطلبيات المكررة» (lib/duplicateReview.js): قائمة المشتبه بها + قرار مسح/إبقاء ──
+app.get('/api/files/:id/duplicates', requireAuth, async (req, res) => {
+  const id = parseInt(req.params.id);
+  if (isNaN(id)) return res.status(400).json({ error: 'معرّف غير صالح' });
+  try {
+    const { data } = await getCondView(req.user, id, String(req.query.month || 'latest'), req.query.fresh === '1');
+    res.json({ success: true, data: { ...buildDuplicateReview(data), month: data.month, months: data.months?.months ?? [], canEdit: data.canEdit } });
+  } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
+app.post('/api/files/:id/duplicates/resolve', requireAuth, async (req, res) => {
+  const fileId = parseInt(req.params.id);
+  if (isNaN(fileId)) return res.status(400).json({ error: 'معرّف غير صالح' });
+  try {
+    if (!(await canEditConditionFile(fileId, req.user))) return res.status(403).json({ error: 'لا تملك تعديل ملف اللكوديشن هذا' });
+    const { action, pairs } = req.body || {};
+    let data;
+    if (action === 'delete') data = await deleteDuplicateRows({ fileId, pairs, user: req.user });
+    else if (action === 'keep' || action === 'undo') data = await setDuplicateKeep({ fileId, pairs, user: req.user, keep: action === 'keep' });
+    else return res.status(400).json({ error: 'إجراء غير معروف' });
+    res.json({ success: true, data });
+  } catch (err) { res.status(err.status || err.statusCode || 500).json({ error: err.message }); }
 });
 // تسخين: بعد الإقلاع بـ20 ثانية ثم كل دقيقتين — واحداً واحداً (السيرفر بمعالج واحد).
 async function warmCondViews() {

@@ -158,6 +158,8 @@ function toConditionRow(s, provinceOf, rep) {
       rep,
       itemId:    s.itemId ?? null,
       sciCompanyId: s.item?.scientificCompanyId ?? null,
+      // أزواج حسمها المراجِع «ليست مكررة» (lib/dupKeep.js)
+      ...(Array.isArray(raw.dupKeep) && raw.dupKeep.length ? { dupKeep: raw.dupKeep } : {}),
     };
 }
 

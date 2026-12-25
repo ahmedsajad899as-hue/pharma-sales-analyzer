@@ -9,12 +9,13 @@
 
 import { Fragment, memo, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { AutoText, ComboCell, type ComboOpt } from './ComboCell';
+import DuplicateReviewModal, { resolveDuplicates, type DupPair } from './DuplicateReviewModal';
 
 /** الطلبية المطابقة بأعمدة الجدول نفسها — تُعرض تحت الصف المشتبه للمقارنة. */
 type CompareLine = {
   id: number; date: string; invoice: string; pharmacy: string; area: string; province?: string; warehouse: string;
   item: string; company: string; rep: string; quantity: number; bonus: number; unitPrice: number; total: number;
-  source: string; transit?: boolean; currency?: string;
+  source: string; transit?: boolean; currency?: string; foreign?: boolean;
 };
 type Row = {
   id: number; date: string; invoice: string; pharmacy: string; area: string; warehouse: string;
@@ -33,16 +34,19 @@ type Row = {
     level: 'duplicate' | 'possible'; fileName: string; invoiceNumber?: string; date?: string;
     pharmacy?: string; warehouse?: string; rep?: string; sameQty: boolean; mercatoQty: number; reasons: string[];
     itemCount?: number; line?: CompareLine | null;
+    keep?: DupPair;
   };
   /** اشتباه تكرار بين صف بوت/فاتورة وطلبية ترانزيت (flagConditionTransitDups في الخادم) — على الطرفين */
   transitMatch?: {
     level: 'duplicate' | 'possible'; reasons: string[]; date: string; warehouse: string; pharmacy: string;
     quantity: number; total: number; otherId: number; source?: string; other?: CompareLine;
+    keep?: DupPair;
   };
   /** نفس الطلبية محفوظة مرتين داخل الملف (flagConditionSelfDups في الخادم) — على الطرفين */
   selfDup?: {
     level: 'duplicate' | 'possible'; reasons: string[]; date: string; warehouse: string; pharmacy: string;
     quantity: number; invoice?: string; otherId: number; source?: string; other?: CompareLine;
+    keep?: DupPair;
   };
 };
 /** team: شركة المندوب أو «مسوقين الكرخ/الرصافة» (attachConditionTeams في الخادم) */
@@ -121,13 +125,13 @@ const mercatoTitle = (r: Row) => {
     + (m.sameQty ? '' : ` (كمية ميركاتو ${m.mercatoQty})`);
 };
 /** أقسام المقارنة تحت الصف: ترانزيت و/أو ميركاتو (قد يُعلَّم الصف بالاثنين). */
-type CompareSection = { key: string; color: string; bg: string; caption: string; line?: CompareLine | null };
+type CompareSection = { key: string; color: string; bg: string; caption: string; line?: CompareLine | null; keep?: DupPair };
 function compareSections(r: Row): CompareSection[] {
   const out: CompareSection[] = [];
   const t = r.transitMatch;
   if (t) {
     out.push({
-      key: 'transit', color: '#9a3412', bg: '#fff7ed', line: t.other,
+      key: 'transit', color: '#9a3412', bg: '#fff7ed', line: t.other, keep: t.keep,
       caption: `⚠️ ${t.level === 'duplicate' ? 'مشتبه تكراره' : 'ربما مكرر'} مع ${r.transit ? `صف ${t.source || 'اللكوديشن'}` : 'طلبية ترانزيت'}: `
         + [t.date, t.pharmacy, t.warehouse].filter(Boolean).join(' · ') + ` — ${t.reasons.join('، ')}`,
     });
@@ -135,7 +139,7 @@ function compareSections(r: Row): CompareSection[] {
   const d = r.selfDup;
   if (d) {
     out.push({
-      key: 'self', color: '#b91c1c', bg: '#fef2f2', line: d.other,
+      key: 'self', color: '#b91c1c', bg: '#fef2f2', line: d.other, keep: d.keep,
       caption: `⚠️ ${d.level === 'duplicate' ? 'مكرر داخل الملف' : 'ربما مكرر داخل الملف'} مع صف آخر: `
         + [d.date, d.pharmacy, d.warehouse, d.source].filter(Boolean).join(' · ') + ` — ${d.reasons.join('، ')}`,
     });
@@ -144,7 +148,7 @@ function compareSections(r: Row): CompareSection[] {
   if (m) {
     const danger = m.level === 'duplicate';
     out.push({
-      key: 'mercato', color: danger ? 'var(--c-danger)' : '#92400e', bg: danger ? 'var(--c-danger-bg)' : '#fffbeb', line: m.line,
+      key: 'mercato', color: danger ? 'var(--c-danger)' : '#92400e', bg: danger ? 'var(--c-danger-bg)' : '#fffbeb', line: m.line, keep: m.keep,
       caption: `🏬 ${danger ? 'محسوب أصلاً في مبيع ميركاتو' : 'ربما محسوب في ميركاتو'} «${m.fileName}»: `
         + [m.invoiceNumber && `طلبية ${m.invoiceNumber}`, m.date, m.pharmacy, m.warehouse].filter(Boolean).join(' · ')
         + ` — ${m.reasons.join('، ')}`
@@ -256,6 +260,8 @@ type RowActions = {
   save: (r: Row, key: string, v: string) => void;
   del: (r: Row) => void;
   toggle: (id: number) => void;
+  /** حسم اشتباه التكرار: مسح صف اللكوديشن saleId مقابل otherId، أو إبقاء الاثنين. */
+  resolve: (action: 'delete' | 'keep', pair: DupPair) => void;
   /** تركيز خانة («id:col») ← يُركَّب محرّرها؛ مغادرتها ← تعود نصّاً. */
   enter: (cellKey: string) => void;
   leave: (cellKey: string) => void;
@@ -407,6 +413,28 @@ const SheetRow = memo(function SheetRow({ r, cols, template, sheetRep, canEdit, 
                 {canEdit && <div />}
               </div>
             )}
+            {canEdit && sec.keep && !sec.keep.readOnly && (() => {
+              const k = sec.keep;
+              const redBtn: CSSProperties = { border: '1px solid var(--c-danger-border)', background: 'var(--c-danger-bg)', color: 'var(--c-danger)', borderRadius: 7, padding: '4px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer' };
+              // داخل الملف نفسه يمكن مسح أي من الصفين؛ وإلا يُمسح صف اللكوديشن وحده.
+              const self = k.kind === 'self';
+              return (
+                <div style={{ background: sec.bg, borderTop: ROW_SEP, padding: '6px 8px', display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  {self ? (
+                    <>
+                      {!r.foreign && <button style={redBtn} onClick={() => act.resolve('delete', { kind: 'self', saleId: r.id, otherId: r.selfDup!.otherId })}>🗑️ مسح الصف الأعلى</button>}
+                      {!l?.foreign && <button style={redBtn} onClick={() => act.resolve('delete', { kind: 'self', saleId: r.selfDup!.otherId, otherId: r.id })}>🗑️ مسح الصف الثاني</button>}
+                    </>
+                  ) : (
+                    <button style={redBtn} onClick={() => act.resolve('delete', k)}>🗑️ مسح المكرر ({(r.transit ? r.transitMatch?.source : r.source) || 'صف اللكوديشن'})</button>
+                  )}
+                  <button onClick={() => act.resolve('keep', k)}
+                    style={{ border: '1px solid var(--c-success-border)', background: 'var(--c-success-bg)', color: 'var(--c-success)', borderRadius: 7, padding: '4px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
+                    ✓ ليست مكررة — إبقاء
+                  </button>
+                </div>
+              );
+            })()}
           </Fragment>
         );
       })}
@@ -469,6 +497,8 @@ export default function ConditionFileModal({ fileId, fileName, currency, token, 
   const [transitOnly, setTransitOnly] = useState(false);
   // «مكرر داخل الملف فقط» — نفس الطلبية محفوظة مرتين (flagConditionSelfDups)
   const [selfOnly, setSelfOnly] = useState(false);
+  // نافذة «الطلبيات المكررة» (طلبية مقابل طلبية)
+  const [dupOpen, setDupOpen] = useState(false);
   // الصفوف المفتوحة مقارنتها — بالمعرّف كي تبقى مفتوحة بعد إعادة الجلب الصامتة عند حفظ خانة.
   const [compareOpen, setCompareOpen] = useState<Set<number>>(() => new Set());
   const toggleCompare = (id: number) => setCompareOpen(cur => {
@@ -757,13 +787,29 @@ ${row.item} — ${row.pharmacy || ''}`)) return;
     } catch (e: any) { setError(e.message); }
   };
 
+  const resolvePair = async (action: 'delete' | 'keep', pair: DupPair) => {
+    if (action === 'delete' && !window.confirm('مسح الصف المكرر نهائياً؟ تبقى الطلبية المقابلة وحدها.')) return;
+    setError('');
+    try {
+      await resolveDuplicates(fileId, token, action, [pair]);
+      if (action === 'delete') removeLocal(pair.saleId);
+      else {
+        const field = pair.kind === 'transit' ? 'transitMatch' : pair.kind === 'self' ? 'selfDup' : 'mercatoMatch';
+        patchLocal(pair.saleId, { [field]: undefined });
+        if (pair.kind !== 'mercato') patchLocal(pair.otherId, { [field]: undefined });
+      }
+    } catch (e: any) { setError(e.message); }
+    scheduleRefresh();
+  };
+
   // دوال الصفوف عبر مرجع ثابت — كي لا تكسر تذكير SheetRow بدوال جديدة في كل رسم.
-  const actRef = useRef({ saveCell, deleteRow, toggleCompare });
-  actRef.current = { saveCell, deleteRow, toggleCompare };
+  const actRef = useRef({ saveCell, deleteRow, toggleCompare, resolvePair });
+  actRef.current = { saveCell, deleteRow, toggleCompare, resolvePair };
   const act = useMemo<RowActions>(() => ({
     save: (r, k, v) => { void actRef.current.saveCell(r, k, v); },
     del: r => { void actRef.current.deleteRow(r); },
     toggle: id => actRef.current.toggleCompare(id),
+    resolve: (a, p) => { void actRef.current.resolvePair(a, p); },
     enter: key => setEditing(key),
     leave: key => setEditing(cur => (cur === key ? null : cur)),
   }), []);
@@ -864,6 +910,18 @@ ${row.item} — ${row.pharmacy || ''}`)) return;
             <button onClick={() => setSelfOnly(v => !v)} style={{ border: '1px solid #fca5a5', background: selfOnly ? '#dc2626' : '#fff', color: selfOnly ? '#fff' : '#b91c1c', borderRadius: 6, padding: '3px 10px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
               {selfOnly ? 'عرض الكل' : 'عرضها فقط'}
             </button>
+          </div>
+        )}
+        {!loading && canEdit && (transitDup.pairs > 0 || selfDup.rows > 0 || mercatoDup.rows > 0) && (
+          <button onClick={() => setDupOpen(true)}
+            style={{ alignSelf: 'flex-start', flexShrink: 0, marginBottom: 8, border: 'none', background: '#ea580c', color: '#fff', borderRadius: 8, padding: '6px 14px', fontSize: 12.5, fontWeight: 700, cursor: 'pointer' }}>
+            ⚠️ مراجعة الطلبيات المكررة (مسح / إبقاء)
+          </button>
+        )}
+        {dupOpen && (
+          <div onClick={e => e.stopPropagation()}>
+            <DuplicateReviewModal files={[{ id: fileId, name: fileName, currency }]} token={token} initialMonth={shownMonth}
+              onClose={() => setDupOpen(false)} onChanged={scheduleRefresh} />
           </div>
         )}
         {loading ? (

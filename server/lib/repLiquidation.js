@@ -10,6 +10,7 @@
 import { normalizeArabic, normalizeItemKey } from './itemResolver.js';
 import { areSimilar } from './fuzzyMatch.js';
 import { CONDITION_VARIANT } from './saleFingerprint.js';
+import { isKept, dupSig } from './dupKeep.js';
 import { matchHelpers } from './manualDuplicateCheck.js';
 
 const DAY = 86400000;
@@ -80,6 +81,9 @@ const sameQuantity = (line, qty) => {
 
 /** فرق الأيام إن كان سطر ميركاتو طلبية المندوب نفسها، وإلا null. */
 function matchGap(s, l, m, windowDays) {
+  // المراجِع أكّد أنهما طلبيتان («ليست مكررة») ⇒ تُحسبان معاً.
+  if (l.line.dupKeep?.length && isKept(l.line.dupKeep, 'mercato', m.row.id,
+    dupSig({ invoice: m.invoice, day: m.day, pharmacy: m.pharmacy, itemKey: normalizeItemKey(m.row.item?.name ?? ''), qty: m.qty }))) return null;
   const invoiceSame = Boolean(s.invoice && s.invoice === m.invoice);
   if (!invoiceSame && matchHelpers.namesMatch(s.pharmacy, m.pharmacy) !== true) return null;
   // مذخر مختلف أو منطقة مختلفة = طلبية أو صيدلية أخرى بالاسم نفسه. الطرف الفارغ لا يمنع.
@@ -148,7 +152,7 @@ function conditionRowAsSale(row, id) {
     warehouseName: raw.warehouse ?? raw['اسم المذخر'],
     areaName: row.area?.name,
     invoiceNumber: raw.invoiceNumber ?? raw['رقم طلبية المذخر'] ?? raw['رقم الفاتورة'],
-    lines: [{ id, itemId: row.itemId ?? null, itemName: row.item?.name ?? '', quantity: Math.abs(Number(row.quantity) || 0), bonusQty: raw.bonus ?? raw['كمية البونص'] }],
+    lines: [{ id, itemId: row.itemId ?? null, itemName: row.item?.name ?? '', quantity: Math.abs(Number(row.quantity) || 0), bonusQty: raw.bonus ?? raw['كمية البونص'], dupKeep: raw.dupKeep }],
   };
 }
 

@@ -24,6 +24,7 @@ import { normalizeArabic, normalizeAreaName, normalizeItemKey, loadResolutionCon
 import { similarity, areSimilar } from './fuzzyMatch.js';
 import { UNDATED_CUTOFF } from './salesMonths.js';
 import { CONDITION_VARIANT } from './saleFingerprint.js';
+import { isKept, dupSig } from './dupKeep.js';
 import { cleanPharmacyName, parseExcelDate } from '../modules/sales/sales.service.js';
 
 const DAY = 86400000;
@@ -407,7 +408,9 @@ export function flagConditionSelfDups(sheets) {
     for (const copy of a.copies) {
       if (copy.selfDup && copy.selfDup.level === 'duplicate') continue;
       copy.selfDup = { level, reasons, otherId: b.r.id, date: b.r.date, warehouse: b.r.warehouse, pharmacy: b.r.pharmacy,
-        quantity: b.r.quantity, invoice: b.r.invoice, source: b.r.source, other: compareView(b.r, b.r.rep) };
+        quantity: b.r.quantity, invoice: b.r.invoice, source: b.r.source, other: compareView(b.r, b.r.rep),
+        // القرار يُحفظ على صف هذا الملف (الصف الأجنبي للقراءة فقط).
+        keep: a.r.foreign ? { saleId: b.r.id, kind: 'self', otherId: a.r.id, sig: '', readOnly: Boolean(b.r.foreign) } : { saleId: a.r.id, kind: 'self', otherId: b.r.id, sig: '' } };
     }
   };
   for (const list of groups.values()) {
@@ -418,6 +421,7 @@ export function flagConditionSelfDups(sheets) {
       const sameItem = (a.itemId && b.itemId && a.itemId === b.itemId)
         || (a.itemKey && a.itemKey === b.itemKey) || (a.itemKey && b.itemKey && areSimilar(a.itemKey, b.itemKey));
       if (!sameItem) continue;
+      if (isKept(a.r.dupKeep, 'self', b.r.id) || isKept(b.r.dupKeep, 'self', a.r.id)) continue;
       const gap = a.day != null && b.day != null ? Math.abs(b.day - a.day) / DAY : null;
       if (gap != null && gap > 3) continue;
       const wh = namesMatch(a.wh, b.wh, 0.85);
@@ -548,6 +552,9 @@ export async function flagConditionRowsInMercato(sheets, ownerId) {
     if (o.invoice) { if (!byInv.has(o.invoice)) byInv.set(o.invoice, []); byInv.get(o.invoice).push(o); }
   }
 
+  const mercatoSig = (o, it) => dupSig({ invoice: o.invoice, day: o.day, pharmacy: o.pharmacy, itemKey: normalizeItemKey(it.name), qty: it.qty });
+  const keptPair = (inc, ex, i, p) => isKept(byId.get(inc.items[i].index)?.dupKeep, 'mercato', p.ex.saleId, mercatoSig(ex, p.ex));
+
   const matches = [];
   for (const inc of incoming) {
     const cands = new Set(inc.invoice ? byInv.get(inc.invoice) || [] : []);
@@ -555,6 +562,8 @@ export async function flagConditionRowsInMercato(sheets, ownerId) {
     let best = null;
     for (const ex of cands) {
       const c = compareOrder(inc, ex);
+      // طلبية حسم المراجِع أنها ليست مكررة — لا تحجب مرشّحاً آخر.
+      if (c?.pairs.size && [...c.pairs].every(([i, p]) => keptPair(inc, ex, i, p))) continue;
       if (c && (!best || c.score > best.c.score)) best = { c, ex };
     }
     if (!best) continue;
@@ -562,8 +571,9 @@ export async function flagConditionRowsInMercato(sheets, ownerId) {
     const match = { ...describeMatch(ex), level: c.level === 'possible' ? 'possible' : 'duplicate', reasons: c.reasons };
     for (const [i, p] of c.pairs) {
       const row = byId.get(inc.items[i].index);
-      if (!row || row.mercatoMatch) continue;
-      row.mercatoMatch = { ...match, sameQty: p.sameQty, mercatoQty: p.ex.qty, saleId: p.ex.saleId };
+      if (!row || row.mercatoMatch || keptPair(inc, ex, i, p)) continue;
+      row.mercatoMatch = { ...match, sameQty: p.sameQty, mercatoQty: p.ex.qty, saleId: p.ex.saleId,
+        keep: { saleId: row.id, kind: 'mercato', otherId: p.ex.saleId, sig: mercatoSig(ex, p.ex), readOnly: Boolean(row.foreign) } };
       matches.push(row.mercatoMatch);
     }
   }
@@ -575,6 +585,7 @@ const compareView = (r, rep) => ({
   id: r.id, date: r.date, invoice: r.invoice, pharmacy: r.pharmacy, area: r.area, province: r.province,
   warehouse: r.warehouse, item: r.item, company: r.company, rep: rep || '', quantity: r.quantity,
   bonus: r.bonus, unitPrice: r.unitPrice, total: r.total, source: r.source, transit: Boolean(r.transit),
+  ...(r.foreign ? { foreign: true } : {}),
 });
 
 /**
@@ -602,6 +613,7 @@ export function flagConditionTransitDups(sheets) {
     qty: Math.abs(Number(r.quantity) || 0), pharm: pharmKey(r.pharmacy), wh: whKey(r.warehouse), day: dayOf(r.date || null),
   });
   const transits = [...transitById.values()].map(copies => prep(copies[0]));
+  const sigOf = (t) => dupSig({ day: t.day, pharmacy: t.pharm, itemKey: t.itemKey, qty: t.qty });
   const used = new Set();
   let flagged = 0;
   const conds = [...cond.values()].map(prep).sort((a, b) => (a.day ?? 0) - (b.day ?? 0));
@@ -614,6 +626,7 @@ export function flagConditionTransitDups(sheets) {
       if (!sameItem || namesMatch(c.pharm, t.pharm) !== true) continue;
       const wh = namesMatch(c.wh, t.wh, 0.85);
       if (wh === false) continue;
+      if (isKept(c.r.dupKeep, 'transit', t.r.id, sigOf(t))) continue;
       // الترانزيت أقدم عادةً: من 10 أيام قبل صف الكوديشن حتى يوم بعده.
       const gap = c.day != null && t.day != null ? (c.day - t.day) / DAY : null;
       if (gap != null && (gap < -1 || gap > 10)) continue;
@@ -630,9 +643,10 @@ export function flagConditionTransitDups(sheets) {
     // `other` = الطرف الآخر كاملاً ليُعرض تحت الصف؛ الترانزيت قد يُنسب لعدة مندوبين (نسخة لكل واحد).
     const copies = transitById.get(t.id);
     const transitReps = [...new Set(copies.map(x => x.rep).filter(Boolean))].join('، ');
-    c.r.transitMatch = { level: best.level, reasons, date: t.date, warehouse: t.warehouse, pharmacy: t.pharmacy, quantity: t.quantity, total: t.total, otherId: t.id, other: compareView(t, transitReps) };
+    const keep = { saleId: c.r.id, kind: 'transit', otherId: t.id, sig: sigOf(best.t), readOnly: Boolean(c.r.foreign) };
+    c.r.transitMatch = { keep, level: best.level, reasons, date: t.date, warehouse: t.warehouse, pharmacy: t.pharmacy, quantity: t.quantity, total: t.total, otherId: t.id, other: compareView(t, transitReps) };
     for (const copy of copies) {
-      copy.transitMatch = { level: best.level, reasons, date: c.r.date, warehouse: c.r.warehouse, pharmacy: c.r.pharmacy, quantity: c.r.quantity, total: c.r.total, otherId: c.r.id, source: c.r.source, other: compareView(c.r, c.r.rep) };
+      copy.transitMatch = { keep, level: best.level, reasons, date: c.r.date, warehouse: c.r.warehouse, pharmacy: c.r.pharmacy, quantity: c.r.quantity, total: c.r.total, otherId: c.r.id, source: c.r.source, other: compareView(c.r, c.r.rep) };
     }
     flagged++;
   }

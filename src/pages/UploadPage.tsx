@@ -9,6 +9,7 @@ import WarehouseGapImportModal from '../components/WarehouseGapImportModal';
 import RepNameMatchModal from '../components/RepNameMatchModal';
 import CumulativeAuditModal from '../components/CumulativeAuditModal';
 import ConditionFileModal from '../components/ConditionFileModal';
+import { DuplicateReviewCard } from '../components/DuplicateReviewModal';
 import SmartUploadModal, { type SmartUploadResult } from '../components/SmartUploadModal';
 import SalesFolderPanel from '../components/SalesFolderPanel';
 import { useAuth } from '../context/AuthContext';
@@ -1447,6 +1448,10 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
           </div>}
         </div>
       )}
+
+      {/* ── الطلبيات المكررة (ترانزيت / بوت / ميركاتو) — العدد وقرار المسح أو الإبقاء ── */}
+      <DuplicateReviewCard token={token} style={CARD}
+        files={files.filter(isConditionFile).map(f => ({ id: f.id, name: f.originalName, currency: (f.currencyMode ?? f.detectedCurrency) === 'USD' ? 'USD' : 'IQD' }))} />
 
       {/* ── Add manual / invoice-image sales ─────────────────── */}
       {hasFeature('manual_sales_entry') && (
