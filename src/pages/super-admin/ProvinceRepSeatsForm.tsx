@@ -30,6 +30,8 @@ const inputStyle = { padding: '7px 10px', border: '1px solid #cbd5e1', borderRad
 function initialPick(seat: ProvSeat, rep: Props['rep'], preset: number | null, seatItemIds: number[]): Pick {
   if (!rep) return { on: seat.managerUserId === preset, all: true, ids: seatItemIds };
   const on = rep.seatManagerIds.includes(seat.managerUserId);
+  // حساب قائم يدخل مقعداً لأول مرة: المقعد المختار بكل ايتمات مديره.
+  if (!on && seat.managerUserId === preset) return { on: true, all: true, ids: seatItemIds };
   const whole = rep.companies.some(c => c.id === seat.companyId && c.allItems);
   const held = new Set(rep.itemIds ?? []);
   const ids = seatItemIds.filter(id => held.has(id));

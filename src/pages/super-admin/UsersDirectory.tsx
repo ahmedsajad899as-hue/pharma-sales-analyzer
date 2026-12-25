@@ -647,11 +647,13 @@ export default function UsersDirectory(props: Props) {
     const currentLeader = t?.leaderUserId != null ? userById.get(t.leaderUserId) : undefined;
     const allowed = users.filter(x => x.officeId === activeOfficeId && x.isActive && !isMarketer(x) && ['team_leader', 'supervisor'].includes(x.role));
     const choices = currentLeader && !allowed.some(x => x.id === currentLeader.id) ? [currentLeader, ...allowed] : allowed;
+    const unseated = users.filter(x => x.officeId === activeOfficeId && unseatedProvinceOf(x)?.id === p.id);
     return <>
       {paneHead(crumb('فرق المحافظات', 'provinces', p.name), `${vacant} شاغر · ${filled} ممتلئ من ${total} مقعد`, siblingNav(provList.map(x => x.id), pid, 'province:'))}
       <ProvinceSeatsPanel<UserRow> key={`${activeOfficeId}-${p.id}`}
         officeId={activeOfficeId} province={p}
         leaderUserId={t?.leaderUserId ?? null} reps={t?.reps ?? []}
+        unseated={unseated.filter(x => x.isActive && x.role === 'scientific_rep').map(x => ({ id: x.id, label: nameOf(x) }))}
         seats={officeSeats} splits={t?.splits ?? []}
         leaderChoices={choices.map(x => ({ id: x.id, label: nameOf(x) }))}
         saving={provSaving} userById={userById}
@@ -661,12 +663,11 @@ export default function UsersDirectory(props: Props) {
         onCreated={props.onReloadStructure}
         token={token} />
       {(() => {
-        const unseated = users.filter(x => x.officeId === activeOfficeId && unseatedProvinceOf(x)?.id === p.id);
         if (!unseated.length) return null;
         return (
           <div style={{ marginTop: 14 }}>
             <div className="ud-section-hint" style={{ color: '#b45309', fontWeight: 700 }}>
-              مندوبون محافظتهم {p.name} في حساباتهم بلا مقعد في الفريق ({unseated.length}) — أضفهم لمقعد شركتهم أعلاه كي تُحسب مبيعاتهم ولكوديشنهم في المحافظة
+              مندوبون محافظتهم {p.name} في حساباتهم بلا مقعد في الفريق ({unseated.length}) — اخترهم من قائمة «أو اختر حساباً موجوداً» في مقعد شركتهم أعلاه كي تُحسب مبيعاتهم ولكوديشنهم في المحافظة
             </div>
             {unseated.map(u => <UserLine key={u.id} u={u} compact opts={{ tag: 'بلا مقعد' }} />)}
           </div>

@@ -34,6 +34,8 @@ interface Props<U> {
   province: { id: number; name: string };
   leaderUserId: number | null;
   reps: ProvTeamRep[];
+  /** مندوبون علميون محافظتهم هذه وبلا مقعد: يُختارون من قائمة المقعد. */
+  unseated: { id: number; label: string }[];
   seats: ProvSeat[];
   splits: ProvSplit[];
   leaderChoices: { id: number; label: string }[];
@@ -70,7 +72,7 @@ function SeatRow({ title, sub, filled, error, tool, children }: { title: string;
   );
 }
 
-export default function ProvinceSeatsPanel<U>({ officeId, province, leaderUserId, reps, seats, splits, leaderChoices, saving, userById, renderUser, userLabel, onSetLeader, onCreated, token }: Props<U>) {
+export default function ProvinceSeatsPanel<U>({ officeId, province, leaderUserId, reps, unseated, seats, splits, leaderChoices, saving, userById, renderUser, userLabel, onSetLeader, onCreated, token }: Props<U>) {
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [notes, setNotes] = useState<string[]>([]);
@@ -95,7 +97,8 @@ export default function ProvinceSeatsPanel<U>({ officeId, province, leaderUserId
   const nameOfRep = (userId: number) => { const u = userById.get(userId); return u ? userLabel(u) : `#${userId}`; };
   const sharedReps = reps.filter(r => r.seatManagerIds.length > 1);
   const seatNames = (r: ProvTeamRep) => seats.filter(s => r.seatManagerIds.includes(s.managerUserId)).map(s => s.companyName).join(' + ');
-  const formRep = form?.repUserId != null ? reps.find(r => r.userId === form.repUserId) ?? null : null;
+  const formRep = form?.repUserId != null ? reps.find(r => r.userId === form.repUserId)
+    ?? (unseated.some(x => x.id === form.repUserId) ? { userId: form.repUserId, companies: [], seatManagerIds: [] } : null) : null;
 
   const leader = leaderUserId != null ? userById.get(leaderUserId) : undefined;
   const occupantsOf = (s: ProvSeat) => reps.filter(r => r.seatManagerIds.includes(s.managerUserId));
@@ -197,6 +200,13 @@ export default function ProvinceSeatsPanel<U>({ officeId, province, leaderUserId
                 <button type="button" className="ud-seat-link" onClick={() => setForm({ repUserId: null, presetManagerId: s.managerUserId })}>+ مندوب آخر لهذه الشركة</button>
                 {occupants.length === 1 && occupants[0].seatManagerIds.length === 1 && seats.length > 1 && (
                   <button type="button" className="ud-seat-link" style={{ marginInlineStart: 12 }} onClick={() => setForm({ repUserId: occupants[0].userId, presetManagerId: null, share: true })}>⇄ تحويله لمندوب مشترك</button>
+                )}
+                {unseated.length > 0 && (
+                  <select value="" disabled={busy} aria-label={`اختيار حساب موجود لمقعد ${s.companyName}`} style={{ display: 'block', marginTop: 6 }}
+                    onChange={e => { if (e.target.value) setForm({ repUserId: Number(e.target.value), presetManagerId: s.managerUserId }); }}>
+                    <option value="">— أو اختر حساباً موجوداً —</option>
+                    {unseated.map(x => <option key={x.id} value={x.id}>{x.label}</option>)}
+                  </select>
                 )}
               </>}>
               {occupants.length === 0 && nameInput(key, `اسم مندوب ${s.companyName}`)}

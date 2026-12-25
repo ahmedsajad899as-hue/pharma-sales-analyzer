@@ -198,6 +198,29 @@ async function resolveChosenSeats(rawSeats, officeSeats) {
   return chosen;
 }
 
+/**
+ * حساب قائم يجوز وضعه في مقعد: من الفريق أصلاً، أو مندوب علمي محافظته هذه وبقي بلا مقعد
+ * (autoEnrollRep يتخطّاه بصمت حين تتقاطع ايتماته مع مندوب آخر في الفريق).
+ */
+async function assertSeatableRep(repUserId, officeId, provinceId) {
+  const inTeam = await prisma.provinceRepAssignment.count({
+    where: { repUserId, isActive: true, team: { officeId, provinceId, isActive: true } },
+  });
+  if (inTeam) return;
+  const u = await prisma.user.findUnique({
+    where: { id: repUserId },
+    select: {
+      officeId: true, role: true, isActive: true,
+      linkedRep: { select: { repKind: true } },
+      provinceAssignments: { where: { provinceId }, select: { provinceId: true } },
+    },
+  });
+  if (!u || u.officeId !== officeId) throw seatError('الحساب غير موجود في هذا المكتب');
+  if (!u.isActive) throw seatError('الحساب معطّل — فعّله أولاً');
+  if (u.role !== 'scientific_rep' || u.linkedRep?.repKind === PHARMACY_KIND) throw seatError('مقاعد المحافظة للمندوبين العلميين فقط');
+  if (!u.provinceAssignments.length) throw seatError('هذه المحافظة غير معيّنة لحساب المندوب');
+}
+
 // body: { officeId, provinceId, name?|repUserId?, seats:[{managerUserId, itemIds?:number[]}] }
 export async function saveProvinceRepSeats(req, res, next) {
   try {
@@ -216,11 +239,10 @@ export async function saveProvinceRepSeats(req, res, next) {
     if (plan.unknownItemIds.length) throw seatError('بعض الايتمات المختارة لا تتبع مدير الشركة المحدد');
     if (!plan.assignments.length) throw seatError('الايتمات المختارة غير مرتبطة بشركة في هذا المكتب');
 
-    const team = await activeTeam(officeId, provinceId) ?? await provinceTeamsService.createTeam(asOffice, { provinceId });
     const repUserId = req.body?.repUserId ? parseInt(req.body.repUserId) : null;
+    if (repUserId) await assertSeatableRep(repUserId, officeId, provinceId);
+    const team = await activeTeam(officeId, provinceId) ?? await provinceTeamsService.createTeam(asOffice, { provinceId });
     if (repUserId) {
-      const inTeam = await prisma.provinceRepAssignment.count({ where: { teamId: team.id, repUserId, isActive: true } });
-      if (!inTeam) throw seatError('هذا المندوب ليس في فريق هذه المحافظة');
       await applyRepSeats({ userId: repUserId, chosen, plan, officeSeats, team, asOffice, provinceId });
       return res.json({ success: true, userId: repUserId });
     }
