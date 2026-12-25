@@ -114,6 +114,19 @@ router.post('/sales/check-duplicates', checkDuplicates);
  * الأشهر الموجودة داخل الملفات المفعّلة — لشرائح اختيار الشهر في شاشات التحليل.
  */
 router.get('/sales/months', getSalesMonths);
+
+/** أسماء مناطق جديدة وردت في ملفات هذا المستخدم وتنتظر ربطها بمنطقة موجودة (lib/saleAreaLink.js). */
+const areaLink = (fn) => async (req, res) => {
+  if (!req.user?.id) return res.status(401).json({ success: false, error: 'Unauthorized' });
+  try { res.json({ success: true, data: await fn(await import('../../lib/saleAreaLink.js'), req) }); }
+  catch (e) {
+    if (!e.status) console.error('[area-link]', e);
+    res.status(e.status || 500).json({ success: false, error: e.status ? e.message : 'تعذّر تنفيذ الطلب' });
+  }
+};
+router.get('/sales/pending-areas', areaLink((m, req) => m.listPendingAreas(req.user.id)));
+router.post('/sales/pending-areas/:id/link', areaLink((m, req) => m.linkPendingArea({ id: +req.params.id, areaId: +req.body?.areaId || 0, user: req.user })));
+router.post('/sales/pending-areas/undo/:logId', areaLink((m, req) => m.undoOwnLink(+req.params.logId, req.user)));
 router.get('/sales/date-range', getSalesDateRange); // ?fileIds=&month= — أول/آخر يوم مرفوع
 
 /**

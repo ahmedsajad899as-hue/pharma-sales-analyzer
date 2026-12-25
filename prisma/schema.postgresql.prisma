@@ -307,6 +307,26 @@ model AreaAlias {
   @@map("area_aliases")
 }
 
+// اسم منطقة غير معروف ورد في ملف مبيعات وينتظر أن يربطه رافع الملف بمنطقة موجودة
+// (server/lib/saleAreaLink.js). token = بصمة الاسم + المحافظة، وهي نفسها في Sale.rawData._areaPending.
+model PendingSaleArea {
+  id         Int       @id @default(autoincrement())
+  userId     Int
+  fileId     Int
+  token      String
+  name       String
+  nameKey    String
+  provinceId Int?
+  holdAreaId Int
+  areaId     Int?
+  createdAt  DateTime  @default(now())
+  resolvedAt DateTime?
+
+  @@unique([userId, fileId, token])
+  @@index([token])
+  @@map("pending_sale_areas")
+}
+
 // كل دمج منطقتين مع لقطة تكفي للتراجع عنه (server/lib/mergeAreas.js).
 // بلا مفاتيح أجنبية عمداً: المنطقة الممتصّة محذوفة، والباقية قد تُحذف لاحقاً.
 model AreaMergeLog {

@@ -17,6 +17,14 @@ import {
 } from './sales.repository.js';
 import { COLUMN_ALIASES, isManualInvoiceSource } from './sales.service.js';
 
+/** منطقة موجودة لصف يُحرَّر — المحرّر لا يُنشئ مناطق (2026-12-25). */
+async function existingArea(value, userId) {
+  const name = String(value ?? '').trim();
+  const area = await findOrCreateArea(name || 'غير محدد', userId, null, { create: !name });
+  if (!area) throw new Error(`المنطقة «${name}» غير موجودة — اكتب اسم منطقة موجودة`);
+  return area;
+}
+
 const CORE_FIELDS = new Set([
   'repName', 'areaName', 'itemName', 'customerName',
   'quantity', 'totalValue', 'saleDate', 'recordType',
@@ -579,7 +587,7 @@ export async function saveFileRows(req, res) {
             if (field === 'repName') {
               data.representativeId = (await resolveRep(value, userId)).id;
             } else if (field === 'areaName') {
-              data.areaId = (await findOrCreateArea(String(value ?? '').trim() || 'غير محدد', userId)).id;
+              data.areaId = (await existingArea(value, userId)).id;
             } else if (field === 'itemName') {
               data.itemId = (await findOrCreateItem(String(value ?? '').trim() || 'غير محدد', userId)).id;
             } else if (field === 'customerName') {
@@ -676,7 +684,7 @@ export async function saveFileRows(req, res) {
       try {
         const [rep, area, item] = await Promise.all([
           resolveRep(nr.repName, userId),
-          findOrCreateArea(String(nr.areaName ?? '').trim() || 'غير محدد', userId),
+          existingArea(nr.areaName, userId),
           findOrCreateItem(String(nr.itemName ?? '').trim() || 'غير محدد', userId),
         ]);
         const custName = String(nr.customerName ?? '').trim();

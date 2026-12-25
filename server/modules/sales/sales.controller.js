@@ -338,6 +338,7 @@ export async function addManualSales(req, res, next) {
         rows:       ownerRows,
         target:     tgt,
         userId:     ownerId,
+        actorId:    reviewerId,
         uploadedBy: req.user?.username || null,
         // قرارات التوحيد تُحفَظ مرة واحدة (قواعد بنطاق الشركة لا الحساب).
         rememberItems: firstPart && Array.isArray(rememberItems) ? rememberItems : [],
@@ -382,6 +383,7 @@ export async function addManualSales(req, res, next) {
       skippedCount:    results.reduce((s, r) => s + (r.skippedCount || 0), 0),
       rememberedCount: results.reduce((s, r) => s + (r.rememberedCount || 0), 0),
       unknownItems:    results.flatMap(r => r.unknownItems || []),
+      newAreaCount:    results.reduce((s, r) => s + (r.newAreaCount || 0), 0),
       // الملف الذي يراه المراجِع: ملفه هو إن وُجد، وإلا الأول (مُشارَك معه أعلاه).
       uploadedFile:    (results.find((_, i) => [...partitions.keys()][i] === reviewerId) || first).uploadedFile,
     };

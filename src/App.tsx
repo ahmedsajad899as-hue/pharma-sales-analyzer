@@ -6,6 +6,7 @@ import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import Sidebar from './components/layout/Sidebar';
 import LoginPage from './pages/LoginPage';
 import RepNameMatchModal from './components/RepNameMatchModal';
+import AreaLinkPrompt, { checkNewAreas } from './components/AreaLinkPrompt';
 import SalesFolderWatcher from './components/SalesFolderWatcher';
 import type { FolderUploadResult } from './lib/salesFolder';
 import { Icon } from './config/icons';
@@ -729,6 +730,7 @@ function AppInner() {
     if (!activeFileIdsNowRef.current.includes(r.fileId)) toggleFileActive(r.fileId);
     window.dispatchEvent(new CustomEvent('report-data-changed'));
     window.dispatchEvent(new CustomEvent('sales-files-changed'));
+    checkNewAreas();
     if (r.sourceSystem === 'mercato' && token) {
       fetch(`/api/scientific-reps/rep-names/check?fileIds=${r.fileId}`, { headers: { Authorization: `Bearer ${token}` } })
         .then(res => res.json())
@@ -843,6 +845,7 @@ function AppInner() {
       {token && user?.id != null && hasFeature('sales_folder_link') && (
         <SalesFolderWatcher userId={user.id} token={token} onUploaded={onFolderUploaded} />
       )}
+      {token && <AreaLinkPrompt token={token} />}
       {mercatoRepNameCheckIds && token && (
         <RepNameMatchModal
           token={token}

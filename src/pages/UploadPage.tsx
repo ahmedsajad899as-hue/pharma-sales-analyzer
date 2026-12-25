@@ -7,6 +7,7 @@ import ManualSalesModal, { type PendingOrderDetail } from '../components/ManualS
 import ViberImportPanel from '../components/rep-orders/ViberImportPanel';
 import WarehouseGapImportModal from '../components/WarehouseGapImportModal';
 import RepNameMatchModal from '../components/RepNameMatchModal';
+import { AreaLinkBanner, checkNewAreas } from '../components/AreaLinkPrompt';
 import CumulativeAuditModal from '../components/CumulativeAuditModal';
 import ConditionFileModal from '../components/ConditionFileModal';
 import { DuplicateReviewCard } from '../components/DuplicateReviewModal';
@@ -161,6 +162,7 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
       // No auto-activation — the user must activate a file manually
     } catch { /* ignore */ }
     finally { setFilesLoading(false); }
+    checkNewAreas(); // كل حفظ مبيعات ينتهي هنا
   }, [token]); // removed activeFileIds & onFileActivated — refs keep them up-to-date without re-triggering
 
   useEffect(() => { loadFiles(); }, [loadFiles]);
@@ -1248,6 +1250,8 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
           </>
         )}
       </div>
+
+      <AreaLinkBanner />
 
       {smartFiles !== null && (
         <SmartUploadModal token={token} initialFiles={smartFiles} onClose={() => setSmartFiles(null)} onUploaded={onSmartUploaded} />

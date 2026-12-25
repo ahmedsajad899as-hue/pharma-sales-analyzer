@@ -7,6 +7,7 @@
 //   keep      منطقة صحيحة كما هي ⇒ معتمدة، وتخرج من المراجعة
 //   province  تحديد محافظتها      fold  طيّها تحت منطقة باسم محافظتها
 //   general   إعادتها نصّاً إلى «المناطق العامة»      delete  حذف الفارغة
+//   link      اسم جديد في ملف مبيعات ربطه رافع الملف (saleAreaLink.js) — هنا التراجع عنه فقط
 // نوع القرار داخل counts.kind — بلا kind = دمج، فلا يلزم عمود جديد.
 // ════════════════════════════════════════════════════════════════════════════
 import prisma from './prisma.js';
@@ -17,6 +18,7 @@ import { syncProvinceUsers } from './areaUnify.js';
 import { findOrCreateProvinceCenter } from './provinceNameCollision.js';
 import { BAGHDAD_PROVINCE } from './pharmacyRep.js';
 import { bumpDataVersion } from './dataVersion.js';
+import { undoLink } from './saleAreaLink.js';
 import { mergeAreaInto, undoAreaMerge, JOINS, JOIN_OWNERS, TX } from './mergeAreas.js';
 
 const FIELDS = ['provinceId', 'subProvinceId', 'provinceConflict', 'parentId', 'needsReview'];
@@ -35,7 +37,7 @@ const writeLog = (db, area, to, kind, counts, snapshot, actor) => db.areaMergeLo
 });
 
 /** منطقة باسم المحافظة تُطوى تحتها مناطقها — تُنشأ إن غابت. */
-async function provinceCenter(province) {
+export async function provinceCenter(province) {
   const areas = await prisma.area.findMany({ select: { id: true, name: true, provinceId: true, needsReview: true }, orderBy: { id: 'asc' } });
   const key = normalizeAreaName(province.name);
   const same = areas.filter(a => normalizeAreaName(a.name) === key);
@@ -210,6 +212,7 @@ export async function undoAreaAction(logId) {
     const claimed = await tx.areaMergeLog.updateMany({ where: { id: logId, undoneAt: null }, data: { undoneAt: new Date() } });
     if (!claimed.count) throw fail('سبق التراجع عن هذا الإجراء', 409);
     if (kind === 'delete' || kind === 'general') await undoRemove(tx, snap);
+    else if (kind === 'link') await undoLink(tx, snap);
     else if (kind !== 'different') await restorePlace(tx, log.fromId, snap);
   }, TX);
   changed('area-action-undo');

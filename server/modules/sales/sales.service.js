@@ -50,6 +50,7 @@ import { UNDATED_SENTINEL } from '../../lib/salesMonths.js';
 import { resolveLedgerScope } from '../../lib/stockLedgerScope.js';
 import { getWarehouses } from '../stock-ledger/stock-ledger.repository.js';
 import { buildWarehouseGapWorkbook, parseWarehouseGapWorkbook } from '../../lib/warehouseGapTemplate.js';
+import { resolveSaleAreas, markHeld, savePendingAreas } from '../../lib/saleAreaLink.js';
 import { syncCommercialsForNewSales } from '../scientific-reps/scientific-reps.service.js';
 import { ExcelRowSchema } from './sales.dto.js';
 import { AppError } from '../../middleware/errorHandler.js';
@@ -586,8 +587,11 @@ async function _finishProcessing({ salesRows, returnsRows, skippedRows, file, up
     .replace(/\s+/g, ' ')
     .trim();
 
+  const areaLabels = new Map(); // الاسم كما كتبه الملف — لسؤال المستخدم عنه
   for (const row of validRows) {
+    const areaText = String(row.area ?? '').trim();
     row.area    = normalizeAr(row.area);
+    if (!areaLabels.has(row.area)) areaLabels.set(row.area, areaText);
     row.item    = normalizeAr(row.item);
     row.repName = normalizeAr(row.repName);
     if (row.customer) row.customer = normalizeAr(row.customer);
@@ -608,8 +612,9 @@ async function _finishProcessing({ salesRows, returnsRows, skippedRows, file, up
     ? await loadResolutionContext({ scientificCompanyIds: sciCompanyIds, userId })
     : null;
 
-  const [areaMap, itemMap, repMap, customerMap, companyMap] = await Promise.all([
-    resolveEntities(uniqueAreas,     name => findOrCreateArea(name, userId, areaProvinceMap[name] ?? null)),
+  // منطقة غير معروفة لا تُنشأ: تُعلَّق ويُسأل عنها رافع الملف (saleAreaLink.js)
+  const [{ areaMap, held: heldAreas }, itemMap, repMap, customerMap, companyMap] = await Promise.all([
+    resolveSaleAreas(uniqueAreas, userId, areaProvinceMap),
     resolveEntities(uniqueItems,     name => findOrCreateItem(name, userId, sciCompanyIds, itemCtx)),
     resolveEntities(uniqueReps,      name => findOrCreateRep(name, userId)),
     resolveEntities(uniqueCustomers, name => findOrCreateCustomer(name, userId)),
@@ -709,7 +714,7 @@ async function _finishProcessing({ salesRows, returnsRows, skippedRows, file, up
     quantity:         r.quantity,
     totalValue:       r.totalValue,
     saleDate:         r.date ?? null,
-    rawData:          r.rawData ?? null,
+    rawData:          markHeld(r.rawData ?? null, heldAreas.get(r.area)),
     customerInfoNorm: r.customerInfoNorm ?? null,
   }));
 
@@ -791,8 +796,9 @@ async function _finishProcessing({ salesRows, returnsRows, skippedRows, file, up
   }
 
   // ── 7. Auto-assign areas & items to each rep ────────────
+  const newAreaCount = await savePendingAreas({ held: heldAreas, fileId: uploadedFile.id, userId, labels: areaLabels });
   const repAreaPairs = [...new Map(
-    validRows.map(r => [`${repMap[r.repName]}-${areaMap[r.area]}`, { representativeId: repMap[r.repName], areaId: areaMap[r.area] }])
+    validRows.filter(r => !heldAreas.has(r.area)).map(r => [`${repMap[r.repName]}-${areaMap[r.area]}`, { representativeId: repMap[r.repName], areaId: areaMap[r.area] }])
   ).values()];
 
   const repItemPairs = [...new Map(
@@ -815,6 +821,7 @@ async function _finishProcessing({ salesRows, returnsRows, skippedRows, file, up
     skipped:        skippedRows,
     normalizations: normalizationLog,
     unknownItems:   tempItemNames,
+    newAreaCount,
     unclearCompanyItems,
     uploadedFile: {
       id:           uploadedFile.id,
@@ -2994,8 +3001,9 @@ export async function resolveMercatoHeaders(target, userId) {
  * @param {object}   opts.target { fileId?: number } | { newFileName?: string, sourceCurrency?: 'IQD'|'USD' }
  * @param {number|null} opts.userId
  * @param {string|null} opts.uploadedBy
+ * @param {number|null} opts.actorId من يُسأل عن المناطق غير المعروفة (userId هو مالك الملف وقد يكون حساب الكروب)
  */
-export async function insertManualSales({ rows, target = {}, userId = null, uploadedBy = null, rememberItems = [], batchName = null }) {
+export async function insertManualSales({ rows, target = {}, userId = null, uploadedBy = null, rememberItems = [], batchName = null, actorId = null }) {
   const normalizeAr = s => String(s ?? '')
     .trim()
     .replace(/[أإآٱ]/g, 'ا')
@@ -3017,6 +3025,7 @@ export async function insertManualSales({ rows, target = {}, userId = null, uplo
   const fileRepIndex = (mercato && repIndexFileId) ? await loadFileRepIndex(repIndexFileId).catch(() => null) : null;
 
   // ── 1. Coerce + validate incoming rows ──
+  const areaLabels = new Map(); // الاسم كما كُتب — لسؤال المستخدم عنه
   const validRows = [];
   for (const r of (Array.isArray(rows) ? rows : [])) {
     const quantity  = Math.abs(Number(r.quantity) || 0);
@@ -3075,6 +3084,7 @@ export async function insertManualSales({ rows, target = {}, userId = null, uplo
     });
 
     const areaNorm = normalizeAr(r.area);
+    if (areaNorm && !areaLabels.has(areaNorm)) areaLabels.set(areaNorm, String(r.area).trim());
     validRows.push({
       itemId:   Number.isInteger(Number(r.itemId)) && Number(r.itemId) > 0 ? Number(r.itemId) : null,
       repName:  normalizeAr(repForRow) || 'غير محدد',
@@ -3146,8 +3156,9 @@ export async function insertManualSales({ rows, target = {}, userId = null, uplo
     ? await loadResolutionContext({ scientificCompanyIds: sciCompanyIds, userId })
     : null;
 
-  const [areaMap, itemMap, repMap, customerMap, companyMap] = await Promise.all([
-    resolveEntities(uniqueAreas,     name => findOrCreateArea(name, userId, areaProvinceMap[name] ?? null)),
+  // منطقة غير معروفة لا تُنشأ: تُعلَّق ويُسأل عنها رافع الملف (saleAreaLink.js)
+  const [{ areaMap, held: heldAreas }, itemMap, repMap, customerMap, companyMap] = await Promise.all([
+    resolveSaleAreas(uniqueAreas, userId, areaProvinceMap),
     resolveEntities(uniqueItems,     name => findOrCreateItem(name, userId, sciCompanyIds, itemCtx)),
     resolveEntities(uniqueReps,      name => findOrCreateRep(name, userId)),
     resolveEntities(uniqueCustomers, name => findOrCreateCustomer(name, userId)),
@@ -3225,7 +3236,7 @@ export async function insertManualSales({ rows, target = {}, userId = null, uplo
     quantity:         r.quantity,
     totalValue:       r.totalValue,
     saleDate:         r.date ?? null,
-    rawData:          r.rawData,
+    rawData:          markHeld(r.rawData, heldAreas.get(r.area)),
   }));
 
   // الإدخال اليدوي/فاتورة الصورة داخل ملف تراكمي يمرّ بنفس بوّابة منع التكرار:
@@ -3251,7 +3262,8 @@ export async function insertManualSales({ rows, target = {}, userId = null, uplo
   }
 
   // ── 7. Auto-assign areas & items to each rep ──
-  const repAreaPairs = [...new Map(validRows.map(r => [`${repMap[r.repName]}-${areaMap[r.area]}`, { representativeId: repMap[r.repName], areaId: areaMap[r.area] }])).values()];
+  const newAreaCount = await savePendingAreas({ held: heldAreas, fileId: uploadedFile.id, userId: actorId ?? userId, labels: areaLabels });
+  const repAreaPairs = [...new Map(validRows.filter(r => !heldAreas.has(r.area)).map(r => [`${repMap[r.repName]}-${areaMap[r.area]}`, { representativeId: repMap[r.repName], areaId: areaMap[r.area] }])).values()];
   const repItemPairs = [...new Map(validRows.map(r => [`${repMap[r.repName]}-${itemIdOf(r)}`, { representativeId: repMap[r.repName], itemId: itemIdOf(r) }])).values()];
   await Promise.all([
     repAreaPairs.length > 0
@@ -3305,6 +3317,7 @@ export async function insertManualSales({ rows, target = {}, userId = null, uplo
     skippedCount: manualSkipped,
     merged,
     unknownItems,
+    newAreaCount,
     rememberedCount,
     // الايتمات المحفوظة — لمشاركة ملف الكوديشن مع من أُسنِدت لهم (طلبيات البوت).
     itemIds: [...new Set(validRows.map(itemIdOf).filter(Boolean))],
@@ -3430,7 +3443,7 @@ export async function moveConditionFileToShared({ fileId, user, dryRun = false }
 
   const res = rows.length
     ? await insertManualSales({
-        rows, userId: ownerId, uploadedBy: user.username || null,
+        rows, userId: ownerId, actorId: user.id ?? null, uploadedBy: user.username || null,
         target: { condition: true, sourceCurrency: file.detectedCurrency || 'IQD' },
         batchName: `منقول من «${file.originalName}» (#${file.id})`,
       })
@@ -3538,7 +3551,8 @@ export async function updateConditionRow({ fileId, saleId, user, fields }) {
   }
   if (has('area')) {
     const name = str('area');
-    const a = await findOrCreateArea(name || 'غير محدد', userId, null);
+    const a = await findOrCreateArea(name || 'غير محدد', userId, null, { create: !name });
+    if (!a) throw new AppError(`المنطقة «${name}» غير موجودة — اختر اسم منطقة موجودة.`, 422, 'BAD_AREA');
     data.areaId = a.id;
     if (h) setRaw(h.area, name);
   }

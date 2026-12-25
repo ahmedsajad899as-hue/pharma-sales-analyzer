@@ -87,13 +87,17 @@ export function saleValueUSD(sale) {
  *
  * @param {string} name
  * @param {number} userId
+ * @param {number|null} provinceId
+ * @param {{create?: boolean}} [opts] create:false ⇒ null لاسم غير معروف بدل إنشائه (المبيعات — saleAreaLink.js)
  */
-export async function findOrCreateArea(name, userId, provinceId = null) {
+export async function findOrCreateArea(name, userId, provinceId = null, { create = true } = {}) {
   // المطابقة نفسها (تام → alias محفوظ → ضبابي بثقة عالية → إنشاء جديد
   // معلَّم للمراجعة) موحّدة الآن في areaResolver.js، يشاركها ensureGlobalArea
   // في surveyDoctors.js. هنا نُبقي فقط ما يخص هذا المسار تحديداً: تعارض
   // المحافظة وربط المستخدم بالمنطقة.
-  let { area } = await resolveAreaByName(name, { provinceId });
+  const hit = await resolveAreaByName(name, { provinceId, create });
+  if (!hit && !create) return null;
+  let { area } = hit;
 
   if (provinceId != null && area.provinceId !== provinceId) {
     if (area.provinceId == null) {

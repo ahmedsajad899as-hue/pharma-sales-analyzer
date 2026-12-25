@@ -11,6 +11,7 @@
     "build": "node scripts/build-frontend.mjs",
     "start": "node server/index.js",
     "test:area-cleanup": "node scripts/test-area-cleanup.mjs",
+    "test:sale-area-link": "node scripts/test-sale-area-link.mjs",
     "test:survey-sync": "node scripts/test-survey-sync.mjs",
     "test:survey-sheet": "node scripts/test-survey-sheet.mjs",
     "test:pharmacy-match": "node scripts/test-pharmacy-match.mjs",

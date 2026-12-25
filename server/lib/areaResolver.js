@@ -72,6 +72,7 @@ function findCompoundChild(areas, norm) {
 // أطول من الدفعة نفسها ولا تُخفي دمجاً/حذفاً جرى في طلب آخر.
 let snapshot = null;
 let inFlight = 0;
+let provinceCache = null; // بعمر اللقطة نفسها
 
 async function loadAreas() {
   if (!snapshot) snapshot = await prisma.area.findMany({ select: AREA_SELECT });
@@ -79,7 +80,15 @@ async function loadAreas() {
 }
 
 /** إلغاء اللقطة يدوياً — يستدعيه أي مسار يعدّل جدول المناطق خارج هذا الملف. */
-export function invalidateAreaSnapshot() { snapshot = null; }
+export function invalidateAreaSnapshot() { snapshot = null; provinceCache = null; }
+
+async function provinceOf(id) {
+  provinceCache ??= new Map((await prisma.province.findMany()).map(p => [p.id, p]));
+  return provinceCache.get(id) ?? null;
+}
+
+/** مفتاح اسم محفوظ لمحافظة بعينها: «حي الشفاء» في بابل غيره في نينوى (saleAreaLink.js). */
+export const provinceAliasKey = (nameKey, province) => `${nameKey} ${normalizeAreaName(province.name)}`;
 
 // ── قفل التسلسل (داخل العملية) ───────────────────────────────────────────────
 // السبب الحقيقي وراء استمرار تكرار المناطق رغم كل ما سبق: المطابقة كانت
@@ -107,7 +116,7 @@ export function resolveAreaByName(rawName, { provinceId = null, create = true } 
   const result = gate.then(run, run);
   // فشل استدعاء واحد يجب ألا يوقف طابور الانتظار خلفه.
   gate = result.then(() => {}, () => {});
-  const release = () => { if (--inFlight === 0) snapshot = null; };
+  const release = () => { if (--inFlight === 0) { snapshot = null; provinceCache = null; } };
   result.then(release, release);
   return result;
 }
@@ -127,7 +136,7 @@ async function resolveAreaByNameSerial(rawName, provinceId = null, create = true
   // المنطقة) والصف المطابق حيّ بمحافظة أخرى (القادسية/الكرخ) ⇒ مركز المحافظة
   // (الديوانية) لا الحيّ — راجع provinceNameCollision.js.
   if (provinceId != null && exact && exact.provinceId != null && exact.provinceId !== provinceId) {
-    const province = await prisma.province.findUnique({ where: { id: provinceId } });
+    const province = await provinceOf(provinceId);
     if (province && provinceNameKeys(province).has(norm)) {
       const center = await findOrCreateProvinceCenter(prisma, province, allAreas);
       if (center) {
@@ -144,7 +153,7 @@ async function resolveAreaByNameSerial(rawName, provinceId = null, create = true
   if (provinceId != null) {
     const inProv = allAreas.filter(a => a.provinceId === provinceId);
     if (inProv.length) {
-      const province = await prisma.province.findUnique({ where: { id: provinceId } });
+      const province = await provinceOf(provinceId);
       if (province) {
         const squash = s => s.replace(/[\s\-–—_]+/g, '');
         const wanted = new Set([...provinceNameKeys(province)].map(k => squash(norm + k)));
@@ -159,7 +168,12 @@ async function resolveAreaByNameSerial(rawName, provinceId = null, create = true
   const compound = findCompoundChild(allAreas, norm);
   if (compound) return { area: compound, matched: 'exact' };
 
-  // 2) ذاكرة alias محفوظة سابقاً
+  // 2) ذاكرة alias محفوظة سابقاً — المحفوظ لهذه المحافظة أولاً
+  if (provinceId != null) {
+    const province = await provinceOf(provinceId);
+    const scoped = province && await prisma.areaAlias.findUnique({ where: { fromKey: provinceAliasKey(norm, province) }, include: { area: { select: AREA_SELECT } } });
+    if (scoped?.area) return { area: scoped.area, matched: 'alias' };
+  }
   const alias = await prisma.areaAlias.findUnique({ where: { fromKey: norm } });
   if (alias) {
     const target = allAreas.find(a => a.id === alias.areaId)
@@ -169,7 +183,7 @@ async function resolveAreaByNameSerial(rawName, provinceId = null, create = true
     // عن الصفوف التي بلا محافظة.
     if (target && provinceId != null && target.provinceId != null && target.provinceId !== provinceId) {
       if (!create) return null;
-      const province = await prisma.province.findUnique({ where: { id: provinceId }, select: { name: true } });
+      const province = await provinceOf(provinceId);
       if (province) {
         const created = await prisma.area.create({
           data: { name: `${trimmed} ${province.name}`, userId: null, provinceId, needsReview: true },

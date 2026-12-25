@@ -121,7 +121,10 @@ export async function mergeAreaInto(prisma, oldId, canonicalId, { skipAlias = fa
       throw fail(parts.join('. '), 409, { blocked: true });
     }
 
-    const snap = { old, moved: {}, joins: {}, shares: [], children: [], canonical: { parentId: canonical.parentId, provinceId: canonical.provinceId }, aliases: {}, blocks: [] };
+    // أسماء ملفات مبيعات تنتظر الربط ومبيعاتها محفوظة مؤقتاً على الممتصّة (saleAreaLink.js)
+    const holds = (await tx.pendingSaleArea.findMany({ where: { holdAreaId: oldId }, select: { id: true } })).map(p => p.id);
+    if (holds.length) await tx.pendingSaleArea.updateMany({ where: { id: { in: holds } }, data: { holdAreaId: canonicalId } });
+    const snap = { old, holds, moved: {}, joins: {}, shares: [], children: [], canonical: { parentId: canonical.parentId, provinceId: canonical.provinceId }, aliases: {}, blocks: [] };
     const counts = {};
 
     // المناطق الرئيسية/الفرعية: فرعيات الممتصّة تنتقل للباقية (أو لرئيسيتها — مستوى
@@ -313,6 +316,7 @@ export async function undoAreaMerge(prisma, logId) {
     }
 
     // الشجرة والمحافظة كما كانتا
+    if (snap.holds?.length) await tx.pendingSaleArea.updateMany({ where: { id: { in: snap.holds }, holdAreaId: canonicalId }, data: { holdAreaId: oldId } });
     const was = snap.canonical;
     await tx.area.update({
       where: { id: canonicalId },

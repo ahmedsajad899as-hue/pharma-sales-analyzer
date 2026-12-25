@@ -33,6 +33,7 @@ const MOVED: Record<string, string> = {
 const KIND: Record<string, (to: string) => string> = {
   merge: to => `دُمجت في «${to}»`, different: to => `مكان مختلف عن «${to}»`, keep: () => 'اعتُمدت كما هي', province: to => `محافظتها ${to}`,
   fold: to => `طُويت تحت «${to}»`, general: () => 'نُقلت إلى المناطق العامة', delete: () => 'حُذفت',
+  link: to => `اسم من ملف مبيعات رُبط بـ«${to}»`,
 };
 const describe = (m: MergeRow) => `«${m.fromName}» ${KIND[m.counts.kind ?? 'merge']?.(m.toName)}`;
 const num = (n: number) => n.toLocaleString('en-US');

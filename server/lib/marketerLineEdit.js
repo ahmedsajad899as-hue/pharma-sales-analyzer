@@ -166,7 +166,8 @@ export async function editMarketerLine(user, saleId, { field, value, scope = 'ro
     const provId = text && target.raw.province ? matchProvinceName(target.raw.province, buildProvinceLookup(await loadProvinces()))?.id ?? null : null;
     const ids = new Map();
     for (const f of files.values()) {
-      const a = await findOrCreateArea(text || NO_AREA, f.userId, provId);
+      const a = await findOrCreateArea(text || NO_AREA, f.userId, provId, { create: !text });
+      if (!a) throw bad(`المنطقة «${text}» غير موجودة — اختر منطقة موجودة`);
       ids.set(f.id, a.id);
       if (text) saved = a.name; // الاسم المعتمد في التطبيق قد يختلف إملاءً عن المكتوب
     }
