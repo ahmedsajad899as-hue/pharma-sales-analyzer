@@ -57,13 +57,21 @@ export function startsAfter(p: RepPeriod | undefined, to?: string | null): boole
   return !!(p?.start && to && to < p.start);
 }
 
+/**
+ * مرّ أسبوع على بداية الاحتساب التلقائية (إنشاء الحساب / تغيير الاسم) ← لا داعي لتذكير المستخدمين
+ * بها (طلب 2026-12-25). الاحتساب نفسه لا يتغيّر. التاريخ اليدوي يبقى ظاهراً.
+ */
+const NOTE_DAYS = 7;
+const noteExpired = (p: RepPeriod) => p.source !== 'manual' && !!p.start
+  && Date.parse(todayYmd()) - Date.parse(p.start) >= NOTE_DAYS * 86400000;
+
 /** سطر توضيحي تحت تقرير المندوب. */
 export function RepPeriodNote({ period, name }: {
   period: (RepPeriod & { formerNames?: string[] }) | null | undefined; name: string;
 }) {
   if (!period) return null;
   const parts: string[] = [];
-  if (period.start && (period.source === 'account' || period.source === 'manual' || period.source === 'handover')) {
+  if (period.start && !noteExpired(period) && (period.source === 'account' || period.source === 'manual' || period.source === 'handover')) {
     parts.push(`مبيعات ${name} تُحتسب من ${fmtDay(period.start)}${period.source === 'account' ? ' (تاريخ إنشاء الحساب)' : period.source === 'handover' ? ' (تاريخ تغيير الاسم)' : ''} — ما قبله لا يُحسب له.`);
   }
   for (const h of period.names ?? []) {
