@@ -11,22 +11,12 @@ import { randomUUID } from 'node:crypto';
 import prisma from './prisma.js';
 import { downscaleJpeg, isJpeg } from './invoiceImage.js';
 import { isPdf } from './invoicePdf.js';
+import { costOf } from './aiPricing.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const INVOICE_READ_DIR = path.join(__dirname, '..', '..', 'uploads', 'invoice-reads');
 const KEEP_DAYS = 60;
 const MAX_PDF_BYTES = 4 * 1024 * 1024; // فاتورة PDF تُحفظ كما هي لتُفتح من السجل
-
-// $ لكل مليون token (إدخال، إخراج — التفكير يُحاسَب إخراجاً). أسعار Gemini الحالية.
-const PRICES = {
-  'gemini-3.8-flash':      [0.75, 3.75],
-  'gemini-3.5-flash-lite': [0.30, 2.50],
-};
-export function costOf(model, promptTokens, outputTokens) {
-  const key = Object.keys(PRICES).find(k => String(model || '').startsWith(k));
-  const [pi, po] = PRICES[key] || PRICES['gemini-3.8-flash'];
-  return (promptTokens * pi + outputTokens * po) / 1e6;
-}
 
 const short = (v, n = 200) => { const s = String(v ?? '').trim(); return s ? s.slice(0, n) : null; };
 

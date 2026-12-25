@@ -5,6 +5,7 @@ import { listAiModelSettings, setAiModelSetting } from '../../lib/aiModelSetting
 import { listInvoiceReadLogs, invoiceReadImagePath } from '../../lib/invoiceReadLog.js';
 import { listCardsWithSamples, maybeGenerateCard } from '../../lib/invoiceCardAuto.js';
 import { invalidateInvoiceCards } from '../../lib/invoiceCards.js';
+import { loadBilling, saveBilling, buildCostReport, listViewers, PRICE_GROUPS } from '../../lib/aiBilling.js';
 import prisma from '../../lib/prisma.js';
 
 const router = express.Router();
@@ -38,6 +39,29 @@ router.put('/models', async (req, res) => {
     res.json({ success: true, data: await listAiModelSettings() });
   } catch (e) {
     console.error('[ai-usage/models]', e);
+    res.status(500).json({ error: 'تعذّر الحفظ' });
+  }
+});
+
+// «التسعير والاشتراك»: إعدادات صفحة «مصاريف الذكاء» + معاينتها كما يراها المستخدم
+const billingPayload = async (month) => ({
+  settings: await loadBilling(), groups: PRICE_GROUPS, viewers: await listViewers(), preview: await buildCostReport(month),
+});
+router.get('/billing', async (req, res) => {
+  try {
+    res.json({ success: true, data: await billingPayload(req.query.month) });
+  } catch (e) {
+    console.error('[ai-usage/billing]', e);
+    res.status(500).json({ error: 'تعذّر جلب التسعيرة' });
+  }
+});
+
+router.put('/billing', async (req, res) => {
+  try {
+    await saveBilling(req.body);
+    res.json({ success: true, data: await billingPayload(req.query.month) });
+  } catch (e) {
+    console.error('[ai-usage/billing]', e);
     res.status(500).json({ error: 'تعذّر الحفظ' });
   }
 });

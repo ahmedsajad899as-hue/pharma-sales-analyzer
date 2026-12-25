@@ -28,7 +28,7 @@ const IGNORED = new Set([
   'RegisteredClientLog', 'RegisteredDoctor', 'RegisteredDoctorRef',
   'RoleplayCard', 'RoleplayExam', 'RoleplayExamRep', 'RoleplaySession',
   'RoleplayLecture', 'RoleplayLectureRun', 'RoleplayLectureQuestion',
-  'SurveyAIAnalysis', 'SurveyExport', 'FilterPreset', 'YazenMatchRun', 'AiModelSetting',
+  'SurveyAIAnalysis', 'SurveyExport', 'FilterPreset', 'YazenMatchRun', 'AiModelSetting', 'AiBillingSetting',
 ]);
 const WRITE_ACTIONS = new Set([
   'create', 'createMany', 'createManyAndReturn', 'update', 'updateMany', 'upsert', 'delete', 'deleteMany',

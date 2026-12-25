@@ -2956,6 +2956,16 @@ model InvoiceReadLog {
   @@map("invoice_read_logs")
 }
 
+// ─── صفحة «مصاريف الذكاء»: صف واحد (id=1) — data نص JSON: المصاريف الشهرية الثابتة
+// والتسعيرة والاشتراك (server/lib/aiBilling.js يتحقق من شكله).
+model AiBillingSetting {
+  id        Int      @id @default(1)
+  data      String
+  updatedAt DateTime @updatedAt
+
+  @@map("ai_billing_settings")
+}
+
 // ─── نموذج الذكاء لكل ميزة (لوحة الماستر ← استهلاك الذكاء). صف لكل ميزة مُعدَّلة؛
 // غياب الصف = الافتراضي في server/lib/aiModelSettings.js.
 model AiModelSetting {

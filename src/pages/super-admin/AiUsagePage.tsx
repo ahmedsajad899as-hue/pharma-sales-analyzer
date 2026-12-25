@@ -1,6 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useSuperAdmin } from '../../context/SuperAdminContext';
 import { Spinner, ErrBox, UI } from './OfficesPage';
+import AiBillingPanel from './AiBillingPanel';
 import InvoiceReadsPanel from './InvoiceReadsPanel';
 import { Bar, Seg, Section, Stat, Empty, statGrid, twoCols, th, td, Toggle, TAG, ghost } from './saKit';
 
@@ -165,7 +166,7 @@ function CardsPanel({ token }: { token: string | null }) {
 export default function AiUsagePage() {
   const { token } = useSuperAdmin();
   const [days, setDays] = useState(7);
-  const [view, setView] = useState<'usage' | 'images'>('usage');
+  const [view, setView] = useState<'usage' | 'images' | 'billing'>('usage');
   const [data, setData] = useState<Summary | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -184,11 +185,13 @@ export default function AiUsagePage() {
 
   return (
     <div style={{ direction: 'rtl', maxWidth: 1100 }}>
-      <Bar end={<Seg value={days} onChange={setDays} options={[[1, 'يوم'], [7, '7 أيام'], [30, '30 يوم'], [90, '90 يوم']] as const} />}>
-        <Seg value={view} onChange={setView} options={[['usage', 'الاستهلاك'], ['images', 'الطلبيات المحلَّلة']] as const} />
+      <Bar end={view !== 'billing' && <Seg value={days} onChange={setDays} options={[[1, 'يوم'], [7, '7 أيام'], [30, '30 يوم'], [90, '90 يوم']] as const} />}>
+        <Seg value={view} onChange={setView} options={[['usage', 'الاستهلاك'], ['images', 'الطلبيات المحلَّلة'], ['billing', 'التسعير والاشتراك']] as const} />
       </Bar>
 
       {view === 'images' && <InvoiceReadsPanel token={token} days={days} />}
+
+      {view === 'billing' && <AiBillingPanel token={token} />}
 
       {view === 'usage' && error && <ErrBox msg={error} />}
       {view === 'usage' && (loading ? <Spinner /> : data && (

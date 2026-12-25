@@ -10,6 +10,7 @@
     "client": "vite",
     "build": "node scripts/build-frontend.mjs",
     "start": "node server/index.js",
+    "test:ai-billing": "node scripts/test-ai-billing.mjs",
     "test:area-cleanup": "node scripts/test-area-cleanup.mjs",
     "test:sale-area-link": "node scripts/test-sale-area-link.mjs",
     "test:unknown-area": "node scripts/test-unknown-area-visits.mjs",
