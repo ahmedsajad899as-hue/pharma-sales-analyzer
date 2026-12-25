@@ -54,6 +54,9 @@ const isMercatoSiblingOf = (m: UploadedFile, c: UploadedFile) =>
   m.id !== c.id && m.sourceSystem === 'mercato' && !!m.isCumulative && !isConditionFile(m)
   && m.userId === c.userId && (m.detectedCurrency || 'IQD') === (c.detectedCurrency || 'IQD');
 
+/** حجم الدفعة في الزر الصغير بجانب «مراجعة الكل». */
+const REVIEW_CHUNK = 10;
+
 export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToItems }: Props) {
   const { token, hasFeature, user } = useAuth();
   const { t } = useLanguage();
@@ -246,12 +249,13 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
 
   /**
    * كل الطلبيات المعلَّقة في جدول مراجعة واحد (الأقدم أولاً) — بدل تدقيق كل
-   * طلبية في نافذة منفصلة. الجلب بدفعات صغيرة كي لا يُغرَق الخادم بعشرات الطلبات.
+   * طلبية في نافذة منفصلة. limit = أقدم N فقط (زر «10» الصغير). الجلب بدفعات صغيرة كي لا يُغرَق الخادم بعشرات الطلبات.
    */
-  const reviewAllOrders = useCallback(async () => {
+  const reviewAllOrders = useCallback(async (limit?: number) => {
     const ids = [...pendingOrders]
       .sort((x, y) => String(x.createdAt).localeCompare(String(y.createdAt)))
-      .map(o => o.id as number);
+      .map(o => o.id as number)
+      .slice(0, limit ?? pendingOrders.length);
     if (!ids.length) return;
     setLoadingOrder(-1);
     setManualMsg('');
@@ -1256,10 +1260,19 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
               📋 {pendingOrders.length} طلبية بانتظار المراجعة
             </span>
             {pendingOrders.length > 1 && (
-              <button onClick={reviewAllOrders} disabled={loadingOrder != null}
-                style={{ marginInlineStart: 'auto', padding: '6px 10px', background: 'var(--c-purple)', color: '#fff', border: 'none', borderRadius: 8, fontWeight: 800, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' }}>
-                {loadingOrder === -1 ? '⏳' : '🗂️ مراجعة الكل'}
-              </button>
+              <div style={{ marginInlineStart: 'auto', display: 'flex', borderRadius: 8, overflow: 'hidden', background: 'var(--c-purple)' }}>
+                <button onClick={() => reviewAllOrders()} disabled={loadingOrder != null}
+                  style={{ padding: '6px 10px', background: 'transparent', color: '#fff', border: 'none', fontWeight: 800, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                  {loadingOrder === -1 ? '⏳' : '🗂️ مراجعة الكل'}
+                </button>
+                {pendingOrders.length > REVIEW_CHUNK && (
+                  <button onClick={() => reviewAllOrders(REVIEW_CHUNK)} disabled={loadingOrder != null}
+                    title={`مراجعة أقدم ${REVIEW_CHUNK} طلبيات فقط`} aria-label={`مراجعة أقدم ${REVIEW_CHUNK} طلبيات فقط`}
+                    style={{ padding: '6px 12px', background: 'rgba(255,255,255,.18)', color: '#fff', border: 'none', borderInlineStart: '1px solid rgba(255,255,255,.45)', fontWeight: 800, fontSize: 12, cursor: 'pointer' }}>
+                    {REVIEW_CHUNK}
+                  </button>
+                )}
+              </div>
             )}
             {pendingOrders.length > 1 && (
               <button onClick={cancelAllPending} disabled={cancellingAll || loadingOrder != null}
@@ -1315,11 +1328,20 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
               لا تُحفَظ كمبيعات حتى تراجعها وتؤكدها
             </span>
             {pendingOrders.length > 1 && (
-              <button onClick={reviewAllOrders} disabled={loadingOrder != null}
-                title="كل الطلبيات في جدول تدقيق واحد — انقر رقم أي طلبية فيه لعرض رسالتها الأصلية"
-                style={{ marginInlineStart: 'auto', padding: '7px 16px', background: 'var(--c-purple)', color: '#fff', border: 'none', borderRadius: 8, fontWeight: 800, fontSize: 12.5, cursor: 'pointer', whiteSpace: 'nowrap' }}>
-                {loadingOrder === -1 ? '⏳ جاري التجميع…' : `🗂️ مراجعة الكل في جدول واحد (${pendingOrders.length})`}
-              </button>
+              <div style={{ marginInlineStart: 'auto', display: 'flex', borderRadius: 8, overflow: 'hidden', background: 'var(--c-purple)' }}>
+                <button onClick={() => reviewAllOrders()} disabled={loadingOrder != null}
+                  title="كل الطلبيات في جدول تدقيق واحد — انقر رقم أي طلبية فيه لعرض رسالتها الأصلية"
+                  style={{ padding: '7px 16px', background: 'transparent', color: '#fff', border: 'none', fontWeight: 800, fontSize: 12.5, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                  {loadingOrder === -1 ? '⏳ جاري التجميع…' : `🗂️ مراجعة الكل في جدول واحد (${pendingOrders.length})`}
+                </button>
+                {pendingOrders.length > REVIEW_CHUNK && (
+                  <button onClick={() => reviewAllOrders(REVIEW_CHUNK)} disabled={loadingOrder != null}
+                    title={`مراجعة أقدم ${REVIEW_CHUNK} طلبيات فقط — بعد حفظها اضغط مجدداً للدفعة التالية`}
+                    style={{ padding: '7px 12px', background: 'rgba(255,255,255,.18)', color: '#fff', border: 'none', borderInlineStart: '1px solid rgba(255,255,255,.45)', fontWeight: 800, fontSize: 12.5, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                    {REVIEW_CHUNK} فقط
+                  </button>
+                )}
+              </div>
             )}
             {pendingOrders.length > 1 && (
               <button onClick={cancelAllPending} disabled={cancellingAll || loadingOrder != null}
