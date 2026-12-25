@@ -76,6 +76,19 @@ export default function GeneralAreasPanel({ token, areas, provinceName, onClose,
     } catch (e: any) { setMsg(`⚠️ ${e.message}`); } finally { setBusy(false); }
   };
 
+  const remove = async (g: GArea) => {
+    const parts = [g.pharmacyVisits && `${g.pharmacyVisits} زيارة صيدلية`, g.doctorVisits && `${g.doctorVisits} زيارة طبيب`].filter(Boolean).join(' و');
+    if (!window.confirm(`مسح «${g.name}»؟\n${parts ? `\n• تُحذف ${parts}، وتنقص من عدد زيارات المندوبين.` : ''}${g.doctors.length ? '\n• الأطباء أنفسهم يبقون، ويُزال عنهم اسم هذه المنطقة.' : ''}\n• المبيعات لا تتأثر.\n\nيمكن التراجع من «سجل المناطق». وإذا ورد الاسم في ملف جديد يظهر هنا من جديد.`)) return;
+    setBusy(true); setMsg('');
+    try {
+      const r = await fetch('/api/sa/general-areas/delete', { method: 'POST', headers: H(), body: JSON.stringify({ key: g.key }) });
+      const j = await r.json();
+      if (!r.ok || !j.success) throw new Error(j.error || 'تعذّر المسح');
+      setMsg(`✅ مُسح «${j.data.name}»: ${j.data.pharmacyVisits} زيارة صيدلية و${j.data.doctorVisits} زيارة طبيب. التراجع من «سجل المناطق».`);
+      await load(); onChanged();
+    } catch (e: any) { setMsg(`⚠️ ${e.message}`); } finally { setBusy(false); }
+  };
+
   const junkCheck = async (apply: boolean) => {
     if (apply && !junkSel.size) return;
     if (apply && !window.confirm(`نقل ${junkSel.size} منطقة غير معتمدة أنشأتها ملفات الزيارات إلى «المناطق العامة» وحذفها من قائمة المناطق؟\n(زياراتها وأطباؤها تبقى، وتظهر هنا بنفس الاسم لتحديد منطقتها)`)) return;
@@ -100,6 +113,7 @@ export default function GeneralAreasPanel({ token, areas, provinceName, onClose,
       <div style={{ fontSize: 12.5, color: UI.muted, marginBottom: 10, lineHeight: 1.7 }}>
         زيارات الصيدليات والأطباء التي ورد فيها اسم منطقة غير موجود في التطبيق ولا في الأسماء المدمجة. لا تُنشأ لها منطقة جديدة —
         حدّد المنطقة الصحيحة للاسم كله أو لصيدلية/طبيب بعينه، فتنتقل الزيارات والتفاصيل إليها ويُعتمد ذلك عند الجميع.
+        أو امسح الاسم مع زياراته، ويمكن التراجع من «سجل المناطق».
       </div>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10, flexWrap: 'wrap' }}>
         <input value={q} onChange={e => setQ(e.target.value)} placeholder="بحث باسم المنطقة أو الصيدلية أو الطبيب…"
@@ -147,6 +161,8 @@ export default function GeneralAreasPanel({ token, areas, provinceName, onClose,
                       </div>
                     </div>
                     <AreaPicker areas={approved} provinceName={provinceName} busy={busy} onPick={a => assign(g, a)} />
+                    <button disabled={busy} onClick={() => remove(g)} aria-label={`مسح ${g.name}`}
+                      style={{ padding: '6px 12px', border: '1px solid #fecaca', borderRadius: 8, background: '#fff', color: '#dc2626', cursor: 'pointer', fontSize: 12.5 }}>مسح</button>
                   </div>
                   {isOpen && (
                     <div style={{ marginTop: 8, paddingInlineStart: 26, display: 'flex', flexDirection: 'column', gap: 4 }}>

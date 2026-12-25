@@ -27,12 +27,14 @@ const GROUPS: { key: Group; label: string; hint: string }[] = [
 const LABEL = Object.fromEntries(GROUPS.map(g => [g.key, g.label])) as Record<Group, string>;
 const STATS: [keyof Stats, string][] = [['sales', 'مبيعات'], ['doctors', 'أطباء'], ['visits', 'زيارات صيدليات'], ['pharmacies', 'صيدليات'], ['plans', 'خطط'], ['survey', 'سيرفي'], ['fieldSurvey', 'سيرفي المندوب']];
 const MOVED: Record<string, string> = {
+  doctorVisit: 'زيارات أطباء', surveyDoctor: 'أطباء بقوا بلا منطقة',
   sale: 'مبيعات', doctor: 'أطباء', pharmacyVisit: 'زيارات صيدليات', pharmacy: 'صيدليات', dailyPlanEntry: 'خطط يومية', planArea: 'خطط شهرية',
   userAreaAssignment: 'مستخدمون', scientificRepArea: 'مناديب علميون', representativeArea: 'مناديب تجاريون', fieldSurvey: 'سيرفي المندوب',
 };
 const KIND: Record<string, (to: string) => string> = {
   merge: to => `دُمجت في «${to}»`, different: to => `مكان مختلف عن «${to}»`, keep: () => 'اعتُمدت كما هي', province: to => `محافظتها ${to}`,
   fold: to => `طُويت تحت «${to}»`, general: () => 'نُقلت إلى المناطق العامة', delete: to => to ? `مُسحت، ومبيعاتها انتقلت إلى «${to}»` : 'مُسحت',
+  generalDelete: () => 'مُسح من المناطق العامة مع زياراته',
   link: to => `اسم من ملف مبيعات رُبط بـ«${to}»`,
 };
 const describe = (m: MergeRow) => `«${m.fromName}» ${KIND[m.counts.kind ?? 'merge']?.(m.toName)}`;

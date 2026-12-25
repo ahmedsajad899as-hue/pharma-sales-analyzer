@@ -8,6 +8,7 @@
 //   province  تحديد محافظتها      fold  طيّها تحت منطقة باسم محافظتها
 //   general   إعادتها نصّاً إلى «المناطق العامة»      delete  مسح (مبيعاتها تنتقل لاسم المحافظة أو «غير محدد»)
 //   link      اسم جديد في ملف مبيعات ربطه رافع الملف (saleAreaLink.js) — هنا التراجع عنه فقط
+//   generalDelete مسح اسم من «المناطق العامة» وزياراته (generalAreas.js) — هنا التراجع عنه فقط
 // نوع القرار داخل counts.kind — بلا kind = دمج، فلا يلزم عمود جديد.
 // ════════════════════════════════════════════════════════════════════════════
 import prisma from './prisma.js';
@@ -19,6 +20,7 @@ import { findOrCreateProvinceCenter } from './provinceNameCollision.js';
 import { BAGHDAD_PROVINCE } from './pharmacyRep.js';
 import { bumpDataVersion } from './dataVersion.js';
 import { undoLink } from './saleAreaLink.js';
+import { undoGeneralDelete } from './generalAreas.js';
 import { mergeAreaInto, undoAreaMerge, JOINS, JOIN_OWNERS, TX } from './mergeAreas.js';
 
 const FIELDS = ['provinceId', 'subProvinceId', 'provinceConflict', 'parentId', 'needsReview'];
@@ -239,6 +241,7 @@ export async function undoAreaAction(logId) {
     if (!claimed.count) throw fail('سبق التراجع عن هذا الإجراء', 409);
     if (kind === 'delete' || kind === 'general') await undoRemove(tx, snap);
     else if (kind === 'link') await undoLink(tx, snap);
+    else if (kind === 'generalDelete') await undoGeneralDelete(tx, snap);
     else if (kind !== 'different') await restorePlace(tx, log.fromId, snap);
   }, TX);
   changed('area-action-undo');

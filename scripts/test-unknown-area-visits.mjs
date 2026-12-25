@@ -167,5 +167,22 @@ assert.equal((await prisma.doctor.findUnique({ where: { id: dS.id } })).areaId, 
 assert.equal((await prisma.doctor.findUnique({ where: { id: dZ.id } })).areaId, null); // نسخة سيرفي بلا زيارة: لا تُمسّ
 assert.ok((await generalNames()).includes('حي الجمعية') && !(await generalNames()).includes('سوق السراي'));
 assert.deepEqual(await settleKnownGeneralAreas(), { pharmacyVisits: 0, doctors: 0 });
+// 10) مسح اسم من «المناطق العامة» ثم التراجع: الزيارات بمعرّفاتها وتفاصيلها، والأطباء يبقون
+const { deleteGeneralArea } = await import('../server/lib/generalAreas.js');
+const { undoAreaAction } = await import('../server/lib/areaActions.js');
+const dJ = await docVisit(B, 'طبيب الجمعية', 'حي الجمعية', { n: 2 });
+await prisma.pharmacyVisitItem.create({ data: { pharmacyVisitId: vJ.id, itemName: 'صنف' } });
+const dvJ = await prisma.doctorVisit.findFirst({ where: { doctorId: dJ.id } });
+await prisma.visitComment.create({ data: { visitId: dvJ.id, userId: mgr.id, content: 'تعليق' } });
+const state = async () => JSON.stringify([await prisma.pharmacyVisit.findMany({ orderBy: { id: 'asc' }, include: { items: true } }), await prisma.doctorVisit.findMany({ orderBy: { id: 'asc' }, include: { comments: true } }), await prisma.masterSurveyDoctor.findMany({ orderBy: { id: 'asc' }, select: { id: true, areaName: true } })]);
+const before = await state(), docCount = await prisma.doctor.count();
+const del = await deleteGeneralArea({ key: 'حي الجمعية' }, 'sa');
+assert.deepEqual([del.pharmacyVisits, del.doctorVisits, del.doctors], [1, 2, 1]);
+assert.ok(!(await generalNames()).includes('حي الجمعية')); assert.equal(await prisma.doctor.count(), docCount);
+await assert.rejects(deleteGeneralArea({ key: 'حي الجمعية' }), /لم يعد موجوداً/);
+await assert.rejects(deleteGeneralArea({ key: 'المنصور' }), /مربوطاً/);
+await undoAreaAction(del.logId);
+assert.equal(await state(), before);
+await assert.rejects(undoAreaAction(del.logId), /سبق التراجع/);
 console.log = log; console.log('✅ unknown area visits: all passed');
 await prisma.$disconnect();

@@ -1193,6 +1193,15 @@ app.post('/api/sa/general-areas/assign', requireSuperAdmin, async (req, res) => 
     res.json({ success: true, data: await assignGeneralArea(req.body || {}, `SA ${req.superAdmin?.username ?? req.user?.username ?? ''}`.trim()) });
   } catch (e) { res.status(e.status || 500).json({ success: false, error: e.message }); }
 });
+app.post('/api/sa/general-areas/delete', requireSuperAdmin, async (req, res) => {
+  try {
+    const { deleteGeneralArea } = await import('./lib/generalAreas.js');
+    res.json({ success: true, data: await deleteGeneralArea(req.body || {}, req.superAdmin?.username ?? req.user?.username ?? null) });
+  } catch (e) {
+    if (!e.status) console.error('[general-areas delete]', e);
+    res.status(e.status || 500).json({ success: false, error: e.message });
+  }
+});
 app.post('/api/sa/general-areas/junk', requireSuperAdmin, async (req, res) => {
   try {
     const { moveJunkAreasToGeneral } = await import('./lib/generalAreas.js');

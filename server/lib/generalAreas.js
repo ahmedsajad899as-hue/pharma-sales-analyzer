@@ -152,6 +152,68 @@ export async function assignGeneralArea({ key, areaId, pharmacyName = null, doct
   return { area: { id: area.id, name: area.name }, pharmacyVisits: visits.length, doctors: doctors.length, alias: whole };
 }
 
+/**
+ * مسح اسم من «المناطق العامة» (طلب المستخدم 2026-12-25): زياراته تُحذف، وأطباؤه يبقون في
+ * السيرفي بلا منطقة. كل شيء محفوظ في سجل المناطق (kind: generalDelete) ويمكن التراجع.
+ */
+export async function deleteGeneralArea({ key }, actor = null) {
+  const k = keyOf(key);
+  if (!k) throw Object.assign(new Error('اسم المنطقة مطلوب'), { status: 400 });
+  // اسم صار معروفاً (رُبط من مكان آخر) لا يُمسح: زياراته تتبع منطقته
+  if ((await approvedLookup())(key)) throw Object.assign(new Error('هذا الاسم صار مربوطاً بمنطقة — حدّث الصفحة'), { status: 409 });
+  const visitIds = (await generalPharmacyVisits()).filter(v => keyOf(v.areaName) === k).map(v => v.id);
+  const docs = (await generalDoctors()).filter(d => keyOf(d.masterSurveyDoctor.areaName) === k);
+  if (!visitIds.length && !docs.length) throw Object.assign(new Error('الاسم لم يعد موجوداً — حدّث الصفحة'), { status: 404 });
+  const res = await prisma.$transaction(async (tx) => {
+    const pharmacyVisits = await tx.pharmacyVisit.findMany({ where: { id: { in: visitIds }, areaId: null }, include: { items: true, likes: true } });
+    const doctorVisits = await tx.doctorVisit.findMany({ where: { doctorId: { in: docs.map(d => d.id) } }, include: { likes: true, comments: true } });
+    const surveyDoctors = await tx.masterSurveyDoctor.findMany({ where: { id: { in: [...new Set(docs.map(d => d.masterSurveyDoctor.id))] } }, select: { id: true, areaName: true } });
+    await tx.pharmacyVisit.deleteMany({ where: { id: { in: pharmacyVisits.map(v => v.id) } } });
+    await tx.doctorVisit.deleteMany({ where: { id: { in: doctorVisits.map(v => v.id) } } });
+    await tx.masterSurveyDoctor.updateMany({ where: { id: { in: surveyDoctors.map(d => d.id) } }, data: { areaName: null } });
+    const counts = { kind: 'generalDelete', pharmacyVisit: pharmacyVisits.length, doctorVisit: doctorVisits.length, surveyDoctor: surveyDoctors.length };
+    const name = String(pharmacyVisits[0]?.areaName ?? surveyDoctors[0]?.areaName ?? key).trim();
+    const log = await tx.areaMergeLog.create({
+      data: { fromId: 0, fromName: name, toId: 0, toName: '', actor, counts: JSON.stringify(counts), snapshot: JSON.stringify({ pharmacyVisits, doctorVisits, surveyDoctors }) },
+      select: { id: true },
+    });
+    return { logId: log.id, name, pharmacyVisits: counts.pharmacyVisit, doctorVisits: counts.doctorVisit, doctors: counts.surveyDoctor };
+  }, { timeout: 60_000 });
+  try { bumpDataVersion('general-area-delete'); } catch { /* best-effort */ }
+  console.log(`[general-areas] ${actor ?? ''} مسح «${res.name}»: زيارات صيدليات ${res.pharmacyVisits}، زيارات أطباء ${res.doctorVisits}، أطباء ${res.doctors} (سجل ${res.logId})`);
+  return res;
+}
+
+/** يُستدعى من undoAreaAction داخل معاملته. */
+export async function undoGeneralDelete(tx, snap) {
+  const split = (rows, children) => rows.map(r => Object.fromEntries(Object.entries(r).filter(([k]) => !children.includes(k))));
+  const pick = (rows, child) => rows.flatMap(r => r[child]);
+  // ما حُذف بعد المسح (ملف استيراد، مندوب…) لا يمنع إرجاع الباقي: الرابط الاختياري يُفرَّغ
+  const alive = async (model, rows, field, required = false) => {
+    const ids = [...new Set(rows.map(r => r[field]).filter(x => x != null))];
+    const have = new Set((await tx[model].findMany({ where: { id: { in: ids } }, select: { id: true } })).map(r => r.id));
+    return required ? rows.filter(r => have.has(r[field])) : rows.map(r => (r[field] != null && !have.has(r[field]) ? { ...r, [field]: null } : r));
+  };
+  const links = async (rows) => {
+    for (const [model, field] of [['user', 'userId'], ['scientificRepresentative', 'scientificRepId'], ['visitImportFile', 'visitImportFileId'], ['visitImportBatch', 'visitImportBatchId']]) rows = await alive(model, rows, field);
+    return rows;
+  };
+  const pv = await links(split(snap.pharmacyVisits, ['items', 'likes']));
+  let dv = await alive('doctor', split(snap.doctorVisits, ['likes', 'comments']), 'doctorId', true);
+  dv = await links(await alive('item', await alive('planEntry', dv, 'planEntryId'), 'itemId'));
+  const kept = new Set(dv.map(v => v.id));
+  const add = async (model, data) => { if (data.length) await tx[model].createMany({ data, skipDuplicates: true }); };
+  await add('pharmacyVisit', pv);
+  await add('pharmacyVisitItem', await alive('item', pick(snap.pharmacyVisits, 'items'), 'itemId'));
+  await add('pharmacyVisitLike', await alive('user', pick(snap.pharmacyVisits, 'likes'), 'userId', true));
+  await add('doctorVisit', dv);
+  for (const [model, child] of [['visitLike', 'likes'], ['visitComment', 'comments']]) {
+    await add(model, (await alive('user', pick(snap.doctorVisits, child), 'userId', true)).filter(x => kept.has(x.visitId)));
+  }
+  // طبيب أخذ منطقة بعد المسح يبقى عليها
+  for (const d of snap.surveyDoctors) await tx.masterSurveyDoctor.updateMany({ where: { id: d.id, areaName: null }, data: { areaName: d.areaName } });
+}
+
 /** منطقة أضافها السوبر أدمن للتو: الزيارات المحفوظة باسمها نصاً تنتقل إليها. زيارات
  *  «المناطق العامة» من بغداد، فاسم أُضيف لمحافظة أخرى لا يأخذها. */
 export async function settleGeneralArea(areaId) {
