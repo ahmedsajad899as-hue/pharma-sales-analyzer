@@ -83,12 +83,13 @@ assert.equal(await count('المسيب'), 4);
 await assert.rejects(S.linkSurveyArea(mgr, { name: 'المسيب', provinceId: bg.id }), /المكتب فقط/);
 assert.ok((await S.listAreaCatalog(mgr)).areas.length > 3);
 
-// 7) الإضافة من السيرفي: صيغة اسم موجود تأخذ كتابته، والجديد يدخل الكتالوج للمراجعة
+// 7) الإضافة من السيرفي: صيغة اسم موجود تأخذ كتابته، والمندوب لا يُدخل منطقة خارج مناطقه (قاعدة 12-21)
+await prisma.userAreaAssignment.create({ data: { userId: rep.id, areaId: musayyab.id } });
 const coords = { latitude: 33, longitude: 44, accuracy: 5 };
 await S.createPharmacyEntry(rep, { name: 'صيدلية أ', areaName: 'مسيب', ...coords });
 assert.equal(await count('المسيب'), 5);
-await S.createPharmacyEntry(rep, { name: 'صيدلية ب', areaName: 'المدحتية', ...coords });
-assert.equal((await byName('المدحتية')).needsReview, true);
+await assert.rejects(S.createPharmacyEntry(rep, { name: 'صيدلية ب', areaName: 'المدحتية', ...coords }), /ليست من مناطقك/);
+assert.equal(await byName('المدحتية'), null);
 
 // 8) الاسم المكرر بمحافظتين: لا تُنقل سجلات إلى نص يشير لمنطقة أخرى
 const dup1 = await area('المركز', { provinceId: bg.id }), dup2 = await area('المركز', { provinceId: babil.id }), x = await area('وسط المدينة', { provinceId: babil.id });

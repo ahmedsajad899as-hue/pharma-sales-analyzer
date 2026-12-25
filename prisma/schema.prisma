@@ -291,6 +291,24 @@ model AreaAlias {
   @@map("area_aliases")
 }
 
+// كل دمج منطقتين مع لقطة تكفي للتراجع عنه (server/lib/mergeAreas.js).
+// بلا مفاتيح أجنبية عمداً: المنطقة الممتصّة محذوفة، والباقية قد تُحذف لاحقاً.
+model AreaMergeLog {
+  id        Int       @id @default(autoincrement())
+  fromId    Int
+  fromName  String
+  toId      Int
+  toName    String
+  actor     String?
+  counts    String // JSON: عدد ما انتقل من كل نوع
+  snapshot  String // JSON: المعرّفات والصفوف اللازمة للتراجع
+  createdAt DateTime  @default(now())
+  undoneAt  DateTime?
+
+  @@index([createdAt])
+  @@map("area_merge_logs")
+}
+
 // ─── Company (Pharmaceutical company) ───────────────────────
 model Company {
   id        Int      @id @default(autoincrement())

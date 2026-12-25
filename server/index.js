@@ -34,7 +34,7 @@ import { heavyGetCache, bumpOnWrite, getDataVersion, startHeavyCachePersistence 
 import { activityMiddleware } from './lib/activityLogger.js';
 import { buildNormalizationMap, areSimilar, normalizeStr, similarity } from './lib/fuzzyMatch.js';
 import { normalizeItemKey, normalizeAreaName, loadCompanyContext, resolveItemName } from './lib/itemResolver.js';
-import { mergeAreaInto, mergeDuplicateAreasByName } from './lib/mergeAreas.js';
+import { mergeAreaInto, mergeDuplicateAreasByName, listAreaMerges, undoAreaMerge } from './lib/mergeAreas.js';
 import { renameArea, linkArea, ownAreaRow } from './lib/areaUnify.js';
 import { surveyNamesOf } from './lib/surveyAreaSync.js';
 import { invalidateAreaSnapshot, buildKnownAreaLookup } from './lib/areaResolver.js';
@@ -878,6 +878,37 @@ app.post('/api/sa/areas/hierarchy', requireSuperAdmin, async (req, res) => {
   }
 });
 
+// GET /api/sa/areas/cleanup-scan — «فحص المناطق»: قرار مقترح لكل منطقة، بلا أي كتابة
+app.get('/api/sa/areas/cleanup-scan', requireSuperAdmin, async (req, res) => {
+  try {
+    const { scanAreas } = await import('./lib/areaCleanup.js');
+    res.json({ success: true, ...await scanAreas() });
+  } catch (err) {
+    console.error('[area-cleanup-scan]', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// GET /api/sa/areas/merges — سجل الدمج · POST /api/sa/areas/merges/:id/undo — التراجع عنه
+app.get('/api/sa/areas/merges', requireSuperAdmin, async (req, res) => {
+  try {
+    res.json({ success: true, data: await listAreaMerges(prisma) });
+  } catch (err) {
+    console.error('[area-merges]', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+app.post('/api/sa/areas/merges/:id/undo', requireSuperAdmin, async (req, res) => {
+  try {
+    const undone = await undoAreaMerge(prisma, Number(req.params.id));
+    const data = await prisma.area.findMany({ select: AREA_SA_SELECT, orderBy: { name: 'asc' } });
+    res.json({ success: true, data, undone });
+  } catch (err) {
+    if (!err.status) console.error('[area-merge-undo]', err);
+    res.status(err.status || 500).json({ success: false, error: err.message });
+  }
+});
+
 // POST /api/sa/areas/merge — merge one confirmed pair { fromId, toId }.
 // fromId is absorbed into toId (toId survives). Used to action a fuzzy suggestion.
 app.post('/api/sa/areas/merge', requireSuperAdmin, async (req, res) => {
@@ -893,12 +924,12 @@ app.post('/api/sa/areas/merge', requireSuperAdmin, async (req, res) => {
     ]);
     if (!from || !to) return res.status(404).json({ success: false, error: 'منطقة غير موجودة' });
 
-    await mergeAreaInto(prisma, fromId, toId);
+    await mergeAreaInto(prisma, fromId, toId, { actor: req.superAdmin?.username ?? null, onBlock: req.body?.carryBlocks === true ? 'carry' : 'stop' });
     const finalAreas = await prisma.area.findMany({ select: AREA_SA_SELECT, orderBy: { name: 'asc' } });
     res.json({ success: true, data: finalAreas, count: finalAreas.length });
   } catch (err) {
-    console.error('[area-merge-pair]', err);
-    res.status(500).json({ success: false, error: err.message });
+    if (!err.status) console.error('[area-merge-pair]', err);
+    res.status(err.status || 500).json({ success: false, error: err.message, blocked: err.blocked });
   }
 });
 
@@ -1126,12 +1157,12 @@ app.post('/api/sa/areas/review-queue/:id/link', requireSuperAdmin, async (req, r
     const target = await prisma.area.findUnique({ where: { id: targetAreaId }, select: { id: true } });
     if (!target) return res.status(404).json({ success: false, error: 'منطقة الوجهة غير موجودة' });
 
-    await mergeAreaInto(prisma, id, targetAreaId);
+    await mergeAreaInto(prisma, id, targetAreaId, { actor: req.superAdmin?.username ?? null, onBlock: req.body?.carryBlocks === true ? 'carry' : 'stop' });
     const finalAreas = await prisma.area.findMany({ select: AREA_SA_SELECT, orderBy: { name: 'asc' } });
     res.json({ success: true, data: finalAreas });
   } catch (err) {
-    console.error('[area-review-queue-link]', err);
-    res.status(500).json({ success: false, error: err.message });
+    if (!err.status) console.error('[area-review-queue-link]', err);
+    res.status(err.status || 500).json({ success: false, error: err.message, blocked: err.blocked });
   }
 });
 
@@ -1357,7 +1388,7 @@ app.delete('/api/sa/areas/:id', requireSuperAdmin, async (req, res) => {
       const target = await prisma.area.findUnique({ where: { id: transferTo }, select: { id: true } });
       if (!target) return res.status(404).json({ success: false, error: 'منطقة النقل غير موجودة' });
       // mergeAreaInto reroutes every FK (incl. sales) from `id` onto the target, then deletes `id`.
-      await mergeAreaInto(prisma, id, transferTo);
+      await mergeAreaInto(prisma, id, transferTo, { actor: req.superAdmin?.username ?? null, onBlock: req.body?.carryBlocks === true ? 'carry' : 'stop' });
     } else {
       // detach mode — refuse if sales exist (required FK cannot be nulled)
       const saleCount = await prisma.sale.count({ where: { areaId: id } });
@@ -1381,8 +1412,8 @@ app.delete('/api/sa/areas/:id', requireSuperAdmin, async (req, res) => {
     const finalAreas = await prisma.area.findMany({ select: AREA_SA_SELECT, orderBy: { name: 'asc' } });
     res.json({ success: true, data: finalAreas, count: finalAreas.length });
   } catch (err) {
-    console.error('[area-delete]', err);
-    res.status(500).json({ success: false, error: err.message });
+    if (!err.status) console.error('[area-delete]', err);
+    res.status(err.status || 500).json({ success: false, error: err.message, blocked: err.blocked });
   }
 });
 

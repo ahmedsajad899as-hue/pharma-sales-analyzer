@@ -4,6 +4,7 @@ import { useSuperAdmin } from '../../context/SuperAdminContext';
 import { Modal, Spinner, UI, btnStyle } from './OfficesPage';
 import { areaTreeInfo, compareAreaNames } from '../../lib/areaTree';
 import GeneralAreasPanel from './GeneralAreasPanel';
+import { AreaMergeLogPanel, AreaScanPanel } from './AreaCleanupPanel';
 
 interface Area { id: number; name: string; parentId?: number | null; provinceId: number | null; provinceConflict?: string | null; subProvinceId: number | null; userId: number | null; user?: { username: string } | null; needsReview?: boolean; }
 interface Province { id: number; name: string; sortOrder?: number; }
@@ -954,6 +955,8 @@ export default function AreasPage() {
   const [dropKey, setDropKey]         = useState<string | null>(null);
   const [dragCount, setDragCount]     = useState(0);
   const [undo, setUndo]               = useState<UndoMove | null>(null);
+  const [scanOpen, setScanOpen]       = useState(false);
+  const [mergeLogOpen, setMergeLogOpen] = useState(false);
   const [toolsOpen, setToolsOpen]     = useState(false);
   // رئيسيات عكس المستخدمُ حالتها الافتراضية (مطوية، أو مفتوحة إن طابق البحثُ ما داخلها)
   const [flipped, setFlipped]         = useState<Set<number>>(new Set());
@@ -1024,6 +1027,15 @@ export default function AreasPage() {
     } catch { /* صامت — طابور ثانوي، لا يمنع عمل الصفحة الأساسية */ }
   };
 
+  const sendMerge = async (url: string, method: 'POST' | 'DELETE', body: Record<string, unknown>) => {
+    const send = (extra: Record<string, unknown> = {}) => fetch(url, { method, headers: H(), body: JSON.stringify({ ...body, ...extra }) });
+    const r = await send();
+    if (r.status !== 409) return r;
+    const j = await r.clone().json().catch(() => null);
+    if (!j?.blocked || !confirm(`${j.error}.\n\nهل تريد المتابعة بالدمج؟`)) return r;
+    return send({ carryBlocks: true });
+  };
+
   const confirmReviewItem = async (id: number, name: string) => {
     setReviewBusy(true);
     try {
@@ -1055,10 +1067,10 @@ export default function AreasPage() {
   };
 
   const linkReviewItem = async (id: number, targetAreaId: number, name: string, targetName: string) => {
-    if (!confirm(`ربط "${name}" بمنطقة "${targetName}" الموجودة؟ ستُنقل كل بياناتها وتُحذف "${name}"، ويُتذكَّر هذا الربط تلقائياً مستقبلاً. لا يمكن التراجع.`)) return;
+    if (!confirm(`ربط "${name}" بمنطقة "${targetName}" الموجودة؟ ستُنقل كل بياناتها وتُحذف "${name}"، ويُتذكَّر هذا الربط تلقائياً مستقبلاً. يمكن التراجع من «سجل الدمج».`)) return;
     setReviewBusy(true);
     try {
-      const r = await fetch(`/api/sa/areas/review-queue/${id}/link`, { method: 'POST', headers: H(), body: JSON.stringify({ targetAreaId }) });
+      const r = await sendMerge(`/api/sa/areas/review-queue/${id}/link`, 'POST', { targetAreaId });
       if (handleAuthError(r)) return;
       const j = await r.json();
       if (j.success) {
@@ -1276,10 +1288,10 @@ export default function AreasPage() {
   };
 
   const mergeInto = async (fromId: number, toId: number, fromName: string, toName: string): Promise<boolean> => {
-    if (!confirm(`دمج "${fromName}" داخل "${toName}"؟ ستُنقل كل بياناتها (مبيعات، أطباء، ...) ثم تُحذف "${fromName}". لا يمكن التراجع.`)) return false;
+    if (!confirm(`دمج "${fromName}" داخل "${toName}"؟ ستُنقل كل بياناتها (مبيعات، أطباء، ...) ثم تُحذف "${fromName}". يمكن التراجع من «سجل الدمج».`)) return false;
     setBusy(true);
     try {
-      const r = await fetch('/api/sa/areas/merge', { method: 'POST', headers: H(), body: JSON.stringify({ fromId, toId }) });
+      const r = await sendMerge('/api/sa/areas/merge', 'POST', { fromId, toId });
       if (handleAuthError(r)) return false;
       const j = await r.json();
       if (j.success) { setAreas(j.data); showToast(`✅ تم الدمج في "${toName}"`); return true; }
@@ -1308,7 +1320,7 @@ export default function AreasPage() {
     setBusy(true);
     try {
       const body = mode === 'transfer' ? { transferTo: deleteTransferTo } : {};
-      const r = await fetch(`/api/sa/areas/${deleteInfo.id}`, { method: 'DELETE', headers: H(), body: JSON.stringify(body) });
+      const r = await sendMerge(`/api/sa/areas/${deleteInfo.id}`, 'DELETE', body);
       if (handleAuthError(r)) return;
       const j = await r.json();
       if (j.success) {
@@ -1577,6 +1589,7 @@ export default function AreasPage() {
   const narrowed = !!q || !!flag;
   const anyBusy = busy || mergeBusy || reviewBusy;
   const tools = [
+    { icon: '↩️', title: 'سجل الدمج', desc: 'كل دمج سابق، مع زر التراجع عنه', run: () => setMergeLogOpen(true) },
     { icon: '🌳', title: 'مناطق رئيسية وفرعية', desc: 'يقترح ما يقع داخل المناطق الكبيرة مثل الدورة ومدينة الصدر', run: loadHierSuggestions },
     { icon: '🧹', title: 'دمج المكررات', desc: 'يوحّد الأسماء المتطابقة مثل الحارثية/الحارثيه بلا فقدان بيانات', run: mergeDuplicates },
     { icon: '🔍', title: 'اقتراحات الدمج', desc: 'أسماء متشابهة (غير متطابقة) لمراجعتها يدوياً', run: loadMergeSuggestions },
@@ -1662,6 +1675,7 @@ export default function AreasPage() {
             }} />
           {search && <button className="ar-search-x" title="مسح" onClick={() => onSearchChange('')}>✕</button>}
         </div>
+        <button onClick={() => setScanOpen(true)} className="ar-btn is-primary" style={{ height: 44, padding: '0 16px', borderRadius: 12 }}>فحص المناطق</button>
         <div className="ar-menu-wrap">
           <button onClick={() => setToolsOpen(o => !o)} aria-expanded={toolsOpen} className="ar-btn" style={{ height: 44, padding: '0 16px', borderRadius: 12 }}>أدوات ذكية {toolsOpen ? '▴' : '▾'}</button>
           {toolsOpen && (
@@ -1692,6 +1706,14 @@ export default function AreasPage() {
         ))}
       </div>
 
+      {scanOpen && (
+        <AreaScanPanel token={token} provinces={provincesSorted} onClose={() => setScanOpen(false)}
+          onOpenArea={id => { setScanOpen(false); setInspectId(id); }} />
+      )}
+      {mergeLogOpen && (
+        <AreaMergeLogPanel token={token} onClose={() => setMergeLogOpen(false)}
+          onUndone={(data, name) => { setAreas(data as Area[]); loadReviewQueue(); showToast(`↩️ عادت «${name}» منطقة مستقلة`); }} />
+      )}
       {generalOpen && (
         <GeneralAreasPanel
           token={token}

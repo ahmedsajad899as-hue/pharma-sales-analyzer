@@ -170,7 +170,6 @@ export async function autoMatchProvinces(prisma, opts = {}) {
 
   const provinces = await prisma.province.findMany();
   if (provinces.length === 0) return EMPTY;
-  const lookup = buildProvinceLookup(provinces);
 
   const areas = await prisma.area.findMany({
     where:  onlyUnassigned ? { provinceId: null } : {},
@@ -178,6 +177,33 @@ export async function autoMatchProvinces(prisma, opts = {}) {
   });
   if (areas.length === 0) return EMPTY;
 
+  const { resolved, fromSales } = await suggestAreaProvinces(prisma, areas, provinces);
+  const matchedFromSales = fromSales.size;
+  const matchedFromName = resolved.size - matchedFromSales;
+
+  const byProvince = new Map(); // provinceId -> areaId[]
+  for (const [areaId, pid] of resolved) {
+    if (!byProvince.has(pid)) byProvince.set(pid, []);
+    byProvince.get(pid).push(areaId);
+  }
+  for (const [pid, ids] of byProvince) {
+    await prisma.area.updateMany({ where: { id: { in: ids } }, data: { provinceId: pid } });
+  }
+
+  return {
+    matchedFromSales,
+    matchedFromName,
+    unresolved: areas.length - resolved.size,
+    scanned:    areas.length,
+  };
+}
+
+/**
+ * الخطوتان 1 و2 أعلاه بلا كتابة — يستعملها autoMatchProvinces و«فحص المناطق» (areaCleanup.js).
+ * @returns {Promise<{ resolved: Map<number, number>, fromSales: Set<number> }>}
+ */
+export async function suggestAreaProvinces(prisma, areas, provinces) {
+  const lookup = buildProvinceLookup(provinces);
   const areaIds = areas.map(a => a.id);
   const resolved = new Map(); // areaId -> provinceId
 
@@ -223,7 +249,7 @@ export async function autoMatchProvinces(prisma, opts = {}) {
     for (const [pid, count] of m) if (count > bestCount) { bestId = pid; bestCount = count; }
     if (bestId != null) resolved.set(areaId, bestId);
   }
-  const matchedFromSales = resolved.size;
+  const fromSales = new Set(resolved.keys());
 
   // 2) مطابقة اسم المنطقة نفسه — عدا أحياء بغداد المعروفة: حيّ «القادسية» في
   // الكرخ يطابق اسم محافظة القادسية حرفياً فكان يُسنَد لها خطأً.
@@ -242,24 +268,7 @@ export async function autoMatchProvinces(prisma, opts = {}) {
     }
     if (hit) resolved.set(a.id, hit.id);
   }
-  const matchedFromName = resolved.size - matchedFromSales;
-
-  // 3) الكتابة
-  const byProvince = new Map(); // provinceId -> areaId[]
-  for (const [areaId, pid] of resolved) {
-    if (!byProvince.has(pid)) byProvince.set(pid, []);
-    byProvince.get(pid).push(areaId);
-  }
-  for (const [pid, ids] of byProvince) {
-    await prisma.area.updateMany({ where: { id: { in: ids } }, data: { provinceId: pid } });
-  }
-
-  return {
-    matchedFromSales,
-    matchedFromName,
-    unresolved: areas.length - resolved.size,
-    scanned:    areas.length,
-  };
+  return { resolved, fromSales };
 }
 
 // ════════════════════════════════════════════════════════════════════════════

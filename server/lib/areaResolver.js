@@ -164,13 +164,30 @@ async function resolveAreaByNameSerial(rawName, provinceId = null, create = true
   if (alias) {
     const target = allAreas.find(a => a.id === alias.areaId)
       ?? await prisma.area.findUnique({ where: { id: alias.areaId }, select: AREA_SELECT });
+    // الملف يذكر محافظة أخرى («حي الشفاء» بابل، والاسم مدموج في «الشفاء» نينوى) ⇒ مكان
+    // مختلف: يُنشأ باسم «الاسم + محافظته» فيلتقطه 1b في الملف القادم، ولا يحجب الـalias
+    // عن الصفوف التي بلا محافظة.
+    if (target && provinceId != null && target.provinceId != null && target.provinceId !== provinceId) {
+      if (!create) return null;
+      const province = await prisma.province.findUnique({ where: { id: provinceId }, select: { name: true } });
+      if (province) {
+        const created = await prisma.area.create({
+          data: { name: `${trimmed} ${province.name}`, userId: null, provinceId, needsReview: true },
+          select: AREA_SELECT,
+        });
+        if (snapshot) snapshot.push(created);
+        return { area: created, matched: 'new' };
+      }
+    }
     if (target) return { area: target, matched: 'alias' };
     // alias يتيم (منطقته حُذفت خارج مسار الدمج المعتاد) — تجاهله والمتابعة كالمعتاد
   }
 
   // 3) مطابقة ضبابية صارمة — يُقارَن فقط مقابل مناطق مؤكَّدة (غير معلَّمة
   // needsReview) كي لا تُربط منطقة جديدة غامضة بأخرى جديدة غامضة أيضاً.
-  const confirmedAreas = allAreas.filter(a => !a.needsReview);
+  // ومحافظة الملف إن عُرفت: التشابه مع حيّ في محافظة أخرى ليس نفس المكان.
+  const confirmedAreas = allAreas.filter(a => !a.needsReview
+    && (provinceId == null || a.provinceId == null || a.provinceId === provinceId));
   let best = null, bestScore = -1;
   for (const cand of confirmedAreas) {
     if (!areSimilar(trimmed, cand.name, AUTO_LINK_OPTS)) continue;

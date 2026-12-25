@@ -1,7 +1,8 @@
-import { normalizeAreaName } from './itemResolver.js';
+import { normalizeAreaName, normalizeArabic } from './itemResolver.js';
 import { invalidateAreaSnapshot } from './areaResolver.js';
 import { materializeChildAreas } from './areaHierarchy.js';
-import { surveyNamesOf, pointSurveyNamesTo } from './surveyAreaSync.js';
+import { surveyNamesOf, pointSurveyNamesTo, invalidateSurveyRenameCache } from './surveyAreaSync.js';
+import { bumpDataVersion } from './dataVersion.js';
 
 /**
  * Area-merge utilities.
@@ -23,134 +24,336 @@ import { surveyNamesOf, pointSurveyNamesTo } from './surveyAreaSync.js';
  * مراراً؛ الآن يُتذكَّر القرار للأبد ويُربط تلقائياً من أول مرة (areaResolver.js).
  */
 
+// جداول تحمل areaId مباشرةً: تُنقل بالمعرّفات كي يُعرف ما يُعاد عند التراجع
+const DIRECT = ['sale', 'doctor', 'pharmacyVisit', 'pharmacy', 'dailyPlanEntry', 'invoiceSheet'];
+// جداول الربط (معرّف × منطقة)
+const JOINS = [
+  ['userAreaAssignment', 'userId'],
+  ['scientificRepArea', 'scientificRepId'],
+  ['representativeArea', 'representativeId'],
+  ['repSurveyExtraArea', 'userId'],
+  ['planArea', 'planId'],
+];
+const CHUNK = 10_000; // حدّ معاملات الاستعلام في Postgres
+const TX = { maxWait: 20_000, timeout: 180_000 };
+
+const chunks = (list) => Array.from({ length: Math.ceil(list.length / CHUNK) }, (_, i) => list.slice(i * CHUNK, (i + 1) * CHUNK));
+
+function fail(message, status = 400, extra = {}) {
+  return Object.assign(new Error(message), { status, ...extra });
+}
+
 /**
- * Reroute all FK references from `oldId` to `canonicalId`, then delete the
- * duplicate area. Handles composite-unique tables by skipping rows that would
- * collide on the canonical id.
+ * الحجب محفوظ باسم المنطقة، فالدمج يغيّره بصمت: منطقة محجوبة تُدمج في غير محجوبة فتعود
+ * مبيعاتها للظهور، أو العكس فتختفي. تُرجع ما يجب نسخه كي تصير الاثنتان بنفس الحجب.
+ */
+async function blockDifferences(db, oldName, newName) {
+  const a = normalizeArabic(oldName), b = normalizeArabic(newName);
+  if (a === b) return { fromOld: [], fromNew: [] };
+  const [areas, repAreas] = await Promise.all([
+    db.blockedArea.findMany({ where: { enabled: true }, select: { userId: true, name: true } }),
+    db.blockedRepArea.findMany({ where: { enabled: true }, select: { userId: true, areaName: true, commercialRepName: true } }),
+  ]);
+  const rows = [
+    ...areas.map(r => ({ userId: r.userId, key: normalizeArabic(r.name), rep: null })),
+    ...repAreas.map(r => ({ userId: r.userId, key: normalizeArabic(r.areaName), rep: r.commercialRepName })),
+  ];
+  const id = r => `${r.userId}|${r.rep == null ? '' : normalizeArabic(r.rep)}`;
+  const onOld = new Map(rows.filter(r => r.key === a).map(r => [id(r), r]));
+  const onNew = new Map(rows.filter(r => r.key === b).map(r => [id(r), r]));
+  return {
+    fromOld: [...onOld].filter(([k]) => !onNew.has(k)).map(([, r]) => r),
+    fromNew: [...onNew].filter(([k]) => !onOld.has(k)).map(([, r]) => r),
+  };
+}
+
+async function describeBlocks(db, rows) {
+  const users = await db.user.findMany({ where: { id: { in: [...new Set(rows.map(r => r.userId))] } }, select: { username: true, displayName: true } });
+  return users.map(u => u.displayName || u.username).join('، ');
+}
+
+/** أزواج تعيين الحسابات والمندوبين لهذه المناطق — تُقارن قبل الدمج وبعده. */
+async function assignmentPairs(db, areaIds) {
+  const out = {};
+  for (const [model, key] of JOINS.slice(0, 2)) {
+    const rows = await db[model].findMany({ where: { areaId: { in: areaIds } }, select: { [key]: true, areaId: true } });
+    out[model] = rows.map(r => `${r[key]}:${r.areaId}`);
+  }
+  return out;
+}
+
+/**
+ * Reroute all references from `oldId` to `canonicalId`, then delete the duplicate
+ * area. كله داخل معاملة واحدة، ومعه سجل (AreaMergeLog) يتيح التراجع.
  *
  * @param {import('@prisma/client').PrismaClient} prisma
  * @param {number} oldId       – the duplicate area to absorb (will be deleted)
  * @param {number} canonicalId – the surviving area
+ * @param {{ skipAlias?: boolean, actor?: string|null, onBlock?: 'stop'|'carry'|'ignore' }} opts
+ *   onBlock: حجب على إحداهما فقط ⇒ stop خطأ 409 (blocked:true) قبل أي تغيير،
+ *   carry يُحجب الباقي أيضاً عند من حجب الممتصّة، ignore كما كان.
+ * @returns {Promise<{ logId: number }|undefined>}
  */
-export async function mergeAreaInto(prisma, oldId, canonicalId, { skipAlias = false } = {}) {
+export async function mergeAreaInto(prisma, oldId, canonicalId, { skipAlias = false, actor = null, onBlock = 'stop' } = {}) {
   if (oldId === canonicalId) return;
 
-  // Area كتالوج مشترك الآن (مثل الايتمات/الشركات) — دمج صفين بنفس الاسم لحسابين
-  // مختلفين آمن: UserAreaAssignment أدناه يُعيد ربط كل حساب كان معتمداً على
-  // النسخة الممتصّة بالمنطقة الباقية، فلا يفقد أحد وصوله.
-  const [oldOwner, canonicalOwner] = await Promise.all([
-    prisma.area.findUnique({ where: { id: oldId },       select: { name: true, userId: true, provinceId: true, parentId: true } }),
-    prisma.area.findUnique({ where: { id: canonicalId }, select: { userId: true, provinceId: true, parentId: true, _count: { select: { children: true } } } }),
-  ]);
-  if (!oldOwner || !canonicalOwner) throw new Error('منطقة غير موجودة');
   const surveyNames = skipAlias ? [] : await surveyNamesOf(oldId);
+  const surveyBefore = surveyNames.length ? {
+    entries: await prisma.repFieldSurveyEntry.findMany({ where: { areaName: { in: surveyNames } }, select: { id: true, areaName: true } }),
+    rules: await prisma.repSurveyAreaRename.findMany({ select: { fromName: true, toName: true } }),
+  } : null;
 
-  // المناطق الرئيسية/الفرعية: فرعيات الممتصّة تنتقل للباقية (أو لرئيسيتها — مستوى
-  // واحد فقط)، والباقية المستقلة ترث رئيسية الممتصّة.
-  const intoOwnChild = canonicalOwner.parentId === oldId;
-  if (intoOwnChild) await prisma.area.update({ where: { id: canonicalId }, data: { parentId: null } });
-  const kidsTarget = intoOwnChild ? canonicalId : (canonicalOwner.parentId ?? canonicalId);
-  await prisma.area.updateMany({ where: { parentId: oldId, id: { not: kidsTarget } }, data: { parentId: kidsTarget } });
-  if (oldOwner.parentId && oldOwner.parentId !== canonicalId && !canonicalOwner.parentId && canonicalOwner._count.children === 0) {
-    await prisma.area.update({ where: { id: canonicalId }, data: { parentId: oldOwner.parentId } });
-  }
+  const done = await prisma.$transaction(async (tx) => {
+    // Area كتالوج مشترك الآن (مثل الايتمات/الشركات) — دمج صفين بنفس الاسم لحسابين
+    // مختلفين آمن: كل حساب كان معتمداً على النسخة الممتصّة يُربط بالباقية.
+    const [old, canonical] = await Promise.all([
+      tx.area.findUnique({ where: { id: oldId } }),
+      tx.area.findUnique({ where: { id: canonicalId }, include: { _count: { select: { children: true } } } }),
+    ]);
+    if (!old || !canonical) throw fail('منطقة غير موجودة', 404);
 
-  // Simple FK tables — bulk reroute
-  await prisma.doctor.updateMany({ where: { areaId: oldId }, data: { areaId: canonicalId } });
-  await prisma.sale.updateMany({ where: { areaId: oldId }, data: { areaId: canonicalId } });
-  await prisma.pharmacyVisit.updateMany({ where: { areaId: oldId }, data: { areaId: canonicalId } });
-  await prisma.pharmacy.updateMany({ where: { areaId: oldId }, data: { areaId: canonicalId } });
-  await prisma.dailyPlanEntry.updateMany({ where: { areaId: oldId }, data: { areaId: canonicalId } });
+    const blocks = onBlock === 'ignore' ? { fromOld: [], fromNew: [] } : await blockDifferences(tx, old.name, canonical.name);
+    if (onBlock === 'stop' && (blocks.fromOld.length || blocks.fromNew.length)) {
+      const parts = [];
+      if (blocks.fromOld.length) parts.push(`«${old.name}» محجوبة عند: ${await describeBlocks(tx, blocks.fromOld)} — بعد الدمج تصير «${canonical.name}» كلها محجوبة عندهم`);
+      if (blocks.fromNew.length) parts.push(`«${canonical.name}» محجوبة عند: ${await describeBlocks(tx, blocks.fromNew)} — بعد الدمج تختفي مبيعات «${old.name}» عندهم أيضاً`);
+      throw fail(parts.join('. '), 409, { blocked: true });
+    }
 
-  // PlanArea: composite unique [planId, areaId] — only move if canonical not already present
-  const dupePlanAreas = await prisma.planArea.findMany({ where: { areaId: oldId }, select: { planId: true, id: true } });
-  for (const pa of dupePlanAreas) {
-    const exists = await prisma.planArea.findFirst({ where: { planId: pa.planId, areaId: canonicalId } });
-    if (exists) await prisma.planArea.delete({ where: { id: pa.id } });
-    else await prisma.planArea.update({ where: { id: pa.id }, data: { areaId: canonicalId } });
-  }
+    const snap = { old, moved: {}, joins: {}, shares: [], children: [], canonical: { parentId: canonical.parentId, provinceId: canonical.provinceId }, aliases: {}, blocks: [] };
+    const counts = {};
 
-  // ScientificRepArea: composite PK [scientificRepId, areaId]
-  const dupeSciRepAreas = await prisma.scientificRepArea.findMany({ where: { areaId: oldId }, select: { scientificRepId: true } });
-  for (const ra of dupeSciRepAreas) {
-    const exists = await prisma.scientificRepArea.findFirst({ where: { scientificRepId: ra.scientificRepId, areaId: canonicalId } });
-    if (!exists) await prisma.scientificRepArea.create({ data: { scientificRepId: ra.scientificRepId, areaId: canonicalId } });
-    await prisma.scientificRepArea.delete({ where: { scientificRepId_areaId: { scientificRepId: ra.scientificRepId, areaId: oldId } } });
-  }
+    // المناطق الرئيسية/الفرعية: فرعيات الممتصّة تنتقل للباقية (أو لرئيسيتها — مستوى
+    // واحد فقط)، والباقية المستقلة ترث رئيسية الممتصّة.
+    const intoOwnChild = canonical.parentId === oldId;
+    if (intoOwnChild) await tx.area.update({ where: { id: canonicalId }, data: { parentId: null } });
+    const kidsTarget = intoOwnChild ? canonicalId : (canonical.parentId ?? canonicalId);
+    snap.children = (await tx.area.findMany({ where: { parentId: oldId, id: { notIn: [kidsTarget, canonicalId] } }, select: { id: true } })).map(a => a.id);
+    await tx.area.updateMany({ where: { parentId: oldId, id: { not: kidsTarget } }, data: { parentId: kidsTarget } });
+    snap.kidsTarget = kidsTarget;
+    if (old.parentId && old.parentId !== canonicalId && !canonical.parentId && canonical._count.children === 0) {
+      await tx.area.update({ where: { id: canonicalId }, data: { parentId: old.parentId } });
+    }
+    // المناطق التي قد تتغيّر تعييناتها: الاثنتان وكل فرعيات الهدف
+    snap.scopeIds = [canonicalId, ...(await tx.area.findMany({ where: { parentId: kidsTarget }, select: { id: true } })).map(a => a.id)];
+    snap.pairsBefore = await assignmentPairs(tx, [...new Set(snap.scopeIds)]);
 
-  // RepresentativeArea: composite PK [representativeId, areaId]
-  const dupeRepAreas = await prisma.representativeArea.findMany({ where: { areaId: oldId }, select: { representativeId: true } });
-  for (const ra of dupeRepAreas) {
-    const exists = await prisma.representativeArea.findFirst({ where: { representativeId: ra.representativeId, areaId: canonicalId } });
-    if (!exists) await prisma.representativeArea.create({ data: { representativeId: ra.representativeId, areaId: canonicalId } });
-    await prisma.representativeArea.delete({ where: { representativeId_areaId: { representativeId: ra.representativeId, areaId: oldId } } });
-  }
+    for (const model of DIRECT) {
+      const ids = (await tx[model].findMany({ where: { areaId: oldId }, select: { id: true } })).map(r => r.id);
+      if (!ids.length) continue;
+      await tx[model].updateMany({ where: { areaId: oldId }, data: { areaId: canonicalId } });
+      snap.moved[model] = ids;
+      counts[model] = ids.length;
+    }
 
-  // UserAreaAssignment: composite PK [userId, areaId]
-  const dupeUserAreas = await prisma.userAreaAssignment.findMany({ where: { areaId: oldId }, select: { userId: true } });
-  for (const ua of dupeUserAreas) {
-    const exists = await prisma.userAreaAssignment.findFirst({ where: { userId: ua.userId, areaId: canonicalId } });
-    if (!exists) await prisma.userAreaAssignment.create({ data: { userId: ua.userId, areaId: canonicalId } });
-    await prisma.userAreaAssignment.delete({ where: { userId_areaId: { userId: ua.userId, areaId: oldId } } });
-  }
+    // جداول الربط: الموجود أصلاً على الباقية لا يتكرر
+    for (const [model, key] of JOINS) {
+      const mine = (await tx[model].findMany({ where: { areaId: oldId }, select: { [key]: true } })).map(r => r[key]);
+      if (!mine.length) continue;
+      const have = new Set((await tx[model].findMany({ where: { areaId: canonicalId }, select: { [key]: true } })).map(r => r[key]));
+      const added = mine.filter(k => !have.has(k));
+      if (added.length) await tx[model].createMany({ data: added.map(k => ({ [key]: k, areaId: canonicalId })), skipDuplicates: true });
+      await tx[model].deleteMany({ where: { areaId: oldId } });
+      snap.joins[model] = { rows: mine, added };
+      counts[model] = mine.length;
+    }
 
-  // FileUserShare.customAreaIds: JSON array of area ids — rewrite any reference to oldId
-  const sharesWithOverride = await prisma.fileUserShare.findMany({
-    where: { customAreaIds: { not: null } },
-    select: { fileId: true, userId: true, customAreaIds: true },
-  });
-  for (const share of sharesWithOverride) {
-    let overrideIds;
-    try { overrideIds = JSON.parse(share.customAreaIds); } catch { continue; }
-    if (!Array.isArray(overrideIds) || !overrideIds.includes(oldId)) continue;
-    const newIds = [...new Set(overrideIds.map(id => (id === oldId ? canonicalId : id)))];
-    await prisma.fileUserShare.update({
-      where: { fileId_userId: { fileId: share.fileId, userId: share.userId } },
-      data: { customAreaIds: JSON.stringify(newIds) },
+    // FileUserShare.customAreaIds: JSON array of area ids — rewrite any reference to oldId
+    const shares = await tx.fileUserShare.findMany({ where: { customAreaIds: { not: null } }, select: { fileId: true, userId: true, customAreaIds: true } });
+    for (const share of shares) {
+      let ids;
+      try { ids = JSON.parse(share.customAreaIds); } catch { continue; }
+      if (!Array.isArray(ids) || !ids.includes(oldId)) continue;
+      const after = JSON.stringify([...new Set(ids.map(id => (id === oldId ? canonicalId : id)))]);
+      await tx.fileUserShare.update({ where: { fileId_userId: { fileId: share.fileId, userId: share.userId } }, data: { customAreaIds: after } });
+      snap.shares.push({ fileId: share.fileId, userId: share.userId, before: share.customAreaIds, after });
+    }
+
+    // المحافظة: المنطقة الباقية تحتفظ بمحافظتها. إن كانت بلا محافظة ترث محافظة
+    // المُمتصّة — وإلا ضاعت المعلومة بحذف الصف.
+    if (canonical.provinceId == null && old.provinceId != null) {
+      await tx.area.update({ where: { id: canonicalId }, data: { provinceId: old.provinceId } });
+    }
+
+    if (onBlock === 'carry') {
+      for (const r of blocks.fromOld) {
+        const row = r.rep == null
+          ? await tx.blockedArea.upsert({ where: { userId_name: { userId: r.userId, name: canonical.name } }, update: { enabled: true }, create: { userId: r.userId, name: canonical.name } })
+          : await tx.blockedRepArea.upsert({
+            where: { userId_commercialRepName_areaName: { userId: r.userId, commercialRepName: r.rep, areaName: canonical.name } },
+            update: { enabled: true }, create: { userId: r.userId, commercialRepName: r.rep, areaName: canonical.name },
+          });
+        snap.blocks.push({ model: r.rep == null ? 'blockedArea' : 'blockedRepArea', id: row.id });
+      }
+    }
+
+    // تسجيل الذاكرة: اسم المنطقة المُمتصّة يُربط تلقائياً بالباقية من الآن
+    // فصاعداً — يمنع نفس الاسم من إعادة إنشاء منطقة مكررة في استيراد لاحق.
+    // استثناء: إن بقي صفّ ثالث يحمل نفس الاسم المطبَّع (حيّ «القادسية» في بغداد بعد
+    // دمج صفّ محافظة القادسية في الديوانية) فالـalias سيظلّله — كل ربط بالاسم
+    // (buildAreaNameIndex) سيضم أطباء ذلك الحيّ لنطاق المنطقة الباقية.
+    const fromKey = normalizeAreaName(old.name);
+    const shadowsOther = !skipAlias && (await tx.area.findMany({
+      where: { id: { notIn: [oldId, canonicalId] } }, select: { name: true },
+    })).some(a => normalizeAreaName(a.name) === fromKey);
+    // أي alias كان يشير سابقاً للمُمتصّة (دمج متسلسل) يُعاد توجيهه للباقية بدل أن يُحذف تعاقبياً
+    snap.aliases.repointed = (await tx.areaAlias.findMany({ where: { areaId: oldId, NOT: { fromKey } }, select: { id: true } })).map(a => a.id);
+    if (!skipAlias && !shadowsOther) {
+      snap.aliases.key = fromKey;
+      const prev = await tx.areaAlias.findUnique({ where: { fromKey } });
+      snap.aliases.previous = prev ? { fromName: prev.fromName, areaId: prev.areaId, confidence: prev.confidence } : null;
+      await tx.areaAlias.upsert({
+        where:  { fromKey },
+        update: { fromName: old.name, areaId: canonicalId, confidence: 'confirmed' },
+        create: { fromKey, fromName: old.name, areaId: canonicalId, confidence: 'confirmed' },
+      });
+    }
+    await tx.areaAlias.updateMany({ where: { areaId: oldId }, data: { areaId: canonicalId } });
+
+    // Finally remove the absorbed duplicate
+    await tx.area.delete({ where: { id: oldId } });
+    const log = await tx.areaMergeLog.create({
+      data: { fromId: oldId, fromName: old.name, toId: canonicalId, toName: canonical.name, actor, counts: JSON.stringify(counts), snapshot: JSON.stringify(snap) },
+      select: { id: true },
     });
-  }
+    return { logId: log.id, snap, counts, shadowsOther };
+  }, TX);
 
-  // المحافظة: المنطقة الباقية تحتفظ بمحافظتها. إن كانت بلا محافظة ترث محافظة
-  // المُمتصّة — وإلا ضاعت المعلومة بحذف الصف.
-  if (canonicalOwner.provinceId == null && oldOwner.provinceId != null) {
-    await prisma.area.update({
-      where: { id: canonicalId },
-      data:  { provinceId: oldOwner.provinceId },
-    });
-  }
-
-  // تسجيل الذاكرة: اسم المنطقة المُمتصّة يُربط تلقائياً بالباقية من الآن
-  // فصاعداً — يمنع نفس الاسم من إعادة إنشاء منطقة مكررة في استيراد لاحق.
-  // استثناء: إن بقي صفّ ثالث يحمل نفس الاسم المطبَّع (حيّ «القادسية» في بغداد بعد
-  // دمج صفّ محافظة القادسية في الديوانية) فالـalias سيظلّله — كل ربط بالاسم
-  // (buildAreaNameIndex) سيضم أطباء ذلك الحيّ لنطاق المنطقة الباقية.
-  const fromKey = normalizeAreaName(oldOwner.name);
-  const shadowsOther = !skipAlias && (await prisma.area.findMany({
-    where: { id: { notIn: [oldId, canonicalId] } }, select: { name: true },
-  })).some(a => normalizeAreaName(a.name) === fromKey);
-  if (!skipAlias && !shadowsOther) {
-    await prisma.areaAlias.upsert({
-      where:  { fromKey },
-      update: { fromName: oldOwner.name, areaId: canonicalId, confidence: 'confirmed' },
-      create: { fromKey, fromName: oldOwner.name, areaId: canonicalId, confidence: 'confirmed' },
-    });
-  }
-  // أي alias كان يشير سابقاً للمنطقة المُمتصّة (مثلاً من دمج متسلسل) يُعاد
-  // توجيهه للباقية بدل أن يُحذف تعاقبياً (onDelete: Cascade) وتضيع ذاكرته.
-  await prisma.areaAlias.updateMany({ where: { areaId: oldId }, data: { areaId: canonicalId } });
-
-  // Finally remove the absorbed duplicate
-  await prisma.area.delete({ where: { id: oldId } });
   // الدمج يحذف صفّ منطقة — أبطل لقطة المناطق كي لا يُرجع محرّك المطابقة
   // معرّفاً لمنطقة لم تعد موجودة لو تزامن الدمج مع رفع ملف جارٍ.
   invalidateAreaSnapshot();
+  const { snap, counts } = done;
   // من كان عنده الممتصّة صار عنده الباقية ⇒ وفرعياتها
-  await materializeChildAreas([kidsTarget]);
-  // سيرفي المندوب يكتب الاسم نصّاً: سجلات الممتصّة تأخذ اسم الباقية
-  if (!shadowsOther) {
-    try { await pointSurveyNamesTo(surveyNames, canonicalId); }
-    catch (e) { console.warn('[merge-areas] survey names:', e.message); }
+  await materializeChildAreas([snap.kidsTarget]);
+  const pairsAfter = await assignmentPairs(prisma, [...new Set(snap.scopeIds)]);
+  snap.pairsAdded = {};
+  for (const [model, after] of Object.entries(pairsAfter)) {
+    const before = new Set(snap.pairsBefore[model]);
+    snap.pairsAdded[model] = after.filter(p => !before.has(p));
   }
+  delete snap.pairsBefore;
+  // سيرفي المندوب يكتب الاسم نصّاً: سجلات الممتصّة تأخذ اسم الباقية
+  if (surveyBefore && !done.shadowsOther) {
+    try {
+      await pointSurveyNamesTo(surveyNames, canonicalId);
+      const now = new Map((await prisma.repFieldSurveyEntry.findMany({ where: { id: { in: surveyBefore.entries.map(e => e.id) } }, select: { id: true, areaName: true } })).map(e => [e.id, e.areaName]));
+      const rulesNow = new Map((await prisma.repSurveyAreaRename.findMany({ select: { fromName: true, toName: true } })).map(r => [r.fromName, r.toName]));
+      const rulesWere = new Map(surveyBefore.rules.map(r => [r.fromName, r.toName]));
+      snap.survey = {
+        entries: surveyBefore.entries.filter(e => now.has(e.id) && now.get(e.id) !== e.areaName).map(e => ({ ...e, to: now.get(e.id) })),
+        rules: [...new Set([...rulesNow.keys(), ...rulesWere.keys()])]
+          .filter(k => rulesNow.get(k) !== rulesWere.get(k))
+          .map(k => ({ fromName: k, before: rulesWere.get(k) ?? null, after: rulesNow.get(k) ?? null })),
+      };
+      if (snap.survey.entries.length) counts.fieldSurvey = snap.survey.entries.length;
+    } catch (e) { console.warn('[merge-areas] survey names:', e.message); }
+  }
+  await prisma.areaMergeLog.update({ where: { id: done.logId }, data: { counts: JSON.stringify(counts), snapshot: JSON.stringify(snap) } });
+  try { bumpDataVersion('area-merge'); } catch { /* best-effort */ }
+  return { logId: done.logId };
+}
+
+/** آخر عمليات الدمج، الأحدث أولاً. */
+export async function listAreaMerges(prisma, take = 200) {
+  const rows = await prisma.areaMergeLog.findMany({
+    orderBy: { id: 'desc' }, take,
+    select: { id: true, fromName: true, toName: true, actor: true, counts: true, createdAt: true, undoneAt: true },
+  });
+  return rows.map(r => ({ ...r, counts: JSON.parse(r.counts) }));
+}
+
+/**
+ * التراجع عن دمج: تعود المنطقة الممتصّة بمعرّفها، ومعها ما انتقل منها وما زال على
+ * الباقية. ما نقله المستخدم بعد الدمج لمنطقة ثالثة، وما دخل بعده، يبقى مكانه.
+ */
+export async function undoAreaMerge(prisma, logId) {
+  const log = await prisma.areaMergeLog.findUnique({ where: { id: logId } });
+  if (!log) throw fail('عملية الدمج غير موجودة', 404);
+  const snap = JSON.parse(log.snapshot);
+  const { fromId: oldId, toId: canonicalId } = log;
+
+  await prisma.$transaction(async (tx) => {
+    // الحجز أولاً: ضغطتان معاً لا تُنفّذان التراجع مرتين
+    const claimed = await tx.areaMergeLog.updateMany({ where: { id: logId, undoneAt: null }, data: { undoneAt: new Date() } });
+    if (!claimed.count) throw fail('سبق التراجع عن هذا الدمج', 409);
+    const canonical = await tx.area.findUnique({ where: { id: canonicalId } });
+    if (!canonical) throw fail(`«${log.toName}» لم تعد موجودة — دُمجت في غيرها أو حُذفت. تراجع عن الدمج الأحدث أولاً`, 409);
+    const exists = async (model, id) => (id != null && await tx[model].findUnique({ where: { id }, select: { id: true } }) ? id : null);
+    const o = snap.old;
+    const parent = o.parentId != null ? await tx.area.findUnique({ where: { id: o.parentId }, select: { id: true, parentId: true } }) : null;
+    // «دمج الرئيسية في فرعيتها»: الباقية تعود فرعية بعد إنشاء الرئيسية
+    await tx.area.create({
+      data: {
+        id: oldId, name: o.name, createdAt: o.createdAt, provinceConflict: o.provinceConflict, needsReview: o.needsReview, addedManually: o.addedManually,
+        userId: await exists('user', o.userId), officeId: await exists('scientificOffice', o.officeId),
+        provinceId: await exists('province', o.provinceId), subProvinceId: await exists('subProvince', o.subProvinceId),
+        parentId: parent && parent.parentId == null && parent.id !== canonicalId ? parent.id : null,
+      },
+    });
+
+    for (const [model, ids] of Object.entries(snap.moved)) {
+      for (const part of chunks(ids)) await tx[model].updateMany({ where: { id: { in: part }, areaId: canonicalId }, data: { areaId: oldId } });
+    }
+
+    const owners = { userAreaAssignment: 'user', scientificRepArea: 'scientificRepresentative', representativeArea: 'medicalRepresentative', repSurveyExtraArea: 'user', planArea: 'monthlyPlan' };
+    for (const [model, key] of JOINS) {
+      const j = snap.joins[model];
+      const extra = (snap.pairsAdded?.[model] ?? []).map(p => p.split(':').map(Number));
+      const drop = [...(j?.added ?? []).map(k => [k, canonicalId]), ...extra];
+      for (const areaId of new Set(drop.map(d => d[1]))) {
+        await tx[model].deleteMany({ where: { areaId, [key]: { in: drop.filter(d => d[1] === areaId).map(d => d[0]) } } });
+      }
+      if (!j) continue;
+      const alive = await tx[owners[model]].findMany({ where: { id: { in: j.rows } }, select: { id: true } });
+      if (alive.length) await tx[model].createMany({ data: alive.map(r => ({ [key]: r.id, areaId: oldId })), skipDuplicates: true });
+    }
+
+    for (const s of snap.shares) {
+      await tx.fileUserShare.updateMany({ where: { fileId: s.fileId, userId: s.userId, customAreaIds: s.after }, data: { customAreaIds: s.before } });
+    }
+
+    // الشجرة والمحافظة كما كانتا
+    const was = snap.canonical;
+    await tx.area.update({
+      where: { id: canonicalId },
+      data: {
+        ...(was.provinceId == null && canonical.provinceId === o.provinceId ? { provinceId: null } : {}),
+        ...(was.parentId === oldId ? { parentId: oldId } : was.parentId == null && canonical.parentId === o.parentId ? { parentId: null } : {}),
+      },
+    });
+    if (snap.children.length) await tx.area.updateMany({ where: { id: { in: snap.children }, parentId: snap.kidsTarget }, data: { parentId: oldId } });
+
+    for (const b of snap.blocks) await tx[b.model].deleteMany({ where: { id: b.id } });
+
+    if (snap.aliases.key) {
+      await tx.areaAlias.deleteMany({ where: { fromKey: snap.aliases.key, areaId: canonicalId } });
+      const p = snap.aliases.previous;
+      if (p && await exists('area', p.areaId)) {
+        await tx.areaAlias.createMany({ data: [{ fromKey: snap.aliases.key, ...p }], skipDuplicates: true });
+      }
+    }
+    if (snap.aliases.repointed.length) await tx.areaAlias.updateMany({ where: { id: { in: snap.aliases.repointed }, areaId: canonicalId }, data: { areaId: oldId } });
+
+    if (snap.survey) {
+      const byName = new Map();
+      for (const e of snap.survey.entries) {
+        const k = JSON.stringify([e.areaName, e.to]);
+        byName.set(k, [...(byName.get(k) ?? []), e.id]);
+      }
+      for (const [k, ids] of byName) {
+        const [before, to] = JSON.parse(k);
+        await tx.repFieldSurveyEntry.updateMany({ where: { id: { in: ids }, areaName: to }, data: { areaName: before } });
+      }
+      for (const r of snap.survey.rules) {
+        if (r.after != null) await tx.repSurveyAreaRename.deleteMany({ where: { fromName: r.fromName, toName: r.after } });
+        if (r.before != null) await tx.repSurveyAreaRename.createMany({ data: [{ fromName: r.fromName, toName: r.before }], skipDuplicates: true });
+      }
+    }
+  }, TX);
+  invalidateAreaSnapshot();
+  invalidateSurveyRenameCache();
+  try { bumpDataVersion('area-merge-undo'); } catch { /* best-effort */ }
+  return { areaId: oldId, name: log.fromName };
 }
 
 /**

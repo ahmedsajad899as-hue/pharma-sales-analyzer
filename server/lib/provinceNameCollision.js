@@ -106,7 +106,7 @@ export async function fixProvinceNamedAreaCollisions(prisma, mergeAreaInto) {
         await prisma.sale.updateMany({ where: { id: { in: ids } }, data: { areaId: twinId } });
         returned += ids.length;
       }
-      await mergeAreaInto(prisma, a.id, center.id, { skipAlias: true });
+      await mergeAreaInto(prisma, a.id, center.id, { skipAlias: true, onBlock: 'ignore', actor: 'system' });
       // alias قديم بمفتاح الاسم المتصادم يشير للمحافظة — يُسقط ليعود الاسم لحيّه
       await prisma.areaAlias.deleteMany({ where: { fromKey: key, areaId: center.id } });
       result.push({ from: a.name, into: center.name, province: p.name, returnedSales: returned });

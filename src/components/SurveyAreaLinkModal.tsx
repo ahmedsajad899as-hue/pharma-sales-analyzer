@@ -82,7 +82,7 @@ export default function SurveyAreaLinkModal({ name, records, link, catalog, onSa
 
   const save = async () => {
     if (mode === 'same' && target && !window.confirm(
-      `«${name}» هي نفسها «${target.name}»؟\n\nتُدمجان في التطبيق كله: ${records} سجل في السيرفي، ومعها المبيعات والزيارات، تصير باسم «${target.name}». لا يمكن التراجع.`)) return;
+      `«${name}» هي نفسها «${target.name}»؟\n\nتُدمجان في التطبيق كله: ${records} سجل في السيرفي، ومعها المبيعات والزيارات، تصير باسم «${target.name}». التراجع عند السوبر أدمن فقط.`)) return;
     setBusy(true); setError('');
     try {
       await onSave(direct ? { name, provinceId: Number(province), subProvinceId: sub === '' ? null : sub }

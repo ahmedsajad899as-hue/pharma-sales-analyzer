@@ -25,6 +25,8 @@ export async function surveyAreaRenameMap() {
   return renameCache;
 }
 
+export function invalidateSurveyRenameCache() { renameCache = null; }
+
 export async function surveyAreaNames() {
   const rows = await prisma.repFieldSurveyEntry.findMany({ distinct: ['areaName'], select: { areaName: true } });
   return rows.map(r => r.areaName);
