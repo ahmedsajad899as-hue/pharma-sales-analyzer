@@ -50,7 +50,7 @@ import { UNDATED_SENTINEL } from '../../lib/salesMonths.js';
 import { resolveLedgerScope } from '../../lib/stockLedgerScope.js';
 import { getWarehouses } from '../stock-ledger/stock-ledger.repository.js';
 import { buildWarehouseGapWorkbook, parseWarehouseGapWorkbook } from '../../lib/warehouseGapTemplate.js';
-import { resolveSaleAreas, markHeld, savePendingAreas } from '../../lib/saleAreaLink.js';
+import { resolveSaleAreas, markHeld, savePendingAreas, loadAreaNameCheck } from '../../lib/saleAreaLink.js';
 import { syncCommercialsForNewSales } from '../scientific-reps/scientific-reps.service.js';
 import { ExcelRowSchema } from './sales.dto.js';
 import { AppError } from '../../middleware/errorHandler.js';
@@ -418,6 +418,7 @@ export async function processUploadedFile(file, options = {}) {
   // فعلي (null/N-A/undefined...) — تُعرض للمستخدم بعد الرفع ليحدد شركتها يدوياً
   // بدل ربطها بشركة وهمية بصمت.
   const unclearCompanyItems = new Set();
+  const isAreaName = await loadAreaNameCheck();
 
   for (let i = 0; i < allRawEntries.length; i++) {
     const { raw, forceReturn, colMap: rc } = allRawEntries[i];
@@ -462,13 +463,13 @@ export async function processUploadedFile(file, options = {}) {
     // تراجع: ملف فيه «محافظة» فقط بلا عمود منطقة كان يعمل قبل فصل الحقلين
     // (كانت «محافظة» alias للمنطقة). نُبقيه يعمل باستعمال المحافظة اسماً
     // للمنطقة أيضاً، وإلا صارت كل صفوفه «غير محدد».
-    // اسم الشيت هذا يُستعمل كمنطقة فقط حين يكون اسماً حقيقياً لمنطقة (ملف
-    // مقسّم شيت لكل منطقة) — أما الاسم الافتراضي الذي لم يُغيَّر ("Sheet1"،
-    // "ورقة1"…) فليس اسم منطقة فعلياً، فتجاهله يمنع إنشاء منطقة وهمية باسمه.
+    // اسم الشيت يُستعمل كمنطقة فقط حين يكون اسم منطقة أو محافظة **معروفة** (ملف
+    // مقسّم شيت لكل منطقة). غيره («مذاخر»، «Sheet1»…) ليس منطقة: الصف «غير محدد»
+    // ولا يُسأل رافع الملف عن ربطه (2026-12-25).
     const sheetNameVal = String(raw['_sheetName'] || '').trim();
     const areaVal = String(raw[rc.area] || '').trim()
       || provinceVal
-      || (isGenericSheetName(sheetNameVal) ? '' : sheetNameVal)
+      || (isAreaName(sheetNameVal) ? sheetNameVal : '')
       || 'غير محدد';
 
     const itemNameVal   = String(raw[rc.item] || '').trim() || 'غير محدد';
@@ -948,15 +949,6 @@ export function returnsContentSignals(ws, headers) {
   }
   out.score = [out.location, out.qty, out.price].filter(Boolean).length;
   return out;
-}
-
-/**
- * Returns true if a sheet name is Excel's untouched default ("Sheet1", "ورقة1"…)
- * rather than something the file's author actually renamed to a region/area name.
- */
-function isGenericSheetName(sheetName) {
-  const s = String(sheetName).trim();
-  return /^(sheet|ورقة|ورقه|صفحة|صفحه)\s*\d*$/i.test(s);
 }
 
 /**

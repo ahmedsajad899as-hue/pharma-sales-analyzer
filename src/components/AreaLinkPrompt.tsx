@@ -12,12 +12,12 @@ const CHECK = 'area-link-check', OPEN = 'area-link-open', COUNT = 'area-link-cou
 /** بعد أي حفظ مبيعات: أعد الفحص. */
 export const checkNewAreas = () => window.dispatchEvent(new Event(CHECK));
 
-interface AreaOpt { id: number; name: string; province: string | null; provinceId?: number | null }
-interface Pending {
+export interface AreaOpt { id: number; name: string; province: string | null; provinceId?: number | null }
+export interface Pending {
   id: number; name: string; provinceId: number | null; province: string | null; rows: number;
-  files: string[]; customers: string[]; reps: string[]; suggestions: AreaOpt[]; center: { id: number; name: string } | null;
+  uploaders?: string[]; files: string[]; customers: string[]; reps: string[]; suggestions: AreaOpt[]; center: { id: number; name: string } | null;
 }
-interface Done { logId: number; areaName: string; moved: number }
+export interface Done { logId: number; areaName: string; moved: number }
 
 const norm = (s: string) => s.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/(^|\s)ال/g, '$1').replace(/\s+/g, ' ').trim();
 const num = (n: number) => n.toLocaleString('en-US');
@@ -25,7 +25,7 @@ const SEEN = 'area-link-seen';
 const readSeen = (): number[] => { try { return JSON.parse(sessionStorage.getItem(SEEN) || '[]'); } catch { return []; } };
 let lastCount = 0;
 
-const CSS = `
+export const AREA_LINK_CSS = `
 .alp-back { position: fixed; inset: 0; z-index: 10200; background: rgba(15,30,53,.5); display: flex; align-items: center; justify-content: center; padding: 16px; }
 .alp { width: min(680px, 100%); max-height: min(86dvh, 760px); display: flex; flex-direction: column; background: #fff; border-radius: 14px; box-shadow: 0 20px 50px rgba(15,30,53,.28); color: var(--c-text-primary); }
 .alp-head { padding: 18px 20px 12px; border-bottom: 1px solid var(--c-border-light); }
@@ -55,7 +55,7 @@ const CSS = `
 .alp-banner button { height: 34px; padding: 0 14px; border: 0; border-radius: 8px; background: #92400e; color: #fff; font: inherit; font-weight: 700; cursor: pointer; }
 `;
 
-function Row({ p, areas, done, busy, error, onPick, onUndo }: {
+export function AreaLinkRow({ p, areas, done, busy, error, onPick, onUndo }: {
   p: Pending; areas: AreaOpt[]; done?: Done; busy: boolean; error?: string; onPick: (areaId: number) => void; onUndo: () => void;
 }) {
   const [q, setQ] = useState('');
@@ -79,6 +79,7 @@ function Row({ p, areas, done, busy, error, onPick, onUndo }: {
       <div className="alp-title"><b>{p.name}</b><span>{[p.province, `${num(p.rows)} صف`].filter(Boolean).join(' · ')}</span></div>
       <div className="alp-hint">
         {p.customers.length > 0 && <div>صيدليات: {p.customers.join('، ')}</div>}
+        {!!p.uploaders?.length && <div>رفعه: {p.uploaders.join('، ')}{p.files.length > 0 && ` · ${p.files.join('، ')}`}</div>}
         {p.reps.length > 0 && <div>المندوب: {p.reps.join('، ')}</div>}
       </div>
       <input className="alp-search" value={q} onChange={e => setQ(e.target.value)} aria-label={`ابحث عن المنطقة الصحيحة لـ ${p.name}`}
@@ -158,7 +159,7 @@ export default function AreaLinkPrompt({ token }: { token: string }) {
   const left = data.pending.length - Object.keys(done).length;
   return (
     <div className="alp-back" dir="rtl">
-      <style>{CSS}</style>
+      <style>{AREA_LINK_CSS}</style>
       <div className="alp" role="dialog" aria-modal="true" aria-labelledby="alp-title">
         <div className="alp-head">
           <h3 id="alp-title">مناطق جديدة في ملفك</h3>
@@ -166,7 +167,7 @@ export default function AreaLinkPrompt({ token }: { token: string }) {
         </div>
         <div className="alp-body">
           {data.pending.map(p => (
-            <Row key={p.id} p={p} areas={data.areas} done={done[p.id]} busy={busy} error={errors[p.id]}
+            <AreaLinkRow key={p.id} p={p} areas={data.areas} done={done[p.id]} busy={busy} error={errors[p.id]}
               onPick={areaId => void call(p.id, `/api/sales/pending-areas/${p.id}/link`, { areaId }, d => { setDone(x => ({ ...x, [p.id]: d })); lastCount = Math.max(0, lastCount - 1); })}
               onUndo={() => void call(p.id, `/api/sales/pending-areas/undo/${done[p.id].logId}`, {}, () => { setDone(({ [p.id]: _, ...x }) => x); lastCount++; })} />
           ))}
@@ -190,7 +191,7 @@ export function AreaLinkBanner() {
   if (!n) return null;
   return (
     <div className="alp-banner" dir="rtl">
-      <style>{CSS}</style>
+      <style>{AREA_LINK_CSS}</style>
       <span>{n === 1 ? 'منطقة جديدة واحدة' : n === 2 ? 'منطقتان جديدتان' : n <= 10 ? `${n} مناطق جديدة` : `${n} منطقة جديدة`} في ملفاتك تنتظر الربط</span>
       <button onClick={() => window.dispatchEvent(new Event(OPEN))}>ربط الآن</button>
     </div>

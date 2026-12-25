@@ -1193,6 +1193,23 @@ app.post('/api/sa/general-areas/assign', requireSuperAdmin, async (req, res) => 
     res.json({ success: true, data: await assignGeneralArea(req.body || {}, `SA ${req.superAdmin?.username ?? req.user?.username ?? ''}`.trim()) });
   } catch (e) { res.status(e.status || 500).json({ success: false, error: e.message }); }
 });
+// أسماء مناطق ملفات المبيعات التي تنتظر الربط، من كل الحسابات (server/lib/saleAreaLink.js)
+app.get('/api/sa/pending-sale-areas', requireSuperAdmin, async (_req, res) => {
+  try {
+    const { listPendingAreas } = await import('./lib/saleAreaLink.js');
+    res.json({ success: true, data: await listPendingAreas(null) });
+  } catch (e) { console.error('[pending-sale-areas]', e); res.status(500).json({ success: false, error: e.message }); }
+});
+app.post('/api/sa/pending-sale-areas/:id/link', requireSuperAdmin, async (req, res) => {
+  try {
+    const { linkPendingArea } = await import('./lib/saleAreaLink.js');
+    const username = req.superAdmin?.username ?? req.user?.username ?? 'SA';
+    res.json({ success: true, data: await linkPendingArea({ id: Number(req.params.id) || 0, areaId: Number(req.body?.areaId) || 0, user: { username }, asAdmin: true }) });
+  } catch (e) {
+    if (!e.status) console.error('[pending-sale-areas link]', e);
+    res.status(e.status || 500).json({ success: false, error: e.message });
+  }
+});
 app.post('/api/sa/general-areas/delete', requireSuperAdmin, async (req, res) => {
   try {
     const { deleteGeneralArea } = await import('./lib/generalAreas.js');

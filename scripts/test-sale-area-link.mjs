@@ -32,8 +32,8 @@ const sci = await prisma.scientificRepresentative.create({ data: { name: 'علم
 
 let no = 100;
 const row = (areaName, province, extra = {}) => ({ 'رقم الفاتورة': ++no, 'التاريخ': '2026-12-01', 'اسم المندوب': 'علي حسن', 'الصيدلية': `صيدلية ${no}`, 'المحافظة': province, 'المنطقة': areaName, 'اسم المادة': 'بنادول', 'الكمية': 2, 'السعر الكلي': 20, ...extra });
-const upload = (rows, user = me, opts = {}) => {
-  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), 'المبيعات');
+const upload = (rows, user = me, { sheet = 'المبيعات', ...opts } = {}) => {
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rows), sheet);
   return processUploadedFile({ originalname: `${TAG}.xlsx`, buffer: XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' }) }, { userId: user.id, uploadedBy: user.username, sourceCurrency: 'USD', rawOriginalName: true, ...opts });
 };
 const names = async () => (await prisma.area.findMany({ orderBy: { id: 'asc' } })).map(a => a.name);
@@ -127,5 +127,22 @@ try {
   await prisma.sale.deleteMany({ where: { uploadedFileId: s.uploadedFile.id } });
   assert.ok(!(await listPendingAreas(other.id)).pending.some(p => p.name === 'شارع لا يعرفه احد'));
   assert.equal((await names()).length, before);
+
+  // ── 10) خانة منطقة فارغة: اسم الشيت لا يصير منطقة إلا إن كان معروفاً ──
+  const u0 = await at(noArea.id), m0 = await at(mansour.id);
+  const e1 = await upload([row('', '')], me, { sheet: 'مذاخر' });
+  assert.equal(e1.newAreaCount, 0); assert.equal(await at(noArea.id), u0 + 1);
+  assert.ok(!(await listPendingAreas(me.id)).pending.some(p => p.name === 'مذاخر'));
+  await upload([row('', '')], me, { sheet: 'المنصور' });
+  assert.equal(await at(mansour.id), m0 + 1);
+
+  // ── 11) السوبر أدمن يرى أسماء كل الحسابات ويربطها ──
+  await upload([row('محلة لا تعرف', 'بغداد')], other);
+  const all = (await listPendingAreas(null)).pending, x = all.find(p => p.name === 'محلة لا تعرف');
+  assert.deepEqual(x.uploaders, ['other']); assert.ok(all.some(p => p.name === 'حي مجهول تماما'));
+  const sa = await linkPendingArea({ id: x.id, areaId: mansour.id, user: { username: 'sa' }, asAdmin: true });
+  assert.equal(sa.moved, 1); assert.equal(await at(mansour.id), m0 + 2);
+  await undoAreaAction(sa.logId);
+  assert.ok((await listPendingAreas(other.id)).pending.some(p => p.name === 'محلة لا تعرف'));
   console.log('✅ sale area link: all passed');
 } finally { clean(); await prisma.$disconnect(); }

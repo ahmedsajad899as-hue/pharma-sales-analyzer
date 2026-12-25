@@ -4,6 +4,7 @@ import { useSuperAdmin } from '../../context/SuperAdminContext';
 import { Modal, Spinner, UI, btnStyle } from './OfficesPage';
 import { areaKey, areaTreeInfo, compareAreaNames, withoutProvince } from '../../lib/areaTree';
 import GeneralAreasPanel from './GeneralAreasPanel';
+import PendingSaleAreasPanel from './PendingSaleAreasPanel';
 import { AreaMergeLogPanel, AreaScanPanel } from './AreaCleanupPanel';
 
 interface Area { id: number; name: string; parentId?: number | null; provinceId: number | null; provinceConflict?: string | null; subProvinceId: number | null; userId: number | null; user?: { username: string } | null; needsReview?: boolean; }
@@ -934,6 +935,9 @@ export default function AreasPage() {
   const [areas, setAreas]             = useState<Area[]>([]);
   // «المناطق العامة» — أسماء مناطق زيارات لم تطابق منطقة موجودة (GeneralAreasPanel)
   const [generalOpen, setGeneralOpen] = useState(false);
+  // أسماء مناطق ملفات المبيعات التي تنتظر الربط (PendingSaleAreasPanel)
+  const [pendingOpen, setPendingOpen] = useState(false);
+  const [pendingCount, setPendingCount] = useState<number | null>(null);
   const [generalCount, setGeneralCount] = useState<number | null>(null);
   const [provinces, setProvinces]     = useState<Province[]>([]);
   const [subProvinces, setSubProvinces] = useState<SubProvince[]>([]);
@@ -1008,6 +1012,7 @@ export default function AreasPage() {
     loadReviewQueue();
     loadOrigins();
     fetch('/api/sa/general-areas', { headers: H() }).then(r => r.json()).then(j => { if (j?.success) setGeneralCount(j.data.length); }).catch(() => {});
+    fetch('/api/sa/pending-sale-areas', { headers: H() }).then(r => r.json()).then(j => { if (j?.success) setPendingCount(j.data.pending.length); }).catch(() => {});
   };
 
   // عدد أسطر المبيعات لكل منطقة — يُعاد جلبه حين تختفي منطقة أو تعود (دمج/مسح/تراجع)
@@ -1761,6 +1766,7 @@ export default function AreasPage() {
           onChanged={() => { load(); }}
         />
       )}
+      {pendingOpen && <PendingSaleAreasPanel token={token} onClose={() => setPendingOpen(false)} onChanged={load} />}
       <div className="ar-layout">
         <div className="ar-rail">
           <div className="ar-tiles">
@@ -1774,6 +1780,10 @@ export default function AreasPage() {
             <button type="button" className="ar-tile ar-tile-wide" onClick={() => setGeneralOpen(true)}
               title="أسماء مناطق وردت في الزيارات ولم تطابق أي منطقة — حدّد منطقتها الصحيحة">
               <span>المناطق العامة</span><span className="ar-tile-n">{generalCount ?? '…'}</span>
+            </button>
+            <button type="button" className="ar-tile ar-tile-wide" onClick={() => setPendingOpen(true)}
+              title="أسماء مناطق وردت في ملفات المبيعات من كل الحسابات ولم تُعرف — اربطها بمنطقتها الصحيحة">
+              <span>مناطق مبيعات تنتظر الربط</span><span className="ar-tile-n">{pendingCount ?? '…'}</span>
             </button>
           </div>
           {dragCount > 0 && <div className="ar-rail-hint">أفلت {dragCount > 1 ? `${dragCount} مناطق` : 'المنطقة'} على المحافظة أو القسم</div>}

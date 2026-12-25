@@ -13,7 +13,7 @@
 import { createHash } from 'crypto';
 import prisma from './prisma.js';
 import { normalizeAreaName } from './itemResolver.js';
-import { invalidateAreaSnapshot, provinceAliasKey, squashKey } from './areaResolver.js';
+import { buildKnownAreaLookup, invalidateAreaSnapshot, provinceAliasKey, squashKey } from './areaResolver.js';
 import { similarity } from './fuzzyMatch.js';
 import { provinceNameKeys } from './provinceNameCollision.js';
 import { BAGHDAD_PROVINCE } from './pharmacyRep.js';
@@ -28,6 +28,16 @@ const fail = (message, status = 400) => Object.assign(new Error(message), { stat
 const tokenOf = (key, provinceId) => createHash('sha1').update(`${key}|${provinceId ?? 0}`).digest('hex').slice(0, 16);
 const markOf = (token) => `"_areaPending":"${token}"`;
 const changed = (reason) => { invalidateAreaSnapshot(); try { bumpDataVersion(reason); } catch { /* best-effort */ } };
+
+/** هل النص اسم منطقة أو محافظة معروفة؟ لاسم الشيت حين تكون خانة المنطقة فارغة. */
+export async function loadAreaNameCheck() {
+  const [lookup, provinces] = await Promise.all([buildKnownAreaLookup(), prisma.province.findMany()]);
+  const keys = provinces.map(provinceNameKeys);
+  return (name) => {
+    const key = normalizeAreaName(name || '');
+    return !!key && (!!lookup(name) || keys.some(s => s.has(key)));
+  };
+}
 
 /**
  * معرّف المنطقة لكل اسم في الملف، بلا إنشاء منطقة جديدة.
@@ -102,15 +112,17 @@ export async function savePendingAreas({ held, fileId, userId, labels = new Map(
 
 const salesWhere = (p) => ({ uploadedFileId: p.fileId, areaId: p.holdAreaId, rawData: { contains: markOf(p.token) } });
 
-/** ما ينتظر هذا المستخدم، مع اقتراحات وكل المناطق المعتمدة. */
+/** ما ينتظر هذا المستخدم (null = كل الحسابات، للسوبر أدمن)، مع اقتراحات وكل المناطق المعتمدة. */
 export async function listPendingAreas(userId) {
-  const rows = await prisma.pendingSaleArea.findMany({ where: { userId, resolvedAt: null }, orderBy: { id: 'desc' } });
+  const rows = await prisma.pendingSaleArea.findMany({ where: { ...(userId == null ? {} : { userId }), resolvedAt: null }, orderBy: { id: 'desc' } });
   if (!rows.length) return { pending: [], areas: [] };
-  const [areas, provinces, files] = await Promise.all([
+  const [areas, provinces, files, users] = await Promise.all([
     prisma.area.findMany({ where: { needsReview: false }, select: { id: true, name: true, provinceId: true }, orderBy: { name: 'asc' } }),
     prisma.province.findMany({ select: { id: true, name: true } }),
     prisma.uploadedFile.findMany({ where: { id: { in: [...new Set(rows.map(r => r.fileId))] } }, select: { id: true, originalName: true } }),
+    userId == null ? prisma.user.findMany({ where: { id: { in: [...new Set(rows.map(r => r.userId))] } }, select: { id: true, displayName: true, username: true } }) : [],
   ]);
+  const userName = new Map(users.map(u => [u.id, u.displayName || u.username]));
   const provName = new Map(provinces.map(p => [p.id, p.name]));
   const fileName = new Map(files.map(f => [f.id, f.originalName]));
   const usable = areas.filter(a => normalizeAreaName(a.name) !== NO_AREA_KEY)
@@ -145,6 +157,7 @@ export async function listPendingAreas(userId) {
     pending.push({
       id: p.id, name: p.name, provinceId: p.provinceId, province: provName.get(p.provinceId) ?? null, rows: count,
       files: [...new Set(list.map(x => fileName.get(x.fileId)).filter(Boolean))],
+      ...(userId == null ? { uploaders: [...new Set(list.map(x => userName.get(x.userId)).filter(Boolean))] } : {}),
       customers: [...customers].slice(0, 3), reps: [...reps].slice(0, 3),
       suggestions, center: center ? { id: center.id, name: center.name } : null,
     });
@@ -153,9 +166,9 @@ export async function listPendingAreas(userId) {
 }
 
 /** ربط الاسم بمنطقة موجودة — يسري على كل الملفات التي تنتظر الاسم نفسه، وعلى القادم. */
-export async function linkPendingArea({ id, areaId, user }) {
+export async function linkPendingArea({ id, areaId, user, asAdmin = false }) {
   const p = await prisma.pendingSaleArea.findUnique({ where: { id } });
-  if (!p || p.userId !== user.id) throw fail('هذا الاسم غير موجود في قائمتك', 404);
+  if (!p || (!asAdmin && p.userId !== user.id)) throw fail('هذا الاسم غير موجود في قائمتك', 404);
   if (p.resolvedAt) throw fail('هذا الاسم رُبط سابقاً', 409);
   const target = await prisma.area.findUnique({ where: { id: areaId }, select: { id: true, name: true, needsReview: true } });
   if (!target || target.needsReview || normalizeAreaName(target.name) === NO_AREA_KEY) throw fail('اختر منطقة من القائمة');
@@ -185,7 +198,7 @@ export async function linkPendingArea({ id, areaId, user }) {
     const aliases = [];
     for (const fromKey of new Set(keys)) {
       const was = await tx.areaAlias.findUnique({ where: { fromKey } });
-      const data = { fromName: p.name, areaId, confidence: 'confirmed', createdById: user.id };
+      const data = { fromName: p.name, areaId, confidence: 'confirmed', createdById: asAdmin ? null : user.id };
       await tx.areaAlias.upsert({ where: { fromKey }, update: data, create: { fromKey, ...data } });
       aliases.push({ fromKey, was: was ? { areaId: was.areaId, fromName: was.fromName, confidence: was.confidence } : null });
     }
