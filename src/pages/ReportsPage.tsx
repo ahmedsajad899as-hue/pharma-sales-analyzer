@@ -1192,6 +1192,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
   // «مذاخر» = صفوف بلا «معلومات زبون» (ميركاتو/الكوديشن) — عملها المندوب العلمي أيضاً، فيُدمج اختيارياً مع علمي.
   const [mergeWarehousesRaw, setMergeWarehouses] = useState(() => sessionStorage.getItem('rpt_mergeWh') === '1');
   const mergeWarehouses = mergeWarehousesRaw && canMergeWh;
+  const [linkAskId, setLinkAskId] = useState(''); // المندوب الذي ضغطه المستخدم الآن — طلب ربط ميركاتو يظهر له وحده
   const [sciRepId, setSciRepId]   = useState(() => sessionStorage.getItem('rpt_sciRepId') || '');
   // «فارمسي: مكتب + مذاخر»: يضيف لعمود فارمسي مبيع المسوقين من المذاخر (ميركاتو/لكوديشن) لايتمات
   // الشركة — تقرير مجموعة فقط (مندوب واحد يغطي بعض المناطق، والمذاخر بلا تقييد منطقة). للمقارنة فقط.
@@ -1225,6 +1226,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
   const pageActive = usePageActive();
   useEffect(() => { if (!pageActive) setActiveTab('area'); }, [pageActive]);
   // تقرير التجاري بلا تبويب «المندوب».
+  useEffect(() => { if (mode !== 'scientific') setLinkAskId(''); }, [mode]);
   useEffect(() => { if (mode !== 'scientific' && activeTab === 'rep') setActiveTab('area'); }, [mode, activeTab]);
   const [showInfoTags, setShowInfoTags] = useState(false);
   // تفاصيل مكتب/مذخر لكل المندوبين العلميين دفعة واحدة — يفتحها زر «كل المندوبين العلميين»
@@ -4652,7 +4654,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
             <select className="form-input" style={{ width: '100%' }} value={sciRepId}
               onChange={e => {
                 e.target.blur();
-                setSciRepId(e.target.value); if (e.target.value) { setReportView(getDefaultReportView()); loadSciReport(e.target.value); }
+                setSciRepId(e.target.value); setLinkAskId(e.target.value); if (e.target.value) { setReportView(getDefaultReportView()); loadSciReport(e.target.value); }
               }}>
               <option value="">-- {marketersView ? 'اختر مسوّقاً' : t.reports.selectSciRep} --</option>
               {canToggleRepKind && (
@@ -4879,7 +4881,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
             opacity: on ? 1 : leader || big ? 0.95 : 0.9, fontWeight: on || leader || big ? 800 : 700,
             textDecoration: on ? 'underline' : 'none', textUnderlineOffset: 3,
           });
-          const pick = (rep: Rep) => { setSciRepId(String(rep.id)); setReportView(getDefaultReportView()); loadSciReport(String(rep.id)); };
+          const pick = (rep: Rep) => { setSciRepId(String(rep.id)); setLinkAskId(String(rep.id)); setReportView(getDefaultReportView()); loadSciReport(String(rep.id)); };
           // المسوقون: الضغط على «بغداد»/القسم يفتح تقرير المجموعة نفسها.
           const pickGroup = (gid: string) => { setQuickCompany(gid === 'grp:all' ? null : gid.slice(4)); setSciRepId(gid); setReportView(getDefaultReportView()); loadSciReport(gid); };
           return (
@@ -4922,8 +4924,8 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
             </div>
           );
         })()}
-        {/* مندوب مختار غير مربوط بميركاتو ← تنبيه + ربطه من هنا (موظف المكتب) */}
-        {!!sciRepId && !marketersView && mercatoLinks.known('mercato') && mercatoLinks.byId[Number(sciRepId)]?.mercato?.linked === false && (
+        {/* عند الضغط على اسم مندوب غير مربوط بميركاتو فقط ← زر ربط صغير (مدير الشركة وموظف المكتب) */}
+        {mode === 'scientific' && !!sciRepId && linkAskId === sciRepId && !marketersView && mercatoLinks.known('mercato') && mercatoLinks.byId[Number(sciRepId)]?.mercato?.linked === false && (
           <RepLinkPrompt key={sciRepId} source="mercato" repId={Number(sciRepId)} onLinked={mercatoLinks.reload} />
         )}
       </div>

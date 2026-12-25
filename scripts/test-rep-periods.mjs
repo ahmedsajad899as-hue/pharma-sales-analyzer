@@ -4,7 +4,7 @@ import {
   effectiveStart, nameForRange, historyNameWindows, clampQueryStart,
   baghdadDayStart, parseBaghdadDate, baghdadYmd, ALL_SALES, renameModeFor,
 } from '../server/lib/repPeriods.js';
-import { firstFreeLoginName } from '../server/lib/loginName.js';
+import { firstFreeLoginName, loginBaseName } from '../server/lib/loginName.js';
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log('✓', name); };
@@ -111,6 +111,8 @@ const taken = new Set(['علي حيدر', 'علي حيدر 2']);
 assert.equal(await firstFreeLoginName('  علي   حيدر ', async x => taken.has(x)), 'علي حيدر 3');
 assert.equal(await firstFreeLoginName('مريم', async x => taken.has(x)), 'مريم');
 assert.equal(await firstFreeLoginName('  ', async () => false), null);
+assert.equal(loginBaseName('محمد كاظم /ليدر ماركيل', 'team_leader'), 'محمد كاظم');
+assert.equal(loginBaseName('كرار / الكوت', 'scientific_rep'), 'كرار / الكوت');
 n++; console.log('✓ اسم الدخول: نفس الاسم، ورقم إن كان محجوزاً');
 
 console.log(`\n${n} اختبار ناجح`);

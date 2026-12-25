@@ -1,9 +1,7 @@
 /**
- * تنبيه «اربط المندوب» (طلب 2026-12-23): عند اختيار مندوب غير مربوط بدوفايد (تحليل
- * الكولات) أو بميركاتو (تحليل المبيعات). موظف المكتب يكتب رقم/اسم دوفايد أو اسم
- * ميركاتو (وكذلك مدير الشركة والتيم ليدر لمندوبيهم) — أو يختار من اقتراحات أسماء المصدر الأقرب — فيُحفظ على حساب المندوب
- * (server/lib/externalRepIdentity.js) ويُعتمد للمكتب كله: الرفعات القادمة وعلامات D/M.
- * غير موظف المكتب يرى التنبيه فقط.
+ * طلب «اربط المندوب» (2026-12-23، صار زراً صغيراً 2026-12-25): عند الضغط على مندوب غير مربوط
+ * بدوفايد (تحليل الكولات) أو بميركاتو (تحليل المبيعات). يظهر لمدير الشركة وموظف المكتب فقط.
+ * الحفظ على حساب المندوب (server/lib/externalRepIdentity.js) ويُعتمد للمكتب كله.
  */
 import { useEffect, useState, type CSSProperties } from 'react';
 import { useAuth } from '../context/AuthContext';
@@ -19,12 +17,14 @@ interface State {
   suggestions: { dofied: Suggestion[]; mercato: Suggestion[] };
   canEdit: boolean;
 }
+const ASK_ROLES = new Set(['company_manager', 'office_employee']);
 const LABEL: Record<Source, string> = { dofied: 'دوفايد', mercato: 'ميركاتو' };
 
 export default function RepLinkPrompt({ source, repId, userId, onLinked }: {
   source: Source; repId?: number | null; userId?: number | null; onLinked?: () => void;
 }) {
-  const { token } = useAuth();
+  const { token, user } = useAuth();
+  const allowed = ASK_ROLES.has(user?.role ?? '');
   const [st, setSt] = useState<State | null>(null);
   const [open, setOpen] = useState(false);
   const [num, setNum] = useState('');
@@ -35,7 +35,7 @@ export default function RepLinkPrompt({ source, repId, userId, onLinked }: {
 
   useEffect(() => {
     setSt(null); setOpen(false); setMsg(null);
-    if (!q || !token) return;
+    if (!q || !token || !allowed) return;
     let alive = true;
     fetch(`${API}/api/scientific-reps/external-identity?${q}`, { headers: { Authorization: `Bearer ${token}` } })
       .then(r => r.json())
@@ -48,9 +48,9 @@ export default function RepLinkPrompt({ source, repId, userId, onLinked }: {
       })
       .catch(() => { /* تنبيه مساعد — فشله لا يُظهر شيئاً */ });
     return () => { alive = false; };
-  }, [q, token, source]);
+  }, [q, token, source, allowed]);
 
-  if (!st || st.linked[source]) return msg?.ok ? <Done text={msg.text} /> : null;
+  if (!st || !st.canEdit || st.linked[source]) return msg?.ok ? <Done text={msg.text} /> : null;
 
   const save = async () => {
     const body: Record<string, unknown> = { userId: st.userId };
@@ -78,66 +78,53 @@ export default function RepLinkPrompt({ source, repId, userId, onLinked }: {
     finally { setBusy(false); }
   };
 
-  const sugg = st.suggestions[source] ?? [];
-  const inp: CSSProperties = { padding: '6px 10px', border: '1px solid #fcd34d', borderRadius: 8, fontSize: 13, fontFamily: 'inherit', background: '#fff', minWidth: 0 };
+  const sugg = (st.suggestions[source] ?? []).slice(0, 3);
+  const inp: CSSProperties = { padding: '4px 8px', border: '1px solid #cbd5e1', borderRadius: 7, fontSize: 12, fontFamily: 'inherit', background: '#fff', minWidth: 0 };
+
+  if (!open) return (
+    <button type="button" onClick={() => setOpen(true)} title={`${st.name} غير مربوط بـ${LABEL[source]}`}
+      style={{ marginTop: 6, border: '1px dashed #f59e0b', borderRadius: 999, padding: '2px 10px', background: 'transparent', color: '#b45309', fontWeight: 600, fontSize: 11.5, fontFamily: 'inherit', cursor: 'pointer' }}>
+      🔗 ربط بـ{LABEL[source]}
+    </button>
+  );
 
   return (
-    <div style={{ margin: '10px 0', background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: 12, padding: '10px 14px', fontSize: 13, color: '#92400e' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
-        <span style={{ fontWeight: 700 }}>⚠️ {st.name} غير مربوط بـ{LABEL[source]}</span>
-        <span style={{ fontSize: 12, opacity: .85 }}>
-          {source === 'dofied' ? 'زياراته في ملفات دوفايد قد لا تُنسب له.' : 'مبيعاته في ملفات ميركاتو قد لا تُنسب له.'}
-        </span>
-        {st.canEdit && !open && (
-          <button type="button" onClick={() => setOpen(true)}
-            style={{ marginInlineStart: 'auto', border: 'none', borderRadius: 8, padding: '5px 12px', background: '#d97706', color: '#fff', fontWeight: 700, fontSize: 12.5, cursor: 'pointer' }}>
-            🔗 قم بربط المندوب
-          </button>
+    <div style={{ marginTop: 6, maxWidth: 440, border: '1px solid #e2e8f0', borderRadius: 10, padding: 8, background: '#fff', fontSize: 12, color: '#475569', display: 'grid', gap: 6 }}>
+      <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+        {source === 'dofied' && (
+          <input style={{ ...inp, width: 90, direction: 'ltr' }} inputMode="numeric" placeholder="rep-id" title="رقم المستخدم من عمود rep-id في ملف دوفايد"
+            value={num} onChange={e => setNum(e.target.value.replace(/[^\d٠-٩]/g, ''))} />
         )}
-        {!st.canEdit && <span style={{ fontSize: 12, marginInlineStart: 'auto' }}>اطلب من موظف المكتب أو مديره ربطه.</span>}
+        <div style={{ flex: '1 1 150px', display: 'flex' }}>
+          <ExternalNameInput source={source} token={token} style={{ ...inp, flex: 1 }} placeholder={`اسم ${st.name} في ${LABEL[source]}…`}
+            value={name} onChange={setName} onEnter={() => { if (!busy) save(); }} />
+        </div>
+        <button type="button" disabled={busy} onClick={save}
+          style={{ border: 'none', borderRadius: 7, padding: '5px 12px', background: '#4f46e5', color: '#fff', fontWeight: 700, fontSize: 12, fontFamily: 'inherit', cursor: busy ? 'wait' : 'pointer' }}>
+          {busy ? '…' : 'ربط'}
+        </button>
+        <button type="button" onClick={() => setOpen(false)} aria-label="إغلاق"
+          style={{ border: 'none', background: 'none', color: '#94a3b8', fontSize: 14, cursor: 'pointer', padding: '0 4px' }}>✕</button>
       </div>
-
-      {st.canEdit && open && (
-        <div style={{ marginTop: 10, display: 'grid', gap: 8 }}>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-            {source === 'dofied' && (
-              <input style={{ ...inp, width: 150, direction: 'ltr', fontFamily: 'monospace' }} inputMode="numeric" placeholder="رقم المستخدم (rep-id)"
-                value={num} onChange={e => setNum(e.target.value.replace(/[^\d٠-٩]/g, ''))} />
-            )}
-            <div style={{ flex: '1 1 200px', display: 'flex' }}>
-              <ExternalNameInput source={source} token={token} style={{ ...inp, flex: 1 }} placeholder={`اكتب اسمه كما في ${LABEL[source]}…`}
-                value={name} onChange={setName} onEnter={() => { if (!busy) save(); }} />
-            </div>
-            <button type="button" disabled={busy} onClick={save}
-              style={{ border: 'none', borderRadius: 8, padding: '7px 14px', background: '#16a34a', color: '#fff', fontWeight: 700, fontSize: 13, cursor: busy ? 'wait' : 'pointer' }}>
-              {busy ? '…' : 'اربط واعتمد'}
+      {sugg.length > 0 && (
+        <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
+          {sugg.map(s => (
+            <button key={s.name} type="button" onClick={() => setName(s.name)}
+              title={s.linkedTo ? `مربوط حالياً بـ${s.linkedTo.name} — اختياره ينقله لهذا المندوب` : 'غير مربوط بأحد'}
+              style={{
+                border: `1px solid ${name === s.name ? '#4f46e5' : '#e2e8f0'}`, borderRadius: 999, padding: '1px 9px', fontFamily: 'inherit',
+                background: name === s.name ? '#eef2ff' : '#f8fafc', color: s.linkedTo ? '#b91c1c' : '#334155', fontSize: 11.5, cursor: 'pointer',
+              }}>
+              {s.name}{s.linkedTo ? ` · مربوط بـ${s.linkedTo.name}` : ''}
             </button>
-            <button type="button" onClick={() => setOpen(false)}
-              style={{ border: '1px solid #fcd34d', borderRadius: 8, padding: '6px 10px', background: 'transparent', color: '#92400e', fontSize: 12.5, cursor: 'pointer' }}>إلغاء</button>
-          </div>
-          {sugg.length > 0 && (
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center' }}>
-              <span style={{ fontSize: 11.5, opacity: .8 }}>أسماء قريبة في {LABEL[source]}:</span>
-              {sugg.map(s => (
-                <button key={s.name} type="button" onClick={() => setName(s.name)}
-                  title={s.linkedTo ? `مربوط حالياً بـ${s.linkedTo.name} — اختياره ينقله لهذا المندوب` : 'غير مربوط بأحد'}
-                  style={{
-                    border: `1px solid ${name === s.name ? '#16a34a' : s.linkedTo ? '#fca5a5' : '#fcd34d'}`, borderRadius: 14, padding: '2px 10px',
-                    background: name === s.name ? '#dcfce7' : '#fff', color: s.linkedTo ? '#b91c1c' : '#92400e', fontSize: 12, cursor: 'pointer',
-                  }}>
-                  {s.name}{s.linkedTo ? ` · مربوط بـ${s.linkedTo.name}` : ''}
-                </button>
-              ))}
-            </div>
-          )}
-          {source === 'dofied' && <div style={{ fontSize: 11.5, opacity: .8 }}>الرقم من عمود rep-id في ملف دوفايد — يربط زياراته مباشرة ولو اختلف الاسم.</div>}
+          ))}
         </div>
       )}
-      {msg && !msg.ok && <div style={{ marginTop: 8, color: '#b91c1c', fontSize: 12.5 }}>{msg.text}</div>}
+      {msg && !msg.ok && <div style={{ color: '#b91c1c' }}>{msg.text}</div>}
     </div>
   );
 }
 
 function Done({ text }: { text: string }) {
-  return <div style={{ margin: '10px 0', background: '#f0fdf4', border: '1px solid #86efac', borderRadius: 12, padding: '8px 14px', fontSize: 12.5, color: '#166534' }}>✅ {text}</div>;
+  return <div style={{ marginTop: 6, fontSize: 12, color: '#166534' }}>✅ {text}</div>;
 }
