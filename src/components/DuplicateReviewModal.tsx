@@ -77,8 +77,10 @@ const place = (o: Order) => {
 };
 /** «احسبها للمندوبين» معناها مندوبان مختلفان معروفان — المندوب نفسه لا تُحسب له الطلبية مرتين. */
 export const canShare = (repA?: string, repB?: string) => {
-  const a = norm(repA || ''), b = norm(repB || '');
-  return !!a && !!b && a !== b && a !== 'بلا مندوب' && b !== 'بلا مندوب';
+  // الترانزيت قد يحمل عدة أسماء: أي اسم مشترك بين الطرفين يعني أن الطلبية ستُحسب له مرتين.
+  const names = (v?: string) => (v || '').split('، ').map(norm).filter(n => n && n !== 'بلا مندوب');
+  const a = names(repA), b = names(repB);
+  return a.length > 0 && b.length > 0 && !a.some(n => b.includes(n));
 };
 const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(a, b) * 0.005;
 
