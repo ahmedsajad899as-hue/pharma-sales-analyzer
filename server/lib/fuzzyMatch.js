@@ -143,10 +143,11 @@ export function truncatedDose(a, b) {
  * فتُجمع مبيعات IV تحت IM. نحجب الدمج فقط حين يحمل الاسمان طريقة إعطاء وتختلفان؛
  * اسم بلا طريقة إعطاء لا يُحجب (قد يكون أياً منهما).
  */
-const ROUTE_RE = /(?:^|[^a-z])(i\.?m|i\.?v|s\.?c)\.?(?![a-z])/g;
+// [1226] «Daytrix I V» بمسافة بين الحرفين.
+const ROUTE_RE = /(?:^|[^a-z])(i[.\s]?m|i[.\s]?v|s\.?c)\.?(?![a-z])/g;
 export function routesOf(s) {
   const out = new Set();
-  for (const m of s.matchAll(ROUTE_RE)) out.add(m[1].replace(/\./g, ''));
+  for (const m of s.matchAll(ROUTE_RE)) out.add(m[1].replace(/[.\s]/g, ''));
   return out;
 }
 export function hasDifferentRoutes(a, b) {

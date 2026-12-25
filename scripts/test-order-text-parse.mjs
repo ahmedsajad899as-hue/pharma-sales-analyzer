@@ -942,5 +942,28 @@ check('منطقة الموديل غير المذكورة في سطر المذخ�
   check('1223 مذخر واحد وأصنافه طلبية لا ستوك', isWarehouseStockList('م اريدو\nDikloron gel 200p\nSinral 20p'), false);
 }
 
+// [1226] دفعة «ذاكرة التصحيحات» 2026-12-26 (الحالات 152–162). بلا معلومة في النص أصلاً: 155 و160 و162 (الصيدلية)، 161 (الكمية).
+// 154 «Dydrofem 10» ملتبسة (جرعته 10) فتبقى للمراجِع. بونص 157 المحفوظ (30) غير 30% من 1000.
+{
+  const { makeFormNumberQty } = await import('../server/lib/formNumberQty.js');
+  const fnq = makeFormNumberQty(['DYDROFEM 10MG 20TAB', 'Biogest 200mg', 'Biogest 400mg', 'PANDEV 20MG', 'PANDEV 40MG']);
+  const show = (s) => { const r = parseOrderText(s); return [r.header.pharmacy, r.header.area, r.header.warehouse, r.itemLines.map(l => { const p = parseItemLine(l, { formNumberQty: fnq }); return p ? `${p.name}=${p.quantity}+${p.bonus ?? 0}` : `✗ ${l}`; })]; };
+  check('1226 #159 «اكسباير شهر 4»', show('صيدلية الود \nAzitro syrup \nالعدد 50  (بونص 100‎%‎) \nاكسباير شهر 4\nتجهز ترانزيت عبر مذخر الرمادي الأهلي \n@276243874361445'), ['الود', null, 'الرمادي الأهلي', ['Azitro syrup=50+50']]);
+  check('1226 #158 «10dydrofem»', show('ص العميد 10dydrofem م.النخبة'), ['العميد', null, 'النخبة', ['dydrofem=10+0']]);
+  check('1226 #157 «1,000» وبونص 30% واكسباير', show('صيدلية محمد طارق \nDaytrix I V\nالعدد 1,000\nبونص 30%\nاكسباير 2029/5\nتجهز ترانزيت عبر مذخر التميز \nوتم اخذ موافقة ابو بشير \n@276243874361445'), ['محمد طارق', null, 'التميز', ['Daytrix I V=1000+300']]);
+  check('1226 #156 الكمية بعد المذخر', show('ص اللمسة الشافية biogest 200mg م الصادق او  الضامن..10'), ['اللمسة الشافية', null, 'الصادق', ['biogest 200mg=10+0']]);
+  check('1226 #153 «مكتب X عن طريق مذخر Y»', show('Cafolin vial 2000p \nمكتب البروج عن طريق مذخر امازون'), ['البروج', null, 'امازون', ['Cafolin vial=2000+0']]);
+  check('1226 #152 صنفان', show('صيدلية المسك المركزية \nDaytrix I.V\nالعدد 1,000\nبونص 30%\nChemacin amp\nالعدد 500 باكيت \nبونص 20%\nملاحظة : اكسباير بعيد حيل\nتجهز ترانزيت عبر مذخر طريق السلام  او الفصول الاربعة او شبر او التفاح الاخضر\n@145797060554797 \n@55143252922544'), ['المسك المركزية', null, 'طريق السلام', ['Daytrix I.V=1000+300', 'Chemacin amp=500+100']]);
+  check('1226 #154 «Dydrofem 10» تبقى للمراجِع', show('صيدلية البيادر / مذخر سبأ\nDydrofem 10')[3], ['✗ Dydrofem 10']);
+  check('1226 «40 pandev» جرعة من عدة جرعات ⇒ لا حسم', parseItemLine('40 pandev', { formNumberQty: fnq }), null);
+  check('1226 «50,000» وحدها ليست كمية', show('ص النور\nDevit-3\n50,000\n10 p')[3].some(x => /=50000/.test(x)), false);
+  check('1226 «Devit 50,000 ⏎ العدد 1,000»', show('ص النور\nDevit 50,000\nالعدد 1,000')[3], ['Devit 50000=1000+0']);
+  check('1226 «مذخر X 200» بعد صنف بكميته لا يغيّرها', show('ص النور\nAzitro 10p مذخر الصيدلي 200')[3], ['Azitro=10+0']);
+  check('1226 «مكتب» لا يغلب الصيدلية', show('ص النور\nZiver 10p\nمكتب البروج عن طريق مذخر امازون')[0], 'النور');
+  const cat = [{ id: 1, name: 'Daytrix ( Ceftriaxone ) 1g IV' }, { id: 2, name: 'Daytrix ( Ceftriaxone ) 1g IM' }];
+  check('1226 «Daytrix I V» ← IV', brandDoseFallback('Daytrix I V', cat)?.canonicalItem?.id ?? null, 1);
+}
+// [/1226]
+
 console.log(failed ? `\n✗ ${failed} فشل` : '\n✓ كلها ناجحة');
 process.exit(failed ? 1 : 0);

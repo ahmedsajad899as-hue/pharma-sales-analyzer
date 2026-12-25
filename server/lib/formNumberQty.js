@@ -47,16 +47,22 @@ export function makeFormNumberQty(names) {
     if (sk.length < 5) continue;
     bySkel.set(sk, bySkel.has(sk) ? null : b);
   }
-  return (name, n) => {
-    if (!Number.isFinite(n) || n <= 0 || n > 999) return false;
+  const dosesOfBrand = (name) => {
     const b0 = brandOf(name);
-    const set = doses.get(b0) ?? (b0.length >= 5 ? doses.get(bySkel.get(skeleton(b0))) : undefined);
+    return doses.get(b0) ?? (b0.length >= 5 ? doses.get(bySkel.get(skeleton(b0))) : undefined);
+  };
+  const fn = (name, n) => {
+    if (!Number.isFinite(n) || n <= 0 || n > 999) return false;
+    const set = dosesOfBrand(name);
     if (!set) return false; // علامة مجهولة ⇒ لا نحسم
     for (const d of set) {
       if (d === n || d === n * 1000 || (Math.floor(d) === n && d - n < 1)) return false;
     }
     return true;
   };
+  // [1226] هل n هي الجرعة **الوحيدة** للعلامة في الكتالوج كله؟ («10dydrofem»)
+  fn.soleDose = (name, n) => { const set = dosesOfBrand(name); return Boolean(set) && set.size === 1 && set.has(n); };
+  return fn;
 }
 
 const CACHE_MS = 10 * 60_000;
