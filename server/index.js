@@ -1182,7 +1182,8 @@ app.post('/api/sa/areas/review-queue/:id/link', requireSuperAdmin, async (req, r
 // ─── «المناطق العامة» — أسماء مناطق زيارات لم تطابق منطقة موجودة (server/lib/generalAreas.js) ──
 app.get('/api/sa/general-areas', requireSuperAdmin, async (req, res) => {
   try {
-    const { listGeneralAreas } = await import('./lib/generalAreas.js');
+    const { listGeneralAreas, settleKnownGeneralAreas } = await import('./lib/generalAreas.js');
+    await settleKnownGeneralAreas();
     res.json({ success: true, data: await listGeneralAreas() });
   } catch (e) { console.error('[general-areas]', e); res.status(500).json({ success: false, error: e.message }); }
 });

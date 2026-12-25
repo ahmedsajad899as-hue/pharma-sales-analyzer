@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 if (!/127\.0\.0\.1:5543\d/.test(process.env.DATABASE_URL || '')) { console.error('قاعدة اختبار مؤقتة فقط (127.0.0.1:5543x)'); process.exit(1); }
 const { default: prisma } = await import('../server/lib/prisma.js');
 const D = await import('../server/modules/doctors/doctors.controller.js');
-const { assignGeneralArea, settleGeneralArea } = await import('../server/lib/generalAreas.js');
+const { assignGeneralArea, settleGeneralArea, settleKnownGeneralAreas, listGeneralAreas } = await import('../server/lib/generalAreas.js');
 const { mergeAreaInto } = await import('../server/lib/mergeAreas.js');
 const SD = await import('../server/lib/surveyDoctors.js');
 const SP = await import('../server/lib/surveyPharmacies.js');
@@ -151,5 +151,21 @@ for (const provinceId of [babil.id, null]) {
   assert.equal(only.doctorVisitCount, 1);
   assert.deepEqual(only.otherProvinceDoctorVisits, [{ areaName: 'كربلاء', count: 1 }]);
 }
+// 9) نص بلا areaId لا يُنسب لمنطقة محافظة بالاسم نفسه، والاسم المعروف يُثبَّت تلقائياً ويختفي من «المناطق العامة»
+await area('الجمعيه', { provinceId: karbala.id });
+const vJ = await phVisit(B, 'صيدلية الجمعية', 'حي الجمعية'), vS = await phVisit(B, 'صيدلية السوق', 'سوق السراي');
+const dS = await docVisit(B, 'طبيب السوق', 'سوق السراي'), dZ = await docVisit(B, 'طبيب بلا زيارة', 'سوق السراي', { n: 0 });
+assert.ok(brief((await call(D.pharmacyVisitsByArea, B.user)).areas, 'totalVisits')[U] >= 2);
+const generalNames = async () => (await listGeneralAreas()).map(g => g.name);
+assert.ok((await generalNames()).includes('حي الجمعية') && (await generalNames()).includes('سوق السراي'));
+await prisma.areaAlias.create({ data: { fromKey: (await import('../server/lib/itemResolver.js')).normalizeAreaName('سوق السراي'), fromName: 'سوق السراي', areaId: dora.id } });
+await settleKnownGeneralAreas();
+const vS2 = await prisma.pharmacyVisit.findUnique({ where: { id: vS.id } });
+assert.deepEqual([vS2.areaId, vS2.areaName], [dora.id, 'سوق السراي']);
+assert.equal((await prisma.pharmacyVisit.findUnique({ where: { id: vJ.id } })).areaId, null);
+assert.equal((await prisma.doctor.findUnique({ where: { id: dS.id } })).areaId, dora.id);
+assert.equal((await prisma.doctor.findUnique({ where: { id: dZ.id } })).areaId, null); // نسخة سيرفي بلا زيارة: لا تُمسّ
+assert.ok((await generalNames()).includes('حي الجمعية') && !(await generalNames()).includes('سوق السراي'));
+assert.deepEqual(await settleKnownGeneralAreas(), { pharmacyVisits: 0, doctors: 0 });
 console.log = log; console.log('✅ unknown area visits: all passed');
 await prisma.$disconnect();

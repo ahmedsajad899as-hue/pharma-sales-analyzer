@@ -253,11 +253,12 @@ export function unknownAreaError(names) {
  * خاماً في السيرفي ويُعاد إنشاؤه بلا محافظة عند أول فتح لصفحة المستخدمين —
  * فيعود للظهور تحت «غير محدد» وكأن الدمج لم يحدث.
  *
+ * where: يحصر المناطق المعروفة (مثل بغداد وحدها) — الأسماء المدمجة تتبعها.
  * @returns {Promise<(name: string) => {id:number,name:string,provinceId:number|null}|null>}
  */
-export async function buildKnownAreaLookup() {
+export async function buildKnownAreaLookup({ where } = {}) {
   const [areas, aliases] = await Promise.all([
-    prisma.area.findMany({ select: AREA_SELECT, orderBy: { id: 'asc' } }),
+    prisma.area.findMany({ where, select: AREA_SELECT, orderBy: { id: 'asc' } }),
     prisma.areaAlias.findMany({ select: { fromKey: true, areaId: true } }),
   ]);
   const byId = new Map(areas.map(a => [a.id, a]));

@@ -6,24 +6,36 @@
 // ════════════════════════════════════════════════════════════════════════════
 import { buildKnownAreaLookup } from './areaResolver.js';
 import { normalizeAreaName } from './itemResolver.js';
+import { BAGHDAD_PROVINCE } from './pharmacyRep.js';
 
 export const UNKNOWN_AREA = 'منطقة غير معلومة';
 export const UNKNOWN_AREA_ID = -1; // الواجهة تفتح البطاقات بالمعرّف، و null محجوز لمنطقة بلا صف
 const NO_AREA_KEY = normalizeAreaName('غير محدد');
 
-/** @returns {Promise<(name: string|null) => {id:number,name:string}|null>} null = غير معلومة */
+/** مناطق بغداد (أو بلا محافظة) — وحدها تُطابَق بها زيارة بلا areaId. */
+export const BAGHDAD_AREAS = { OR: [{ provinceId: null }, { province: { name: BAGHDAD_PROVINCE } }] };
+
+/**
+ * general = زيارة/طبيب بلا areaId: نصّها من ملفات بغداد (زيارات المحافظات تُحسم منطقتها عند
+ * الرفع)، فلا تُنسب لمنطقة محافظة تحمل الاسم نفسه («حي الجمعية» ← الجمعية بكربلاء).
+ * @returns {Promise<(name: string|null, general?: boolean) => {id:number,name:string}|null>} null = غير معلومة
+ */
 export async function loadVisitAreaLookup() {
-  const lookup = await buildKnownAreaLookup();
-  return (name) => {
+  const [any, baghdad] = await Promise.all([buildKnownAreaLookup(), buildKnownAreaLookup({ where: BAGHDAD_AREAS })]);
+  return (name, general = false) => {
     const key = normalizeAreaName(String(name ?? '').trim());
     if (!key || key === NO_AREA_KEY) return null;
-    return lookup(name);
+    return (general ? baghdad : any)(name);
   };
 }
 
 /** منطقة زيارة طبيب: نص السيرفي أولاً، وإلا المنطقة المحسومة على صف الطبيب. */
 export const doctorVisitArea = (doctor, areaOf) =>
-  areaOf(doctor?.masterSurveyDoctor?.areaName) ?? areaOf(doctor?.area?.name);
+  areaOf(doctor?.masterSurveyDoctor?.areaName, !doctor?.area) ?? areaOf(doctor?.area?.name);
+
+/** منطقة زيارة صيدلية: المحسومة على الصف، وإلا نصّها. */
+export const pharmacyVisitArea = (visit, areaOf) =>
+  (visit.area ? areaOf(visit.area.name) : areaOf(visit.areaName, true));
 
 /**
  * يوزّع زيارات الأطباء التي لم تُلصق بطبيب من مناطق النطاق: في بطاقة منطقتها (areaMap تُعدَّل)

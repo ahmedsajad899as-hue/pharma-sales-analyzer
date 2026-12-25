@@ -9,7 +9,8 @@
 // ════════════════════════════════════════════════════════════════════════════
 import prisma from './prisma.js';
 import { normalizeAreaName } from './itemResolver.js';
-import { invalidateAreaSnapshot } from './areaResolver.js';
+import { buildKnownAreaLookup, invalidateAreaSnapshot } from './areaResolver.js';
+import { BAGHDAD_AREAS } from './unknownAreaVisits.js';
 import { bumpDataVersion } from './dataVersion.js';
 import { BAGHDAD_PROVINCE } from './pharmacyRep.js';
 
@@ -31,9 +32,42 @@ async function generalDoctors() {
   return rows.filter(d => keyOf(d.masterSurveyDoctor?.areaName));
 }
 
+// منطقة بغداد معتمدة تطابق الاسم (نصاً أو اسماً مدمجاً) — معروف فلا يحتاج قراراً
+const approvedLookup = () => buildKnownAreaLookup({ where: { needsReview: false, NOT: { name: 'غير محدد' }, ...BAGHDAD_AREAS } });
+
+/**
+ * الأسماء التي صارت معروفة بعد رفع زياراتها (أُضيفت منطقتها أو رُبط اسمها من أي مكان): يُثبَّت
+ * areaId على زياراتها وأطبائها المُزارين. تعمل تلقائياً قبل عرض القائمة. نص الملف يبقى في
+ * areaName ونص السيرفي لا يتغير، فيمكن تتبّع الأصل. (طلب المستخدم 2026-12-25)
+ */
+export async function settleKnownGeneralAreas() {
+  const [visits, doctors, lookup] = await Promise.all([generalPharmacyVisits(), generalDoctors(), approvedLookup()]);
+  const byArea = new Map();
+  const put = (area, kind, id) => {
+    if (!area) return;
+    if (!byArea.has(area.id)) byArea.set(area.id, { visits: [], doctors: [] });
+    byArea.get(area.id)[kind].push(id);
+  };
+  for (const v of visits) put(lookup(v.areaName), 'visits', v.id);
+  for (const d of doctors) if (d._count.visits) put(lookup(d.masterSurveyDoctor.areaName), 'doctors', d.id);
+  const out = { pharmacyVisits: 0, doctors: 0 };
+  for (const [areaId, x] of byArea) {
+    // areaId: null في الشرط — طلبان متزامنان لا يكتبان فوق ربط يدوي
+    if (x.visits.length) out.pharmacyVisits += (await prisma.pharmacyVisit.updateMany({ where: { id: { in: x.visits }, areaId: null }, data: { areaId } })).count;
+    if (x.doctors.length) out.doctors += (await prisma.doctor.updateMany({ where: { id: { in: x.doctors }, areaId: null }, data: { areaId } })).count;
+  }
+  if (out.pharmacyVisits || out.doctors) {
+    try { bumpDataVersion('general-area-settle'); } catch { /* best-effort */ }
+    console.log(`[general-areas] تثبيت تلقائي: زيارات صيدليات ${out.pharmacyVisits}، أطباء ${out.doctors}`);
+  }
+  return out;
+}
+
 /** قائمة «المناطق العامة»: كل نص منطقة غير معروف مع صيدلياته وأطبائه وزياراتهم. */
 export async function listGeneralAreas() {
-  const [visits, doctors] = await Promise.all([generalPharmacyVisits(), generalDoctors()]);
+  const lookup = await approvedLookup();
+  const [visits, doctors] = (await Promise.all([generalPharmacyVisits(), generalDoctors()]))
+    .map((rows, i) => rows.filter(r => !lookup(i ? r.masterSurveyDoctor.areaName : r.areaName)));
   const groups = new Map();
   const g = (raw) => {
     const key = keyOf(raw);
@@ -124,7 +158,9 @@ export async function settleGeneralArea(areaId) {
   const area = await prisma.area.findUnique({ where: { id: areaId }, select: { id: true, name: true, needsReview: true, province: { select: { name: true } } } });
   if (!area || area.needsReview || (area.province && area.province.name !== BAGHDAD_PROVINCE)) return null;
   const key = keyOf(area.name);
-  if (!(await listGeneralAreas()).some(g => g.key === key)) return null;
+  // القائمة تُخفي الأسماء المعروفة، وهذه صارت معروفة للتو
+  const [visits, doctors] = await Promise.all([generalPharmacyVisits(), generalDoctors()]);
+  if (!visits.some(v => keyOf(v.areaName) === key) && !doctors.some(d => keyOf(d.masterSurveyDoctor.areaName) === key)) return null;
   return assignGeneralArea({ key, areaId, alias: false }, 'إضافة منطقة');
 }
 
