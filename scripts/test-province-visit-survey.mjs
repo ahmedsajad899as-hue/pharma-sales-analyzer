@@ -64,12 +64,13 @@ globalThis.prisma = {
   area: {
     findMany: async ({ where } = {}) => db.areas.filter(a => {
       if (where?.id?.in && !where.id.in.includes(a.id)) return false;
+      if (where?.parentId?.not === null && a.parentId == null) return false; // الفرعية فقط
       const p = where?.provinceId;
       if (typeof p === 'number' && a.provinceId !== p) return false;
       if (p?.in && !p.in.includes(a.provinceId)) return false;
       if (p?.notIn && (a.provinceId == null || p.notIn.includes(a.provinceId))) return false;
       return true;
-    }).map(a => ({ ...a })),
+    }).map(a => ({ ...a, parent: db.areas.find(x => x.id === a.parentId) ?? null })),
     create: async ({ data }) => { const a = { id: nextId++, ...data }; db.areas.push(a); return { ...a }; },
     update: async ({ where, data }) => { const a = db.areas.find(x => x.id === where.id); Object.assign(a, data); return { ...a }; },
   },
@@ -385,6 +386,15 @@ await t('اختيار محافظة: مندوبوها وحدهم ومناطقها
   assert.equal(isForeignAreaVisit(s, db.areas.find(a => a.provinceId === 4).name), true, 'النجف');
   assert.equal(isForeignAreaVisit(s, 'الاسكان'), false);
   assert.equal(isForeignAreaVisit(s, null), false);
+});
+
+await t('فرعية تُكتب مع رئيسيتها («الدورة الطعمة») تُعرف أنها الفرعية', async () => {
+  const { buildAreaNameIndex } = await import('../server/lib/surveyDoctors.js');
+  db.areas.push({ id: 60, name: 'الدورة', provinceId: 1, needsReview: false }, { id: 61, name: 'الطعمة', provinceId: 1, needsReview: false, parentId: 60 });
+  const { normalizeAreaName } = await import('../server/lib/itemResolver.js');
+  const index = await buildAreaNameIndex(db.areas.filter(a => a.id === 60 || a.id === 61));
+  assert.equal(index.get(normalizeAreaName('الدورة الطعمة'))?.id, 61);
+  assert.equal(index.get(normalizeAreaName('الطعمة الدورة'))?.id, 61);
 });
 
 await t('محافظة أخرى تعطي مندوبيها هي، وعرض كل المحافظات يجمعهم بلا بغداد', async () => {
