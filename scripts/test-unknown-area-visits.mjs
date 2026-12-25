@@ -108,5 +108,32 @@ await assert.rejects(reps.assignAreasByName(comm.id, ['المنصور', 'حي خ
 await assert.rejects(sci.assignAreasByName(A.rep.id, ['حي خيالي'], mgr.id), no);
 await assert.rejects(call((q, r, nx) => D.create({ ...q, body: { name: 'ط', areaName: 'حي خيالي' } }, r, nx), mgr), no);
 assert.equal(await prisma.area.count(), n);
+// 8) مناطق العرض تتبع المحافظة: بغداد بلا كربلاء، ومندوب بابل بلا كربلاء المعيَّنة لحسابه
+const babil = await prisma.province.create({ data: { name: 'بابل', sortOrder: 2 } }), karbala = await prisma.province.create({ data: { name: 'كربلاء', sortOrder: 3 } });
+const hilla = await area('الحله', { provinceId: babil.id }), kar = await area('كربلاء', { provinceId: karbala.id });
+const P = await mkRep('مندوب بابل');
+await prisma.userProvinceAssignment.create({ data: { userId: P.user.id, provinceId: babil.id } });
+await prisma.scientificRepresentative.update({ where: { id: P.rep.id }, data: { repKind: 'pharmacy' } });
+await prisma.userAreaAssignment.createMany({ data: [{ userId: P.user.id, areaId: kar.id }, { userId: B.user.id, areaId: kar.id }] });
+await docVisit(P, 'طبيب الحلة الاول', 'الحله', { areaId: hilla.id });
+await docVisit(P, 'طبيب كربلاء الاول', 'كربلاء', { areaId: kar.id });
+await docVisit(B, 'طبيب كربلاء الثاني', 'كربلاء', { areaId: kar.id, n: 2 });
+await phVisit(B, 'صيدلية كربلاء', 'كربلاء', kar.id);
+const namesOf = r => r.areas.map(x => x.name);
+const rep = String(P.user.id), prov = String(babil.id);
+assert.ok(namesOf(await call(D.visitsByArea, mgr, { repUserId: rep })).includes('كربلاء')); // السلوك القديم: بلا نوع عرض
+for (const q of [{ repUserId: rep, provinceScope: 'province', provinceId: prov }, { repUserId: rep, provinceScope: 'province' }]) {
+  const r = await call(D.visitsByArea, mgr, q);
+  assert.ok(namesOf(r).includes('الحله') && !namesOf(r).includes('كربلاء'));
+  assert.deepEqual(r.otherProvinceVisits, [{ areaName: 'كربلاء', count: 1 }]);
+}
+for (const q of [{ provinceScope: 'baghdad' }, { provinceScope: 'baghdad', repUserId: String(B.user.id) }]) {
+  const r = await call(D.visitsByArea, mgr, q);
+  assert.ok(namesOf(r).includes('المنصور') && !namesOf(r).includes('كربلاء') && !namesOf(r).includes('الحله'));
+  assert.deepEqual(r.otherProvinceVisits, [{ areaName: 'كربلاء', count: 2 }]);
+  const ph = await call(D.pharmacyVisitsByArea, mgr, q);
+  assert.ok(!namesOf(ph).includes('كربلاء'));
+  assert.deepEqual(ph.otherProvinceVisits, [{ areaName: 'كربلاء', count: 1 }]);
+}
 console.log = log; console.log('✅ unknown area visits: all passed');
 await prisma.$disconnect();

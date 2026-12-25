@@ -16,12 +16,27 @@ import { provinceMemberUserIds, provinceLeaderIds, provinceAreaIdsByUser, provin
 // زر «مندوبي المحافظات» بالواجهة: ?provinceScope=baghdad|province — يسري على
 // «الكل»/الشركة فقط (مندوب محدَّد بـrepUserId يُعرض كما هو)، وللمدراء وحدهم.
 // ?provinceId= (عرض «حسب المحافظة») يضيّق عرض المحافظات على محافظة واحدة.
-function provinceOptsOf(req, repUserId) {
-  if (isFieldRole(req.user.role) || repUserId) return { provinceScope: null, provinceId: null };
+function provinceOptsOf(req) {
+  if (isFieldRole(req.user.role)) return { provinceScope: null, provinceId: null };
   const v = req.query.provinceScope;
   const provinceScope = v === 'baghdad' || v === 'province' ? v : null;
   const id = parseInt(req.query.provinceId);
   return { provinceScope, provinceId: provinceScope === 'province' && Number.isInteger(id) ? id : null };
+}
+/** يفصل زيارات مندوبي العرض التي جرت في محافظة خارجه (تُذكر في سطر مستقل، لا تختفي). */
+function splitForeignVisits(scope, visits, areaNameOf) {
+  const inside = [], foreign = [];
+  for (const visit of visits) {
+    const areaName = areaNameOf(visit);
+    if (isForeignAreaVisit(scope, areaName)) foreign.push({ visit, areaName });
+    else inside.push(visit);
+  }
+  return { inside, foreign };
+}
+function countByArea(foreign) {
+  const counts = new Map();
+  for (const { areaName } of foreign) counts.set(areaName, (counts.get(areaName) ?? 0) + 1);
+  return [...counts].map(([areaName, count]) => ({ areaName, count })).sort((a, b) => b.count - a.count);
 }
 import { getStandards, listOverrides, effectiveFor } from '../../lib/followupStandards.js';
 import * as importVisits from './doctor-visits-import.js';
@@ -70,17 +85,21 @@ export async function visitsByArea(req, res, next) {
     // → مناطق أعضاء الفريق تحت هذه الشركة الرئيسية · مدير "الكل" → كل مناطق الفريق
     const repUserId = (!isFieldRole(req.user.role) && req.query.repUserId) ? parseInt(req.query.repUserId) : null;
     const companyId  = (!isFieldRole(req.user.role) && !repUserId && req.query.companyId) ? parseInt(req.query.companyId) : null;
-    const scope       = await resolveAreaScope(req.user, { repUserId, companyId, ...provinceOptsOf(req, repUserId) });
+    const scope       = await resolveAreaScope(req.user, { repUserId, companyId, ...provinceOptsOf(req) });
     const scopedDocs  = await getScopedSurveyDoctors(scope);
     const overlay     = await buildVisitOverlay(scope, dateFilter);
     // ?day= (من شريط أيام الشهر): تضييق الزيارات ليوم واحد — dayCounts أدناه يبقى للشهر كله.
     const filterDay = (dateFilter && req.query.day) ? parseInt(req.query.day) : null;
     const onDay = v => !filterDay || new Date(v.visitDate).getDate() === filterDay;
+    // زيارات في محافظة خارج العرض: تُفصل قبل الإلصاق كي لا تُحسب لسميّ الطبيب داخل العرض
+    const areaOf = await loadVisitAreaLookup();
+    const { inside: scopeVisits, foreign } = splitForeignVisits(scope, overlay.all, v => doctorVisitArea(v.doctor, areaOf)?.name ?? v.areaName);
+    const foreignIds = new Set(foreign.map(f => f.visit.id));
 
     // نفس شكل مصفوفة الأطباء الذي يتوقعه كود التجميع المشترك أدناه
     const doctors = scopedDocs.map(d => {
       const resolvedArea = scope.normToArea.get(normArea(d.areaName ?? '')) ?? (d.areaName?.trim() ? { id: null, name: d.areaName.trim() } : null);
-      const visits = (overlay.bySurveyDocId.get(d.id) ?? overlay.byName.get(normArea(d.name)) ?? []).filter(onDay);
+      const visits = (overlay.bySurveyDocId.get(d.id) ?? overlay.byName.get(normArea(d.name)) ?? []).filter(v => onDay(v) && !foreignIds.has(v.id));
       return {
         id: d.id, name: d.name, specialty: d.specialty ?? null,
         pharmacyName: d.pharmacyName ?? null, className: d.className ?? null,
@@ -120,10 +139,8 @@ export async function visitsByArea(req, res, next) {
 
     // زيارات محفوظة لطبيب ليس ضمن أطباء مناطق النطاق: منطقة غير موجودة في النظام ⇒ خانة
     // «منطقة غير معلومة»، ومنطقة موجودة ⇒ بطاقتها. فحين تُربط المنطقة تنتقل زياراتها وحدها.
-    const areaOf = await loadVisitAreaLookup();
     const attachedIds = new Set();
     for (const d of doctors) for (const v of d.visits) attachedIds.add(v.id);
-    const scopeVisits = overlay.all.filter(v => !isForeignAreaVisit(scope, doctorVisitArea(v.doctor, areaOf)?.name ?? v.areaName));
     const { hidden: hiddenVisits, unknown } = placeOutOfScopeVisits(
       scopeVisits.filter(v => !attachedIds.has(v.id) && onDay(v)), areaMap, areaOf);
 
@@ -158,7 +175,7 @@ export async function visitsByArea(req, res, next) {
       dayCounts[day] = (dayCounts[day] ?? 0) + 1;
     }
 
-    res.json({ areas, noAreaStats, hiddenVisits, dayCounts });
+    res.json({ areas, noAreaStats, hiddenVisits, dayCounts, otherProvinceVisits: countByArea(foreign.filter(f => onDay(f.visit))) });
   } catch (e) { next(e); }
 }
 
@@ -167,7 +184,7 @@ export async function visitsLatestMonth(req, res, next) {
   try {
     const repUserId = (!isFieldRole(req.user.role) && req.query.repUserId) ? parseInt(req.query.repUserId) : null;
     const companyId  = (!isFieldRole(req.user.role) && !repUserId && req.query.companyId) ? parseInt(req.query.companyId) : null;
-    const scope = await resolveAreaScope(req.user, { repUserId, companyId, ...provinceOptsOf(req, repUserId) });
+    const scope = await resolveAreaScope(req.user, { repUserId, companyId, ...provinceOptsOf(req) });
     const orClauses = [];
     if (scope.memberRepIds.length)  orClauses.push({ scientificRepId: { in: scope.memberRepIds } });
     // راجع نفس التعليق في buildVisitOverlay/pharmacyVisitOrClauses.
@@ -309,7 +326,7 @@ export async function pharmacyVisitsLatestMonth(req, res, next) {
   try {
     const repUserId = (!isFieldRole(req.user.role) && req.query.repUserId) ? parseInt(req.query.repUserId) : null;
     const companyId  = (!isFieldRole(req.user.role) && !repUserId && req.query.companyId) ? parseInt(req.query.companyId) : null;
-    const scope = await resolveAreaScope(req.user, { repUserId, companyId, ...provinceOptsOf(req, repUserId) });
+    const scope = await resolveAreaScope(req.user, { repUserId, companyId, ...provinceOptsOf(req) });
     const orClauses = pharmacyVisitOrClauses(scope);
     if (!orClauses.length) return res.json({ month: null, year: null });
 
@@ -353,19 +370,19 @@ export async function pharmacyVisitsByArea(req, res, next) {
 
     const repUserId = (!isFieldRole(req.user.role) && req.query.repUserId) ? parseInt(req.query.repUserId) : null;
     const companyId  = (!isFieldRole(req.user.role) && !repUserId && req.query.companyId) ? parseInt(req.query.companyId) : null;
-    const scope = await resolveAreaScope(req.user, { repUserId, companyId, ...provinceOptsOf(req, repUserId) });
+    const scope = await resolveAreaScope(req.user, { repUserId, companyId, ...provinceOptsOf(req) });
     const scopedPharms = await getScopedSurveyPharmacies(scope);
 
     const areaOf = await loadVisitAreaLookup();
     const orClauses = pharmacyVisitOrClauses(scope);
-    const visits = (orClauses.length ? await prisma.pharmacyVisit.findMany({
+    const { inside: visits, foreign } = splitForeignVisits(scope, orClauses.length ? await prisma.pharmacyVisit.findMany({
       where: { OR: orClauses, isActive: true, ...(dateFilter ? { visitDate: dateFilter } : {}) },
       include: {
         area:  { select: { id: true, name: true } },
         items: { include: { item: { select: { id: true, name: true } } } },
       },
       orderBy: { visitDate: 'desc' },
-    }) : []).filter(v => !isForeignAreaVisit(scope, areaOf(v.area?.name ?? v.areaName)?.name ?? v.area?.name ?? v.areaName));
+    }) : [], v => areaOf(v.area?.name ?? v.areaName)?.name ?? v.area?.name ?? v.areaName);
 
     const toEntry = v => ({
       id: v.id, visitDate: v.visitDate, notes: v.notes,
@@ -463,7 +480,7 @@ export async function pharmacyVisitsByArea(req, res, next) {
       pharmaciesArrayLen: a.pharmacies.length,
     }))));
 
-    res.json({ areas });
+    res.json({ areas, otherProvinceVisits: countByArea(foreign) });
   } catch (e) { next(e); }
 }
 
@@ -1859,7 +1876,7 @@ export async function allRepsVisitsSummary(req, res, next) {
       year:  req.query.year  ?? null,
       companyIds,
       followup,
-      ...provinceOptsOf(req, null),
+      ...provinceOptsOf(req),
     });
     res.json({ ...data, standards: followup?.standards ?? null });
   } catch (e) { next(e); }

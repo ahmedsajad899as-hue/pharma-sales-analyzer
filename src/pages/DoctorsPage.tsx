@@ -207,6 +207,17 @@ function getAreaPharmStatsFast(
   return { total: seen.size, withSales, withReturnsOnly, noData };
 }
 
+interface OtherProvinceVisit { areaName: string; count: number; }
+/** زيارات مندوبي العرض الحالي في محافظات خارجه: لا تدخل أرقامه، وتُذكر هنا كي لا تختفي. */
+function OtherProvinceNote({ rows }: { rows: OtherProvinceVisit[] }) {
+  if (!rows.length) return null;
+  return (
+    <div style={{ marginBottom: 12, fontSize: 12.5, color: '#64748b', direction: 'rtl' }}>
+      زيارات في محافظات أخرى غير محسوبة هنا: {rows.map(r => `${r.areaName} (${r.count})`).join('، ')}
+    </div>
+  );
+}
+
 export default function DoctorsPage() {
   const { token, user, hasFeature } = useAuth();
   const isCommercialRep = user?.role === 'commercial_rep';
@@ -408,6 +419,7 @@ export default function DoctorsPage() {
   const [visitAreas, setVisitAreas]         = useState<VisitArea[]>([]);
   const [noAreaStats, setNoAreaStats]       = useState<{ total: number; visited: number; writing: number; totalVisits: number }>({ total: 0, visited: 0, writing: 0, totalVisits: 0 });
   const [hiddenVisits, setHiddenVisits]     = useState<HiddenVisit[]>([]);
+  const [otherProvVisits, setOtherProvVisits] = useState<OtherProvinceVisit[]>([]);
   // عدد الزيارات لكل يوم من الشهر المختار — يلوّن شريط أيام الشهر بجانب فلتر الشهر
   const [visitDayCounts, setVisitDayCounts] = useState<Record<number, number>>({});
   // يوم مختار من شريط الأيام — مربوط بشهره، فتغيير الشهر يُلغيه تلقائياً بلا جلب مزدوج
@@ -638,8 +650,9 @@ export default function DoctorsPage() {
   // ── Visit fetch: abort + cache refs (for instant rep-switching) ────────────
   const visitFetchAbortRef      = useRef<AbortController | null>(null);
   const pharmVisitFetchAbortRef = useRef<AbortController | null>(null);
-  const visitCacheRef      = useRef(new Map<string, { areas: VisitArea[]; noAreaStats: { total: number; visited: number; writing: number; totalVisits: number }; hidden: HiddenVisit[]; dayCounts: Record<number, number> }>());
-  const pharmVisitCacheRef = useRef(new Map<string, PharmAreaGroup[]>());
+  const visitCacheRef      = useRef(new Map<string, { areas: VisitArea[]; noAreaStats: { total: number; visited: number; writing: number; totalVisits: number }; hidden: HiddenVisit[]; dayCounts: Record<number, number>; other: OtherProvinceVisit[] }>());
+  const pharmVisitCacheRef = useRef(new Map<string, { areas: PharmAreaGroup[]; other: OtherProvinceVisit[] }>());
+  const [otherProvPharmVisits, setOtherProvPharmVisits] = useState<OtherProvinceVisit[]>([]);
 
   // ── Survey pharmacies (for commercial rep) ───────────────────
   interface SurveyPharmacy { id: number; name: string; ownerName?: string | null; phone?: string | null; address?: string | null; areaName?: string | null; area?: { id: number; name: string } | null; }
@@ -903,6 +916,7 @@ export default function DoctorsPage() {
         setVisitAreas(cached.areas);
         setNoAreaStats(cached.noAreaStats);
         setHiddenVisits(cached.hidden);
+        setOtherProvVisits(cached.other);
         setVisitDayCounts(cached.dayCounts);
         return;
       }
@@ -921,8 +935,8 @@ export default function DoctorsPage() {
       if (visitDayFilter) ps.set('day', String(visitDayFilter));
       if (visitRepFilter !== null) ps.set('repUserId', String(visitRepFilter));
       else if (companyParam !== null) ps.set('companyId', String(companyParam));
-      if (visitRepFilter === null && provinceParam) ps.set('provinceScope', provinceParam);
-      if (visitRepFilter === null && provinceIdParam !== null) ps.set('provinceId', String(provinceIdParam));
+      if (provinceParam) ps.set('provinceScope', provinceParam);
+      if (provinceIdParam !== null) ps.set('provinceId', String(provinceIdParam));
       const r = await fetch(`${API}/api/doctors/visits-by-area?${ps}`, { headers: H(), signal: ctrl.signal });
       const j = await r.json();
       console.log('[visitsByArea] status:', r.status, 'response:', j);
@@ -933,8 +947,10 @@ export default function DoctorsPage() {
       setNoAreaStats(stats);
       const dayCounts: Record<number, number> = j.dayCounts && typeof j.dayCounts === 'object' ? j.dayCounts : {};
       setHiddenVisits(hidden);
+      const other: OtherProvinceVisit[] = Array.isArray(j.otherProvinceVisits) ? j.otherProvinceVisits : [];
+      setOtherProvVisits(other);
       setVisitDayCounts(dayCounts);
-      visitCacheRef.current.set(cacheKey, { areas, noAreaStats: stats, hidden, dayCounts });
+      visitCacheRef.current.set(cacheKey, { areas, noAreaStats: stats, hidden, dayCounts, other });
     } catch (e: any) {
       if (e.name !== 'AbortError') console.error('[visitsByArea] fetch error:', e);
     } finally {
@@ -1420,7 +1436,8 @@ export default function DoctorsPage() {
     if (!forceRefresh) {
       const cached = pharmVisitCacheRef.current.get(cacheKey);
       if (cached) {
-        setPharmVisitAreas(cached);
+        setPharmVisitAreas(cached.areas);
+        setOtherProvPharmVisits(cached.other);
         return;
       }
     } else {
@@ -1434,13 +1451,15 @@ export default function DoctorsPage() {
       if (pharmVisitMonthFilter) { ps.set('month', String(pharmVisitMonthFilter.month)); ps.set('year', String(pharmVisitMonthFilter.year)); }
       if (visitRepFilter !== null) ps.set('repUserId', String(visitRepFilter));
       else if (companyParam !== null) ps.set('companyId', String(companyParam));
-      if (visitRepFilter === null && provinceParam) ps.set('provinceScope', provinceParam);
-      if (visitRepFilter === null && provinceIdParam !== null) ps.set('provinceId', String(provinceIdParam));
+      if (provinceParam) ps.set('provinceScope', provinceParam);
+      if (provinceIdParam !== null) ps.set('provinceId', String(provinceIdParam));
       const r = await fetch(`${API}/api/doctors/pharmacy-visits-by-area?${ps}`, { headers: H(), signal: ctrl.signal });
       const j = await r.json();
       const areas = Array.isArray(j.areas) ? j.areas : [];
       setPharmVisitAreas(areas);
-      pharmVisitCacheRef.current.set(cacheKey, areas);
+      const other: OtherProvinceVisit[] = Array.isArray(j.otherProvinceVisits) ? j.otherProvinceVisits : [];
+      setOtherProvPharmVisits(other);
+      pharmVisitCacheRef.current.set(cacheKey, { areas, other });
     } catch (e: any) {
       if (e.name !== 'AbortError') console.error(e);
     } finally {
@@ -3001,6 +3020,8 @@ export default function DoctorsPage() {
             );
           })()}
 
+          {!visitLoading && <OtherProvinceNote rows={otherProvVisits} />}
+
           {/* Visits saved in scope but whose doctor isn't in any area shown below */}
           {!visitLoading && hiddenVisits.length > 0 && (
             <div style={{ marginTop: -8, marginBottom: 16, border: '1px solid #fde68a', background: '#fffbeb', borderRadius: 10, padding: '8px 12px', direction: 'rtl' }}>
@@ -3756,6 +3777,7 @@ export default function DoctorsPage() {
               })()}
 
               {/* Summary strip */}
+              {!pharmVisitLoading && <OtherProvinceNote rows={otherProvPharmVisits} />}
               {!pharmVisitLoading && pharmVisitAreas.length > 0 && (() => {
                 const totalPharma = pharmVisitAreas.reduce((s, a) => s + a.totalPharmacies, 0);
                 const totalVisits = pharmVisitAreas.reduce((s, a) => s + a.totalVisits, 0);

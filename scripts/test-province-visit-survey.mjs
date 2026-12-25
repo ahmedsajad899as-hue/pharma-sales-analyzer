@@ -65,6 +65,7 @@ globalThis.prisma = {
     findMany: async ({ where } = {}) => db.areas.filter(a => {
       if (where?.id?.in && !where.id.in.includes(a.id)) return false;
       if (where?.parentId?.not === null && a.parentId == null) return false; // الفرعية فقط
+      if (where?.parentId?.in && !where.parentId.in.includes(a.parentId)) return false;
       const p = where?.provinceId;
       if (typeof p === 'number' && a.provinceId !== p) return false;
       if (p?.in && !p.in.includes(a.provinceId)) return false;
@@ -410,6 +411,39 @@ await t('عرض بغداد لا يتأثر بفلتر المحافظة', async (
   const b = await resolveAreaScope(manager, { provinceScope: 'baghdad' });
   assert.ok(b.memberRepIds.includes(120));
   assert.ok(!b.memberRepIds.includes(REP_A));
+});
+
+await t('مناطق العرض: بغداد بلا مناطق المحافظات، ومندوب المحافظة بمحافظته وحدها', async () => {
+  db.areas.push({ id: 70, name: 'الكوفة', provinceId: 4 }, { id: 71, name: 'الديوانية', provinceId: null }, { id: 72, name: 'حي مجهول', provinceId: null });
+  const original = prisma.userAreaAssignment.findMany;
+  const assign = ids => { prisma.userAreaAssignment.findMany = async () => ids.map(areaId => ({ areaId })); };
+  const names = s => s.areaRecords.map(a => a.name);
+  try {
+    assign([2, 70, 71, 72]);
+    for (const opts of [{ provinceScope: 'baghdad' }, { provinceScope: 'baghdad', repUserId: 20 }]) {
+      const s = await resolveAreaScope(manager, opts);
+      assert.ok(names(s).includes('الكرادة') && names(s).includes('حي مجهول'));
+      assert.ok(!names(s).includes('الكوفة') && !names(s).includes('الديوانية'));
+      assert.equal(isForeignAreaVisit(s, 'الكوفة'), true);
+      assert.equal(isForeignAreaVisit(s, 'الديوانية'), true, 'بلا محافظة لكن اسمها مركز محافظة');
+      assert.equal(isForeignAreaVisit(s, 'الحسينية'), false, 'الاسم موجود ببغداد أيضاً');
+    }
+    // مندوب كربلاء (11) معيَّنة لحسابه الكوفة أيضاً
+    for (const opts of [{ provinceScope: 'province', provinceId: 2, repUserId: 11 }, { provinceScope: 'province', repUserId: 11 }]) {
+      const s = await resolveAreaScope(manager, opts);
+      assert.ok(names(s).includes('كربلاء'));
+      assert.ok(!names(s).includes('الكوفة') && !names(s).includes('الكرادة'));
+      assert.equal(isForeignAreaVisit(s, 'الكوفة'), true);
+    }
+    // كل مناطقه محافظات وليس عضو فريق: تبقى ظاهرة
+    assign([70]);
+    const only = await resolveAreaScope(manager, { provinceScope: 'baghdad', repUserId: 20 });
+    assert.deepEqual(names(only), ['الكوفة']);
+    assert.equal(only.foreignAreaKeys, null);
+    // بلا نوع عرض: لا تقييد
+    assign([2, 70]);
+    assert.deepEqual(names(await resolveAreaScope(manager, { repUserId: 20 })).sort(), ['الكرادة', 'الكوفة'].sort());
+  } finally { prisma.userAreaAssignment.findMany = original; }
 });
 
 console.log(`\n${passed} اختبار نجح`);
