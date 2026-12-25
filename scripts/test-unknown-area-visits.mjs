@@ -135,5 +135,21 @@ for (const q of [{ provinceScope: 'baghdad' }, { provinceScope: 'baghdad', repUs
   assert.ok(!namesOf(ph).includes('كربلاء'));
   assert.deepEqual(ph.otherProvinceVisits, [{ areaName: 'كربلاء', count: 1 }]);
 }
+// ملخص كل المندوبين يتبع العرض نفسه؛ وبلا نوع عرض (المتابعة، البوت) كل جهد المندوب
+const summary = async (opts = {}) => (await D.computeRepsVisitsSummary(mgr, { month: 12, year: 2026, ...opts })).reps;
+const bagh = (await summary({ provinceScope: 'baghdad' })).find(r => r.userId === B.user.id);
+const free = (await summary()).find(r => r.userId === B.user.id);
+assert.ok(!bagh.areas.some(x => x.areaName === 'كربلاء') && free.areas.some(x => x.areaName === 'كربلاء'));
+assert.deepEqual([bagh.otherProvinceDoctorVisits, bagh.otherProvincePharmacyVisits], [[{ areaName: 'كربلاء', count: 2 }], [{ areaName: 'كربلاء', count: 1 }]]);
+assert.equal(free.doctorVisitCount - bagh.doctorVisitCount, 2);
+assert.equal(bagh.days.reduce((n, d) => n + d.doctorVisitCount, 0), bagh.doctorVisitCount);
+assert.deepEqual(free.otherProvinceDoctorVisits, []);
+for (const provinceId of [babil.id, null]) {
+  const [only, ...rest] = await summary({ provinceScope: 'province', provinceId });
+  assert.equal(rest.length, 0); assert.equal(only.userId, P.user.id);
+  assert.ok(only.areas.some(x => x.areaName === 'الحله') && !only.areas.some(x => x.areaName === 'كربلاء'));
+  assert.equal(only.doctorVisitCount, 1);
+  assert.deepEqual(only.otherProvinceDoctorVisits, [{ areaName: 'كربلاء', count: 1 }]);
+}
 console.log = log; console.log('✅ unknown area visits: all passed');
 await prisma.$disconnect();

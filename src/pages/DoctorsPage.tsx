@@ -499,6 +499,7 @@ export default function DoctorsPage() {
     /** تغطية بقسمين بأهداف ثابتة: أطباء ÷ 140، صيدليات ÷ 200 */
     doctorTarget?: number; pharmacyTarget?: number;
     doctorCoveragePct?: number; pharmacyCoveragePct?: number;
+    otherProvinceDoctorVisits?: OtherProvinceVisit[]; otherProvincePharmacyVisits?: OtherProvinceVisit[];
     areas: RepVisitsAreaRow[]; days: RepVisitsDayRow[];
   }
   const [showRepsSummaryModal, setShowRepsSummaryModal]           = useState(false);
@@ -5373,6 +5374,13 @@ export default function DoctorsPage() {
                 </div>
               </div>
 
+              {!repsSummaryLoading && repsSummaryData && (() => {
+                const { cols } = getOrderedRepsSummaryColumns(repsSummaryData, repsSummaryCompanyFilter);
+                const counts = new Map<string, number>();
+                for (const r of cols) for (const o of (repsSummaryMetric === 'doctors' ? r.otherProvinceDoctorVisits : r.otherProvincePharmacyVisits) ?? [])
+                  counts.set(o.areaName, (counts.get(o.areaName) ?? 0) + o.count);
+                return <OtherProvinceNote rows={[...counts].map(([areaName, count]) => ({ areaName, count })).sort((a, b) => b.count - a.count)} />;
+              })()}
               {repsSummaryLoading ? (
                 <div style={{ textAlign: 'center', padding: '50px 0', color: 'var(--c-text-muted)', fontSize: 13 }}>
                   <Icon name="loading" size={20} className="icon-spin" /><div style={{ marginTop: 8 }}>جاري التحميل...</div>

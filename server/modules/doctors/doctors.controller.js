@@ -6,7 +6,7 @@ import { normalizeAreaName } from '../../lib/itemResolver.js';
 import { findOrCreateArea } from '../sales/sales.repository.js';
 import {
   resolveAreaScope, getScopedSurveyDoctors, buildVisitOverlay,
-  ensureDoctorRowsForScope, isFieldRole, resolveRepId, buildAreaNameIndex, MARKETERS_COMPANY, marketerUserIds, isForeignAreaVisit,
+  ensureDoctorRowsForScope, isFieldRole, resolveRepId, buildAreaNameIndex, MARKETERS_COMPANY, marketerUserIds, isForeignAreaVisit, loadProvinceView,
 } from '../../lib/surveyDoctors.js';
 import { getScopedSurveyPharmacies, renameSurveyPharmacyByName } from '../../lib/surveyPharmacies.js';
 import { OFFICE_SCOPED_ROLES, isOfficeWideRosterRole, getRosterCompanyIds } from '../../lib/officeScope.js';
@@ -1660,7 +1660,16 @@ export async function computeRepsVisitsSummary(user, {
     ]);
     // مناطق محافظة المندوب ضمن نطاقه — نفس توسيع resolveAreaScope كي لا يختلف الرقمان
     const provinceAreas = await provinceAreaIdsByUser(reps.map(r => r.userId));
-    reps.forEach((r, i) => { r.repId = repIds[i]; r.areaIds = [...new Set([...areaIdLists[i], ...(provinceAreas.get(r.userId) ?? [])])]; });
+    // ومناطق العرض وحدها كالشاشة. بلا نوع عرض (المتابعة، البوت) يُقاس كل جهد المندوب.
+    const view = await loadProvinceView({ provinceScope, provinceId });
+    reps.forEach((r, i) => {
+      r.repId = repIds[i];
+      const ids = [...new Set([...areaIdLists[i], ...(provinceAreas.get(r.userId) ?? [])])];
+      const limited = view?.restrict(ids, r.userId) ?? null;
+      r.areaIds = limited?.areaIds ?? ids;
+      r.foreignAreaKeys = limited?.foreignAreaKeys ?? null;
+      r.foreignDoctor = []; r.foreignPharmacy = [];
+    });
 
     const unionAreaIds = [...new Set(reps.flatMap(r => r.areaIds))];
     const areaRecords = unionAreaIds.length
@@ -1782,6 +1791,8 @@ export async function computeRepsVisitsSummary(user, {
     for (const v of doctorVisits) {
       const rep = findRepForVisit(v);
       if (!rep) continue;
+      const known = doctorVisitArea(v.doctor, areaOf)?.name;
+      if (isForeignAreaVisit(rep, known)) { rep.foreignDoctor.push({ visit: v, areaName: known }); continue; }
       const areaName = visitArea(rep.userId, areaOf(v.doctor?.masterSurveyDoctor?.areaName) ? v.doctor.masterSurveyDoctor.areaName : v.doctor?.area?.name ?? null);
       const bucket = getAreaBucket(rep.userId, areaName);
       bucket.doctorVisitCount++;
@@ -1795,6 +1806,8 @@ export async function computeRepsVisitsSummary(user, {
     for (const v of pharmacyVisits) {
       const rep = findRepForVisit(v);
       if (!rep) continue;
+      const known = areaOf(v.area?.name ?? v.areaName)?.name;
+      if (isForeignAreaVisit(rep, known)) { rep.foreignPharmacy.push({ visit: v, areaName: known }); continue; }
       const areaName = visitArea(rep.userId, v.area?.name || v.areaName || null);
       const bucket = getAreaBucket(rep.userId, areaName);
       bucket.pharmacyVisitCount++;
@@ -1857,6 +1870,7 @@ export async function computeRepsVisitsSummary(user, {
         totalDoctors, visitedDoctors, doctorVisitCount,
         totalPharmacies, pharmacyVisitCount, visitedPharmacies,
         coveragePct, expectedDoctorVisits, activeDays,
+        otherProvinceDoctorVisits: countByArea(r.foreignDoctor), otherProvincePharmacyVisits: countByArea(r.foreignPharmacy),
         areas, days,
       };
     }).sort((a, b) => (b.doctorVisitCount + b.pharmacyVisitCount) - (a.doctorVisitCount + a.pharmacyVisitCount));

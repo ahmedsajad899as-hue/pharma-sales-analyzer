@@ -399,22 +399,41 @@ export async function buildAreaNameIndex(areaRecords) {
 }
 
 /**
- * أي المناطق تدخل العرض المختار؟ null = بلا تقييد. صف بلا محافظة يُعرف من اسمه إن كان اسم
- * محافظة أو مركزها («الكوت»)، وإلا يبقى ظاهراً في عرض بغداد والمندوب (لا دليل أنه خارجه).
+ * مناطق العرض المختار (بغداد / محافظة) — مصدر واحد للشاشة ولملخص كل المندوبين. null = بلا تقييد.
+ * صف بلا محافظة يُعرف من اسمه إن كان اسم محافظة أو مركزها («الكوت»)، وإلا يبقى ظاهراً في
+ * عرض بغداد والمندوب (لا دليل أنه خارجه).
+ * restrict(ids, repUserId): { areaIds, foreignAreaKeys } — المفاتيح أسماء لأن الزيارة تُقارَن
+ * بالاسم، واسم موجود أيضاً داخل العرض (الحسينية ببغداد وكربلاء) لا يُعدّ خارجه. null = لا تقييد عليه.
  */
-async function provinceAreaFilter({ provinceScope, provinceId, repUserId }) {
-  if (provinceId) return a => a.provinceId === provinceId;
-  const repProvince = provinceScope === 'province' && repUserId;
-  if (provinceScope !== 'baghdad' && !repProvince) return null;
-  const provinces = await prisma.province.findMany({ select: { id: true, name: true, aliases: true } });
-  const allowed = repProvince
-    ? (await provinceIdsByMember()).get(repUserId)
-    : new Set(provinces.filter(p => p.name === BAGHDAD_PROVINCE).map(p => p.id));
-  if (!allowed?.size) return null;
+export async function loadProvinceView({ provinceScope = null, provinceId = null } = {}) {
+  if (!provinceId && provinceScope !== 'baghdad' && provinceScope !== 'province') return null;
+  const [provinces, all, members] = await Promise.all([
+    prisma.province.findMany({ select: { id: true, name: true, aliases: true } }),
+    prisma.area.findMany({ select: { id: true, name: true, provinceId: true } }),
+    provinceScope === 'province' && !provinceId ? provinceIdsByMember() : null,
+  ]);
   const lookup = buildProvinceLookup(provinces);
-  return a => {
-    const pid = a.provinceId ?? matchProvinceName(a.name, lookup)?.id ?? null;
-    return pid === null || allowed.has(pid);
+  const baghdad = new Set(provinces.filter(p => p.name === BAGHDAD_PROVINCE).map(p => p.id));
+  return {
+    restrict(ids, repUserId = null) {
+      const allowed = provinceId ? new Set([provinceId]) : members ? members.get(repUserId) : baghdad;
+      if (!allowed?.size) return null;
+      const allows = a => {
+        if (provinceId) return a.provinceId === provinceId;
+        const pid = a.provinceId ?? matchProvinceName(a.name, lookup)?.id ?? null;
+        return pid === null || allowed.has(pid);
+      };
+      const wanted = new Set(ids);
+      const inView = all.filter(allows);
+      const areaIds = inView.filter(a => wanted.has(a.id)).map(a => a.id);
+      // مندوب في عرض بغداد وكل مناطقه محافظات (لم يُضف لفريق محافظة بعد): لا تُفرَّغ شاشته
+      if (repUserId && !provinceId && !areaIds.length) return null;
+      const inside = new Set(inView.map(a => normalizeAreaName(a.name)));
+      const foreignAreaKeys = new Set(all
+        .filter(a => a.provinceId != null || !allows(a))
+        .map(a => normalizeAreaName(a.name)).filter(k => !inside.has(k)));
+      return { areaIds, foreignAreaKeys };
+    },
   };
 }
 
@@ -536,33 +555,18 @@ export async function resolveAreaScope(user, { repUserId = null, companyId = nul
   for (const list of (await provinceAreaIdsByUser(scopeUsers)).values()) list.forEach(id => ids.add(id));
 
   const candidateIds = [...ids].filter(Boolean);
-  const allowsArea = await provinceAreaFilter({ provinceScope, provinceId, repUserId });
-  const candidates = candidateIds.length
-    ? await prisma.area.findMany({ where: { id: { in: candidateIds } }, select: { id: true, name: true, provinceId: true } })
+  const view = (await loadProvinceView({ provinceScope, provinceId }))?.restrict(candidateIds, repUserId) ?? null;
+  const areaIds = view?.areaIds ?? candidateIds;
+  const areaRecords = areaIds.length
+    ? await prisma.area.findMany({ where: { id: { in: areaIds } }, select: { id: true, name: true } })
     : [];
-  let kept = allowsArea ? candidates.filter(allowsArea) : candidates;
-  // مندوب مختار في عرض بغداد وكل مناطقه محافظات (لم يُضف لفريق محافظة بعد): لا تُفرَّغ شاشته
-  const restricted = !!allowsArea && !(repUserId && !provinceId && !kept.length);
-  if (!restricted) kept = candidates;
-  const areaRecords = kept.map(({ id, name }) => ({ id, name }));
-  const areaIds = restricted ? areaRecords.map(a => a.id) : candidateIds;
   const normToArea = await buildAreaNameIndex(areaRecords);
 
   const surveys = await prisma.masterSurvey.findMany({ where: { isActive: true }, select: { id: true } });
   const surveyIds = surveys.map(s => s.id);
 
   // زيارة عضو في محافظة أخرى (مندوب بمحافظتين، أو زار خارج محافظته) ليست من هذا العرض.
-  // مفاتيح أسماء لأن الزيارة تُقارَن بالاسم. اسم موجود أيضاً داخل العرض (الحسينية ببغداد
-  // وكربلاء) لا يُعدّ خارجه.
-  let foreignAreaKeys = null;
-  if (restricted) {
-    const all = await prisma.area.findMany({ select: { id: true, name: true, provinceId: true } });
-    const inside = new Set(all.filter(allowsArea).map(a => normalizeAreaName(a.name)));
-    foreignAreaKeys = new Set(all
-      .filter(a => a.provinceId != null || !allowsArea(a))
-      .map(a => normalizeAreaName(a.name))
-      .filter(k => !inside.has(k) && !normToArea.has(k)));
-  }
+  const foreignAreaKeys = view ? new Set([...view.foreignAreaKeys].filter(k => !normToArea.has(k))) : null;
 
   return {
     areaIds, areaRecords, normToArea, normAreaNames: [...normToArea.keys()], surveyIds,
