@@ -7,7 +7,6 @@ import ManualSalesModal, { type PendingOrderDetail } from '../components/ManualS
 import ViberImportPanel from '../components/rep-orders/ViberImportPanel';
 import WarehouseGapImportModal from '../components/WarehouseGapImportModal';
 import RepNameMatchModal from '../components/RepNameMatchModal';
-import { AreaLinkBanner, checkNewAreas } from '../components/AreaLinkPrompt';
 import CumulativeAuditModal from '../components/CumulativeAuditModal';
 import ConditionFileModal from '../components/ConditionFileModal';
 import { DuplicateReviewCard } from '../components/DuplicateReviewModal';
@@ -1249,8 +1248,6 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
           </>
         )}
       </div>
-
-      <AreaLinkBanner />
 
       {smartFiles !== null && (
         <SmartUploadModal token={token} initialFiles={smartFiles} onClose={() => setSmartFiles(null)} onUploaded={onSmartUploaded} />
