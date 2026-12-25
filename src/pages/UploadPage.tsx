@@ -7,6 +7,7 @@ import ManualSalesModal, { type PendingOrderDetail } from '../components/ManualS
 import ViberImportPanel from '../components/rep-orders/ViberImportPanel';
 import WarehouseGapImportModal from '../components/WarehouseGapImportModal';
 import RepNameMatchModal from '../components/RepNameMatchModal';
+import { AreaLinkBanner, checkNewAreas } from '../components/AreaLinkPrompt';
 import CumulativeAuditModal from '../components/CumulativeAuditModal';
 import ConditionFileModal from '../components/ConditionFileModal';
 import { DuplicateReviewCard } from '../components/DuplicateReviewModal';
@@ -1249,6 +1250,8 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
         )}
       </div>
 
+      <AreaLinkBanner />
+
       {smartFiles !== null && (
         <SmartUploadModal token={token} initialFiles={smartFiles} onClose={() => setSmartFiles(null)} onUploaded={onSmartUploaded} />
       )}
@@ -1256,12 +1259,12 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
       {/* ── الهاتف: طلبيات البوت بسطرين لكل طلبية (المحتوى + المرسل/الوقت) ── */}
       {ordersFeature && pendingOrders.length > 0 && isMobile && (
         <div style={{ ...CARD, padding: '10px', background: 'var(--c-warning-bg, #fffbeb)', borderColor: 'var(--c-warning-border, #fde68a)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, marginBottom: 8 }}>
             <span style={{ fontSize: 13, fontWeight: 800, color: 'var(--c-warning, #92400e)' }}>
               📋 {pendingOrders.length} طلبية بانتظار المراجعة
             </span>
             {pendingOrders.length > 1 && (
-              <div style={{ marginInlineStart: 'auto', display: 'flex', borderRadius: 8, overflow: 'hidden', background: 'var(--c-purple)' }}>
+              <div style={{ marginInlineStart: 'auto', display: 'flex', flexShrink: 0, borderRadius: 8, overflow: 'hidden', background: 'var(--c-purple)' }}>
                 <button onClick={() => reviewAllOrders()} disabled={loadingOrder != null}
                   style={{ padding: '6px 10px', background: 'transparent', color: '#fff', border: 'none', fontWeight: 800, fontSize: 12, cursor: 'pointer', whiteSpace: 'nowrap' }}>
                   {loadingOrder === -1 ? '⏳' : '🗂️ مراجعة الكل'}
@@ -1323,13 +1326,13 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
       {/* ── طلبيات وصلت عبر البوت بانتظار المراجعة ──────────── */}
       {ordersFeature && pendingOrders.length > 0 && !isMobile && (
         <div style={{ ...CARD, padding: '12px 16px', background: 'var(--c-warning-bg, #fffbeb)', borderColor: 'var(--c-warning-border, #fde68a)' }}>
-          <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--c-warning, #92400e)', marginBottom: 10, display: 'flex', alignItems: 'center', gap: 8 }}>
+          <div style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--c-warning, #92400e)', marginBottom: 10, display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
             <span>📋 لديك {pendingOrders.length} طلبية وصلت عبر البوت بانتظار المراجعة</span>
             <span style={{ fontWeight: 500, fontSize: 11.5, color: '#b45309' }}>
               لا تُحفَظ كمبيعات حتى تراجعها وتؤكدها
             </span>
             {pendingOrders.length > 1 && (
-              <div style={{ marginInlineStart: 'auto', display: 'flex', borderRadius: 8, overflow: 'hidden', background: 'var(--c-purple)' }}>
+              <div style={{ marginInlineStart: 'auto', display: 'flex', flexShrink: 0, borderRadius: 8, overflow: 'hidden', background: 'var(--c-purple)' }}>
                 <button onClick={() => reviewAllOrders()} disabled={loadingOrder != null}
                   title="كل الطلبيات في جدول تدقيق واحد — انقر رقم أي طلبية فيه لعرض رسالتها الأصلية"
                   style={{ padding: '7px 16px', background: 'transparent', color: '#fff', border: 'none', fontWeight: 800, fontSize: 12.5, cursor: 'pointer', whiteSpace: 'nowrap' }}>
