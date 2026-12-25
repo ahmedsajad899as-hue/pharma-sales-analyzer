@@ -857,6 +857,9 @@ const LATIN_QTY_PACK_START = /^(\d{1,4})\s+(?=(?!(?:amps?|vials?|tabs?|caps?|pcs
 // [1211] «Devit-3 50.000 =10»، «Azitro 500 mg = 10»، «Demeprazol 20mg=10» (2026-12-09): «=» فاصل صريح
 // بين الاسم (بجرعته) والكمية — ما بعده كمية بلا لبس مهما كان قبله رقماً.
 const EQ_QTY_END = new RegExp(String.raw`^(.*?[a-z؀-ۿ].*?)\s*[=＝]+\s*(\d+)\s*(?:\+\s*(\d+)\s*)?${COUNT_UNIT}?\s*$`, 'i');
+// [1227] «Dydrofem 10» (الموصل، قرار صاحب المشروع 2026-12-26): الرقم بعد Dydrofem **وحده** كمية ولو ساوى جرعته
+// الوحيدة (10mg). بقية العلامات («Pandev 40»، «Potafast 50») تبقى بحَكَم الكتالوج. «Dydrofem 10mg» جرعة كما كانت.
+const NUM_IS_QTY_BRAND_RE = /^d[yi]drof[eo]m(?:\s+(?:tabs?|tablets?))?$/i;
 const FORM_NUM_END = /^(.*?[a-z].*?\s(?:tabs?|tablets?|caps?|capsules?|amps?|ampoules?|vials?|syr|syrup|susp?|suspension|sachets?|supp|drops?|gel|cream|spray|inj))\.?\s*(\d{1,3})$/i;
 
 /**
@@ -910,10 +913,10 @@ export function parseItemLine(line, opts = {}) {
     // [1208] «Devit-3 5000» وحده: 5000 جرعة لا كمية (رقم ألفي بلا وحدة لا يُقرأ كمية).
     quantity = Number(m[2]); name = m[1]; // [1205]
   } else if ((m = s.match(FORM_NUM_END)) && typeof opts.formNumberQty === 'function'
-      && opts.formNumberQty(tidy(m[1]), Number(m[2]))) {
+      && (NUM_IS_QTY_BRAND_RE.test(tidy(m[1])) || opts.formNumberQty(tidy(m[1]), Number(m[2])))) {
     quantity = Number(m[2]); name = m[1];
   } else if ((m = s.match(BRAND_NUM_END)) && typeof opts.formNumberQty === 'function'
-      && opts.formNumberQty(tidy(m[1]), Number(m[2]))) {
+      && (NUM_IS_QTY_BRAND_RE.test(tidy(m[1])) || opts.formNumberQty(tidy(m[1]), Number(m[2])))) {
     // [brand-num] «vomibreak 100»: رقم بلا وحدة بعد العلامة مباشرة — كمية فقط إن لم يحمل
     // أي صنف من العلامة هذا الرقم جرعةً في الكتالوج («Pandev 40» يبقى جرعة).
     quantity = Number(m[2]); name = m[1];

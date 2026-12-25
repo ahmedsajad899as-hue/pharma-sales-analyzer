@@ -943,7 +943,7 @@ check('منطقة الموديل غير المذكورة في سطر المذخ�
 }
 
 // [1226] دفعة «ذاكرة التصحيحات» 2026-12-26 (الحالات 152–162). بلا معلومة في النص أصلاً: 155 و160 و162 (الصيدلية)، 161 (الكمية).
-// 154 «Dydrofem 10» ملتبسة (جرعته 10) فتبقى للمراجِع. بونص 157 المحفوظ (30) غير 30% من 1000.
+// بونص 157 المحفوظ (30) غير 30% من 1000.
 {
   const { makeFormNumberQty } = await import('../server/lib/formNumberQty.js');
   const fnq = makeFormNumberQty(['DYDROFEM 10MG 20TAB', 'Biogest 200mg', 'Biogest 400mg', 'PANDEV 20MG', 'PANDEV 40MG']);
@@ -954,7 +954,12 @@ check('منطقة الموديل غير المذكورة في سطر المذخ�
   check('1226 #156 الكمية بعد المذخر', show('ص اللمسة الشافية biogest 200mg م الصادق او  الضامن..10'), ['اللمسة الشافية', null, 'الصادق', ['biogest 200mg=10+0']]);
   check('1226 #153 «مكتب X عن طريق مذخر Y»', show('Cafolin vial 2000p \nمكتب البروج عن طريق مذخر امازون'), ['البروج', null, 'امازون', ['Cafolin vial=2000+0']]);
   check('1226 #152 صنفان', show('صيدلية المسك المركزية \nDaytrix I.V\nالعدد 1,000\nبونص 30%\nChemacin amp\nالعدد 500 باكيت \nبونص 20%\nملاحظة : اكسباير بعيد حيل\nتجهز ترانزيت عبر مذخر طريق السلام  او الفصول الاربعة او شبر او التفاح الاخضر\n@145797060554797 \n@55143252922544'), ['المسك المركزية', null, 'طريق السلام', ['Daytrix I.V=1000+300', 'Chemacin amp=500+100']]);
-  check('1226 #154 «Dydrofem 10» تبقى للمراجِع', show('صيدلية البيادر / مذخر سبأ\nDydrofem 10')[3], ['✗ Dydrofem 10']);
+  check('1227 #154 «Dydrofem 10» كمية', show('صيدلية البيادر / مذخر سبأ\nDydrofem 10'), ['البيادر', null, 'سبأ', ['Dydrofem=10+0']]);
+  check('1227 «Dydrofem tab 10» كمية', show('ص النور\nDydrofem tab 10')[3], ['Dydrofem tab=10+0']);
+  check('1227 «Dydrofem 10mg» جرعة', show('ص النور\nDydrofem 10mg')[3], ['✗ Dydrofem 10mg']);
+  check('1227 «Dydrofem 10 ⏎ 20 قطعة» سطر الكمية يغلب', show('ص النور\nDydrofem 10\n20 قطعة')[3], ['Dydrofem 10=20+0']);
+  check('1227 «20 ق ⏎ Dydrofem 10» الكمية السابقة تغلب', show('ص النور\n20 ق\nDydrofem 10')[3], ['Dydrofem 10=20+0']);
+  check('1227 «Biogest 200» تبقى جرعة', show('ص النور\nBiogest 200')[3], ['✗ Biogest 200']);
   check('1226 «40 pandev» جرعة من عدة جرعات ⇒ لا حسم', parseItemLine('40 pandev', { formNumberQty: fnq }), null);
   check('1226 «50,000» وحدها ليست كمية', show('ص النور\nDevit-3\n50,000\n10 p')[3].some(x => /=50000/.test(x)), false);
   check('1226 «Devit 50,000 ⏎ العدد 1,000»', show('ص النور\nDevit 50,000\nالعدد 1,000')[3], ['Devit 50000=1000+0']);
