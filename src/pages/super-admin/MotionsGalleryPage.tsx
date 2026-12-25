@@ -91,6 +91,21 @@ const MOTIONS: Motion[] = [
     file: 'src/components/roleplay/lecture/Scenes.tsx', render: () => <LectureDemo kind="shield" />, loops: true,
   },
   {
+    id: 'lx-pack', title: 'علبة Potafast ثلاثية الأبعاد و Voltfast',
+    where: 'محاضرة Potafast، الفصل الرابع: العلبة تدور، يكبر اسم Mipharm المطبوع، ثم تنربط بعلبة Voltfast',
+    file: 'src/components/roleplay/lecture/Scenes.tsx', render: () => <LectureDemo kind="pack" />, loops: true,
+  },
+  {
+    id: 'lx-brand', title: 'ليش هو براند أصلي',
+    where: 'محاضرة Potafast، الفصل التاسع: ثلاث بطاقات إثبات ثم أسئلة الجنيرك الثلاثة',
+    file: 'src/components/roleplay/lecture/Scenes.tsx', render: () => <LectureDemo kind="brand" />, loops: true,
+  },
+  {
+    id: 'lx-events', title: 'مؤتمرات الايتم',
+    where: 'محاضرة Potafast، الفصل التاسع: صور المؤتمرات التي يرفعها المدير تتبدّل مع الكلام (بدونها رسمة قاعة)',
+    file: 'src/components/roleplay/lecture/Scenes.tsx', render: () => <LectureDemo kind="events" />, loops: true,
+  },
+  {
     id: 'lx-dots', title: 'نقاط العلبة: من الوجع للراحة',
     where: 'خلفية المحاضرة: تصغر وتخضرّ مع تقدّم المندوب، وتنبض مع صوت المدرّب',
     file: 'src/components/roleplay/lecture/DotField.tsx', render: () => <LectureDemo kind="dots" />, loops: true,

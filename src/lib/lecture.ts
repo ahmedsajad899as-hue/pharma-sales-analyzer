@@ -8,13 +8,14 @@
 
 /** مستطيل على السلايد بنسب 0..1: [x, y, w, h] */
 export type Rect = [number, number, number, number];
-export type Pose = 'open' | 'point' | 'finger' | 'calm' | 'listen' | 'think' | 'cheer';
+export type Pose = 'open' | 'point' | 'finger' | 'calm' | 'listen' | 'think' | 'cheer' | 'hold';
 export interface Ink { t: 'circle' | 'under' | 'cross'; r: Rect }
 export type View =
   | { kind: 'slide'; n: number; cam: Rect | null; focus?: Rect; pop?: Rect; ink?: Ink[] }
   | { kind: 'scene'; id: string; step: number };
 export interface Cue { t: number; view?: View; pose?: Pose; ui?: 'ask' }
-export interface Beat { t0: number; t1: number; text: string }
+/** w = ثانية بداية كل كلمة من text (من محاذاة الصوت بالنص). */
+export interface Beat { t0: number; t1: number; text: string; w?: number[] }
 export interface GateCase { img: string; who: string; what: string; pass: boolean }
 export interface Quiz {
   id: string; type: 'choice' | 'spot' | 'gate' | 'pitch'; ask: string; free?: boolean;
@@ -22,15 +23,16 @@ export interface Quiz {
   askClip?: string; okClip?: string; noClip?: string; ok?: string; no?: string;
 }
 export interface Chapter { id: string; title: string; audio: string; dur: number; mouth: string; beats: Beat[]; cues: Cue[]; pre?: Quiz; quiz?: Quiz }
-export interface Clip { file: string; text: string; mouth: string }
+export interface Clip { file: string; text: string; mouth: string; w?: number[] }
 export interface Faq { id: string; q: string; a: string; at: string[]; clip: string; view: View }
 export interface Lecture {
   key: string; title: string; subtitle: string; trainer: string; source: string; dir: string; minutes: number;
   palette: { from: string; to: string; ink: string };
+  photos?: string[]; // صور المؤتمرات التي رفعها المدير
   slides: Record<string, string>; chapters: Chapter[]; clips: Record<string, Clip>; faqs: Faq[];
 }
 
-export const MOUTH_FPS = 20;
+export const MOUTH_FPS = 25;
 
 export interface Frame { view: View; pose: Pose; ask: boolean; beat: number; word: number }
 
@@ -48,8 +50,17 @@ export function stateAt(ch: Pick<Chapter, 'cues' | 'beats'>, t: number): Frame {
   let beat = 0;
   for (let i = 0; i < ch.beats.length; i++) if (ch.beats[i].t0 <= t) beat = i;
   const b = ch.beats[beat];
-  const k = b ? Math.min(1, Math.max(0, (t - b.t0) / Math.max(0.1, b.t1 - b.t0))) : 0;
-  return { view, pose, ask, beat, word: b ? charAt(b.text, k) : 0 };
+  return { view, pose, ask, beat, word: b ? spokenAt(b.text, t, b.t0, b.t1, b.w) : 0 };
+}
+
+/** الحرف الذي وصله الكلام في الثانية t: من توقيت الكلمات المحسوب إن وُجد، وإلا بالتقدير. */
+export function spokenAt(text: string, t: number, t0: number, t1: number, w?: number[]): number {
+  if (!w?.length) return charAt(text, Math.min(1, Math.max(0, (t - t0) / Math.max(0.1, t1 - t0))));
+  let n = 0;
+  while (n + 1 < w.length && w[n + 1] <= t) n++;
+  let i = 0;
+  for (; n > 0; n--) i = text.indexOf(' ', i) + 1;
+  return i;
 }
 
 // الحرف الذي وصله الكلام، بافتراض سرعة شبه ثابتة. علامات الوقف تأخذ وقتاً أطول من الحروف.
@@ -60,12 +71,6 @@ export function charAt(text: string, k: number): number {
   let run = 0, i = 0;
   for (const c of text) { if (run >= k * total) return i; run += weight(c); i += c.length; }
   return text.length;
-}
-/** عكسها: نسبة الوقت حتى الحرف i — لتوقيت الحركات عند البناء. */
-export function timeAt(text: string, i: number): number {
-  let total = 0, before = 0, n = 0;
-  for (const c of text) { const w = weight(c); if (n < i) before += w; total += w; n += c.length; }
-  return total ? before / total : 0;
 }
 
 /** يقسم الجملة لمقاطع ترجمة قصيرة تُقرأ بلمحة، ويرجع المقطع الذي فيه الحرف الحالي. */
@@ -96,11 +101,8 @@ export function captionAt(text: string, pos: number, max = 64): { text: string; 
   return cur;
 }
 
-/**
- * شكل الفم لكل إطار (MOUTH_FPS): 0 مغلق، 1 مفتوح قليلاً، 2 مفتوح، 3 مدوّر.
- * من قوة الصوت وكثرة عبوره للصفر: الواو والضمة صوتها منخفض التردد.
- */
-export function mouthTrack(pcm: Int16Array, rate: number): string {
+/** قوة الصوت وكثرة عبوره للصفر لكل إطار فم، والعلوّ المرجعي للتسجيل. */
+function loudness(pcm: Int16Array, rate: number) {
   const n = Math.floor(rate / MOUTH_FPS);
   const rms: number[] = [], zcr: number[] = [];
   for (let i = 0; i < pcm.length; i += n) {
@@ -110,12 +112,40 @@ export function mouthTrack(pcm: Int16Array, rate: number): string {
     rms.push(Math.sqrt(sum / Math.max(1, end - i))); zcr.push((z / Math.max(1, end - i)) * rate / 2);
   }
   const loud = [...rms].sort((a, b) => a - b)[Math.floor(rms.length * 0.92)] || 1;
-  let out = '';
-  for (let i = 0; i < rms.length; i++) {
-    const v = rms[i] / loud;
-    out += v < 0.12 ? 0 : v > 0.42 && zcr[i] < 520 ? 3 : v < 0.45 ? 1 : 2;
+  return { rms: rms.map(v => v / loud), zcr };
+}
+
+/**
+ * أشكال الفم (صور t-v0..t-v6): 0 مغلق (م ب پ)، 1 مفتوح قليلاً، 2 مفتوح (آ)، 3 مدوّر (o)،
+ * 4 أسنان على الشفة (ف)، 5 مضموم (و u)، 6 أسنان متقاربة (س ش ي i).
+ * mouthTrack تقدير من الصوت وحده، لأجوبة المدرّب الحيّة. المسجَّل مسبقاً يستعمل lipTrack.
+ */
+export function mouthTrack(pcm: Int16Array, rate: number): string {
+  const { rms, zcr } = loudness(pcm, rate);
+  return rms.map((v, i) => (v < 0.12 ? 0 : zcr[i] > 3200 ? 6 : v > 0.42 && zcr[i] < 520 ? 3 : v < 0.5 ? 1 : 2)).join('');
+}
+
+const LIPS: Record<string, string> = { m: '0', b: '0', p: '0', f: '4', v: '4', s: '6', z: '6', c: '6', j: '6', x: '6', A: '2', a: '1', O: '3', o: '3', U: '5', u: '5', w: '5', I: '6', E: '6', i: '1', e: '1', y: '6' };
+/**
+ * حركة الشفاه من الحروف التي لُفظت فعلاً ووقت كل حرف (align.py). الحرف الذي لا شكل له على
+ * الشفاه (ت ك ع…) يأخذ شكل حرف العلة بعده، كما يحصل في الكلام الطبيعي.
+ */
+export function lipTrack(chars: [string, number][], pcm: Int16Array, rate: number): string {
+  const { rms } = loudness(pcm, rate);
+  const shape = chars.map(([c], i) => LIPS[c] ?? (/[ouOUw]/.test(chars[i + 1]?.[0] ?? '') ? '3' : '1'));
+  const out = rms.map(() => '0');
+  chars.forEach(([, t], i) => {
+    // الحرف يمتد لمنتصف المسافة بينه وبين جاريه، ولا يطول أكثر من ربع ثانية
+    const from = Math.max(t - 0.12, i ? (chars[i - 1][1] + t) / 2 : 0), to = Math.min(t + 0.25, i + 1 < chars.length ? (t + chars[i + 1][1]) / 2 : t + 0.2);
+    for (let f = Math.round(from * MOUTH_FPS); f < Math.round(to * MOUTH_FPS) && f < out.length; f++) out[f] = shape[i];
+  });
+  // إطباق الميم والباء وعضّة الفاء أوضح ما تراه العين: لا تضيع بين إطارين
+  chars.forEach(([, t], i) => { if (shape[i] === '0' || shape[i] === '4') { const f = Math.round(t * MOUTH_FPS); if (f < out.length) out[f] = shape[i]; } });
+  for (let f = 0; f < out.length; f++) {
+    if (rms[f] < 0.07 && (rms[f - 1] ?? 0) < 0.07 && (rms[f + 1] ?? 0) < 0.07) out[f] = '0';
+    else if (out[f] === '1' && rms[f] > 0.95) out[f] = '2';
   }
-  return out;
+  return out.join('');
 }
 
 /** μ-law (صوت الأجوبة من السيرفر، نصف حجم PCM) إلى PCM. */

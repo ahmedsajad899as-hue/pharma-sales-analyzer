@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Hand, Pause, Play, RotateCcw, X } from 'lucide-react';
 import { useBackHandler } from '../../../hooks/useBackHandler';
-import { captionAt, charAt, mouthTrack, mulawDecode, stateAt, wavBlob, type Faq, type Lecture, type Pose, type Quiz, type View } from '../../../lib/lecture';
+import { captionAt, mouthTrack, mulawDecode, spokenAt, stateAt, wavBlob, type Faq, type Lecture, type Pose, type Quiz, type View } from '../../../lib/lecture';
 import type { Call } from '../shared';
 import DotField from './DotField';
 import QuizPanel, { MicButton, type PitchResult } from './QuizPanel';
@@ -17,12 +17,18 @@ import './lecture.css';
 // عنصرا صوت فقط: main للفصل، و voice لكل ما عداه (أسئلة، ردود، أجوبة). الاثنان يُفتحان من
 // ضغطة «ابدأ» لأن الآيفون لا يسمح بتشغيل عنصر لم يلمسه المستخدم. الصوت يُنزَّل كاملاً قبل
 // التشغيل حتى لا ينقطع الشرح مع ضعف النت.
+//
+// الشرح يستمر وحده: بعد جواب السؤال، وبعد الرد على مقاطعة، وبعد الرجوع للتطبيق، وحتى السؤال
+// الذي لا يجيبه أحد يُتخطى بعد مهلة. الأزرار موجودة لمن يريد أن يسبق.
 // ════════════════════════════════════════════════════════════════════════════
+
+const IDLE = { choice: 25, spot: 25, gate: 25, pitch: 45 }; // ثواني انتظار الجواب قبل أن نكمل بدونه
+const AFTER_ANSWER = 6; // ثواني بعد جواب المقاطعة قبل الرجوع للشرح
 
 const API = import.meta.env.VITE_API_URL || '';
 export interface LectureInfo {
   key: string; title: string; subtitle: string; trainer: string; minutes: number; source: string; dir: string; palette: Lecture['palette'];
-  chapters: string[]; itemId: number; itemName: string; published: boolean; publishedBy: string | null; best: number | null; times: number;
+  chapters: string[]; itemId: number; itemName: string; published: boolean; publishedBy: string | null; photos: string[]; best: number | null; times: number;
   resume: { runId: number; chapter: number; answers: Record<string, unknown> } | null;
 }
 interface RunResult { score: number | null; quizScore: number; pitch: PitchResult | null; weak: string[]; pitchWeight: number }
@@ -48,11 +54,14 @@ export default function LectureStage({ info, isManager, call, onClose, onPractic
   const [error, setError] = useState('');
   const [result, setResult] = useState<RunResult | null>(null);
   const [draft, setDraft] = useState('');
+  const [auto, setAuto] = useState(false);            // جواب المقاطعة خلص، والعد التنازلي للرجوع شغّال
+  const [touch, setTouch] = useState(0);              // كل لمسة على السؤال تعيد مهلته
+  const [busy, setBusy] = useState(false);            // المندوب يسجّل أو يكتب: لا تتخطَّ السؤال
 
   const main = useRef<HTMLAudioElement>(null!), voice = useRef<HTMLAudioElement>(null!);
   if (!main.current) { main.current = new Audio(); voice.current = new Audio(); }
-  const said = useRef<{ text: string; part: string; from: number; mouth: string } | null>(null);
-  const token = useRef(0), go = useRef(0), askTurn = useRef(0), runId = useRef(0), seconds = useRef(0), level = useRef(0), alive = useRef(true);
+  const said = useRef<{ text: string; part: string; from: number; mouth: string; w?: number[] } | null>(null);
+  const token = useRef(0), go = useRef(0), askTurn = useRef(0), runId = useRef(0), seconds = useRef(0), level = useRef(0), alive = useRef(true), away = useRef(false);
   const urls = useRef(new Map<string, Promise<string>>());
   const now = useRef({ phase, ask, answers, lec, reached });
   now.current = { phase, ask, answers, lec, reached };
@@ -76,6 +85,7 @@ export default function LectureStage({ info, isManager, call, onClose, onPractic
     if (!c) return;
     const quiet = (f?: string) => { if (f) void load(f).catch(() => {}); };
     quiet(c.audio);
+    quiet(l.clips.skip?.file);
     for (const q of [c.pre, c.quiz]) for (const k of [q?.askClip, q?.okClip, q?.noClip]) quiet(k && l.clips[k]?.file);
     for (const q of c.cues) if (q.view?.kind === 'slide') new Image().src = slide(q.view.n);
   }, [load, slide]);
@@ -91,10 +101,10 @@ export default function LectureStage({ info, isManager, call, onClose, onPractic
   // ── الكلام القصير ──
   const hush = useCallback(() => { token.current++; said.current = null; voice.current.pause(); setSpeech(null); }, []);
   /** يشغّل مقطعاً بصوت المدرّب وينتهي بانتهائه (أو بمقاطعته). يرجع false إذا قُطع. part = ما يُلفظ منه إن كان جزءاً. */
-  const say = useCallback(async (url: string, mouth: string, text: string, pose: Pose, from = 0, part = text) => {
+  const say = useCallback(async (url: string, mouth: string, text: string, pose: Pose, from = 0, part = text, w?: number[]) => {
     hush();
     const t = token.current, v = voice.current;
-    said.current = { text, part, from, mouth };
+    said.current = { text, part, from, mouth, w };
     setSpeech({ pose });
     v.src = url;
     const ended = new Promise<void>(res => { v.onended = () => res(); v.onerror = () => res(); });
@@ -109,7 +119,7 @@ export default function LectureStage({ info, isManager, call, onClose, onPractic
     const t = token.current;
     const url = await load(c.file).catch(() => '');
     if (token.current !== t || !alive.current) return false;
-    return url ? say(url, c.mouth, c.text, pose) : true;
+    return url ? say(url, c.mouth, c.text, pose, 0, c.text, c.w) : true;
   }, [load, say]);
 
   // ── سير المحاضرة ──
@@ -188,8 +198,29 @@ export default function LectureStage({ info, isManager, call, onClose, onPractic
     const all = { ...now.current.answers, [q.id]: value };
     now.current.answers = all; setAnswers(all);
     void save().catch(() => {});
-    void clip(correct ? q.okClip : q.noClip, correct ? 'cheer' : 'open').then(done => { if (done && q.free) next(); });
+    void clip(correct ? q.okClip : q.noClip, correct ? 'cheer' : 'open').then(async done => {
+      // نترك لحظة يشوف بها الجواب الصحيح، ثم نكمل
+      const p = now.current.phase;
+      if (!done) return;
+      await new Promise(r => setTimeout(r, q.free ? 0 : q.type === 'gate' ? 3500 : 1300));
+      if (alive.current && now.current.phase === p && !now.current.ask && !document.hidden) next();
+    });
   };
+
+  // ── لا أحد أجاب: نكمل بدونه، ويبقى الفصل ضمن «راجع» بالنتيجة ──
+  const quizOn = phase.k === 'quiz' && lec ? (phase.pre ? lec.chapters[phase.i].pre! : lec.chapters[phase.i].quiz!) : null;
+  const waiting = !!quizOn && answers[quizOn.id] === undefined && !ask && !speech && !busy;
+  useEffect(() => { setBusy(false); }, [quizOn?.id]);
+  useEffect(() => {
+    if (!waiting || !quizOn) return;
+    const p = now.current.phase;
+    const t = setTimeout(() => {
+      if (document.hidden) { setTouch(n => n + 1); return; }
+      void clip('skip', 'open').then(done => { if (done && now.current.phase === p && !now.current.ask && now.current.answers[quizOn.id] === undefined) next(); });
+    }, IDLE[quizOn.type] * 1000);
+    return () => clearTimeout(t);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [waiting, quizOn?.id, touch]);
 
   // ── المقاطعة ──
   const raise = () => {
@@ -199,14 +230,24 @@ export default function LectureStage({ info, isManager, call, onClose, onPractic
     void clip('open', 'listen');
   };
   const lower = () => {
-    askTurn.current++; hush(); setAsk(null); setError(''); setDraft('');
+    askTurn.current++; hush(); setAsk(null); setAuto(false); setError(''); setDraft('');
     const p = now.current.phase;
+    if (p.k === 'quiz') { // قاطع بعد أن جاوب: لا ننتظر منه ضغطة ثانية
+      const c = now.current.lec!.chapters[p.i], q = p.pre ? c.pre! : c.quiz!;
+      if (now.current.answers[q.id] !== undefined) next();
+    }
     if (p.k !== 'chapter') return;
     // نرجع لبداية الجملة التي قُطعت حتى يلتقط المندوب السياق
     const c = now.current.lec!.chapters[p.i], t = main.current.currentTime;
     main.current.currentTime = Math.max(0, (c.beats.filter(b => b.t0 <= t + 0.05).at(-1)?.t0 ?? 0) - 0.15);
     void clip('resume', 'open').then(done => { if (done && !now.current.ask && now.current.phase.k === 'chapter') void play(); });
   };
+  useEffect(() => {
+    if (!auto) return;
+    const t = setTimeout(() => { if (!document.hidden) lower(); else setAuto(false); }, AFTER_ANSWER * 1000);
+    return () => clearTimeout(t);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auto]);
   /** wanted: هل ما زال المندوب ينتظر هذا الصوت؟ يصل بعد ثوانٍ وقد يكون أكمل المحاضرة. */
   const speakBlob = async (path: string, text: string, pose: Pose, wanted: () => boolean) => {
     // الجملة الأولى تصل أسرع، والباقي يُنزَّل أثناء كلامها
@@ -237,10 +278,12 @@ export default function LectureStage({ info, isManager, call, onClose, onPractic
       if (!wanted()) return;
       setDraft('');
       setAsk({ s: 'answer', a: r });
-      await speakBlob(`/lecture-asks/${r.id}/voice`, r.answer, 'open', wanted).catch(() => { if (wanted()) setError('الصوت ما وصل، هذا الجواب مكتوب.'); });
+      let heard = true;
+      await speakBlob(`/lecture-asks/${r.id}/voice`, r.answer, 'open', wanted).catch(() => { heard = false; if (wanted()) setError('الصوت ما وصل، هذا الجواب مكتوب.'); });
+      if (heard && wanted()) setAuto(true); // بلا صوت: نتركه يقرأ على راحته
     } catch (e: any) { if (!wanted()) return; hush(); setAsk({ s: 'ready' }); setError(e.message); }
   };
-  const quick = (f: Faq) => { askTurn.current++; setError(''); setAsk({ s: 'answer', a: { heard: f.q, answer: f.a, known: true, view: f.view } }); void clip(f.clip, 'open'); };
+  const quick = (f: Faq) => { const mine = ++askTurn.current; setError(''); setAsk({ s: 'answer', a: { heard: f.q, answer: f.a, known: true, view: f.view } }); void clip(f.clip, 'open').then(done => { if (done && askTurn.current === mine) setAuto(true); }); };
 
   const pitch = async (input: { blob?: Blob; text?: string; seconds?: number }) => {
     void clip('judging', 'think');
@@ -270,7 +313,7 @@ export default function LectureStage({ info, isManager, call, onClose, onPractic
         view = f.view; pose = f.pose; hint = f.ask; text = l.chapters[p.i].beats[f.beat]?.text ?? ''; pos = f.word;
       }
       if (q) { text = q.s === 'answer' ? q.a.answer : ''; pos = text.length; view = q.s === 'answer' ? q.a.view ?? view : view; hint = false; }
-      if (s && v.duration) { text = s.text; pos = s.from + charAt(s.part, v.currentTime / v.duration); }
+      if (s && v.duration) { text = s.text; pos = s.from + spokenAt(s.part, v.currentTime, 0, v.duration, s.w); }
       // جواب السؤال يُعرض كاملاً: يصل مكتوباً قبل صوته
       const c = q?.s === 'answer' ? { text, start: 0 } : captionAt(text, pos);
       const word = pos >= text.length ? 999 : c.text.slice(0, Math.max(0, pos - c.start)).split(' ').length - 1;
@@ -287,10 +330,16 @@ export default function LectureStage({ info, isManager, call, onClose, onPractic
     if (!live) return;
     let lock: { release: () => Promise<void> } | null = null, off = false;
     (navigator as any).wakeLock?.request('screen').then((x: any) => { if (off) void x.release(); else lock = x; }).catch(() => {});
-    const hide = () => { if (document.hidden) { main.current.pause(); hush(); } };
+    const hide = () => {
+      if (document.hidden) { away.current = !main.current.paused; main.current.pause(); hush(); return; }
+      // رجع: نكمل من حيث وقفنا بلا ضغطة
+      const { phase: p, ask: q, answers: got, lec: l } = now.current;
+      if (away.current) { away.current = false; if (p.k === 'chapter' && !q) void play(); }
+      else if (p.k === 'quiz' && !q && l) { const c = l.chapters[p.i], z = p.pre ? c.pre! : c.quiz!; if (z.type !== 'pitch' && got[z.id] !== undefined) next(); }
+    };
     document.addEventListener('visibilitychange', hide);
     return () => { off = true; void lock?.release().catch(() => {}); document.removeEventListener('visibilitychange', hide); };
-  }, [live, hush]);
+  }, [live, hush, play, next]);
 
   const toggle = () => { hush(); if (playing) main.current.pause(); else void play(); };
   const back = () => {
@@ -326,12 +375,16 @@ export default function LectureStage({ info, isManager, call, onClose, onPractic
     return p.k === 'chapter' && now.current.lec ? { el: main.current, mouth: now.current.lec.chapters[p.i].mouth } : null;
   }, []);
 
-  const quizNow = phase.k === 'quiz' && lec ? (phase.pre ? lec.chapters[phase.i].pre! : lec.chapters[phase.i].quiz!) : null;
-  const pose: Pose = ask?.s === 'wait' ? 'think' : ask?.s === 'ready' ? 'listen' : speech?.pose ?? frame.pose;
+  const quizNow = quizOn;
+  // وضعيتا الاستماع والتفكير وجههما ثابت: أثناء الكلام نستعمل وضعية فمها يتحرك
+  const talk: Pose | null = speech && (speech.pose === 'listen' ? 'open' : speech.pose === 'think' ? 'calm' : speech.pose);
+  const pose: Pose = talk ?? (ask?.s === 'wait' ? 'think' : ask?.s === 'ready' ? 'listen' : frame.pose);
   const faqs = useMemo(() => (lec && chapterNow ? [...lec.faqs].sort((a, b) => Number(b.at.includes(chapterNow.id)) - Number(a.at.includes(chapterNow.id))).slice(0, 4) : []), [lec, chapterNow]);
 
+  const photos = useMemo(() => (lec?.photos ?? []).map(media), [lec, media]);
+
   // ── الشاشات ──
-  const canvas = (v: View | null) => !v ? null : v.kind === 'slide' ? <SlideView view={v} src={slide} /> : <Scene id={v.id} step={v.step} a={img} />;
+  const canvas = (v: View | null) => !v ? null : v.kind === 'slide' ? <SlideView view={v} src={slide} /> : <Scene id={v.id} step={v.step} a={img} photos={photos} />;
   const spot = (q: Quiz) => {
     const val = answers[q.id];
     return (
@@ -344,7 +397,7 @@ export default function LectureStage({ info, isManager, call, onClose, onPractic
 
   // يبقى مركّباً تحت لوحة المقاطعة حتى لا يضيع تقدّم «البوّاب» أو نتيجة التحدي
   const panel = quizNow && quizNow.type !== 'spot' && <div key={quizNow.id} style={{ display: ask ? 'none' : 'contents' }}>
-    <QuizPanel quiz={quizNow} img={img} value={answers[quizNow.id]} onAnswer={(v, ok) => answer(quizNow, v, ok)} onNext={next} onPitch={pitch} onMicStart={hush} /></div>;
+    <QuizPanel quiz={quizNow} img={img} value={answers[quizNow.id]} onAnswer={(v, ok) => answer(quizNow, v, ok)} onNext={next} onPitch={pitch} onMicStart={() => { setBusy(true); hush(); }} onBusy={() => setBusy(true)} /></div>;
   let screen;
   if (ask && ask.s !== 'answer') screen = (
     <div className="lx-quiz lx-ask">
@@ -407,19 +460,19 @@ export default function LectureStage({ info, isManager, call, onClose, onPractic
             </> : error ? <><p className="lx-err" role="alert">{error}</p><button className="lx-btn lx-btn--main" onClick={() => void finish()}>احفظ النتيجة مرة ثانية</button></>
               : <div className="lx-wait"><span className="lx-dots3"><i /><i /><i /></span><b>نحسب درجتك</b></div>}
           </div>
-          <div className="lx-cover__man"><Trainer pose={speech?.pose ?? 'cheer'} img={img} voice={speaker} onLevel={v => { level.current = v; }} /></div>
+          <div className="lx-cover__man"><Trainer pose={talk ?? 'cheer'} img={img} voice={speaker} onLevel={v => { level.current = v; }} /></div>
         </main>
       ) : <>
         <main className="lx-main">
-          <section className="lx-screen">{panel}{screen}</section>
+          <section className="lx-screen" onPointerDown={() => setTouch(n => n + 1)}>{panel}{screen}{waiting && <span key={`${quizNow!.id}${touch}`} className="lx-idle" style={{ ['--auto' as string]: `${IDLE[quizNow!.type]}s` }} />}</section>
           <div className="lx-man"><Trainer pose={pose} img={img} voice={speaker} onLevel={v => { level.current = v; }} /></div>
           <p className={`lx-cap ${ask?.s === 'answer' && frame.cap.length > 90 ? 'lx-cap--long' : ''}`} aria-live="off">{frame.cap && words.map((w, i) => <span key={i} className={i === frame.word ? 'is-now' : i < frame.word ? 'is-past' : ''}>{w} </span>)}</p>
         </main>
         <footer className="lx-foot">
           {ask ? <>
             {error && ask.s === 'answer' && <span className="lx-err">{error}</span>}
-            {ask.s === 'answer' && <button className="lx-btn" onClick={() => { askTurn.current++; hush(); setError(''); setAsk({ s: 'ready' }); }}>سؤال ثاني</button>}
-            <button className="lx-btn lx-btn--main" onClick={lower}>{phase.k === 'quiz' ? 'ارجع للسؤال' : 'كمّل المحاضرة'}</button>
+            {ask.s === 'answer' && <button className="lx-btn" onClick={() => { askTurn.current++; hush(); setAuto(false); setError(''); setAsk({ s: 'ready' }); }}>سؤال ثاني</button>}
+            <button className={`lx-btn lx-btn--main ${auto ? 'lx-auto' : ''}`} style={{ ['--auto' as string]: `${AFTER_ANSWER}s` }} onClick={lower}>{phase.k === 'quiz' ? 'ارجع للسؤال' : 'كمّل المحاضرة'}</button>
           </> : <>
             <button className="lx-icon lx-icon--play" disabled={phase.k !== 'chapter'} onClick={toggle} aria-label={playing ? 'إيقاف' : 'تشغيل'}>{playing ? <Pause /> : <Play />}</button>
             <button className="lx-icon" disabled={phase.k !== 'chapter'} onClick={back} aria-label="عيد الجملة"><RotateCcw /></button>

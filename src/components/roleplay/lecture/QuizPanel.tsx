@@ -58,7 +58,7 @@ export interface PitchResult { score: number; good: string[]; fix: string[]; wro
 interface Props {
   quiz: Quiz; img: (n: string) => string; value: unknown;
   onAnswer: (value: number | boolean[], correct: boolean) => void; onNext: () => void;
-  onPitch: (input: { blob?: Blob; text?: string; seconds?: number }) => Promise<PitchResult>; onMicStart: () => void;
+  onPitch: (input: { blob?: Blob; text?: string; seconds?: number }) => Promise<PitchResult>; onMicStart: () => void; onBusy: () => void;
 }
 
 /** سؤال الفصل: اختيار، أو لعبة «البوّاب»، أو تحدي العشرين ثانية. («spot» يُرسم على السلايد نفسه.) */
@@ -130,7 +130,7 @@ function Gate({ quiz, img, value, onAnswer, onNext }: Props) {
   );
 }
 
-function Pitch({ quiz, onPitch, onNext, onMicStart }: Props) {
+function Pitch({ quiz, onPitch, onNext, onMicStart, onBusy }: Props) {
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState('');
   const [res, setRes] = useState<PitchResult | null>(null);
@@ -168,7 +168,7 @@ function Pitch({ quiz, onPitch, onNext, onMicStart }: Props) {
         ) : <MicButton seconds={quiz.seconds ?? 30} label="ادوس واحچي" onStart={onMicStart} onError={setErr} onDone={r => void send(r)} />}
       {err && <p className="lx-err" role="alert">{err}</p>}
       {!busy && <div className="lx-row">
-        <button className="lx-link" onClick={() => { setWriting(w => !w); setErr(''); }}>{writing ? 'أحچي بالمايك' : 'أكتب بدل ما أحچي'}</button>
+        <button className="lx-link" onClick={() => { onBusy(); setWriting(w => !w); setErr(''); }}>{writing ? 'أحچي بالمايك' : 'أكتب بدل ما أحچي'}</button>
         <button className="lx-link" onClick={onNext}>أتخطاه (ينقص 30 درجة)</button>
       </div>}
     </div>

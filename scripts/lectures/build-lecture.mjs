@@ -1,6 +1,6 @@
 // يبني محاضرة حيّة من نصها: صوت كل جملة (Gemini TTS) ← MP3 لكل فصل + توقيت الحركات + حركة الفم.
 //
-//   node scripts/lectures/build-lecture.mjs potafast-50 --cache <مجلد مؤقت> [--lame <مسار lamejs>]
+//   node scripts/lectures/build-lecture.mjs potafast-50 --cache <مجلد> --python <venv فيه torchaudio> [--lame <مسار lamejs>]
 //
 // يكتب: server/modules/roleplay/lectures/<key>.json (مع الكود) و uploads/lectures/<dir>/*.mp3
 // (خارج git؛ يُرفع للسيرفر مرة واحدة بـ scp). صور السلايدات والمدرّب تُجهَّز في نفس المجلد مسبقاً.
@@ -11,7 +11,8 @@ import fs from 'fs';
 import path from 'path';
 import crypto from 'crypto';
 import { fileURLToPath, pathToFileURL } from 'url';
-import { mouthTrack, timeAt } from '../../src/lib/lecture.ts';
+import { execFileSync } from 'child_process';
+import { lipTrack } from '../../src/lib/lecture.ts';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const args = process.argv.slice(2);
@@ -42,6 +43,57 @@ async function speak(text) {
   }
   spared.add(text);
   return speakWith(SPARE, text);
+}
+/** الكلمات المعروضة وما يقابلها من كلمات ملفوظة: [{shown, spoken:[...]}] */
+function wordsOf(t) {
+  const clean = (x) => x.replace(/\{\d\}/g, ' ').replace(/<[^>]+>/g, ' ').trim().split(/\s+/).filter(Boolean);
+  const out = [];
+  // نحمي المقاطع [[ | ]] برمز واحد حتى تبقى ملتصقة بما قبلها وبعدها من أحرف وعلامات
+  const slots = [];
+  for (const w of clean(t.replace(/\[\[([^|\]]*)\|([^\]]*)\]\]/g, (_, a, b) => `\u0001${slots.push([clean(a), clean(b)]) - 1}\u0002`))) {
+    const m = /^(.*)\u0001(\d+)\u0002(.*)$/.exec(w);
+    if (!m) { out.push({ shown: w, spoken: [w] }); continue; }
+    const [a, b] = slots[m[2]];
+    a.forEach((x, i) => out.push({ shown: (i ? '' : m[1]) + x + (i === a.length - 1 ? m[3] : ''), spoken: i === a.length - 1 ? b.slice(i) : b.slice(i, i + 1) }));
+  }
+  return out;
+}
+const PHON = 'اكتب ما يُقال في هذا التسجيل بالحروف اللاتينية صوتياً كما نُطق فعلاً، لا كما يُفترض. ميّز بدقة: g (گ) عن q (ق) عن k (ك) عن j، و ch عن k، والحركات القصيرة a i u، والطويلة ā ī ū ē ō. لا تصحح للفصحى. النص اللاتيني فقط بلا ترقيم.';
+const wav = (p) => { const h = Buffer.alloc(44); h.write('RIFF', 0); h.writeUInt32LE(36 + p.length, 4); h.write('WAVEfmt ', 8); h.writeUInt32LE(16, 16); h.writeUInt16LE(1, 20); h.writeUInt16LE(1, 22); h.writeUInt32LE(RATE, 24); h.writeUInt32LE(RATE * 2, 28); h.writeUInt16LE(2, 32); h.writeUInt16LE(16, 34); h.write('data', 36); h.writeUInt32LE(p.length, 40); return Buffer.concat([h, p]); };
+const timing = new Map(); // نص الجملة ← { chars, words }
+/** توقيت الحروف والكلمات لكل الجمل: يكتب النموذج ما سمعه فعلاً، ثم align.py يوقّته. مخزّن مع الصوت. */
+async function alignAll(texts) {
+  const adir = path.join(cache, 'align'); fs.mkdirSync(adir, { recursive: true });
+  const jobs = [];
+  const kf = path.join(cache, 'phon.json'), known = fs.existsSync(kf) ? JSON.parse(fs.readFileSync(kf, 'utf8')) : {};
+  await pool(texts, async (raw) => {
+    const pcm = await speak(spoken(raw)), buf = Buffer.from(pcm.buffer, pcm.byteOffset, pcm.byteLength);
+    const id = path.join(adir, crypto.createHash('sha1').update(buf).update(wordsOf(raw).flatMap(w => w.spoken).join(' ')).digest('hex').slice(0, 16));
+    if (!fs.existsSync(`${id}.json`)) {
+      let phon = known[spoken(raw)] ?? ''; // phon.json: تفريغ جاهز يغني عن النداء
+      for (let i = 0; !phon; i++) {
+        const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': API_KEY }, signal: AbortSignal.timeout(60_000), body: JSON.stringify({ contents: [{ parts: [{ inline_data: { mime_type: 'audio/wav', data: wav(buf).toString('base64') } }, { text: PHON }] }], generationConfig: { temperature: 0 } }) }).then(r => r.json()).catch(e => ({ error: e.message }));
+        phon = (r.candidates?.[0]?.content?.parts ?? []).map(p => p.text || '').join('').trim();
+        if (!phon && i >= 4) throw new Error('phon: ' + JSON.stringify(r).slice(0, 200));
+        if (!phon) await new Promise(s => setTimeout(s, 3000));
+      }
+      fs.writeFileSync(`${id}.pcm`, buf);
+      jobs.push({ pcm: `${id}.pcm`, phon, words: wordsOf(raw).flatMap(w => w.spoken), out: `${id}.json` });
+      fs.writeFileSync(`${id}.txt`, `${spoken(raw)}\n${phon}`);
+    }
+    timing.set(raw, `${id}.json`);
+  }, 12);
+  if (jobs.length) {
+    const list = path.join(adir, 'jobs.json'); fs.writeFileSync(list, JSON.stringify(jobs));
+    execFileSync(opt('python'), [path.join(root, 'scripts', 'lectures', 'align.py'), list], { stdio: 'inherit' });
+    for (const j of jobs) fs.rmSync(j.pcm);
+  }
+  for (const [k, f] of timing) {
+    const a = JSON.parse(fs.readFileSync(f, 'utf8')); let i = 0;
+    const words = wordsOf(k).map(w => { const t = a.words[Math.min(i, a.words.length - 1)]; i += w.spoken.length; return t; });
+    timing.set(k, { chars: a.chars, words, score: a.score });
+    if (a.score < 0.35) console.log('محاذاة ضعيفة', a.score, shown(k).slice(0, 60));
+  }
 }
 function idOf(model, text) {
   return crypto.createHash('sha1').update([model, L.meta.voice, L.meta.style, text].join('|')).digest('hex').slice(0, 16);
@@ -124,7 +176,7 @@ const save = (name, pcm) => {
 const clips = {};
 async function clip(id, text) {
   const pcm = await speak(spoken(text));
-  clips[id] = { file: save(`c-${id}`, pcm), text: shown(text), mouth: mouthTrack(pcm, RATE) };
+  clips[id] = { file: save(`c-${id}`, pcm), text: shown(text), mouth: lipTrack(timing.get(text).chars, pcm, RATE), w: timing.get(text).words };
   return id;
 }
 async function quiz(q) {
@@ -136,28 +188,30 @@ async function quiz(q) {
 
 // كل الأصوات بالتوازي أولاً (تملأ الكاش)، ثم التجميع بالتسلسل
 const qs = L.chapters.flatMap(c => [c.pre, c.quiz]).filter(Boolean);
-const all = [...L.chapters.flatMap(c => c.beats.map(b => spoken(b.text))), ...[...qs.flatMap(q => [q.ask, q.ok, q.no]), ...Object.values(L.clips), ...L.faqs.map(f => f.a)].filter(Boolean).map(spoken)];
-await pool(all, speak, 5);
+const all = [...L.chapters.flatMap(c => c.beats.map(b => b.text)), ...[...qs.flatMap(q => [q.ask, q.ok, q.no]), ...Object.values(L.clips), ...L.faqs.map(f => f.a)].filter(Boolean)];
+await pool(all.map(spoken), speak, 5);
+await alignAll(all);
 
 const chapters = [];
 for (const c of L.chapters) {
-  const parts = [], beats = [], cues = [];
+  const parts = [], beats = [], cues = [], chars = [];
   let t = 0.25;
   parts.push(new Int16Array(Math.round(t * RATE)));
   for (const b of c.beats) {
-    const pcm = await speak(spoken(b.text)), dur = pcm.length / RATE;
-    beats.push({ t0: r2(t), t1: r2(t + dur), text: shown(b.text) });
+    const pcm = await speak(spoken(b.text)), dur = pcm.length / RATE, at = timing.get(b.text);
+    beats.push({ t0: r2(t), t1: r2(t + dur), text: shown(b.text), w: at.words.map(x => r2(t + x)) });
+    for (const [c, x] of at.chars) chars.push([c, t + x]);
     b.cues.forEach((cue, i) => {
       const mark = b.text.indexOf(`{${i + 1}}`);
-      const k = mark < 0 ? 0 : timeAt(shown(b.text), shown(b.text.slice(0, mark)).length);
+      const n = mark < 0 ? 0 : wordsOf(b.text.slice(0, mark)).length; // الكلمة التي بعد العلامة
       // الصورة تسبق الكلمة بقليل حتى تكتمل حركة الكاميرا معها
-      for (const one of [cue].flat()) cues.push({ t: r2(Math.max(t - 0.1, t + k * dur - 0.35)), ...one, ...(one.view ? { view: fixView(one.view) } : {}) });
+      for (const one of [cue].flat()) cues.push({ t: r2(Math.max(t - 0.1, t + (n ? at.words[Math.min(n, at.words.length - 1)] : 0) - 0.3)), ...one, ...(one.view ? { view: fixView(one.view) } : {}) });
     });
     parts.push(pcm, new Int16Array(Math.round(GAP * RATE))); t += dur + GAP;
   }
   const pcm = concat(parts);
   cues.sort((a, b) => a.t - b.t);
-  chapters.push({ id: c.id, title: c.title, audio: save(`ch-${c.id}`, pcm), dur: r2(pcm.length / RATE), mouth: mouthTrack(pcm, RATE), beats, cues, pre: await quiz(c.pre), quiz: await quiz(c.quiz) });
+  chapters.push({ id: c.id, title: c.title, audio: save(`ch-${c.id}`, pcm), dur: r2(pcm.length / RATE), mouth: lipTrack(chars, pcm, RATE), beats, cues, pre: await quiz(c.pre), quiz: await quiz(c.quiz) });
 }
 function r2(v) { return Math.round(v * 100) / 100; }
 for (const [id, text] of Object.entries(L.clips)) await clip(id, text);

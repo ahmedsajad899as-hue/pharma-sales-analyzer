@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 // ════════════════════════════════════════════════════════════════════════════
 // مشاهد المحاضرة المتحركة. كل مشهد دالة في رقم الخطوة فقط (step)، فالإرجاع والتقديم
@@ -115,11 +115,59 @@ function Chain({ step, a }: { step: number; a: Src }) {
   </>;
 }
 
-const SCENES: Record<string, (p: { step: number; a: Src }) => ReactNode> = { factory: Factory, race: Race, tea: Tea, shield: Shield, curve: Curve, chain: Chain };
+// علبة Potafast ثلاثية الأبعاد من صور أوجهها الحقيقية
+const Box = ({ a, cls }: { a: Src; cls: string }) => (
+  <div className={`lx-box ${cls}`}><div className="lx-box__in">
+    {['front', 'side', 'top'].map(f => <img key={f} src={a(`k-${f}`)} alt="" className={`lx-box__${f}`} draggable={false} />)}
+  </div></div>
+);
+function Pack({ step, a }: { step: number; a: Src }) {
+  return <>
+    <Box a={a} cls={['is-front', 'is-front', 'is-side', 'is-side is-away', 'is-front is-small', 'is-front is-small', 'is-front is-win'][step] ?? 'is-front'} />
+    <Tag x={50} y={88} on={step === 1} tone="or">البراند الجديد بالعراق</Tag>
+    <span className={`lx-maker ${step === 3 ? 'is-on' : ''}`}><img src={a('k-maker')} alt="Manufactured by: Mipharm S.p.A., Milan, Italy" /><svg viewBox="0 0 1086 540" aria-hidden="true"><path className={step === 3 ? 'lx-ink' : ''} pathLength={1} d="M 300 108 C 120 104, 6 124, 14 168 C 22 214, 240 224, 470 218 C 700 214, 856 206, 850 160 C 844 116, 560 98, 250 112" /></svg></span>
+    <Prop src={a('x-voltfast')} x={step === 6 ? 16 : 27} y={step === 6 ? 46 : 36} w={step === 6 ? 24 : 42} on={step >= 4} cls={step === 6 ? 'lx-old' : ''} />
+    <Tag x={27} y={62} on={step === 4 || step === 5}>البراند القديم</Tag>
+    <Tag x={74} y={62} on={step === 4 || step === 5} tone="or">البراند الجديد</Tag>
+    <svg className={`lx-join ${step === 5 ? 'is-on' : ''}`} viewBox="0 0 100 75" aria-hidden="true"><path pathLength={1} d="M27 50 V56 Q27 60 31 60 H46" /><path pathLength={1} d="M74 50 V56 Q74 60 70 60 H54" /></svg>
+    <Tag x={50} y={82} on={step === 5} tone="ok">نفس المصنع: Mipharm<small>S.p.A., Milan, Italy</small></Tag>
+    <Tag x={50} y={88} on={step >= 6} tone="or">Potafast بديل Voltfast</Tag>
+  </>;
+}
+
+const PROOFS = [['IRT', 'تقنية برخصة APR السويسرية'], ['Mipharm', 'تصنيع إيطالي، ميلانو'], ['دراسات', 'على نفس التركيبة']];
+const ASKS = ['منو صانعه؟', 'شنو يحمي الدوا؟', 'وين الدراسات؟'];
+function Brand({ step, a }: { step: number; a: Src }) {
+  return <>
+    <Box a={a} cls={step === 0 ? 'is-front' : step < 4 ? 'is-front is-high' : 'is-front is-gone'} />
+    <Tag x={50} y={88} on={step === 0}>كلها diclofenac، شنو الفرق؟</Tag>
+    {PROOFS.map(([t, s], i) => <span key={t} className={`lx-card ${step > i && step < 4 ? 'is-on' : ''}`} style={{ left: `${82 - i * 32}%`, top: '77%' }}><b>{t}</b><small>{s}</small></span>)}
+    <Tag x={50} y={16} on={step >= 4} tone="or">اسأل عن الجنيرك</Tag>
+    {ASKS.map((t, i) => <span key={t} className={`lx-ask3 ${step >= 5 + i ? 'is-on' : ''}`} style={{ top: `${36 + i * 20}%` }}><i>{i + 1}</i>{t}</span>)}
+  </>;
+}
+
+/** المؤتمرات: صور المدير الحقيقية إن رفعها، وإلا رسمة قاعة. الصور وحدها تتبدّل بمؤقت لا بالخطوة. */
+function Events({ step, a, photos }: { step: number; a: Src; photos: string[] }) {
+  const [n, setN] = useState(0);
+  useEffect(() => {
+    if (photos.length < 2) return;
+    const t = setInterval(() => setN(x => x + 1), 2800);
+    return () => clearInterval(t);
+  }, [photos.length]);
+  const label = ['مؤتمرات Potafast', 'نعرّف بالايتم', 'فكرة البراند الأصلي', 'الفرق عن الجنيرك', 'اسأله: شنو عجبك؟'][step];
+  if (!photos.length) return <><Prop src={a('x-stage')} x={50} y={44} w={66} cls="lx-float" /><Tag x={50} y={91} tone="or">{label}</Tag></>;
+  return <>
+    <div className="lx-photos">{photos.map((p, i) => <figure key={p} className={i === n % photos.length ? 'is-on' : ''}><img src={p} alt="" className="lx-photos__bg" /><img src={p} alt="صورة من مؤتمر Potafast" /></figure>)}</div>
+    <Tag x={50} y={92} tone="or">{label}</Tag>
+  </>;
+}
+
+const SCENES: Record<string, (p: { step: number; a: Src; photos: string[] }) => ReactNode> = { factory: Factory, race: Race, tea: Tea, shield: Shield, curve: Curve, chain: Chain, pack: Pack, brand: Brand, events: Events };
 
 /** a(name) = رابط صورة المشهد من مجلد وسائط المحاضرة. */
-export default function Scene({ id, step, a }: { id: string; step: number; a: Src }) {
+export default function Scene({ id, step, a, photos = [] }: { id: string; step: number; a: Src; photos?: string[] }) {
   const S = SCENES[id];
-  return <div className={`lx-scene lx-scene--${id}`}><div className="lx-world">{S ? <S step={step} a={a} /> : null}</div></div>;
+  return <div className={`lx-scene lx-scene--${id}`}><div className="lx-world">{S ? <S step={step} a={a} photos={photos} /> : null}</div></div>;
 }
-export const SCENE_IMAGES = ['bell', 'machine', 'machineoff', 'pain', 'brainhurt', 'braincalm', 'diclo', 'stomach', 'tablet', 'glass', 'tea', 'clump', 'guard'].map(n => `x-${n}`);
+export const SCENE_IMAGES = ['bell', 'machine', 'machineoff', 'pain', 'brainhurt', 'braincalm', 'diclo', 'stomach', 'tablet', 'glass', 'tea', 'clump', 'guard', 'voltfast', 'stage'].map(n => `x-${n}`).concat(['front', 'side', 'top', 'maker'].map(n => `k-${n}`));

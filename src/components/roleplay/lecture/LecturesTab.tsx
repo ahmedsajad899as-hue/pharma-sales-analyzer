@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useState, type ChangeEvent } from 'react';
+import { ImagePlus, X } from 'lucide-react';
 import { ErrorNote, ScoreBadge, fmtDate, type Call } from '../shared';
 import LectureStage, { type LectureInfo } from './LectureStage';
 
@@ -51,12 +52,58 @@ export default function LecturesTab({ isManager, call, onPractice }: { isManager
                 {isManager && <button className="btn btn--secondary" aria-expanded={team?.key === l.key} onClick={() => void showTeam(l.key)}>نتائج الفريق والأسئلة</button>}
               </div>
               {isManager && <p className="rp-muted">{l.published ? `منشورة للمندوبين${l.publishedBy ? ` بواسطة ${l.publishedBy}` : ''}.` : 'يراها المدراء فقط. راجع المعلومات العلمية ثم انشرها.'}</p>}
+              {isManager && <Photos l={l} call={call} onChange={photos => setRows(rs => rs!.map(r => (r.key === l.key ? { ...r, photos } : r)))} />}
               {team?.key === l.key && (team.data ? <Team data={team.data} /> : <div className="rp-loading"><span className="rp-spin" /></div>)}
             </div>
           </section>
         ))}
       {current && <LectureStage info={current} isManager={isManager} call={call}
         onClose={() => { setOpenKey(null); void load(); }} onPractice={(id) => { setOpenKey(null); onPractice(id); }} />}
+    </div>
+  );
+}
+
+/** تصغير الصورة قبل الرفع: صور الهاتف 5–10MB ولا تحتاجها الشاشة. */
+async function shrink(file: File, max = 1600): Promise<Blob> {
+  const url = URL.createObjectURL(file);
+  try {
+    const im = new Image();
+    im.src = url;
+    await im.decode();
+    const k = Math.min(1, max / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas');
+    c.width = Math.round(im.naturalWidth * k); c.height = Math.round(im.naturalHeight * k);
+    c.getContext('2d')!.drawImage(im, 0, 0, c.width, c.height);
+    return await new Promise((ok, no) => c.toBlob(b => (b ? ok(b) : no(new Error())), 'image/jpeg', 0.84));
+  } catch { throw new Error(`ما انفتحت الصورة «${file.name}». جرّبها بصيغة JPG.`); } finally { URL.revokeObjectURL(url); }
+}
+
+/** صور المؤتمرات: تظهر خلف المدرّب في فصل «الأصلي والمؤتمرات». */
+function Photos({ l, call, onChange }: { l: LectureInfo; call: Call; onChange: (p: string[]) => void }) {
+  const [busy, setBusy] = useState('');
+  const [error, setError] = useState('');
+  const run = async (fn: () => Promise<void>) => { setError(''); try { await fn(); } catch (e: any) { setError(e.message); } finally { setBusy(''); } };
+  const add = (e: ChangeEvent<HTMLInputElement>) => {
+    const files = [...(e.target.files ?? [])];
+    e.target.value = '';
+    void run(async () => {
+      for (const [i, f] of files.entries()) {
+        setBusy(`يرفع ${i + 1} من ${files.length}`);
+        const form = new FormData();
+        form.append('photo', await shrink(f), 'photo.jpg');
+        onChange((await call<{ photos: string[] }>(`/lectures/${l.key}/photos`, { form })).photos);
+      }
+    });
+  };
+  const remove = (p: string) => { if (window.confirm('تحذف هذه الصورة من المحاضرة؟')) void run(async () => { setBusy('يحذف'); onChange((await call<{ photos: string[] }>(`/lectures/${l.key}/photos/${p}`, { method: 'DELETE' })).photos); }); };
+  return (
+    <div className="rp-photos">
+      <b>صور المؤتمرات</b>
+      <p className="rp-muted">{l.photos.length ? 'تظهر للمندوبين لما يحچي المدرّب عن المؤتمرات.' : 'ارفع صور مؤتمرات الايتم حتى تظهر لما يحچي المدرّب عنها. بدونها تظهر رسمة قاعة.'}</p>
+      <div className="rp-photos__grid">
+        {l.photos.map(p => <figure key={p}><img src={`${API}/uploads/lectures/${l.dir}/${p}`} alt="صورة مؤتمر" loading="lazy" /><button disabled={!!busy} onClick={() => remove(p)} aria-label="حذف الصورة"><X size={15} /></button></figure>)}
+        {l.photos.length < 12 && <label className="rp-photos__add" aria-disabled={!!busy}><ImagePlus size={22} aria-hidden="true" /><span>{busy || 'أضف صور'}</span><input type="file" accept="image/*" multiple hidden disabled={!!busy} onChange={add} /></label>}
+      </div>
+      <ErrorNote text={error} />
     </div>
   );
 }

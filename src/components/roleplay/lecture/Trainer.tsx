@@ -1,9 +1,12 @@
 import { useEffect, useRef } from 'react';
 import { MOUTH_FPS, type Pose } from '../../../lib/lecture';
 
-const POSES: Pose[] = ['open', 'point', 'finger', 'calm', 'listen', 'think', 'cheer'];
-// رأس هذه الوضعيات بنفس الموضع بالبكسل، فيُركَّب عليها فم متحرك ورمش. الباقي وجهه مرسوم كما هو.
-const FACE = new Set<Pose>(['open', 'point', 'finger', 'calm']);
+const POSES: Pose[] = ['open', 'point', 'finger', 'calm', 'listen', 'think', 'cheer', 'hold'];
+// رأس هذه الوضعيات بنفس الموضع بالبكسل، فيُركَّب عليها فم متحرك ورمش. وجه الباقي مرسوم كما هو،
+// فلا يتكلم بها المدرّب (LectureStage يبدّلها أثناء الكلام).
+const FACE = new Set<Pose>(['open', 'point', 'finger', 'calm', 'cheer', 'hold']);
+const FILE: Partial<Record<Pose, string>> = { cheer: 'yay' };
+const SHAPES = [0, 1, 2, 3, 4, 5, 6]; // أشكال الفم: lib/lecture.ts
 
 /** ما يتكلم به المدرّب الآن: عنصر الصوت وحركة الفم المحسوبة له. */
 export interface Voice { el: HTMLAudioElement; mouth: string }
@@ -40,9 +43,9 @@ export default function Trainer({ pose, img, voice, onLevel }: { pose: Pose; img
   return (
     <div className={`lx-trainer ${FACE.has(pose) ? 'has-face' : ''}`} ref={ref} data-mouth="-" aria-hidden="true">
       <div className="lx-trainer__body">
-        {POSES.map(p => <img key={p} src={img(`t-${p}`)} alt="" className={`lx-pose ${p === pose ? 'is-on' : ''}`} draggable={false} />)}
+        {POSES.map(p => <img key={p} src={img(`t-${FILE[p] ?? p}`)} alt="" className={`lx-pose ${p === pose ? 'is-on' : ''}`} draggable={false} />)}
         <div className="lx-face">
-          {[0, 1, 2, 3].map(i => <img key={i} src={img(`t-mouth${i}`)} alt="" className={`lx-mouth lx-mouth--${i}`} draggable={false} />)}
+          {SHAPES.map(i => <img key={i} src={img(`t-v${i}`)} alt="" className={`lx-mouth lx-mouth--${i}`} draggable={false} />)}
           <img src={img('t-blink')} alt="" className="lx-blink" draggable={false} />
         </div>
       </div>

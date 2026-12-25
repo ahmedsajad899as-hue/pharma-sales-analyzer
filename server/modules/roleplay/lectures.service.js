@@ -6,6 +6,7 @@
 // سؤال حر من المندوب (lecture-ask + lecture-voice) وعند تحدي العشرين ثانية (lecture-pitch).
 // لا يراها المندوب قبل أن ينشرها مدير.
 // ════════════════════════════════════════════════════════════════════════════
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -55,16 +56,43 @@ export async function list(u) {
     return {
       key: l.key, title: l.title, subtitle: l.subtitle, trainer: l.trainer, minutes: l.minutes, source: l.source, dir: l.dir, palette: l.palette,
       chapters: l.chapters.map(c => c.title), itemId: item.id, itemName: item.name, published: !!published, publishedBy: by.get(publishedById) ?? null,
-      best: done.length ? Math.max(...done.map(r => r.score ?? 0)) : null, times: done.length,
+      photos: u.isManager ? photosOf(l) : [], best: done.length ? Math.max(...done.map(r => r.score ?? 0)) : null, times: done.length,
       resume: last && !last.doneAt && last.chapter > 0 ? { runId: last.id, chapter: last.chapter, answers: last.answers } : null,
     };
   });
 }
 
+// صور المؤتمرات: ملفات ev-*.jpg في مجلد وسائط المحاضرة نفسه، والمجلد هو القائمة (لا جدول لها)
+const MEDIA = path.join(DIR, '..', '..', '..', '..', 'uploads', 'lectures');
+const PHOTO = /^ev-\d+-[0-9a-f]{8}\.(jpg|png|webp)$/, MAX_PHOTOS = 12;
+function photosOf(l) {
+  try { return fs.readdirSync(path.join(MEDIA, l.dir)).filter(f => PHOTO.test(f)).sort(); } catch { return []; }
+}
+const imageExt = (b) => b[0] === 0xff && b[1] === 0xd8 ? 'jpg' : b.toString('latin1', 1, 4) === 'PNG' ? 'png'
+  : b.toString('latin1', 0, 4) === 'RIFF' && b.toString('latin1', 8, 12) === 'WEBP' ? 'webp' : null;
+export async function addPhoto(u, key, file) {
+  needManager(u);
+  const { l } = await open(u, key);
+  const ext = file?.buffer?.length > 100 && imageExt(file.buffer);
+  if (!ext) throw bad('اختر صورة JPG أو PNG.');
+  if (photosOf(l).length >= MAX_PHOTOS) throw bad(`وصلت الحد (${MAX_PHOTOS} صورة). احذف صورة قديمة أولاً.`);
+  const dir = path.join(MEDIA, l.dir);
+  await fs.promises.mkdir(dir, { recursive: true });
+  await fs.promises.writeFile(path.join(dir, `ev-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.${ext}`), file.buffer);
+  return { photos: photosOf(l) };
+}
+export async function removePhoto(u, key, name) {
+  needManager(u);
+  const { l } = await open(u, key);
+  if (!PHOTO.test(String(name))) throw bad('الصورة غير موجودة.', 404);
+  await fs.promises.rm(path.join(MEDIA, l.dir, name), { force: true });
+  return { photos: photosOf(l) };
+}
+
 export async function get(u, key) {
   const { l, item, published } = await open(u, key);
   const { reference, views, voice, style, itemNames, ...pub } = l;
-  return { ...pub, itemId: item.id, itemName: item.name, published: !!published };
+  return { ...pub, photos: photosOf(l), itemId: item.id, itemName: item.name, published: !!published };
 }
 
 export async function publish(u, key, on) {

@@ -14,6 +14,7 @@ const mem = (ok) => multer({
 });
 const cardFile = mem(/^(image\/(jpeg|png|webp)|application\/pdf)$/);
 const audioFile = mem(/^audio\//);
+const photoFile = mem(/^image\/(jpeg|png|webp)$/);
 
 const send = (fn) => async (req, res, next) => {
   try { res.json({ success: true, data: await fn(await svc.loadActor(req.user.id), req) }); } catch (err) { next(err); }
@@ -47,6 +48,8 @@ router.get('/lectures',                send((u) => lec.list(u)));
 router.get('/lectures/:key',           send((u, r) => lec.get(u, r.params.key)));
 router.get('/lectures/:key/team',      send((u, r) => lec.team(u, r.params.key)));
 router.put('/lectures/:key/publish',   send((u, r) => lec.publish(u, r.params.key, r.body?.on === true)));
+router.post('/lectures/:key/photos',   photoFile.single('photo'), send((u, r) => lec.addPhoto(u, r.params.key, r.file)));
+router.delete('/lectures/:key/photos/:name', send((u, r) => lec.removePhoto(u, r.params.key, r.params.name)));
 router.post('/lectures/:key/runs',     send((u, r) => lec.startRun(u, r.params.key, svc.int(r.body?.from))));
 router.put('/lecture-runs/:id',        send((u, r) => lec.saveRun(u, id(r), r.body)));
 router.post('/lecture-runs/:id/ask',   audioFile.single('audio'), send((u, r) => lec.ask(u, id(r), { ...r.body, file: r.file })));

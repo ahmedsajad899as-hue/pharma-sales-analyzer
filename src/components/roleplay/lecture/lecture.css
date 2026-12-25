@@ -20,6 +20,11 @@
 .lx-btn { border: 1.5px solid rgba(255,255,255,.34); background: rgba(13,21,57,.6); border-radius: 14px; min-height: 48px; padding: 8px 22px; font-weight: 700 !important; font-size: 16px !important; transition: transform .15s, background .2s; }
 .lx-btn:active { transform: scale(.96); }
 .lx-btn--main { background: var(--or); border-color: var(--or); color: #1b2350 !important; }
+.lx-auto { position: relative; overflow: hidden; }
+.lx-auto::after { content: ''; position: absolute; inset: auto 0 0 0; height: 5px; background: #1b2350; transform-origin: 100% 50%; animation: lx-auto var(--auto, 6s) linear both; }
+@keyframes lx-auto { from { transform: scaleX(0); } }
+.lx-idle { position: absolute; inset: auto 0 0 0; height: 5px; z-index: 3; background: var(--or); transform-origin: 100% 50%; animation: lx-idle var(--auto, 25s) linear both; }
+@keyframes lx-idle { to { transform: scaleX(0); } }
 .lx-btn--go { background: var(--gr); border-color: var(--gr); color: #10240c !important; }
 .lx-btn--stop { background: var(--red); border-color: var(--red); color: #360b04 !important; }
 .lx .lx-btn:disabled { opacity: .5; }
@@ -146,6 +151,46 @@
 .lx-brand i { font-style: normal; font-size: .62em; font-weight: 700; color: #e08a1e; }
 .lx-brand.is-on { opacity: 1; transform: translate(-50%, -50%); }
 
+/* علبة ثلاثية الأبعاد: الوجه 1200×760 والجانب 362×760 */
+.lx-box { position: absolute; left: 50%; top: 44%; width: 58%; aspect-ratio: 1200 / 760; transform: translate(-50%, -50%); transition: left .9s cubic-bezier(.6,0,.2,1), top .9s cubic-bezier(.6,0,.2,1), width .9s cubic-bezier(.6,0,.2,1), opacity .4s; perspective: 60em; container-type: inline-size; animation: lx-in .6s both; }
+.lx-box__in { position: absolute; inset: 0; transform-style: preserve-3d; transform: rotateX(-9deg) rotateY(24deg); transition: transform 1.1s cubic-bezier(.5,0,.2,1); }
+.lx-box__in img { position: absolute; left: 0; top: 0; height: 100%; backface-visibility: hidden; background: #e9e7e4; }
+.lx-box__front { width: 100%; transform: translateZ(15.08cqw); }
+.lx-box__side { width: 30.17%; transform-origin: 0 50%; transform: translateZ(-15.08cqw) rotateY(-90deg) translateX(0) scaleX(1); filter: brightness(.86); }
+.lx-box .lx-box__top { width: 100%; height: 47.63%; transform-origin: 50% 0; transform: translateZ(-15.08cqw) rotateX(90deg) scaleY(1); }
+.lx-box.is-side .lx-box__in { transform: rotateX(-6deg) rotateY(68deg); }
+.lx-box.is-side { width: 66%; left: 56%; }
+.lx-box.is-away { opacity: 0; width: 120%; }
+.lx-box.is-small { left: 74%; top: 36%; width: 34%; }
+.lx-box.is-win { left: 65%; width: 52%; }
+.lx-box.is-high { top: 34%; width: 46%; }
+.lx-box.is-gone { opacity: 0; top: 20%; width: 20%; }
+.lx-old { filter: grayscale(.85) opacity(.55); transition: filter .8s; }
+.lx-maker { position: absolute; left: 50%; top: 45%; width: 82%; transform: translate(-50%, -50%) scale(.35); opacity: 0; border-radius: 1em; overflow: hidden; box-shadow: 0 1.2em 3em rgba(4,8,30,.55); transition: transform .8s cubic-bezier(.3,1.2,.4,1), opacity .35s; }
+.lx-maker.is-on { opacity: 1; transform: translate(-50%, -50%); }
+.lx-maker img { display: block; width: 100%; }
+.lx-maker svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.lx-maker path { fill: none; stroke: transparent; stroke-width: 9; }
+.lx-maker .lx-ink { stroke: #e2432e; animation-delay: .8s; }
+.lx-join { opacity: 0; position: absolute; inset: 0; width: 100%; height: 100%; }
+.lx-join path { fill: none; stroke: var(--gr); stroke-width: .9; stroke-linecap: round; stroke-dasharray: 1; stroke-dashoffset: 1; }
+.lx-join.is-on { opacity: 1; }
+.lx-join.is-on path { stroke-dashoffset: 0; transition: stroke-dashoffset .8s .1s; }
+.lx-card { position: absolute; width: 29.5%; transform: translate(-50%, -30%) scale(.7); opacity: 0; transition: all .5s cubic-bezier(.2,1.4,.4,1); background: #fff; color: var(--navy); border-radius: .9em; padding: .8em .6em; text-align: center; line-height: 1.4; }
+.lx-card.is-on { opacity: 1; transform: translate(-50%, -50%); }
+.lx-card b { display: block; font-size: 2.1em; font-weight: 800; color: #1f5a17; }
+.lx-card small { display: block; font-size: 1.3em; font-weight: 600; }
+.lx-ask3 { position: absolute; left: 50%; width: 76%; transform: translate(-50%, -50%) translateX(3em); opacity: 0; transition: opacity .4s, transform .5s cubic-bezier(.2,1.3,.4,1); background: #fff; color: var(--navy); border-radius: .7em; padding: .45em .7em; font-size: 2.2em; font-weight: 800; display: flex; align-items: center; gap: .6em; }
+.lx-ask3.is-on { opacity: 1; transform: translate(-50%, -50%); }
+.lx-ask3 i { flex: none; width: 1.5em; height: 1.5em; border-radius: 50%; background: var(--or); font-style: normal; display: grid; place-items: center; font-size: .85em; }
+.lx-scene--events .lx-world { position: static; }
+.lx-photos { position: absolute; inset: 0; }
+.lx-photos figure { position: absolute; inset: 0; margin: 0; opacity: 0; transition: opacity .8s; overflow: hidden; }
+.lx-photos figure.is-on { opacity: 1; }
+.lx-photos img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; transform: scale(1); transition: transform 4s linear; }
+.lx-photos .is-on img:not(.lx-photos__bg) { transform: scale(1.05); }
+.lx-photos .lx-photos__bg { object-fit: cover; filter: blur(22px) brightness(.5); transform: scale(1.15); }
+
 /* المدرّب */
 .lx-trainer { position: absolute; inset: 0; display: flex; justify-content: center; align-items: flex-end; }
 .lx-trainer__body { position: relative; height: 128%; aspect-ratio: 720 / 960; flex: none; margin-bottom: -14%; transform-origin: 50% 100%; animation: lx-breathe 4.2s ease-in-out infinite; }
@@ -155,10 +200,11 @@
 .lx-pose.is-on { opacity: 1; transition: opacity .16s; }
 .lx-face { position: absolute; inset: 0; visibility: hidden; }
 .has-face .lx-face { visibility: visible; }
-.lx-mouth { position: absolute; left: 38.194%; top: 29.948%; width: 21.991%; height: 13.455%; opacity: 0; }
+.lx-mouth { position: absolute; left: 38.194%; top: 29.948%; width: 21.991%; height: 15.191%; opacity: 0; transition: opacity .05s linear .035s; }
 .lx-blink { position: absolute; left: 37.037%; top: 19.531%; width: 24.884%; height: 9.549%; opacity: 0; }
 .is-blink .lx-blink { opacity: 1; }
-[data-mouth="0"] .lx-mouth--0, [data-mouth="1"] .lx-mouth--1, [data-mouth="2"] .lx-mouth--2, [data-mouth="3"] .lx-mouth--3 { opacity: 1; }
+/* الشكل الجديد يظهر فوراً والقديم يتلاشى تحته: انتقال ناعم بلا وميض */
+[data-mouth="0"] .lx-mouth--0, [data-mouth="1"] .lx-mouth--1, [data-mouth="2"] .lx-mouth--2, [data-mouth="3"] .lx-mouth--3, [data-mouth="4"] .lx-mouth--4, [data-mouth="5"] .lx-mouth--5, [data-mouth="6"] .lx-mouth--6 { opacity: 1; transition: opacity .035s linear; }
 
 /* الشريط السفلي */
 .lx-foot { flex: none; display: flex; align-items: center; justify-content: center; gap: 9px; padding: 10px 12px 12px; background: linear-gradient(transparent, rgba(13,21,57,.92) 40%); }

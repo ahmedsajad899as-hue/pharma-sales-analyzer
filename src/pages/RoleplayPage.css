@@ -46,6 +46,12 @@
 .rp-lecture__art { position: relative; aspect-ratio: 4 / 3; border: 0; border-radius: 14px; overflow: hidden; cursor: pointer; background: #f9a641 center / cover; padding: 0; }
 .rp-lecture__art img { position: absolute; bottom: -22%; inset-inline-start: -4%; width: 68%; transition: transform .35s cubic-bezier(.2, 1.3, .4, 1); }
 .rp-lecture__art:hover img { transform: translateY(-5%) scale(1.03); }
+.rp-photos__grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; margin-top: 8px; }
+.rp-photos figure { position: relative; margin: 0; aspect-ratio: 4 / 3; }
+.rp-photos figure img { width: 100%; height: 100%; object-fit: cover; border-radius: 10px; display: block; }
+.rp-photos figure button { position: absolute; top: 4px; inset-inline-end: 4px; width: 30px; height: 30px; border: 0; border-radius: 50%; background: rgba(15, 23, 42, .78); color: #fff; display: grid; place-items: center; cursor: pointer; }
+.rp-photos__add { aspect-ratio: 4 / 3; border: 1.5px dashed #94a3b8; border-radius: 10px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; font-size: 13px; font-weight: 600; color: #475569; cursor: pointer; text-align: center; }
+.rp-photos__add[aria-disabled="true"] { cursor: progress; opacity: .7; }
 @media (max-width: 640px) { .rp-lecture { grid-template-columns: minmax(0, 1fr); } .rp-lecture__art { aspect-ratio: 16 / 9; } .rp-lecture__art img { width: 48%; bottom: -34%; } }
 
 /* قوائم */
