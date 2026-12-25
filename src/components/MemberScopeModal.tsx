@@ -13,6 +13,8 @@ interface Data {
   self: boolean; companies: { id: number; name: string }[]; items: Item[];
   companyIds: number[]; itemIds: number[]; mode: 'list' | 'manager' | 'all';
   usesPrimary: boolean; canSetPrimary: boolean; primaryCompanyId: number | null; otherCompanies: string[];
+  /** عند تعديل مدير شركة: ايتمات معيّنة لمدراء آخرين ← أسماؤهم */
+  itemManagers?: Record<number, string[]>;
 }
 
 const norm = (s: string) => s.trim().toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ');
@@ -77,6 +79,13 @@ export default function MemberScopeModal({ token, userId, name, onClose, onSaved
       if (data?.canSetPrimary && primary == null) setPrimary(i.companyId);
     }
   };
+
+  // ايتمات أُضيفت الآن وهي معيّنة لمدير آخر — تنبيه لا منع (المشترك مسموح)
+  const taken = useMemo(() => {
+    const had = new Set(data?.itemIds ?? []);
+    return (data?.items ?? []).filter(i => itemIds.has(i.id) && !had.has(i.id) && data?.itemManagers?.[i.id])
+      .map(i => ({ ...i, managers: data!.itemManagers![i.id].join('، ') }));
+  }, [data, itemIds]);
 
   const save = async () => {
     setSaving(true); setError('');
@@ -151,7 +160,10 @@ export default function MemberScopeModal({ token, userId, name, onClose, onSaved
                     </div>
                     {isOpen && items.length > 0 && (
                       <ChipGrid min={150}>
-                        {items.map(i => <Chip key={i.id} wrap checked={itemIds.has(i.id)} label={i.name} onChange={on => toggleItem(i, on)} />)}
+                        {items.map(i => <Chip key={i.id} wrap checked={itemIds.has(i.id)} label={i.name}
+                          sub={data.itemManagers?.[i.id] ? `معيّن لـ ${data.itemManagers[i.id].join('، ')}` : undefined}
+                          title={data.itemManagers?.[i.id] ? `معيّن للمدير: ${data.itemManagers[i.id].join('، ')}` : undefined}
+                          onChange={on => toggleItem(i, on)} />)}
                       </ChipGrid>
                     )}
                   </section>
@@ -161,10 +173,16 @@ export default function MemberScopeModal({ token, userId, name, onClose, onSaved
           )}
         </div>
         <div className="modal-footer mscope-foot">
+          {taken.length > 0 && (
+            <div className="mscope-taken" role="alert">
+              <b>{taken.length === 1 ? 'تنبيه: هذا الايتم معيّن لمدير آخر' : `تنبيه: ${taken.length} ايتمات معيّنة لمدراء آخرين`}</b>
+              {taken.map(i => <div key={i.id}><bdi>{i.name}</bdi> معيّن للمدير <strong>{i.managers}</strong></div>)}
+            </div>
+          )}
           {error && <div className="mscope-err" role="alert">{error}</div>}
           {data && <span className="mscope-sum">الشركات: {companyIds.size} · الايتمات: {itemIds.size}</span>}
           <button className="btn btn--secondary" onClick={close}>إلغاء</button>
-          <button className="btn btn--primary" onClick={save} disabled={!data || !dirty || saving}>{saving ? 'جاري الحفظ...' : 'حفظ'}</button>
+          <button className="btn btn--primary" onClick={save} disabled={!data || !dirty || saving}>{saving ? 'جاري الحفظ...' : taken.length ? 'حفظ مع ذلك' : 'حفظ'}</button>
         </div>
       </div>
     </div>

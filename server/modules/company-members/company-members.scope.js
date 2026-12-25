@@ -8,6 +8,7 @@
 
 import prisma from '../../lib/prisma.js';
 import { PHARMACY_KIND } from '../../lib/pharmacyRep.js';
+import { normalizeItemKey } from '../../lib/itemResolver.js';
 import { provinceLeaderIds } from '../../lib/provinceScope.js';
 import { setUserCompanies, setUserItems } from '../admin-users/admin-users.controller.js';
 import { resolveSciRepItemIds } from '../scientific-reps/scientific-reps.service.js';
@@ -99,6 +100,32 @@ async function buildState({ me, target }) {
   };
 }
 
+/**
+ * ايتمات المكتب المعيّنة لمدراء شركات آخرين: { itemId: ['اسم المدير', …] } — تنبيه عند تعديل
+ * ايتمات مدير (ملكية الايتم للتيم = قائمة المدير الصريحة، نفس itemOwnerManager.js).
+ * المطابقة بالاسم المطبَّع أيضاً: نفس الدواء قد يكون في كتالوج شركتين.
+ * مدراء المسوقين خارجها: ايتماتهم مشتركة مع العلميين بطبيعتها.
+ */
+async function itemsOfOtherManagers(target, officeId, items) {
+  if (target.role !== 'company_manager' || isMarketer(target)) return {};
+  const managers = await prisma.user.findMany({
+    where: { officeId, role: 'company_manager', isActive: true, id: { not: target.id } },
+    select: { id: true, username: true, displayName: true, linkedRep: { select: { repKind: true } }, itemAssignments: { select: { itemId: true, item: { select: { name: true } } } } },
+    orderBy: { id: 'asc' },
+  });
+  const own = managers.filter(m => !isMarketer(m)).map(m => ({
+    name: nameOf(m), ids: new Set(m.itemAssignments.map(a => a.itemId)),
+    keys: new Set(m.itemAssignments.map(a => normalizeItemKey(a.item.name || '')).filter(Boolean)),
+  }));
+  const out = {};
+  for (const i of items) {
+    const key = normalizeItemKey(i.name || '');
+    const names = own.filter(m => m.ids.has(i.id) || (key && m.keys.has(key))).map(m => m.name);
+    if (names.length) out[i.id] = names;
+  }
+  return out;
+}
+
 /** GET /api/company-members/:userId/scope */
 export const getMemberScope = wrap(async (req, res) => {
   const t = await loadTarget(req);
@@ -111,6 +138,7 @@ export const getMemberScope = wrap(async (req, res) => {
     // الشركة الرئيسية تحدد مدير المندوب وتيمه: يغيّرها المكتب لا مدير الشركة
     canSetPrimary: s.usesPrimary && t.me.role !== 'company_manager',
     otherCompanies: s.otherCompanies.map(c => c.company.name),
+    itemManagers: await itemsOfOtherManagers(t.target, t.me.officeId, s.items),
   });
 });
 
