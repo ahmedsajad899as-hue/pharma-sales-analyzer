@@ -12,6 +12,7 @@
 // ════════════════════════════════════════════════════════════════════════════
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { lastGet, lastSet } from '../lib/lastPage';
 
 export interface SalesMonth {
   ym: string;
@@ -51,12 +52,16 @@ export function monthDateRange(ym: string): { from: string; to: string } | null 
  *
  * @param fileIds الملفات المفعّلة
  * @param token   توكن المصادقة
+ * @param userId  لحفظ آخر قائمة أشهر باسم المستخدم
+ * @param instant يبدأ من القائمة المحفوظة فوراً بلا انتظار السيرفر، ثم يصحّحها إن اختلفت
  */
 export function useSalesMonths(
   fileIds: number[],
   token: string | null,
   /** يُستدعى عند كل تغيّر في الشهر (اختيار المستخدم أو الافتراضي التلقائي) — لمزامنة حقول التاريخ. */
   onPick?: (month: string) => void,
+  userId?: number,
+  instant = false,
 ): SalesMonthsState & {
   month: string;
   setMonth: (m: string) => void;
@@ -65,14 +70,17 @@ export function useSalesMonths(
   /** يُلحق `month` بالاستعلام — '' (الكل) لا يُرسل شيئاً فيبقى سلوك الخادم كما كان. */
   applyTo: (params: URLSearchParams) => URLSearchParams;
 } {
-  const key = fileIds.join(',');
+  // مرتّبة: نفس الملفات بترتيب آخر = نفس القائمة ونفس مخبأ السيرفر.
+  const key = [...fileIds].sort((a, b) => a - b).join(',');
   const [state, setState] = useState<SalesMonthsState>({ months: [], undatedCount: 0, latest: null, loading: false });
   const [month, setMonthRaw] = useState<string>(MONTH_ALL);
   const [readyKey, setReadyKey] = useState<string>('__init__');
   const autoPickedFor = useRef<string>('');
+  // الشهر الذي اختير من القائمة المحفوظة ولم يؤكده السيرفر بعد — يُستبدل إن ظهر شهر أحدث، إلا إن اختار المستخدم.
+  const seeded = useRef<string | null>(null);
   const onPickRef = useRef(onPick);
   onPickRef.current = onPick;
-  const setMonth = useCallback((m: string) => { setMonthRaw(m); onPickRef.current?.(m); }, []);
+  const setMonth = useCallback((m: string) => { seeded.current = null; setMonthRaw(m); onPickRef.current?.(m); }, []);
 
   useEffect(() => {
     if (!key || !token) {
@@ -81,16 +89,28 @@ export function useSalesMonths(
       return;
     }
     let cancelled = false;
-    setState(s => ({ ...s, loading: true }));
+    const cacheKey = `months|${userId}|${key}`;
+    const saved = instant && userId && autoPickedFor.current !== key ? lastGet<SalesMonthsState>(cacheKey) : null;
+    if (saved?.latest) {
+      autoPickedFor.current = key;
+      setMonth(saved.latest);
+      seeded.current = saved.latest;
+      setReadyKey(key);
+      setState({ ...saved, loading: true });
+    } else setState(s => ({ ...s, loading: true }));
     fetch(`/api/sales/months?fileIds=${key}`, { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => r.json())
+      .then(r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
       .then(j => {
         if (cancelled) return;
         const data = j?.data ?? {};
         const months: SalesMonth[] = Array.isArray(data.months) ? data.months : [];
-        setState({ months, undatedCount: data.undatedCount ?? 0, latest: data.latest ?? null, loading: false });
+        const next: SalesMonthsState = { months, undatedCount: data.undatedCount ?? 0, latest: data.latest ?? null, loading: false };
+        setState(next);
+        if (userId) lastSet(cacheKey, next);
         // الافتراضي المطلوب: «آخر شهر موجودة بياناته في الملف».
-        if (autoPickedFor.current !== key) {
+        const wasSeeded = seeded.current;
+        seeded.current = null;
+        if (autoPickedFor.current !== key || (wasSeeded && wasSeeded !== (data.latest ?? MONTH_ALL))) {
           autoPickedFor.current = key;
           setMonth(data.latest ?? MONTH_ALL);
         }

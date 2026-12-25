@@ -17,6 +17,7 @@ import { useExternalRepLinks, ExternalLinkMark } from '../components/ExternalLin
 import RepLinkPrompt from '../components/RepLinkPrompt';
 import { useRepPeriods, periodName, startsAfter, RepPeriodNote, type RepPeriod } from '../components/RepPeriods';
 import SalesCoverageStrip from '../components/SalesCoverageStrip';
+import { lastGet, lastSet, slimRows } from '../lib/lastPage';
 import MonthChips, { useSalesMonths, monthDateRange, MONTH_CUSTOM } from '../components/MonthChips';
 
 /* Normalise Arabic area/name text so spelling variants collapse: unify alef/teh-marbuta,
@@ -835,14 +836,14 @@ const REPORT_INFLIGHT = new Map<string, Promise<ReportPair>>();
 let sciReportSeq = 0;
 let commReportSeq = 0;
 // إعداد يغيّر أرقام تقارير المندوبين (استبعاد المذاخر، مفتاح الحجب) حُفظ في صفحة أخرى ←
-// تُرمى تقاريرهم المخزّنة فوراً. على مستوى الوحدة كي يعمل حتى والصفحة غير مركّبة. الجيل
+// تصير تقاريرهم المخزّنة قديمة فوراً: تُعرض مع «يُحدَّث…» ويُطلب الجديد حتماً. على مستوى الوحدة كي يعمل حتى والصفحة غير مركّبة. الجيل
 // يمنع طلباً بدأ قبل التغيير من إعادة تخزين أرقام قديمة.
 let repCacheGen = 0;
 if (typeof window !== 'undefined') {
   window.addEventListener('report-data-changed', () => {
     repCacheGen++;
-    SCI_REPORT_CACHE.clear();
-    COMM_REPORT_CACHE.clear();
+    SCI_REPORT_CACHE.forEach(e => { e.at = 0; });
+    COMM_REPORT_CACHE.forEach(e => { e.at = 0; });
     REPORT_INFLIGHT.clear();
   });
 }
@@ -863,6 +864,8 @@ function fetchReportPair(
     const stale = salesRes.headers.get('X-Heavy-Cache') === 'stale' || returnsRes.headers.get('X-Heavy-Cache') === 'stale';
     const [salesJson, returnsJson] = await Promise.all([salesRes.json(), returnsRes.json()]);
     if (!salesRes.ok) throw new Error(salesJson.message || errMsg);
+    // عطل مؤقت بطلب الإرجاعات: لا يُعرض صافٍ بلا إرجاعاته ولا يُحفظ.
+    if (returnsRes.status >= 500) throw new Error(returnsJson.message || errMsg);
     const pair: ReportPair = {
       sales: parse(salesJson.data ?? salesJson),
       returns: returnsRes.ok ? parse(returnsJson.data ?? returnsJson) : null,
@@ -870,7 +873,8 @@ function fetchReportPair(
       at: stale ? 0 : Date.now(),
       stale,
     };
-    if (gen === repCacheGen) {
+    if (gen !== repCacheGen) pair.at = 0;
+    else {
       cache.delete(key); cache.set(key, pair);
       if (cache.size > REPORT_CACHE_MAX) cache.delete(cache.keys().next().value!);
     }
@@ -1060,7 +1064,11 @@ const SHOW_COMMERCIAL_MODE = false;
 /** شريحة «others» في «الشركة الرئيسية» — قيمة حارسة لا تطابق أي معرّف مستخدم. */
 const OTHERS_TEAM_ID = -1;
 
-export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }: Props) {
+export default function ReportsPage({ activeFileIds: activeFileIdsProp, onNavigate, aiSalesTarget }: Props) {
+  // مرتّبة: ترتيب التفعيل يختلف بين الجلسات، وكان يغيّر عنوان الطلب فيضيع المحفوظ عند المتصفح والسيرفر.
+  const activeFilesKey = [...activeFileIdsProp].sort((a, b) => a - b).join(',');
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const activeFileIds = useMemo(() => [...activeFileIdsProp].sort((a, b) => a - b), [activeFilesKey]);
   const { token, user, getDefaultReportView, hasFeature } = useAuth();
   const { t } = useLanguage();
   const authH = () => ({ Authorization: `Bearer ${token}` });
@@ -1215,6 +1223,8 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
   const [overallRawBlocked, setOverallRawBlocked] = useState(false);
   const [sciReport, setSciReport]                     = useState<SciReport | null>(null);
   const [sciReturnsReport, setSciReturnsReport]       = useState<SciReport | null>(null);
+  // المعروض محفوظ من قبل: busy = يُجلب الجديد الآن، failed = تعذّر جلبه فبقي المحفوظ.
+  const [sciRefresh, setSciRefresh] = useState<'' | 'busy' | 'failed'>('');
 
   // Shared
   const [fromDate, setFromDate]   = useState(() => sessionStorage.getItem('rpt_fromDate') || '');
@@ -1304,7 +1314,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
     setFromDate(r?.from ?? ''); setToDate(r?.to ?? '');
     setAutoDatesRef(null);
   };
-  const monthsState  = useSalesMonths(monthFileIds, token, syncDatesToMonth);
+  const monthsState  = useSalesMonths(monthFileIds, token, syncDatesToMonth, user?.id, mode === 'scientific');
   const { month: selMonth, applyTo: applyMonth, ready: monthsReady } = monthsState;
   // اسم المندوب حسب الفترة المعروضة (حساب استلمه مندوب جديد) + بداية احتساب الحسابات الجديدة.
   const repPeriods = useRepPeriods();
@@ -1394,6 +1404,11 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
   const [targetTeamMembers, setTargetTeamMembers] = useState<number | null>(null);
   const [targetExportBusy, setTargetExportBusy] = useState<string | null>(null);
 
+  // حُمّل التقرير الافتراضي لهذه الملفات/القائمة (راجع «Auto-reload last report»)
+  const autoLoaded = useRef(false);
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
+
   // Currency conversion — loaded from active file settings
   const [fileCurrencyMode, setFileCurrencyMode] = useState<'IQD' | 'USD'>('IQD');
   const [fileSourceCurrency, setFileSourceCurrency] = useState<'IQD' | 'USD'>('IQD');
@@ -1424,13 +1439,30 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
       : user?.role === 'company_manager'
         ? '?excludeStandalone=1'
         : '';
+    // القائمة المحفوظة أولاً كي يبدأ التقرير بلا انتظارها، ثم تُصحَّح من السيرفر.
+    const listKey = `reps|${user?.id}`;
+    const saved = user?.id ? lastGet<Rep[]>(listKey) : null;
+    let cancelled = false;
+    if (saved?.length) setSciReps(saved);
     fetch(`/api/scientific-reps${qs}`, { headers: authH() })
-      .then(r => r.json())
+      .then(async r => {
+        if (!r.ok && saved?.length && r.status >= 500) throw new Error(String(r.status)); // عطل مؤقت: تبقى المحفوظة
+        return r.json();
+      })
       .then(json => {
-        const list = Array.isArray(json) ? json : (Array.isArray(json.data) ? json.data : []);
+        if (cancelled) return;
+        const list: Rep[] = Array.isArray(json) ? json : (Array.isArray(json.data) ? json.data : []);
+        const slim = slimRows(list);
+        if (user?.id) lastSet(listKey, slim);
+        // تغيّرت القائمة عن المحفوظة: يُعاد اختيار المعروض وجلبه بالقائمة الصحيحة.
+        if (saved?.length && modeRef.current === 'scientific' && JSON.stringify(slim) !== JSON.stringify(saved)) {
+          autoLoaded.current = false;
+          if (!list.length) { setSciReport(null); setSciReturnsReport(null); }
+        }
         setSciReps(list);
         setSciRepsLoaded(true);
-      }).catch(() => { setSciRepsLoaded(true); });
+      }).catch(() => { if (!cancelled) setSciRepsLoaded(true); });
+    return () => { cancelled = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
@@ -1488,6 +1520,10 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
       overallFilesReady.current = true;
       return;
     }
+    // عملة آخر زيارة: التقرير المحفوظ يظهر قبل وصول إعداد الملف، وبدونها تُعرض قيم الدولار كأنها دينار.
+    const curKey = `cur|${user?.id}`;
+    const savedCur = user?.id ? lastGet<{ mode: 'IQD' | 'USD'; rate: number }>(curKey) : null;
+    if (savedCur) { setFileCurrencyMode(savedCur.mode); setFileSourceCurrency('USD'); setFileExchangeRate(savedCur.rate); }
     // Load currency settings from the first active file
     fetch(`/api/files`, { headers: authH() })
       .then(r => r.json())
@@ -1524,6 +1560,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
           // USD here and let currencyMode + exchangeRate drive the display only.
           setFileSourceCurrency('USD');
           setFileExchangeRate(activeFile.exchangeRate || 1470);
+          if (user?.id) lastSet(curKey, { mode: activeFile.currencyMode === 'USD' ? 'USD' : 'IQD', rate: activeFile.exchangeRate || 1470 });
         } else {
           setFileCurrencyMode('IQD');
           setFileSourceCurrency('IQD');
@@ -1671,7 +1708,6 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
     return String(reps[0].id);
   };
   // Auto-reload last report after page refresh (once reps list is loaded)
-  const autoLoaded = useRef(false);
   useEffect(() => {
     if (autoLoaded.current) return;
     // ننتظر حسم الشهر الافتراضي (آخر شهر): التحميل قبله كان يعرض «الكل» أو مدىً
@@ -1727,8 +1763,11 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
   // معاملات الاستعلام المشتركة (الفترة + الملفات + الشهر) لتقريرَي المندوب.
   const repReportParams = () => {
     const params = new URLSearchParams();
-    if (fromDate)    params.set('startDate', fromDate);
-    if (toDate)      params.set('endDate', toDate);
+    // مع شهر محدّد السيرفر يأخذ مدى الشهر ويتجاهل التاريخين؛ إرسالهما كان يصنع عنوانين لنفس التقرير.
+    if (!monthDateRange(selMonth)) {
+      if (fromDate)  params.set('startDate', fromDate);
+      if (toDate)    params.set('endDate', toDate);
+    }
     if (activeFileIds.length > 0) params.set('fileIds', activeFileIds.join(','));
     applyMonth(params);
     return params;
@@ -1754,10 +1793,16 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
     if ((opts.exComm ?? excludeCommercial) && canToggleRepKind && !isMarketersList) params.set('excludeCommercial', '1');
     // الضغطة الأولى على الاسم تسبق إعادة الرسم، فلا تقرأ provReportOpen — تمرّر liquidation صراحةً.
     if ((opts.liquidation ?? provReportOpen) && provLiquidation) setLiquidationParams(params, opts.province ?? provRepProvince);
+    const repIds = group ? [...group.repIds].sort((a, b) => a - b).join(',') : '';
     const base = group
-      ? `/api/scientific-reps/group-report?repIds=${group.repIds.join(',')}&label=${encodeURIComponent(group.label)}&${params}`
+      ? `/api/scientific-reps/group-report?repIds=${repIds}&label=${encodeURIComponent(group.label)}&${params}`
       : `/api/scientific-reps/${id}/report?${params}`;
-    return { key: `sci|${user?.id ?? ''}|${id}|${group ? group.repIds.join(',') : ''}|${params}`, base };
+    // مفتاح «آخر ما شوهد»: نفس الاختيار والشهر والأزرار، بلا الملفات ولا أعضاء المجموعة — تبدّلهما
+    // يعني أرقاماً أحدث لنفس الصفحة، فيُعرض المحفوظ حتى تصل.
+    const view = new URLSearchParams(params);
+    view.delete('fileIds');
+    const snap = user?.id ? `rep|${user.id}|${isMarketersList ? 'm' : 's'}|${id}|${view}` : '';
+    return { key: `sci|${user?.id ?? ''}|${id}|${repIds}|${params}`, base, snap };
   };
   // طلبات يطلبها المستخدم الآن — التحميل المسبق يتوقف مؤقتاً حتى تنتهي.
   const userLoads = useRef(0);
@@ -1801,19 +1846,25 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
     finally { userLoads.current--; if (myReq === commReportSeq) setLoading(false); }
   };
 
-  const loadSciReport = async (repIdOverride?: string, opts: { list?: Rep[]; exPharm?: boolean; exComm?: boolean; liquidation?: boolean; province?: string } = {}) => {
+  const loadSciReport = async (repIdOverride?: string, opts: { list?: Rep[]; exPharm?: boolean; exComm?: boolean; liquidation?: boolean; province?: string; keepView?: boolean } = {}) => {
     const id = repIdOverride ?? sciRepId;
     if (!id) { setError(marketersView ? 'اختر مسوّقاً أولاً' : t.reports.errSelectSci); return; }
     const req = sciReportReq(id, opts);
     if (!req) { setSciReport(null); setSciReturnsReport(null); return; }
     const myReq = ++sciReportSeq;
     setError('');
-    const cached = SCI_REPORT_CACHE.get(req.key);
+    // من الذاكرة، وإلا آخر ما شاهده المستخدم لهذه الصفحة (محفوظ على جهازه، at=0 فيُحدَّث حتماً).
+    const savedPair = SCI_REPORT_CACHE.has(req.key) || !req.snap ? null : lastGet<{ sales: SciReport; returns: SciReport | null }>(req.snap);
+    const cached = SCI_REPORT_CACHE.get(req.key) ?? (savedPair ? { ...savedPair, at: 0 } : undefined);
+    const keep = (p: ReportPair) => { if (req.snap && p.at > 0 && p.sales) lastSet(req.snap, { sales: p.sales, returns: p.returns }); };
+    setSciRefresh('');
     if (cached) {
       // جاهز (من طلب سابق أو التحميل المسبق) — عرض فوري، وتحديث صامت فقط إن قدُم.
       setSciReport(cached.sales); setSciReturnsReport(cached.returns);
-      resetReportView(); setLoading(false);
-      if (Date.now() - cached.at < REPORT_FRESH_MS) return;
+      if (!opts.keepView) resetReportView();
+      setLoading(false);
+      if (Date.now() - cached.at < REPORT_FRESH_MS) { keep(cached); return; }
+      setSciRefresh('busy');
     } else {
       setLoading(true); setSciReport(null); setSciReturnsReport(null);
     }
@@ -1823,15 +1874,23 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
       if (myReq !== sciReportSeq) return; // طلب أحدث (مندوب آخر) انطلق بعده
       setSciReport(pair.sales);
       setSciReturnsReport(pair.returns);
+      keep(pair);
+      setSciRefresh(pair.stale ? 'busy' : '');
       // رد قديم (البيانات تغيّرت بعده): الأرقام الجديدة تُستبدل بصمت حين يكتمل حسابها.
       if (pair.stale) fetchReportPair(SCI_REPORT_CACHE, req.key, req.base, authH(), parseSciReport, t.reports.errLoad, true)
-        .then(p2 => { if (myReq === sciReportSeq) { setSciReport(p2.sales); setSciReturnsReport(p2.returns); } })
-        .catch(() => {});
+        .then(p2 => { keep(p2); if (myReq === sciReportSeq) { setSciReport(p2.sales); setSciReturnsReport(p2.returns); setSciRefresh(''); } })
+        .catch(() => { if (myReq === sciReportSeq) setSciRefresh('failed'); });
       // التحديث الصامت لا يُعيد ضبط التبويب/العرض الذي اختاره المستخدم أثناء ذلك.
       if (!cached) resetReportView();
-    } catch (err: any) { if (myReq === sciReportSeq && !cached) setError(err.message); }
+    } catch (err: any) { if (myReq === sciReportSeq) { if (cached) setSciRefresh('failed'); else setError(err.message); } }
     finally { userLoads.current--; if (myReq === sciReportSeq) setLoading(false); }
   };
+
+  const sciRefreshNote = sciRefresh === 'busy'
+    ? <span title="المعروض آخر أرقام محفوظة، وتتبدّل وحدها إن تغيّر شيء" style={{ fontSize: 11, color: '#94a3b8' }}>يُحدَّث…</span>
+    : sciRefresh === 'failed'
+      ? <span style={{ fontSize: 11, color: '#b45309' }}>تعذّر التحديث، والمعروض آخر أرقام محفوظة. اضغط «تحليل» للمحاولة من جديد.</span>
+      : null;
 
   // ضغطة ثانية على الاسم نفسه تغلق تقريره.
   const openProvRep = (repId: number, province: string) => {
@@ -2171,8 +2230,10 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
     if (monthReloadRef.current === '') { monthReloadRef.current = key; return; }
     if (monthReloadRef.current === key) return;
     monthReloadRef.current = key;
-    if (loading || !monthsReady || selMonth === MONTH_CUSTOM) return;
-    if (repMode === 'scientific' && sciRepId && sciReport) loadSciReport();
+    if (!monthsReady || selMonth === MONTH_CUSTOM) return;
+    // حتى أثناء التحميل: الشهر المحفوظ قد يُستبدل بأحدث منه قبل وصول تقريره — الطلب الأخير يفوز.
+    if (repMode === 'scientific' && sciRepId && (sciReport || loading)) loadSciReport();
+    if (loading) return;
     if (mode === 'commercial' && commRepId && commReport) loadCommReport();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selMonth, mode]);
@@ -2181,8 +2242,8 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
   // يُعاد جلب التقرير المعروض فوراً بدل انتظار ضغطة «عرض» أو انتهاء عمر الكاش.
   const reloadShownRef = useRef<() => void>(() => {});
   reloadShownRef.current = () => {
-    if (provReportOpen && sciRepId && sciReport) loadSciReport(sciRepId, { list: provReps, liquidation: true, province: provRepProvince ?? undefined });
-    else if (repMode === 'scientific' && sciRepId && sciReport) loadSciReport();
+    if (provReportOpen && sciRepId && sciReport) loadSciReport(sciRepId, { list: provReps, liquidation: true, province: provRepProvince ?? undefined, keepView: true });
+    else if (repMode === 'scientific' && sciRepId && (sciReport || loading)) loadSciReport(sciRepId, { keepView: true });
     if (mode === 'commercial' && commRepId && commReport) loadCommReport();
   };
   useEffect(() => {
@@ -4852,6 +4913,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
         </div>
         {/* آخر يوم مبيع مرفوع ضمن الفترة المختارة */}
         <SalesCoverageStrip fileIds={monthFileIds} token={token} month={selMonth} fromDate={fromDate} toDate={toDate} ready={monthsReady} />
+        {mode === 'scientific' && sciReport && sciRefreshNote}
         {/* شركات/أقسام ثم مندوبوها — بعرض البطاقة كاملاً: لكل تيم ليدر سطران فقط لمندوبيه */}
         {mode === 'scientific' && (() => {
           const groups = groupRepsByTeam(sciReps).filter(g => g.company);
@@ -4985,6 +5047,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
             <div ref={provReportRef} style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 14, padding: '8px 12px', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, scrollMarginTop: 12 }}>
               <span style={{ fontSize: 14, fontWeight: 800, color: '#0f172a' }}>تقرير {sciRepsAll.find(r => String(r.id) === sciRepId)?.name ?? ''}{provLiquidation && provRepProvince ? ` — ${provRepProvince}` : ''}</span>
               {loading && <span style={{ fontSize: 12, color: '#64748b' }}>جاري التحميل…</span>}
+              {!loading && sciRefreshNote}
               <span style={{ flex: 1 }} />
               <button type="button" onClick={() => setProvRepOpen(false)}
                 style={{ border: '1px solid #cbd5e1', background: '#fff', borderRadius: 999, padding: '4px 12px', fontSize: 12, fontWeight: 700, color: '#475569', cursor: 'pointer' }}>إغلاق التقرير</button>
