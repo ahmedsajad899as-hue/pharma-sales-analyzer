@@ -29,6 +29,7 @@ const orderView = (r, deletable, kinds) => ({
   date: r.date || '', invoice: /^BOT-/i.test(r.invoice || '') ? '' : (r.invoice || ''),
   pharmacy: r.pharmacy || '', area: r.area || '', province: r.province || '', warehouse: r.warehouse || '',
   rep: r.rep || '', reps: repViews(r.rep, kinds), deletable, currency: r.currency || null,
+  ...(r.noRepReason ? { noRepReason: r.noRepReason } : {}),
 });
 
 /**
@@ -95,7 +96,7 @@ export function buildDuplicateReview({ sheets, companySheet, repKinds }) {
   for (const r of rows.values()) {
     if (r.foreign || r.transit) continue;
     for (const e of r.dupKeep || []) {
-      kept.push({ saleId: r.id, kind: e.kind, otherId: e.id, at: e.at || '', by: e.by || '', date: r.date, pharmacy: r.pharmacy, item: r.item, quantity: r.quantity, source: r.source });
+      kept.push({ saleId: r.id, kind: e.kind, otherId: e.id, at: e.at || '', by: e.by || '', shared: e.mode === 'shared', date: r.date, pharmacy: r.pharmacy, item: r.item, quantity: r.quantity, source: r.source });
     }
   }
   kept.sort((a, b) => String(b.at).localeCompare(String(a.at)));
@@ -133,8 +134,8 @@ export async function deleteDuplicateRows({ fileId, pairs, user }) {
   return { deleted: found.length };
 }
 
-/** keep=true يحفظ «ليست مكررة»، وfalse يتراجع عنه. */
-export async function setDuplicateKeep({ fileId, pairs, user, keep = true }) {
+/** keep=true يحفظ «ليست مكررة» (أو shared: «مكررة — احسبها للمندوبين»)، وfalse يتراجع عنه. */
+export async function setDuplicateKeep({ fileId, pairs, user, keep = true, shared = false }) {
   const { clean, ids, sales } = await loadPairs(fileId, pairs);
   if (sales.size < ids.length) throw bad('إحدى الطلبيات لم تعد موجودة. حدّث القائمة.', 409);
   const by = user?.displayName || user?.username || '';
@@ -144,7 +145,7 @@ export async function setDuplicateKeep({ fileId, pairs, user, keep = true }) {
     const raw = parseRaw(sale.rawData);
     for (const p of clean) {
       if (p.saleId !== id) continue;
-      raw.dupKeep = keep ? addKeep(raw.dupKeep, { kind: p.kind, id: p.otherId, sig: p.sig, at, by }) : removeKeep(raw.dupKeep, p.kind, p.otherId);
+      raw.dupKeep = keep ? addKeep(raw.dupKeep, { kind: p.kind, id: p.otherId, sig: p.sig, at, by, ...(shared ? { mode: 'shared' } : {}) }) : removeKeep(raw.dupKeep, p.kind, p.otherId);
     }
     if (!raw.dupKeep?.length) delete raw.dupKeep;
     return prisma.sale.update({ where: { id }, data: { rawData: JSON.stringify(raw) } });

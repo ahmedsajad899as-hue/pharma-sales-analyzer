@@ -2,8 +2,8 @@
 // npm run test:manual-duplicates
 import { __test, flagConditionTransitDups, flagConditionSelfDups } from '../server/lib/manualDuplicateCheck.js';
 import { buildDuplicateReview } from '../server/lib/duplicateReview.js';
-import { repKindOf, repKindsByName } from '../server/lib/conditionFile.js';
-import { addKeep, removeKeep } from '../server/lib/dupKeep.js';
+import { repKindOf, repKindsByName, transitNoRepReason } from '../server/lib/conditionFile.js';
+import { addKeep, removeKeep, pickSharedSkips } from '../server/lib/dupKeep.js';
 
 const { compareOrder, buildIncomingOrder, pharmKey, areaKey, dayOf, realInvoice } = __test;
 let fail = 0;
@@ -180,6 +180,22 @@ rv = buildDuplicateReview({ sheets: [{ rows: [k1, k2] }], companySheet: null, re
 check('نوع المندوب: علمي مقابل مسوق', `${rv.cases[0].a.reps[0].kind}/${rv.cases[0].b.reps[0].kind}`, 'sci/marketer');
 check('نوع المندوب: اسم بنوعين ⇒ بلا تخمين', kinds['علي حسن'], undefined);
 check('نوع المندوب: تيم ليدر مسوقين', repKindOf('team_leader', 'pharmacy'), 'marketer_leader');
+
+// «مكررة — احسبها للمندوبين»: الستوك مرة واحدة — طلب 2026-12-25
+const sh = (id) => [{ kind: 'self', id, sig: '', mode: 'shared' }];
+const skips = (rows) => [...pickSharedSkips(rows)].sort().join();
+check('مشتركة: يُحسب من عُرف مذخره', skips([{ id: 1, dupKeep: sh(2), matched: false, qty: 100 }, { id: 2, matched: true, qty: 100 }]), '1');
+check('مشتركة: كلاهما بمذخر ⇒ الأكبر مع البونص', skips([{ id: 1, dupKeep: sh(2), matched: true, qty: 100 }, { id: 2, matched: true, qty: 130 }]), '1');
+check('مشتركة: ثلاث نسخ مترابطة ⇒ واحدة', skips([{ id: 1, dupKeep: sh(2), matched: true, qty: 5 }, { id: 2, dupKeep: sh(3), matched: true, qty: 5 }, { id: 3, matched: true, qty: 5 }]), '2,3');
+check('مشتركة: النظير مُسح ⇒ تُحسب الباقية', skips([{ id: 1, dupKeep: sh(2), matched: true, qty: 5 }]), '');
+check('«ليست مكررة» ⇒ تُحسب الاثنتان', skips([{ id: 1, dupKeep: [{ kind: 'self', id: 2, sig: '' }], matched: true, qty: 5 }, { id: 2, matched: true, qty: 5 }]), '');
+k1.dupKeep = sh(42); delete k1.selfDup; delete k2.selfDup; flagConditionSelfDups([{ rows: [k1, k2] }]);
+rv = buildDuplicateReview({ sheets: [{ rows: [k1, k2] }], companySheet: null, repKinds: kinds });
+check('مشتركة: تخرج من القائمة وتظهر بنوع قرارها', `${rv.cases.length}/${rv.kept[0]?.shared}`, '0/true');
+const why = (reps, o) => transitNoRepReason(reps, { kind: 'scientific', placeName: 'كركوك', ...o });
+check('بلا مندوب: الايتم خارج ايتماته', why([{ name: 'ابراهيم', fits: true, place: true }]), 'الايتم ليس ضمن ايتمات مندوب علمي في كركوك: ابراهيم');
+check('بلا مندوب: ترانزيت فارمسي بلا مسوق', why([{ name: 'ابراهيم', fits: false, place: true }], { kind: 'pharmacy' }).includes('ولا يوجد مسوق'), true);
+check('بلا مندوب: المكان مجهول', why([], { placeName: '' }), 'لم تُعرف منطقة الصيدلية ولا محافظتها');
 
 if (fail) { console.error(`\n${fail} اختبار فشل`); process.exit(1); }
 console.log('\nكل الاختبارات نجحت');

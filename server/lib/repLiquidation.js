@@ -73,6 +73,10 @@ const sameItem = (l, m) => {
   return false;
 };
 
+/** بصمة صف ميركاتو كما تُحفظ في dupKeep. */
+const sigOfPrepared = (m) => dupSig({ invoice: m.invoice, day: m.day, pharmacy: m.pharmacy, itemKey: normalizeItemKey(m.row.item?.name ?? ''), qty: m.qty });
+export const mercatoRowSig = (row) => sigOfPrepared(prepareMercatoRow(row));
+
 /** ميركاتو قد يعدّ البونص ضمن الكمية أو خارجها. */
 const sameQuantity = (line, qty) => {
   const q = Number(line.quantity) || 0;
@@ -82,8 +86,7 @@ const sameQuantity = (line, qty) => {
 /** فرق الأيام إن كان سطر ميركاتو طلبية المندوب نفسها، وإلا null. */
 function matchGap(s, l, m, windowDays) {
   // المراجِع أكّد أنهما طلبيتان («ليست مكررة») ⇒ تُحسبان معاً.
-  if (l.line.dupKeep?.length && isKept(l.line.dupKeep, 'mercato', m.row.id,
-    dupSig({ invoice: m.invoice, day: m.day, pharmacy: m.pharmacy, itemKey: normalizeItemKey(m.row.item?.name ?? ''), qty: m.qty }))) return null;
+  if (l.line.dupKeep?.length && isKept(l.line.dupKeep, 'mercato', m.row.id, sigOfPrepared(m))) return null;
   const invoiceSame = Boolean(s.invoice && s.invoice === m.invoice);
   if (!invoiceSame && matchHelpers.namesMatch(s.pharmacy, m.pharmacy) !== true) return null;
   // مذخر مختلف أو منطقة مختلفة = طلبية أو صيدلية أخرى بالاسم نفسه. الطرف الفارغ لا يمنع.

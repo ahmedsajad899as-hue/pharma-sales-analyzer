@@ -586,6 +586,7 @@ const compareView = (r, rep) => ({
   warehouse: r.warehouse, item: r.item, company: r.company, rep: rep || '', quantity: r.quantity,
   bonus: r.bonus, unitPrice: r.unitPrice, total: r.total, source: r.source, transit: Boolean(r.transit),
   ...(r.foreign ? { foreign: true } : {}),
+  ...(r.noRepReason ? { noRepReason: r.noRepReason } : {}),
 });
 
 /**

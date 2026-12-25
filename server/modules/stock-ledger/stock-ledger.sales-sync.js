@@ -21,6 +21,8 @@
  *                    المستخدم 2026-12-10): ما يُحفظ فيه يُحتسب حتى يمسحه المدير أو يعدّله.
  *                    ملفات لكوديشن المكتب كلها (لا ملفات الدفتر وحده). أي حذف/تعديل/إضافة
  *                    فيه يغيّر البصمة (md5 للصفوف) فيُعاد البناء عند فتح الصفحة التالي.
+ *                    الاستثناء الوحيد (2026-12-25): طلبية قرّر المراجِع أنها «مكررة — احسبها
+ *                    للمندوبين» تخرج من الستوك مرة واحدة (lib/dupKeep.js، mode='shared').
  * صفوف أقدم من أقدم ستوك افتتاحي لا تُقرأ.
  */
 
@@ -34,6 +36,8 @@ import {
 } from './stock-ledger.service.js';
 import * as repo from './stock-ledger.repository.js';
 import { loadRegistryForUser } from '../../lib/warehouseRegistry.js';
+import { pickSharedSkips } from '../../lib/dupKeep.js';
+import { mercatoRowSig } from '../../lib/repLiquidation.js';
 
 export const AUTO_PREFIX = 'تلقائي · ';
 export const isAutoBatchName = (name) => String(name ?? '').startsWith(AUTO_PREFIX);
@@ -83,8 +87,41 @@ async function scopeFiles(readIds, writeId) {
       : Promise.resolve([]),
   ]);
   const byId = new Map([...own, ...conds].map(f => [f.id, { ...f, isCondition: isConditionFile(f) }]));
-  // اللكوديشن أولاً لا يهمّ للحساب (لا إسقاط تكرار بينه وبين ميركاتو) — ترتيب ثابت بالـ id
-  return [...byId.values()].sort((a, b) => a.id - b.id);
+  // اللكوديشن آخراً: طلبية «مكررة — احسبها للمندوبين» مع ميركاتو تُسقط إن حُسب صف ميركاتو.
+  return [...byId.values()].sort((a, b) => a.isCondition - b.isCondition || a.id - b.id);
+}
+
+const dupKeepOf = (rawData) => { try { const k = JSON.parse(rawData || '{}')?.dupKeep; return Array.isArray(k) ? k : []; } catch { return []; } };
+
+/**
+ * قرارات «مكررة — احسبها للمندوبين» في ملفات اللكوديشن:
+ * skip = صفوف لكوديشن لا تُحسب (نظيرتها محسوبة)، mercato = صف ← نظائره في ميركاتو.
+ */
+async function loadSharedOrders(files, since, isMatched) {
+  const fileIds = files.filter(f => f.isCondition).map(f => f.id);
+  const none = { skip: new Set(), mercato: new Map(), ids: new Set(), sigs: new Set() };
+  if (!fileIds.length) return none;
+  const base = { uploadedFileId: { in: fileIds }, isHidden: false, saleDate: { gte: since } };
+  const select = { id: true, quantity: true, rawData: true, customer: { select: { name: true } }, area: { select: { province: { select: { name: true } } } } };
+  const marked = await prisma.sale.findMany({ where: { ...base, rawData: { contains: '"shared"' } }, select });
+  if (!marked.length) return none;
+  const have = new Set(marked.map(s => s.id));
+  const sharedOf = (s) => dupKeepOf(s.rawData).filter(e => e?.mode === 'shared');
+  const twins = [...new Set(marked.flatMap(s => sharedOf(s).filter(e => e.kind === 'self').map(e => e.id)))].filter(id => !have.has(id));
+  const rows = twins.length ? [...marked, ...await prisma.sale.findMany({ where: { ...base, id: { in: twins } }, select })] : marked;
+  const out = { ...none };
+  out.skip = pickSharedSkips(rows.map(s => {
+    let raw = {};
+    try { raw = JSON.parse(s.rawData || '{}') || {}; } catch { /* صف تالف */ }
+    return { id: s.id, dupKeep: sharedOf(s), matched: isMatched(s, raw), qty: Math.abs(s.quantity || 0) + bonusOf(raw) };
+  }));
+  for (const s of marked) {
+    const list = sharedOf(s).filter(e => e.kind === 'mercato');
+    if (!list.length) continue;
+    out.mercato.set(s.id, list);
+    for (const e of list) { out.ids.add(e.id); if (e.sig) out.sigs.add(e.sig); }
+  }
+  return out;
 }
 
 /** بصمة محتوى ملفات اللكوديشن — تلتقط تعديل الكمية/الايتم/المذخر لا الحذف والإضافة وحدهما */
@@ -255,6 +292,17 @@ async function rebuild(writeId, files, since) {
   };
 
   const seenOrders = new Set();   // منع تكرار نفس سطر الطلبية بين ملفات ميركاتو متداخلة
+  const shared = await loadSharedOrders(files, since, (s, raw) => {
+    const name = warehouseNameFromRawData(s.rawData) || s.customer?.name || '';
+    return Boolean(name && resolveWh(name, regionOf(raw) || s.area?.province?.name || '', true));
+  });
+  // صفوف ميركاتو المشتركة مع اللكوديشن التي حُسبت فعلاً في الستوك (بالمعرّف وبالبصمة).
+  const mercatoCounted = { ids: new Set(), sigs: new Set() };
+  const noteMercato = (s) => {
+    if (!shared.mercato.size) return;
+    if (shared.ids.has(s.id)) mercatoCounted.ids.add(s.id);
+    if (shared.sigs.size) { const sig = mercatoRowSig(s); if (shared.sigs.has(sig)) mercatoCounted.sigs.add(sig); }
+  };
   const totals = { in: 0, out: 0 };
   const touched = new Set();
 
@@ -286,6 +334,8 @@ async function rebuild(writeId, files, since) {
       cursor = page[page.length - 1].id;
 
       for (const s of page) {
+        if (isCondition && (shared.skip.has(s.id)
+          || shared.mercato.get(s.id)?.some(e => mercatoCounted.ids.has(e.id) || (e.sig && mercatoCounted.sigs.has(e.sig))))) continue;
         let raw;
         try { raw = JSON.parse(s.rawData || '{}'); } catch { continue; }
         const sign = s.recordType === 'return' ? -1 : 1;
@@ -321,9 +371,9 @@ async function rebuild(writeId, files, since) {
         // اللكوديشن يُحتسب كاملاً — لا مقارنة مع ميركاتو ولا مع الرفع اليدوي
         if (isMercato && !isCondition && orderNo) {
           const k = `${orderNo}|${normalizeItemKey(pharmacy)}|${normalizeItemKey(rawItem)}`;
-          if (manualCounted.has(k)) continue;
+          if (manualCounted.has(k)) { noteMercato(s); continue; }
           const dk = `${k}|${sign}|${+s.saleDate}`;
-          if (seenOrders.has(dk)) continue;
+          if (seenOrders.has(dk)) { noteMercato(s); continue; }
           seenOrders.add(dk);
         }
 
@@ -356,6 +406,7 @@ async function rebuild(writeId, files, since) {
           }),
         });
         touched.add(w.id);
+        if (isMercato && !isCondition) noteMercato(s);
       }
       if (page.length < 3000) break;
     }

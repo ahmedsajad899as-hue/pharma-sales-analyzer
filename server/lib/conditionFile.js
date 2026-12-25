@@ -406,6 +406,20 @@ export function pickTransitReps(matched, transit) {
   return tiers.find(t => t.length) || [];
 }
 
+/**
+ * لماذا بقي الترانزيت «بلا مندوب» — نص يُعرض للمراجِع في «الطلبيات المكررة».
+ * @param {{name:string, fits:boolean, place:boolean, item:boolean}[]} reps نتيجة كل شرط لكل مندوب
+ */
+export function transitNoRepReason(reps, { kind, placeName }) {
+  if (!placeName) return 'لم تُعرف منطقة الصيدلية ولا محافظتها';
+  const who = kind === 'pharmacy' ? 'مسوق' : 'مندوب علمي';
+  const type = kind === 'pharmacy' ? 'فارمسي' : 'علمي/تجاري';
+  const here = reps.filter(r => r.fits && r.place);
+  if (!here.length) return `الترانزيت مكتوب «${type}» في ملف المكتب، ولا يوجد ${who} تشمل مناطقه ${placeName}`;
+  const names = [...new Set(here.map(r => r.name))];
+  return `الايتم ليس ضمن ايتمات ${who} في ${placeName}: ${names.slice(0, 3).join('، ')}${names.length > 3 ? ` و${names.length - 3} غيرهم` : ''}`;
+}
+
 const HOW_LABEL = {
   note: 'من الملاحظة', survey: 'من السيرفي', sales: 'من سجل المبيعات',
   province: 'غير معروفة — احتُسبت للمحافظة', 'unknown-area': 'المكتوبة غير معروفة في السستم',
@@ -463,9 +477,13 @@ async function loadTransitConditionRows(fileId, { month, officeFileIds, lookupFi
     const reps = (t.areaNorm || t.provinceId)
       ? pickTransitReps(scopes.filter(r => fitsKind(r) && inPlace(r) && (!r.itemIds || r.itemIds.has(s.itemId))), t).map(r => repCoreName(r.name))
       : [];
+    const noRepReason = reps.length ? '' : transitNoRepReason(
+      scopes.map(r => ({ name: repCoreName(r.name), fits: fitsKind(r), place: inPlace(r) })),
+      { kind: t.kind, placeName: t.areaName || t.provinceName || '' });
     return {
       reps: [...new Set(reps)],
       row: {
+        ...(noRepReason ? { noRepReason } : {}),
         id:        s.id,
         date:      s.saleDate && new Date(s.saleDate) >= UNDATED_CUTOFF ? new Date(s.saleDate).toISOString().slice(0, 10) : '',
         invoice:   invoiceKey ? String(raw[invoiceKey] ?? '').trim() : '',

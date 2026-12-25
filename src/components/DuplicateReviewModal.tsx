@@ -7,15 +7,16 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
+import { useIsMobile } from '../hooks/useIsMobile';
 
 type Kind = 'transit' | 'mercato' | 'self';
 export type DupPair = { saleId: number; kind: Kind; otherId: number; sig?: string; readOnly?: boolean };
 type RepKind = 'sci' | 'marketer' | 'commercial' | 'leader' | 'marketer_leader' | 'none';
 type Line = { id: number; item: string; company: string; quantity: number; bonus: number; unitPrice: number; total: number };
-type Order = { source: string; date: string; invoice: string; pharmacy: string; area: string; province: string; warehouse: string; rep: string; reps?: { name: string; kind: RepKind | null }[]; deletable: boolean; currency: string | null };
+type Order = { source: string; date: string; invoice: string; pharmacy: string; area: string; province: string; warehouse: string; rep: string; reps?: { name: string; kind: RepKind | null }[]; deletable: boolean; currency: string | null; noRepReason?: string };
 type CaseLine = { a: Line; b: Line; level: string; reasons: string[]; keep: DupPair };
 type DupCase = { key: string; kind: Kind; level: 'duplicate' | 'possible'; reasons: string[]; a: Order; b: Order; lines: CaseLine[]; aRest: Line[]; bRest: Line[]; total: number };
-type Kept = { saleId: number; kind: Kind; otherId: number; at: string; by: string; date: string; pharmacy: string; item: string; quantity: number; source: string };
+type Kept = { saleId: number; kind: Kind; otherId: number; at: string; by: string; shared?: boolean; date: string; pharmacy: string; item: string; quantity: number; source: string };
 type Data = { cases: DupCase[]; kept: Kept[]; month: string; months: { ym: string; label: string }[]; canEdit: boolean };
 
 export type DupFile = { id: number; name: string; currency: string };
@@ -29,7 +30,9 @@ export async function fetchDuplicates(fileId: number, token: string | null, mont
   if (!res.ok) throw new Error(j.error || 'تعذّر جلب الطلبيات المكررة');
   return j.data;
 }
-export async function resolveDuplicates(fileId: number, token: string | null, action: 'delete' | 'keep' | 'undo', pairs: DupPair[]) {
+/** keep = طلبيتان مختلفتان؛ shared = طلبية واحدة تُحسب لكلا المندوبين وتخرج من الستوك مرة واحدة. */
+export type DupAction = 'delete' | 'keep' | 'shared' | 'undo';
+export async function resolveDuplicates(fileId: number, token: string | null, action: DupAction, pairs: DupPair[]) {
   const res = await fetch(`/api/files/${fileId}/duplicates/resolve`, {
     method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ action, pairs }),
   });
@@ -49,6 +52,9 @@ const REP_BADGE: Record<RepKind, [string, string, string]> = {
 const MUTED: CSSProperties = { color: '#94a3b8' };
 
 function RepNames({ o }: { o: Order }) {
+  if (o.noRepReason && o.reps?.every(r => r.kind === 'none')) {
+    return <><b>بلا مندوب</b><span style={{ display: 'block', fontSize: 11.5, color: '#92400e', marginTop: 3, lineHeight: 1.6 }}>السبب: {o.noRepReason}</span></>;
+  }
   const reps = o.reps ?? (o.rep ? [{ name: o.rep, kind: null }] : []);
   if (!reps.length) return <span style={MUTED}>غير مذكور</span>;
   return (
@@ -63,7 +69,15 @@ function RepNames({ o }: { o: Order }) {
 
 /** للمقارنة فقط: «صيدلية ركن العاصمة» = «ركن العاصمة». */
 const norm = (v: string) => v.replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/^\s*(صيدليه|مذخر)\s+/, '').replace(/\s+/g, ' ').trim();
-const place = (o: Order) => (o.province && norm(o.area) !== norm(o.province) ? [o.area, o.province].filter(Boolean).join(' — ') : o.area || o.province);
+const place = (o: Order) => {
+  const area = o.area.replace(/\s*\(المحافظة\)\s*$/, '');
+  return o.province && norm(area) !== norm(o.province) ? [area, o.province].filter(Boolean).join(' — ') : area || o.province;
+};
+/** «احسبها للمندوبين» معناها مندوبان مختلفان معروفان — المندوب نفسه لا تُحسب له الطلبية مرتين. */
+export const canShare = (repA?: string, repB?: string) => {
+  const a = norm(repA || ''), b = norm(repB || '');
+  return !!a && !!b && a !== b && a !== 'بلا مندوب' && b !== 'بلا مندوب';
+};
 const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(a, b) * 0.005;
 
 /** الطلبيتان في جدول واحد: المتشابه يُكتب مرة واحدة بالوسط، والمختلف يُظلَّل. */
@@ -162,6 +176,7 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
   const [busy, setBusy] = useState<string | null>(null);
   const [kind, setKind] = useState<Kind | 'all' | 'kept'>('all');
   const [doneMsg, setDoneMsg] = useState('');
+  const mobile = useIsMobile();
   // كل قرار يزيد الرقم: جلب بدأ قبله يحمل القائمة القديمة فيُهمَل.
   const seq = useRef(0);
   const timer = useRef<ReturnType<typeof setTimeout>>();
@@ -178,7 +193,7 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
   }, [file.id, token, month]);
   useEffect(() => { void load(true, false); return () => { seq.current++; clearTimeout(timer.current); }; }, [load]);
 
-  const run = async (id: string, action: 'delete' | 'keep' | 'undo', pairs: DupPair[], msg: string) => {
+  const run = async (id: string, action: DupAction, pairs: DupPair[], msg: string) => {
     seq.current++; clearTimeout(timer.current);
     setBusy(id); setError(''); setDoneMsg('');
     try {
@@ -188,7 +203,7 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
       setData(d => d && ({
         ...d,
         cases: action === 'undo' ? d.cases : d.cases
-          .map(c => ({ ...c, lines: c.lines.filter(l => !gone.has(l.a.id) && !gone.has(l.b.id) && !(action === 'keep' && pairs.some(p => same(p, l.keep)))) }))
+          .map(c => ({ ...c, lines: c.lines.filter(l => !gone.has(l.a.id) && !gone.has(l.b.id) && !((action === 'keep' || action === 'shared') && pairs.some(p => same(p, l.keep)))) }))
           .filter(c => c.lines.length > 0),
         kept: action === 'undo' ? d.kept.filter(k => !pairs.some(p => same(p, k))) : d.kept.filter(k => !gone.has(k.saleId)),
       }));
@@ -219,8 +234,12 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
   const canEdit = !!data?.canEdit;
 
   return createPortal(
-    <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,.5)', zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 12 }}>
-      <div onClick={e => e.stopPropagation()} dir="rtl" role="dialog" aria-label="الطلبيات المكررة" style={{ background: '#fff', borderRadius: 14, width: 'min(1080px, 100%)', maxHeight: '92vh', display: 'flex', flexDirection: 'column', padding: 16, boxShadow: '0 20px 50px rgba(0,0,0,.25)' }}>
+    <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,.5)', zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: mobile ? 0 : 12 }}>
+      <div onClick={e => e.stopPropagation()} dir="rtl" role="dialog" aria-label="الطلبيات المكررة" style={mobile
+        // الهاتف: ملء الشاشة، والعنوان والأزرار تتحرك مع التمرير فتبقى الشاشة كلها للطلبيات.
+        ? { background: '#fff', width: '100%', height: '100dvh', overflowY: 'auto', overscrollBehavior: 'contain', padding: 'calc(10px + env(safe-area-inset-top)) 8px calc(64px + env(safe-area-inset-bottom))' }
+        : { background: '#fff', borderRadius: 14, width: 'min(1080px, 100%)', maxHeight: '92vh', display: 'flex', flexDirection: 'column', padding: 16, boxShadow: '0 20px 50px rgba(0,0,0,.25)' }}>
+        {mobile && <button onClick={onClose} aria-label="إغلاق" style={{ position: 'fixed', zIndex: 1, insetInlineEnd: 12, bottom: 'calc(12px + env(safe-area-inset-bottom))', width: 42, height: 42, borderRadius: 999, border: 'none', background: 'rgba(15,23,42,.8)', color: '#fff', fontSize: 17, cursor: 'pointer', boxShadow: '0 3px 10px rgba(0,0,0,.3)' }}>✕</button>}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 10 }}>
           <h3 style={{ margin: 0, fontSize: 16, flex: '1 1 200px' }}>⚠️ الطلبيات المكررة والمشتبه بها {data && <span style={{ color: '#c2410c' }}>({counts.all})</span>}</h3>
           {files.length > 1 && (
@@ -233,7 +252,7 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
             <option value="all">كل الأشهر</option>
             {(data?.months ?? []).map(m => <option key={m.ym} value={m.ym}>{m.label}</option>)}
           </select>
-          <button onClick={onClose} aria-label="إغلاق" style={{ border: 'none', background: 'transparent', fontSize: 18, cursor: 'pointer' }}>✕</button>
+          {!mobile && <button onClick={onClose} aria-label="إغلاق" style={{ border: 'none', background: 'transparent', fontSize: 18, cursor: 'pointer' }}>✕</button>}
         </div>
         {data && (
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 10 }}>
@@ -246,13 +265,13 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
         )}
         {counts.all > 0 && kind !== 'kept' && (
           <p style={{ margin: '0 0 10px', fontSize: 12.5, color: '#475569', lineHeight: 1.7 }}>
-            كل بطاقة تعرض طلبيتين متشابهتين. امسح الزائدة، أو اختر «إبقاء الاثنتين» إذا كانتا طلبيتين مختلفتين. <span style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 4, padding: '0 6px' }}>الأصفر</span> = معلومة مختلفة بينهما.
+            كل بطاقة تعرض طلبيتين متشابهتين. اختر القرار من أسفل البطاقة. <span style={{ background: '#fffbeb', border: '1px solid #fde68a', borderRadius: 4, padding: '0 6px' }}>الأصفر</span> = معلومة مختلفة بينهما.
           </p>
         )}
         {error && <div style={{ color: 'var(--c-danger)', background: 'var(--c-danger-bg)', borderRadius: 8, padding: '7px 10px', fontSize: 12.5, marginBottom: 8 }}>{error}</div>}
         {doneMsg && !error && <div style={{ color: 'var(--c-success)', background: 'var(--c-success-bg)', borderRadius: 8, padding: '7px 10px', fontSize: 12.5, marginBottom: 8 }}>{doneMsg}</div>}
 
-        <div style={{ overflow: 'auto', flex: 1, minHeight: 0, background: kind === 'kept' ? undefined : '#eef2f7', borderRadius: 10, padding: kind === 'kept' ? 0 : 12 }}>
+        <div style={{ ...(mobile ? { zoom: 0.86 } : { overflow: 'auto', flex: 1, minHeight: 0 }), background: kind === 'kept' ? undefined : '#eef2f7', borderRadius: 10, padding: kind === 'kept' ? 0 : mobile ? 6 : 12 }}>
           {loading ? <div style={{ color: '#64748b', fontSize: 13, padding: 20, textAlign: 'center' }}>جاري فحص الطلبيات…</div>
             : !data ? null
             : kind === 'kept' ? (
@@ -263,7 +282,7 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
                     <div key={id} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', borderBottom: '1px solid #eef2f7', padding: '8px 4px', fontSize: 12.5 }}>
                       <span style={{ flex: '1 1 260px' }}>
                         <b>{k.pharmacy}</b> · {k.item} · الكمية {fmt(k.quantity)} · {k.date || 'بلا تاريخ'} · {k.source}
-                        <span style={{ display: 'block', color: '#94a3b8', fontSize: 11.5 }}>{KIND_LABEL[k.kind]}{k.by ? ` — أبقاها ${k.by}` : ''}{k.at ? ` في ${k.at.slice(0, 10)}` : ''}</span>
+                        <span style={{ display: 'block', color: '#94a3b8', fontSize: 11.5 }}><b style={{ color: k.shared ? '#1d4ed8' : '#15803d' }}>{k.shared ? 'مكررة، محسوبة للمندوبين (الستوك مرة واحدة)' : 'ليست مكررة (طلبيتان)'}</b> · {KIND_LABEL[k.kind]}{k.by ? ` — أبقاها ${k.by}` : ''}{k.at ? ` في ${k.at.slice(0, 10)}` : ''}</span>
                       </span>
                       {canEdit && <button disabled={!!busy} onClick={() => run(id, 'undo', [{ saleId: k.saleId, kind: k.kind, otherId: k.otherId }], '✓ أُلغي القرار — تعود للقائمة إن بقي الاشتباه')} style={{ ...BTN, padding: '4px 10px', border: '1px solid #cbd5e1', background: '#fff', color: '#334155' }}>↩ تراجع</button>}
                     </div>
@@ -283,9 +302,21 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
                   </header>
                   <CompareTable c={c} currency={file.currency} canEdit={canEdit} busy={!!busy} onDelete={side => removeSide(c, side)} />
                   {canEdit && (
-                    <div style={{ borderTop: '1px solid #eef2f7', padding: '10px 14px', textAlign: 'center' }}>
+                    <div style={{ borderTop: '1px solid #eef2f7', padding: '10px 14px', display: 'flex', flexWrap: 'wrap', gap: 10, justifyContent: 'center' }}>
+                      {canShare(c.a.rep, c.b.rep) && (
+                        <button disabled={!!busy} onClick={() => run(c.key, 'shared', c.lines.map(l => l.keep), '✓ حُفظ القرار: طلبية واحدة محسوبة للمندوبين، والستوك مرة واحدة')}
+                          style={{ ...BTN, whiteSpace: 'normal', flex: '1 1 260px', maxWidth: 400, border: '1px solid #93c5fd', background: '#eff6ff', color: '#1d4ed8', opacity: busy ? 0.6 : 1 }}>
+                          👥 مكررة — احسبها للمندوبين
+                          <span style={{ display: 'block', fontWeight: 500, fontSize: 11.5, marginTop: 2 }}>طلبية واحدة: تُحسب لكل مندوب، ومن الستوك مرة واحدة</span>
+                        </button>
+                      )}
                       <button disabled={!!busy} onClick={() => run(c.key, 'keep', c.lines.map(l => l.keep), '✓ حُفظ القرار: ليست مكررة، ولن تظهر هنا مرة أخرى')}
-                        style={{ ...BTN, whiteSpace: 'normal', border: '1px solid var(--c-success-border)', background: 'var(--c-success-bg)', color: 'var(--c-success)', opacity: busy ? 0.6 : 1 }}>✓ ليست مكررة — إبقاء الاثنتين</button>
+                        style={{ ...BTN, whiteSpace: 'normal', flex: '1 1 260px', maxWidth: 400, border: '1px solid var(--c-success-border)', background: 'var(--c-success-bg)', color: 'var(--c-success)', opacity: busy ? 0.6 : 1 }}>
+                        ✓ ليست مكررة — احسب الاثنتين
+                        <span style={{ display: 'block', fontWeight: 500, fontSize: 11.5, marginTop: 2 }}>{c.kind === 'transit' ? 'طلبيتان مختلفتان، تُحسب كل واحدة وحدها'
+                          : c.a.warehouse && c.b.warehouse ? 'طلبيتان مختلفتان: تُحسبان من الستوك مرتين'
+                          : 'طلبيتان مختلفتان. التي بلا مذخر لا تُخصم من الستوك حتى يُكتب مذخرها'}</span>
+                      </button>
                     </div>
                   )}
                 </section>

@@ -9,7 +9,7 @@
 
 import { Fragment, memo, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { AutoText, ComboCell, type ComboOpt } from './ComboCell';
-import DuplicateReviewModal, { resolveDuplicates, type DupPair } from './DuplicateReviewModal';
+import DuplicateReviewModal, { resolveDuplicates, canShare, type DupPair } from './DuplicateReviewModal';
 
 /** الطلبية المطابقة بأعمدة الجدول نفسها — تُعرض تحت الصف المشتبه للمقارنة. */
 type CompareLine = {
@@ -261,7 +261,7 @@ type RowActions = {
   del: (r: Row) => void;
   toggle: (id: number) => void;
   /** حسم اشتباه التكرار: مسح صف اللكوديشن saleId مقابل otherId، أو إبقاء الاثنين. */
-  resolve: (action: 'delete' | 'keep', pair: DupPair) => void;
+  resolve: (action: 'delete' | 'keep' | 'shared', pair: DupPair) => void;
   /** تركيز خانة («id:col») ← يُركَّب محرّرها؛ مغادرتها ← تعود نصّاً. */
   enter: (cellKey: string) => void;
   leave: (cellKey: string) => void;
@@ -427,6 +427,12 @@ const SheetRow = memo(function SheetRow({ r, cols, template, sheetRep, canEdit, 
                     </>
                   ) : (
                     <button style={redBtn} onClick={() => act.resolve('delete', k)}>🗑️ مسح المكرر ({(r.transit ? r.transitMatch?.source : r.source) || 'صف اللكوديشن'})</button>
+                  )}
+                  {canShare(r.rep, l?.rep) && (
+                    <button onClick={() => act.resolve('shared', k)} title="طلبية واحدة تُحسب لكلا المندوبين، وتخرج من ستوك المذخر مرة واحدة"
+                      style={{ border: '1px solid #93c5fd', background: '#eff6ff', color: '#1d4ed8', borderRadius: 7, padding: '4px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
+                      👥 مكررة — احسبها للمندوبين
+                    </button>
                   )}
                   <button onClick={() => act.resolve('keep', k)}
                     style={{ border: '1px solid var(--c-success-border)', background: 'var(--c-success-bg)', color: 'var(--c-success)', borderRadius: 7, padding: '4px 12px', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>
@@ -787,7 +793,7 @@ ${row.item} — ${row.pharmacy || ''}`)) return;
     } catch (e: any) { setError(e.message); }
   };
 
-  const resolvePair = async (action: 'delete' | 'keep', pair: DupPair) => {
+  const resolvePair = async (action: 'delete' | 'keep' | 'shared', pair: DupPair) => {
     if (action === 'delete' && !window.confirm('مسح الصف المكرر نهائياً؟ تبقى الطلبية المقابلة وحدها.')) return;
     setError('');
     try {

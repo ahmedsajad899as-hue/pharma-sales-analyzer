@@ -2781,7 +2781,7 @@ app.post('/api/files/:id/duplicates/resolve', requireAuth, async (req, res) => {
     const { action, pairs } = req.body || {};
     let data;
     if (action === 'delete') data = await deleteDuplicateRows({ fileId, pairs, user: req.user });
-    else if (action === 'keep' || action === 'undo') data = await setDuplicateKeep({ fileId, pairs, user: req.user, keep: action === 'keep' });
+    else if (['keep', 'shared', 'undo'].includes(action)) data = await setDuplicateKeep({ fileId, pairs, user: req.user, keep: action !== 'undo', shared: action === 'shared' });
     else return res.status(400).json({ error: 'إجراء غير معروف' });
     res.json({ success: true, data });
   } catch (err) { res.status(err.status || err.statusCode || 500).json({ error: err.message }); }
