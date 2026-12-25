@@ -1,5 +1,6 @@
 import bcrypt from 'bcryptjs';
 import prisma from '../../lib/prisma.js';
+import { loginNameForRename } from '../../lib/loginName.js';
 import { recordRepRename, setUserSalesStart, syncRepRecordName } from '../../lib/repPeriods.js';
 import { encryptPassword, decryptPassword } from '../../lib/passwordCrypto.js';
 import { normalizeAreaName, normalizeItemKey } from '../../lib/itemResolver.js';
@@ -398,6 +399,13 @@ export async function updateUser(req, res) {
     const beforeName = displayName !== undefined
       ? await prisma.user.findUnique({ where: { id }, select: { displayName: true, username: true } })
       : null;
+    // اسم الدخول يتبع الاسم الظاهر، إلا إن كتب السوبر أدمن اسم دخول آخر بنفسه في نفس الحفظ.
+    const newShown = String(displayName ?? '').trim();
+    if (beforeName && newShown && newShown !== (beforeName.displayName || beforeName.username)
+      && (data.username === undefined || data.username === beforeName.username)) {
+      const login = await loginNameForRename(id, newShown, beforeName.username);
+      if (login) data.username = login;
+    }
     let user = await prisma.user.update({ where: { id }, data, select: userSelect });
 
     // تغيّر الدور إلى/داخل الأدوار المكتبية، أو تغيّر المكتب نفسه لمستخدم مكتبي
@@ -418,6 +426,7 @@ export async function updateUser(req, res) {
       const newName = displayName || user.username;
       if (oldName && oldName !== newName) {
         await recordRepRename({ userId: id, oldName, newName, mode: req.body.renameMode, effectiveFrom: req.body.renameFrom, actorId: req.user?.id ?? null });
+        user = await prisma.user.findUnique({ where: { id }, select: userSelect }); // هوية دوفايد/ميركاتو قد تُفرَّغ
       }
     }
     if (req.body.salesFrom !== undefined) {

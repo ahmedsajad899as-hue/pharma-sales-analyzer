@@ -1,4 +1,5 @@
 import prisma from '../../lib/prisma.js';
+import { loginNameForRename } from '../../lib/loginName.js';
 import { recordRepRename, setUserSalesStart, syncRepRecordName } from '../../lib/repPeriods.js';
 import { normalizeAreaName } from '../../lib/itemResolver.js';
 import { provinceMemberUserIds, provinceIdsByMember, provinceLeaderIds } from '../../lib/provinceScope.js';
@@ -10,7 +11,7 @@ import { syncOfficeScopedCompanies } from '../../lib/officeScope.js';
 import { loadSeatManagers } from '../../lib/provinceSeats.js';
 import { PHARMACY_KIND } from '../../lib/pharmacyRep.js';
 import { managesProvinceMarketersPosition } from '../../lib/marketersManagerScope.js';
-import { pickExternalIdentity, applyExternalIdentity } from '../../lib/externalRepIdentity.js';
+import { pickExternalIdentity, applyExternalIdentity, dofiedIdConflict } from '../../lib/externalRepIdentity.js';
 import { repTeamCompany } from '../province-teams/province-teams.rules.js';
 
 /** أدوار تشرف على شركات مكتبها كلها (رئيسية وثانوية بالتساوي)، لا على شركتها الرئيسية فقط. */
@@ -679,7 +680,13 @@ export async function updateMember(req, res, next) {
       const name = String(displayName ?? '').replace(/\s+/g, ' ').trim();
       if (!name) return res.status(400).json({ error: 'الاسم لا يمكن أن يكون فارغاً.' });
       if (name.length > 120) return res.status(400).json({ error: 'الاسم طويل جداً.' });
-      if (name !== (before.displayName ?? '')) data.displayName = name;
+      if (name !== (before.displayName ?? '')) {
+        data.displayName = name;
+        if (name !== (before.displayName || before.username)) {
+          const login = await loginNameForRename(targetUserId, name, before.username); // اسم الدخول يتبع الاسم
+          if (login) data.username = login;
+        }
+      }
     }
     if (isActive !== undefined && Boolean(isActive) !== before.isActive) data.isActive = Boolean(isActive);
     // بداية احتساب المبيعات ('' تلقائي | 'all' | YYYY-MM-DD) — lib/repPeriods.js
@@ -696,14 +703,21 @@ export async function updateMember(req, res, next) {
       if (!(await canLinkRepIdentity(req.user, targetUserId))) {
         return res.status(403).json({ error: 'ربط دوفايد وميركاتو لموظفي المكتب ولمدير المندوب أو التيم ليدر الخاص به.' });
       }
-      try { await applyExternalIdentity(targetUserId, externalIdentity); }
-      catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
+      if (externalIdentity.dofiedRepId) {
+        const msg = await dofiedIdConflict(externalIdentity.dofiedRepId, targetUserId);
+        if (msg) return res.status(409).json({ error: msg });
+      }
+      // مع تغيير الاسم تُطبَّق بعد recordRepRename (أدناه): فصل روابط المندوب السابق كان سيشملها.
+      if (data.displayName === undefined) {
+        try { await applyExternalIdentity(targetUserId, externalIdentity); }
+        catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
+      }
       if (!Object.keys(data).length && req.body?.requestDelete !== true) return res.json({ success: true, data: before });
     }
     const deleteRequested = req.body?.requestDelete === true && (data.isActive === false || (data.isActive === undefined && !before.isActive));
     if (!Object.keys(data).length && !deleteRequested) return res.json({ success: true, data: before });
 
-    const user = Object.keys(data).length
+    let user = Object.keys(data).length
       ? await prisma.user.update({
           where: { id: targetUserId }, data,
           select: { id: true, username: true, displayName: true, isActive: true },
@@ -717,6 +731,14 @@ export async function updateMember(req, res, next) {
         userId: targetUserId, oldName: before.displayName || before.username, newName: data.displayName,
         mode: req.body?.renameMode, effectiveFrom: req.body?.renameFrom, actorId: req.user.id,
       });
+      if (Object.keys(externalIdentity).length) {
+        try { await applyExternalIdentity(targetUserId, externalIdentity); }
+        catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
+      }
+      user = await prisma.user.findUnique({
+        where: { id: targetUserId },
+        select: { id: true, username: true, displayName: true, isActive: true, dofiedRepId: true, dofiedName: true, mercatoName: true },
+      });
     }
 
     try {
@@ -727,7 +749,7 @@ export async function updateMember(req, res, next) {
           module: 'company-members',
           details: JSON.stringify({
             targetUserId,
-            ...(data.displayName !== undefined ? { oldName: before.displayName || before.username, newName: data.displayName, renameMode: rename?.mode, renameFrom: rename?.effectiveFrom } : {}),
+            ...(data.displayName !== undefined ? { oldName: before.displayName || before.username, newName: data.displayName, renameMode: rename?.mode, renameFrom: rename?.effectiveFrom, ...(data.username ? { oldUsername: before.username, newUsername: data.username } : {}) } : {}),
             ...(data.isActive !== undefined ? { isActive: data.isActive } : {}),
             ...(deleteRequested ? { deleteRequested: true, targetName: before.displayName || before.username } : {}),
           }),

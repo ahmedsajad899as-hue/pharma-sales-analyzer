@@ -2,8 +2,9 @@
 import assert from 'node:assert/strict';
 import {
   effectiveStart, nameForRange, historyNameWindows, clampQueryStart,
-  baghdadDayStart, parseBaghdadDate, baghdadYmd, ALL_SALES,
+  baghdadDayStart, parseBaghdadDate, baghdadYmd, ALL_SALES, renameModeFor,
 } from '../server/lib/repPeriods.js';
+import { firstFreeLoginName } from '../server/lib/loginName.js';
 
 let n = 0;
 const t = (name, fn) => { fn(); n++; console.log('✓', name); };
@@ -97,6 +98,20 @@ t('نوافذ مطابقة الأسماء السابقة', () => {
   assert.equal(w[2].from.getTime(), parseBaghdadDate('2026-09-01').getTime());
   assert.equal(w[2].to.getTime(), parseBaghdadDate('2026-11-01').getTime());
 });
+
+t('نوع تغيير الاسم: الصريح يغلب، وغير المحدد يُستنتج من التشابه', () => {
+  assert.equal(renameModeFor('same', 'زيد فراس', 'علي حيدر'), 'same');
+  assert.equal(renameModeFor(undefined, 'زيد فراس', 'علي حيدر'), 'new');
+  assert.equal(renameModeFor(undefined, 'حسن عباس', 'وسام شعلان'), 'new');
+  assert.equal(renameModeFor(undefined, 'زيد فراس', 'زيد فراس ناجي'), 'same');
+  assert.equal(renameModeFor(undefined, 'محمد', 'محمد كاظم'), 'same');
+});
+
+const taken = new Set(['علي حيدر', 'علي حيدر 2']);
+assert.equal(await firstFreeLoginName('  علي   حيدر ', async x => taken.has(x)), 'علي حيدر 3');
+assert.equal(await firstFreeLoginName('مريم', async x => taken.has(x)), 'مريم');
+assert.equal(await firstFreeLoginName('  ', async () => false), null);
+n++; console.log('✓ اسم الدخول: نفس الاسم، ورقم إن كان محجوزاً');
 
 console.log(`\n${n} اختبار ناجح`);
 process.exit(0);

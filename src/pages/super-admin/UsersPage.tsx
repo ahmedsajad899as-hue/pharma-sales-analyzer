@@ -593,6 +593,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
       }
       if (warn) alert(`تم إنشاء المستخدم، لكن: ${warn}`);
     }
+    if (isEdit && d.data?.username && d.data.username !== form.username) alert(`تم الحفظ. اسم الدخول صار «${d.data.username}» وكلمة المرور لم تتغيّر.`);
     setSaving(false); setForm(null); load(true);
     if (isEdit && detail?.id === form.id) loadDetail(form.id, { keepTab: true });
   };

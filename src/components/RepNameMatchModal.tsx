@@ -25,6 +25,8 @@ interface Entry {
   reason?: Reason;
   holders?: Holder[];
   suggestions?: Suggestion[];
+  /** مندوب سابق — لا يُسأل عنه: حسابه معطّل/محذوف أو استلمه مندوب آخر */
+  former?: { name: string; kind: 'disabled' | 'deleted' | 'renamed'; heir: string | null };
 }
 interface UnlinkedRep { id: number; name: string; company?: string | null; group?: string | null; section?: string | null; roleLabel?: string | null; candidates: { raw: string; key: string; score: number; holder: string | null }[] }
 interface FileName { raw: string; key: string; rows: number; holder: string | null }
@@ -194,6 +196,11 @@ const REASON: Record<Reason, (e: Entry) => string> = {
   different: e => `منسوب الآن لـ«${e.holders?.[0]?.name}» والاسمان مختلفان تماماً`,
   ignored:   () => 'مُتجاهَل سابقاً، بينما يوجد حساب بهذا الاسم',
 };
+const FORMER: Record<NonNullable<Entry['former']>['kind'], (heir: string | null) => string> = {
+  disabled: () => 'مندوب سابق — حسابه معطّل',
+  deleted:  () => 'مندوب سابق — بلا حساب',
+  renamed:  heir => `مندوب سابق — استلم حسابه ${heir ?? 'مندوب آخر'}`,
+};
 type Tab = 'todo' | 'reps' | 'all';
 interface Toast { text: string; undo?: () => void; bad?: boolean }
 
@@ -259,7 +266,7 @@ export default function RepNameMatchModal({ token, fileIds, onClose, onSaved }: 
   const linkedBy = useMemo(() => {
     const m = new Map<number, string[]>();
     const add = (id: number, raw: string) => { const l = m.get(id); if (l) l.push(raw); else m.set(id, [raw]); };
-    for (const e of resolved) if (e.rep) add(e.rep.id, e.raw);
+    for (const e of resolved) if (e.rep && !e.former) add(e.rep.id, e.raw);
     for (const e of suspicious) for (const h of e.holders ?? []) add(h.id, e.raw);
     return m;
   }, [resolved, suspicious]);
@@ -269,6 +276,7 @@ export default function RepNameMatchModal({ token, fileIds, onClose, onSaved }: 
     const s = suspicious.find(e => e.key === key);
     if (s) return s.reason === 'ignored' ? null : s.holders?.length === 1 ? s.holders[0].id : undefined;
     const r = resolved.find(e => e.key === key);
+    if (r?.former && !r.rep) return undefined;
     return r?.status === 'linked' ? (r.rep?.id ?? null) : undefined;
   };
 
@@ -327,7 +335,7 @@ export default function RepNameMatchModal({ token, fileIds, onClose, onSaved }: 
           {!inTodo && (
             <>
               <span style={{ color: '#cbd5e1' }}>←</span>
-              <span style={{ fontSize: 13, color: e.rep ? '#166534' : '#94a3b8' }}>{e.rep ? e.rep.name : 'مُتجاهَل'}</span>
+              <span style={{ fontSize: 13, color: e.rep && !e.former ? '#166534' : '#94a3b8' }}>{e.former ? FORMER[e.former.kind](e.former.heir) : e.rep ? e.rep.name : 'مُتجاهَل'}</span>
               <span style={{ marginInlineStart: 'auto', fontSize: 11, color: '#94a3b8' }}>
                 {e.status === 'exact' ? 'تطابق تام' : e.by ? `أكّده ${e.by}` : ''}
               </span>

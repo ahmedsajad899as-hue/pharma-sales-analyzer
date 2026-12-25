@@ -15,8 +15,9 @@
 //    «نفس المندوب» (تصحيح اسم) يحفظ الاسم القديم رابطَ اسم (SciRepNameLink) لكل الفترات.
 
 import prisma from './prisma.js';
-import { normalizeRepName } from './repNameMatch.js';
+import { normalizeRepName, isNamePrefixOf } from './repNameMatch.js';
 import { versionMemo } from './versionMemo.js';
+import { looseNameScore } from './repNameAudit.js';
 
 const DAY = 86400000;
 const BAGHDAD_OFFSET = 3 * 3600000; // العراق UTC+3 بلا توقيت صيفي
@@ -177,10 +178,21 @@ export async function syncRepRecordName(userId, name) {
 }
 
 /**
+ * نوع تغيير الاسم حين لا يحدده المستخدم: اسمان لا يشبه أحدهما الآخر = شخص آخر استلم الحساب،
+ * فتُفصل روابط الاسم القديم (طلب 2026-12-25). اختيار المستخدم الصريح يغلب دائماً.
+ */
+export function renameModeFor(mode, oldName, newName) {
+  if (mode === 'new' || mode === 'same') return mode;
+  return looseNameScore(oldName, newName) >= 0.6 || isNamePrefixOf(oldName, newName) || isNamePrefixOf(newName, oldName) ? 'same' : 'new';
+}
+
+/**
  * يسجّل تغيير اسم حساب مندوب.
  * mode 'same': نفس الشخص — الاسم القديم يصير اسماً بديلاً له في الملفات (كل الفترات).
  * mode 'new' : مندوب جديد استلم الحساب من effectiveFrom — الاسم القديم وأسماؤه البديلة
- *              تُحفظ في التاريخ حتى ذلك اليوم ولا تُطابَق بعده.
+ *              تُحفظ في التاريخ حتى ذلك اليوم ولا تُطابَق بعده. وتُفرَّغ هوية دوفايد/ميركاتو من
+ *              الحساب (هي للشخص السابق) فيُبحث عن ربط يناسب الاسم الجديد.
+ * يُستدعى قبل applyExternalIdentity: ما يكتبه المستخدم للمندوب الجديد في نفس الحفظ لا يُمسح.
  * @returns {Promise<{mode:string, effectiveFrom:string|null, repIds:number[]}>}
  */
 export async function recordRepRename({ userId, oldName, newName, mode, effectiveFrom, actorId = null }) {
@@ -188,6 +200,7 @@ export async function recordRepRename({ userId, oldName, newName, mode, effectiv
   const newKey = normalizeRepName(newName ?? '');
   const repIds = await repIdsOfUser(userId);
   if (!repIds.length || !oldKey || oldKey === newKey) return { mode: 'same', effectiveFrom: null, repIds };
+  mode = renameModeFor(mode, oldName, newName);
 
   if (mode !== 'new') {
     for (const repId of repIds) {
@@ -214,6 +227,7 @@ export async function recordRepRename({ userId, oldName, newName, mode, effectiv
       prisma.sciRepNameLink.deleteMany({ where: { id: { in: links.map(l => l.id) } } }),
     ]);
   }
+  await prisma.user.update({ where: { id: userId }, data: { dofiedRepId: null, dofiedName: null, mercatoName: null } });
   return { mode: 'new', effectiveFrom: baghdadYmd(endsAt), repIds };
 }
 

@@ -601,9 +601,10 @@ export default function UsersPage() {
       if (!r.ok) throw new Error(j.error || 'فشل حفظ الحساب');
       setCompanyMembers(prev => prev.map(m =>
         m.id === accountMember.id
-          ? { ...m, displayName: j.data?.displayName ?? name, isActive: j.data?.isActive ?? accActive, ...(canEditExternal ? { dofiedRepId: accExt.dofiedRepId || null, dofiedName: accExt.dofiedName?.trim() || null, mercatoName: accExt.mercatoName?.trim() || null } : {}) }
+          ? { ...m, displayName: j.data?.displayName ?? name, isActive: j.data?.isActive ?? accActive, username: j.data?.username ?? m.username, ...(j.data?.dofiedName !== undefined ? { dofiedRepId: j.data.dofiedRepId, dofiedName: j.data.dofiedName, mercatoName: j.data.mercatoName } : canEditExternal ? { dofiedRepId: accExt.dofiedRepId || null, dofiedName: accExt.dofiedName?.trim() || null, mercatoName: accExt.mercatoName?.trim() || null } : {}) }
           : m
       ));
+      if (j.data?.username && j.data.username !== accountMember.username) alert(`تم الحفظ. اسم الدخول صار «${j.data.username}» وكلمة المرور لم تتغيّر.`);
       setAccountMember(null);
     } catch (err: any) { alert(err.message || 'فشل حفظ الحساب'); }
     finally { setAccSaving(false); }

@@ -62,6 +62,36 @@ const sameName = (raw, acc) => [acc.name, acc.recordName].some(n => n && (normal
 const sameAccountName = (raw, acc) => repCoreKey(acc.name) === repCoreKey(raw) || repTightKey(acc.name) === repTightKey(raw);
 
 /**
+ * أسماء مندوبين سابقين (طلب 2026-12-25): حسابه معطَّل أو محذوف، أو استلم حسابه مندوب آخر — لا يُسأل
+ * عن ربطها. الروابط القديمة لا تُحذف: تقارير أشهره السابقة وفريقه تُحسب منها.
+ * يُستثنى الاسم الذي يشبه حساباً فعّالاً (عاد بحساب جديد أو شخص آخر بنفس الاسم) ← يبقى السؤال.
+ * @param {object} p
+ * @param {{raw:string,key:string}[]} p.names
+ * @param {{name:string,isRep?:boolean}[]} p.accounts الحسابات الفعّالة
+ * @param {{fromKey:string,scientificRepId:number|null,repName?:string|null,repActive?:boolean}[]} p.links
+ *        repActive = للسجل حساب فعّال في أي مكان
+ * @param {{name:string,kind:'disabled'|'deleted'|'renamed',heir?:string|null}[]} p.formers
+ * @returns {Map<string,{name:string,kind:string,heir:string|null}>}
+ */
+export function findFormerNames({ names, accounts, links, formers }) {
+  const reps = accounts.filter(a => a.isRep);
+  const words = s => nameTokens(repCoreKey(s)).length;
+  const current = raw => reps.some(a => sameAccountName(raw, a) || isNamePrefixOf(raw, a.name) || (words(a.name) > 1 && isNamePrefixOf(a.name, raw)));
+  const out = new Map();
+  for (const n of names) {
+    if (current(n.raw)) continue;
+    const L = links.filter(l => l.fromKey === n.key && l.scientificRepId != null);
+    if (L.some(l => l.repActive)) continue; // منسوب لحساب فعّال
+    let f = formers.find(x => sameAccountName(n.raw, x))
+      ?? formers.find(x => x.kind !== 'deleted' && words(x.name) > 1 && isNamePrefixOf(x.name, n.raw));
+    if (!f && L.length) f = { name: L[0].repName ?? n.raw, kind: 'disabled' };
+    if (!f || current(f.name)) continue;
+    out.set(n.key, { name: f.name, kind: f.kind, heir: f.heir ?? null });
+  }
+  return out;
+}
+
+/**
  * @param {object} p
  * @param {{raw:string,key:string}[]} p.names أسماء الملف
  * @param {{id:number,name:string,recordName?:string|null,company?:string|null,isRep?:boolean}[]} p.accounts

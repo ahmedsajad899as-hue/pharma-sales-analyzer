@@ -1,5 +1,5 @@
 // اختبار تدقيق ربط أسماء ميركاتو (server/lib/repNameAudit.js) — node scripts/test-rep-name-audit.mjs
-import { auditRepNames, looseNameScore } from '../server/lib/repNameAudit.js';
+import { auditRepNames, findFormerNames, looseNameScore } from '../server/lib/repNameAudit.js';
 import { normalizeRepName as k } from '../server/lib/repNameMatch.js';
 
 let failed = 0;
@@ -30,5 +30,14 @@ check('علي/عمر لا تُعدّ خطأ إملائياً', looseNameScore('�
 check('عمر عامر يُقترح لعمرو عامر', looseNameScore('عمرو عامر', 'عمر عامر') >= 0.4, true);
 check('احمد حسن ≠ احمد حسين', looseNameScore('احمد حسن', 'احمد حسين'), 0);
 check('محمد علي ≠ احمد علي', looseNameScore('محمد علي', 'احمد علي'), 0);
+const fm = (names, accounts, links, formers) => [...findFormerNames({ names: names.map(raw => ({ raw, key: k(raw) })), accounts, links, formers })].map(([key, f]) => `${key}:${f.kind}`);
+check('حساب معطّل مربوط ← سابق', fm(['جعفر نزار هاشم'], [acc(1, 'علي كريم')], [link('جعفر نزار هاشم', 9, { repName: 'جعفر نزار' })], []), ['جعفر نزار هاشم:disabled']);
+check('معطّل بلا رابط، بالاسم أو ببدايته', fm(['هشام سيد صدام', 'علي مهند محروس'], [], [], [{ name: 'هشام سيد صدام', kind: 'disabled' }, { name: 'علي مهند', kind: 'disabled' }]).length, 2);
+check('استلم حسابه غيره', fm(['زيد فراس ناجي'], [acc(1, 'علي حيدر')], [], [{ name: 'زيد فراس', kind: 'renamed', heir: 'علي حيدر' }]), ['زيد فراس ناجي:renamed']);
+check('عاد بحساب فعّال ← يُسأل', fm(['جعفر نزار هاشم'], [acc(1, 'جعفر نزار')], [link('جعفر نزار هاشم', 9, { repName: 'جعفر نزار' })], [{ name: 'جعفر نزار', kind: 'disabled' }]), []);
+check('مربوط بحساب فعّال في مكتب آخر ← يُسأل', fm(['جعفر نزار'], [], [link('جعفر نزار', 9, { repActive: true })], [{ name: 'جعفر نزار', kind: 'disabled' }]), []);
+check('اسم جديد غير معروف ← يُسأل', fm(['مصطفى علاء'], [acc(1, 'مصطفى')], [], [{ name: 'مصطفى', kind: 'disabled' }]), []);
+check('اسم الأب ≠ بداية الاسم', fm(['حسن فليح كريم'], [], [], [{ name: 'حسن كريم', kind: 'disabled' }]), []);
+check('مجهول + حساب فعّال باسم أول فقط لا يمنع السابق', fm(['محمد حامد عباس'], [acc(1, 'محمد')], [], [{ name: 'محمد حامد', kind: 'disabled' }]).length, 1);
 console.log(failed ? `\n❌ ${failed} فشلت` : '\n✅ كل الحالات نجحت');
 process.exit(failed ? 1 : 0);

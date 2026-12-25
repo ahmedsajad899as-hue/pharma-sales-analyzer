@@ -1202,7 +1202,7 @@ export async function getSciRepEffectiveItems(id, viewerId = null) {
 // يستوردونها من هذه الخدمة.
 export { normalizeRepName, repNameScore, repCoreName } from '../../lib/repNameMatch.js';
 import { normalizeRepName, buildRepIndex, matchRepName, repCoreKey, repTightKey, repCoreName, repNameScore } from '../../lib/repNameMatch.js';
-import { auditRepNames } from '../../lib/repNameAudit.js';
+import { auditRepNames, findFormerNames } from '../../lib/repNameAudit.js';
 import { buildProvinceLookup, provinceFromText, matchProvinceName, extractRawColumnValue, PROVINCE_COLUMN_ALIASES } from '../../lib/provinces.js';
 
 /** لا مسوّق نشط آخر بنفس نواة الاسم — شرط مطابقة النواة في ملف المسوقين. */
@@ -1394,7 +1394,20 @@ export async function checkMercatoRepNames({ fileIds = null, user = null, canRes
   });
 
   const audit = await auditOfficeRepNames({ user, names, pickerReps });
-  const asked = new Set([...classified.pending.map(e => e.key), ...audit.suspicious.map(e => e.key)]);
+  // مندوبون سابقون (حساب معطّل/محذوف أو استلمه غيره): لا يُسأل عنهم — يظهرون في «كل الأسماء» وحدها.
+  // المتجاهَل المحفوظ يبقى كما هو؛ و«متجاهَل» المشكوك فيه يعني وجود حساب فعّال بالاسم فلا يدخل هنا.
+  const former = audit.formers;
+  const formerEntries = [
+    ...classified.pending, ...audit.suspicious, ...unrelated.filter(u => !audit.holders.get(u.key)?.length),
+  ].filter((e, i, all) => former.has(e.key) && all.findIndex(x => x.key === e.key) === i).map(e => {
+    const h = audit.holders.get(e.key)?.[0];
+    return { raw: e.raw, key: e.key, status: 'linked', rep: h ? { id: h.id, name: h.name } : null, by: null, suggestions: [], former: former.get(e.key) };
+  });
+  const formerKeys = new Set(formerEntries.map(e => e.key));
+  classified.pending = classified.pending.filter(e => !formerKeys.has(e.key));
+  classified.resolved = classified.resolved.filter(e => !formerKeys.has(e.key));
+  audit.suspicious = audit.suspicious.filter(e => !formerKeys.has(e.key));
+  const asked = new Set([...classified.pending.map(e => e.key), ...audit.suspicious.map(e => e.key), ...formerKeys]);
   const suspicious = audit.suspicious.filter(s => !classified.pending.some(e => e.key === s.key));
   const nameOfRep = new Map(pickerReps.map(r => [r.id, r.name]));
   const holderOf = key => audit.holders.get(key)?.[0] ?? null;
@@ -1408,6 +1421,7 @@ export async function checkMercatoRepNames({ fileIds = null, user = null, canRes
     unrelated: unrelated.filter(u => !asked.has(u.key) && !holderOf(u.key))
       .map(u => withRows(u.suggestions.length ? u : { ...u, suggestions: audit.suggest(u.raw) })).sort((a, b) => b.rows - a.rows),
     resolved: [
+      ...formerEntries,
       ...classified.resolved.filter(e => !asked.has(e.key))
         // الاسم الحالي للحساب لا اسم سجلّه (قد يكون قديماً)
         .map(e => (e.rep ? { ...e, rep: { ...e.rep, name: nameOfRep.get(e.rep.id) ?? e.rep.name } } : e)),
@@ -1432,27 +1446,51 @@ async function repLinkScopeIds(userId) {
 
 /** تدقيق الربط الفعلي لأسماء الملف على حسابات المكتب — lib/repNameAudit.js. */
 async function auditOfficeRepNames({ user, names, pickerReps }) {
-  const empty = { holders: new Map(), suspicious: [], unlinked: [], suggest: () => [] };
+  const empty = { holders: new Map(), suspicious: [], unlinked: [], suggest: () => [], formers: new Map() };
   if (!user?.id || !COMPANY_SCOPED_ROLES.has(user.role) || names.length === 0) return empty;
   const repIds = pickerReps.map(r => r.id).filter(id => id > 0);
   const scopeIds = await repLinkScopeIds(user.id);
-  const [records, links] = await Promise.all([
+  const [records, links, formers] = await Promise.all([
     prisma.scientificRepresentative.findMany({ where: { id: { in: repIds } }, select: { id: true, name: true } }),
     prisma.sciRepNameLink.findMany({
       where: { fromKey: { in: names.map(n => n.key) }, OR: [{ userId: { in: scopeIds } }, { scientificRepId: { in: repIds } }] },
-      select: { fromKey: true, scientificRepId: true, confirmedAt: true, scientificRep: { select: { name: true } } },
+      select: { fromKey: true, scientificRepId: true, confirmedAt: true, scientificRep: { select: { name: true, linkedUsers: { where: { isActive: true }, select: { id: true }, take: 1 } } } },
     }),
+    loadFormerReps(scopeIds),
   ]);
   const recordName = new Map(records.map(r => [r.id, r.name]));
   // حسابات فعّالة فقط: سجل قديم بلا حساب ليس صاحباً صالحاً (section «حسابات أخرى» بلا userId)
-  return auditRepNames({
+  const input = {
     names,
     accounts: pickerReps.filter(r => r.id > 0 && r.role).map(r => ({
       id: r.id, name: r.name, recordName: recordName.get(r.id) ?? r.name, company: r.company, isRep: r.role === 'scientific_rep' || r.role === 'team_leader',
       section: r.section, group: r.group, roleLabel: r.roleLabel,
     })),
-    links: links.map(l => ({ fromKey: l.fromKey, scientificRepId: l.scientificRepId, confirmed: !!l.confirmedAt, repName: l.scientificRep?.name ?? null })),
-  });
+    links: links.map(l => ({ fromKey: l.fromKey, scientificRepId: l.scientificRepId, confirmed: !!l.confirmedAt, repName: l.scientificRep?.name ?? null, repActive: !!l.scientificRep?.linkedUsers?.length })),
+  };
+  return { ...auditRepNames(input), formers: findFormerNames({ ...input, formers }) };
+}
+
+/** المندوبون السابقون في نطاق المكتب: حسابات معطّلة، سجلات بلا حساب، وأسماء من سبق صاحب الحساب الحالي. */
+async function loadFormerReps(scopeIds) {
+  const [disabled, orphans, history] = await Promise.all([
+    prisma.user.findMany({
+      where: { id: { in: scopeIds }, isActive: false, OR: [{ linkedRepId: { not: null } }, { role: { in: [...REP_ACCOUNT_ROLES] } }] },
+      select: { displayName: true, username: true, linkedRep: { select: { name: true, linkedUsers: { where: { isActive: true }, select: { id: true }, take: 1 } } } },
+    }),
+    prisma.scientificRepresentative.findMany({
+      where: { linkedUsers: { none: {} }, OR: [{ userId: null }, { userId: { in: scopeIds } }] }, select: { name: true },
+    }),
+    prisma.sciRepNameHistory.findMany({
+      where: { scientificRep: { linkedUsers: { some: { id: { in: scopeIds } } } } },
+      select: { name: true, scientificRep: { select: { name: true } } },
+    }),
+  ]);
+  return [
+    ...history.map(h => ({ name: h.name, kind: 'renamed', heir: h.scientificRep.name })),
+    ...disabled.flatMap(u => [...new Set([u.displayName || u.username, u.linkedRep?.linkedUsers.length ? null : u.linkedRep?.name].filter(Boolean))].map(name => ({ name, kind: 'disabled' }))),
+    ...orphans.map(r => ({ name: r.name, kind: 'deleted' })),
+  ];
 }
 
 /**
