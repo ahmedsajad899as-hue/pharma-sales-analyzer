@@ -593,9 +593,10 @@ export function filterSheetsByProvince(sheets, scope) {
  * (وإلا شركة تعيينه في فرق المحافظات)، وقسم المسوق بـrepSideOf. ويُعلَّم كل صف بفريق
  * ايتمه (مالك الايتم بقاعدة التحليل الشامل — «الشركة» = التيم) لفلترة شيت «كل مبيعات
  * الشركة» بنفس معنى الشركة. يعدّل sheets/rows في مكانها.
+ * @returns {Promise<Record<string,string>>} نوع كل مندوب بالاسم (repKindOf) — لنافذة «الطلبيات المكررة».
  */
 export async function attachConditionTeams(sheets, officeId) {
-  if (officeId == null || !sheets.length) return;
+  if (officeId == null || !sheets.length) return {};
   const [users, provRows, owners, provinceMarketers] = await Promise.all([
     prisma.user.findMany({
       where: { officeId, isActive: true, role: { in: ['scientific_rep', 'team_leader', 'commercial_rep'] } },
@@ -629,6 +630,8 @@ export async function attachConditionTeams(sheets, officeId) {
     company: (u.companyAssignments.find(a => a.isPrimary) ?? u.companyAssignments[0])?.company?.name || provCompany.get(u.id) || null,
   })));
   const index = buildRepIndex(users.map(u => ({ id: u.id, name: u.displayName || u.username })));
+  const kindById = new Map(users.map(u => [u.id, repKindOf(u.role, u.linkedRep?.repKind)]));
+  const repKinds = repKindsByName(users.map(u => ({ name: repCoreName(u.displayName || u.username), kind: kindById.get(u.id) })));
   for (const sh of sheets) {
     if (sh.rep === NO_REP) { sh.team = null; continue; }
     let uid = sh.userId ?? null;
@@ -639,6 +642,7 @@ export async function attachConditionTeams(sheets, officeId) {
         : (m.status === 'ask' && top && top.score >= 0.7 && (!second || top.score - second.score >= 0.15)) ? top.id : null;
     }
     sh.team = uid != null ? (teamOf.get(uid) ?? null) : null;
+    if (kindById.has(uid)) repKinds[sh.rep] = kindById.get(uid);
     for (const r of sh.rows) r.team = r.itemId != null ? (owners.get(r.itemId)?.companyName ?? null) : null;
     // محافظة الشيت (تُعرض أمام الاسم) من الحساب: مسوق بغداد ← بغداد، مسوق المحافظة ← محافظاته؛
     // وإلا الأكثر بين صفوفه (صفوف الترانزيت تحمل منطقة المذخر فلا تصلح للمسوق).
@@ -648,6 +652,25 @@ export async function attachConditionTeams(sheets, officeId) {
     for (const r of sh.rows) if (r.province) cnt.set(r.province, (cnt.get(r.province) || 0) + 1);
     sh.province = [...cnt].sort((x, y) => y[1] - x[1])[0]?.[0] ?? null;
   }
+  return repKinds;
+}
+
+/** نوع المندوب كما يُعرض: علمي / تجاري / مسوق / تيم ليدر (علمي أو مسوقين). */
+export function repKindOf(role, repKind) {
+  if (repKind === PHARMACY_KIND) return role === 'team_leader' ? 'marketer_leader' : 'marketer';
+  return role === 'team_leader' ? 'leader' : role === 'commercial_rep' ? 'commercial' : 'sci';
+}
+/** اسم ← نوع. اسمان متطابقان بنوعين مختلفين ⇒ لا نوع (لا تخمين). */
+export function repKindsByName(list) {
+  const out = {};
+  const clash = new Set();
+  for (const { name, kind } of list) {
+    if (!name) continue;
+    if (out[name] && out[name] !== kind) clash.add(name);
+    out[name] = kind;
+  }
+  for (const n of clash) delete out[n];
+  return out;
 }
 
 /**

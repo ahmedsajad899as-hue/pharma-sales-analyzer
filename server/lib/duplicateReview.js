@@ -7,8 +7,10 @@
 import prisma from './prisma.js';
 import { matchHelpers } from './manualDuplicateCheck.js';
 import { refreshCumulativeFile } from './cumulativeFile.js';
+import { repCoreName } from './repNameMatch.js';
 import { DUP_KINDS, addKeep, removeKeep } from './dupKeep.js';
 
+const NO_REP = 'بلا مندوب';
 const bad = (message, status = 400) => Object.assign(new Error(message), { status });
 const parseRaw = (s) => { try { return JSON.parse(s || '{}') || {}; } catch { return {}; } };
 
@@ -19,18 +21,21 @@ function orderKey(r) {
   return inv ? `${base}|i:${inv}` : `${base}|${r.date || ''}|${matchHelpers.whKey(r.warehouse)}|${r.invoice || ''}`;
 }
 const lineView = (r) => ({ id: r.id, item: r.item, company: r.company, quantity: r.quantity, bonus: r.bonus || 0, unitPrice: r.unitPrice || 0, total: r.total || 0 });
-const orderView = (r, deletable) => ({
+/** أسماء المندوبين (الترانزيت قد يُنسب لعدة) مع نوع كل واحد: علمي/مسوق… وnull حين لا حساب معروف. */
+const repViews = (rep, kinds) => [...new Set(String(rep || '').split('، ').map(x => x.trim()).filter(Boolean))]
+  .map(name => ({ name, kind: name === NO_REP ? 'none' : (kinds?.[name] ?? kinds?.[repCoreName(name)] ?? null) }));
+const orderView = (r, deletable, kinds) => ({
   source: r.transit ? 'ترانزيت (ملف المكتب)' : (r.source || 'اللكوديشن'),
   date: r.date || '', invoice: /^BOT-/i.test(r.invoice || '') ? '' : (r.invoice || ''),
   pharmacy: r.pharmacy || '', area: r.area || '', province: r.province || '', warehouse: r.warehouse || '',
-  rep: r.rep || '', deletable, currency: r.currency || null,
+  rep: r.rep || '', reps: repViews(r.rep, kinds), deletable, currency: r.currency || null,
 });
 
 /**
  * @param {{sheets: object[], companySheet: object|null}} view  ناتج condition-view (مقيَّد بنطاق المُشاهِد)
  * @returns {{cases: object[], kept: object[]}}
  */
-export function buildDuplicateReview({ sheets, companySheet }) {
+export function buildDuplicateReview({ sheets, companySheet, repKinds }) {
   // الصف قد يتكرّر في عدة شيتات وتحمل إحدى نسخه فقط العلامة.
   const rows = new Map();
   for (const s of [...sheets, ...(companySheet ? [companySheet] : [])]) for (const r of s.rows) {
@@ -71,7 +76,7 @@ export function buildDuplicateReview({ sheets, companySheet }) {
     if (!cases.has(key)) {
       cases.set(key, {
         key, kind: p.kind, level: 'possible', reasons: p.reasons, ka, kb,
-        a: orderView(a, !a.foreign && !a.transit), b: orderView(b, p.kind === 'self' && !b.foreign), lines: [],
+        a: orderView(a, !a.foreign && !a.transit, repKinds), b: orderView(b, p.kind === 'self' && !b.foreign, repKinds), lines: [],
       });
     }
     const c = cases.get(key);

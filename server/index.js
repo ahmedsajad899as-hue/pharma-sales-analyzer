@@ -2696,14 +2696,14 @@ async function buildConditionView(id, user, monthParam) {
   try { flagConditionTransitDups(all); } catch (e) { console.error('[condition] فحص الترانزيت:', e?.message); }
   // نفس الطلبية محفوظة مرتين داخل الملف (نفس الصيدلية/الايتم/الكمية خلال 3 أيام) — تنبيه فقط.
   try { flagConditionSelfDups(all); } catch (e) { console.error('[condition] فحص التكرار الداخلي:', e?.message); }
-  await attachConditionTeams(all, await conditionOfficeId(file.userId, user?.id));
+  const repKinds = await attachConditionTeams(all, await conditionOfficeId(file.userId, user?.id));
   lap('teams');
   const sheets = await scopeSheetsToRoster(all, user);
   const companySheet = await buildCompanySheet(all, sheets, user);
   const canEdit = await canEditConditionFile(id, user);
   lap('roster');
   if (Date.now() - t0 > 1000) console.log(`[condition-view] #${id} ${month} ${Date.now() - t0}ms — ${stages.join(' ')}`);
-  return { file, sheets, companySheet, months, month: month || 'all', canEdit };
+  return { file, sheets, companySheet, months, month: month || 'all', canEdit, repKinds };
 }
 
 // ── مخبأ condition-view على الخادم (2026-11-20، طلب صاحب المشروع: «من أول فتحة بدون انتظار»).

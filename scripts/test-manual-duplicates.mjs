@@ -2,6 +2,7 @@
 // npm run test:manual-duplicates
 import { __test, flagConditionTransitDups, flagConditionSelfDups } from '../server/lib/manualDuplicateCheck.js';
 import { buildDuplicateReview } from '../server/lib/duplicateReview.js';
+import { repKindOf, repKindsByName } from '../server/lib/conditionFile.js';
 import { addKeep, removeKeep } from '../server/lib/dupKeep.js';
 
 const { compareOrder, buildIncomingOrder, pharmKey, areaKey, dayOf, realInvoice } = __test;
@@ -170,6 +171,15 @@ check('داخل الملف: يمكن مسح أي منهما', rv.cases[0].a.dele
 s1.dupKeep = [{ kind: 'self', id: 32, sig: '' }];
 check('داخل الملف: الإبقاء يُنهي الاشتباه على الطرفين', run([s1, s2]).cases.length, 0);
 check('داخل الملف: نسخة ثالثة جديدة تبقى مشتبهة', run([s1, s2, mk({ id: 33 })]).cases.length > 0, true);
+
+// نوع المندوب في كل طلبية (علمي/مسوق) — طلب 2026-12-25
+const kinds = repKindsByName([{ name: 'سجاد احمد', kind: repKindOf('scientific_rep', null) }, { name: 'ذو الفقار علي', kind: repKindOf('scientific_rep', 'pharmacy') }, { name: 'علي حسن', kind: 'sci' }, { name: 'علي حسن', kind: 'marketer' }]);
+const k1 = mk({ id: 41, rep: 'سجاد احمد' }), k2 = mk({ id: 42, rep: 'ذو الفقار علي' });
+flagConditionSelfDups([{ rows: [k1, k2] }]);
+rv = buildDuplicateReview({ sheets: [{ rows: [k1, k2] }], companySheet: null, repKinds: kinds });
+check('نوع المندوب: علمي مقابل مسوق', `${rv.cases[0].a.reps[0].kind}/${rv.cases[0].b.reps[0].kind}`, 'sci/marketer');
+check('نوع المندوب: اسم بنوعين ⇒ بلا تخمين', kinds['علي حسن'], undefined);
+check('نوع المندوب: تيم ليدر مسوقين', repKindOf('team_leader', 'pharmacy'), 'marketer_leader');
 
 if (fail) { console.error(`\n${fail} اختبار فشل`); process.exit(1); }
 console.log('\nكل الاختبارات نجحت');
