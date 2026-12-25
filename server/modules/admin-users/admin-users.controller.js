@@ -14,6 +14,7 @@ import { isOfficeScopedRole, syncOfficeScopedCompanies } from '../../lib/officeS
 import { shareOfficeFilesWithNewUser } from '../../lib/officeFileShares.js';
 import { isProvinceLeader, provinceLeaderIds, syncProvinceLeaderCompanies, PROVINCE_MARKETER_WHERE, PROVINCE_MARKETER_PROVINCES_SELECT, marketerProvinceIdsOf } from '../../lib/provinceScope.js';
 import { loadSeatManagers, loadMarketerManagers } from '../../lib/provinceSeats.js';
+import { broadcastScope, syncMode } from '../company-members/scope.rules.js';
 import { newUserPermissions } from '../../lib/newUserFeatures.js';
 import * as provinceTeamsService from '../province-teams/province-teams.service.js';
 import { repSeatIds, removedProvinceIds, REP_ONLY_ROLES } from '../province-teams/province-teams.rules.js';
@@ -1052,7 +1053,7 @@ export async function syncManagerScopeToSubordinates(req, res) {
     const manager = await prisma.user.findUnique({
       where: { id: managerId },
       select: {
-        id: true, role: true,
+        id: true, role: true, officeId: true,
         companyAssignments: { select: { companyId: true, isPrimary: true } },
         itemAssignments: { select: { itemId: true } },
       },
@@ -1089,39 +1090,130 @@ export async function syncManagerScopeToSubordinates(req, res) {
       return res.json({ success: true, affectedCount: 0, companyIds, itemIds });
     }
 
-    const targets = await prisma.user.findMany({
-      where: { id: { in: targetIds } },
-      select: { id: true, role: true },
-    });
+    const [targets, links, leaders, officeSeats, catalog] = await Promise.all([
+      prisma.user.findMany({
+        where: { id: { in: targetIds } },
+        select: {
+          id: true, role: true, username: true, displayName: true,
+          linkedRep: { select: { repKind: true } },
+          companyAssignments: { select: { companyId: true, isPrimary: true } },
+          itemAssignments: { select: { itemId: true } },
+          provinceRepAssignments: {
+            where: { isActive: true, team: { isActive: true } },
+            select: { companyId: true, allItems: true, items: { select: { itemId: true } } },
+          },
+        },
+      }),
+      prisma.userManagerAssignment.findMany({
+        where: { manager: { isActive: true } },
+        select: { userId: true, managerId: true, manager: { select: { role: true } } },
+      }),
+      provinceLeaderIds(),
+      loadSeatManagers(manager.officeId ? [manager.officeId] : null),
+      prisma.item.findMany({ where: { scientificCompanyId: { in: companyIds }, isTemp: false }, select: { id: true } }),
+    ]);
+    const catalogIds = catalog.map(i => i.id);
 
+    const linksOf = new Map();
+    for (const l of links) linksOf.set(l.userId, [...(linksOf.get(l.userId) ?? []), l]);
+    const directManagers = (id) => (linksOf.get(id) ?? []).filter(l => l.manager.role === 'company_manager').map(l => l.managerId);
+    // مدراء الشركات فوق قادة هذا الحساب، بأي عمق (مندوب ← تيم ليدر ← مشرف ← مدير)
+    const leadManagers = (id) => {
+      const found = new Set();
+      const seen = new Set([id]);
+      const queue = [id];
+      while (queue.length) {
+        for (const l of linksOf.get(queue.shift()) ?? []) {
+          if (l.manager.role === 'company_manager' || seen.has(l.managerId)) continue;
+          seen.add(l.managerId);
+          queue.push(l.managerId);
+          for (const m of directManagers(l.managerId)) found.add(m);
+        }
+      }
+      return [...found];
+    };
+    const sourceManagerIds = [...new Set([...directManagers(managerId), ...leadManagers(managerId)])];
+    const mine = { companyIds, itemIds, primaryCompanyId };
+
+    const before = [];
+    const shared = [];
+    const skipped = [];
     for (const t of targets) {
+      const cur = {
+        companyIds: t.companyAssignments.map(a => a.companyId),
+        itemIds: t.itemAssignments.map(a => a.itemId),
+        primaryCompanyId: t.companyAssignments.find(a => a.isPrimary)?.companyId ?? null,
+      };
+      const seatIds = t.provinceRepAssignments.length
+        ? repSeatIds(
+            t.provinceRepAssignments.map(a => ({ companyId: a.companyId, allItems: a.allItems, itemIds: a.items.map(i => i.itemId) })),
+            (linksOf.get(t.id) ?? []).map(l => l.managerId),
+            officeSeats,
+          )
+        : [];
+      const mode = syncMode({
+        sourceIsCompanyManager: manager.role === 'company_manager', sourceManagerIds, seatCount: seatIds.length,
+        managerId, directManagerIds: directManagers(t.id), leadManagerIds: leadManagers(t.id),
+        isProvinceLeader: leaders.has(t.id),
+        primaryCompanyId: cur.primaryCompanyId, managerPrimaryId: primaryCompanyId,
+      });
+      const name = t.displayName || t.username;
+      if (mode === 'other') { skipped.push(name); continue; }
+      if (mode === 'merge') shared.push(name);
+
       const ops = [];
-      // الأدوار المكتبية تُدار تلقائياً (كل شركات المكتب) — لا نلمس شركاتها هنا
-      if (!isOfficeScopedRole(t.role)) {
+      if (mode === 'merge') {
+        // مشترك: إضافة الناقص فقط — شركاته وايتماته عند مديره الآخر تبقى
+        const next = broadcastScope(mine, cur, 'merge', catalogIds);
+        const newCompanies = isOfficeScopedRole(t.role) ? [] : next.companyIds.filter(id => !cur.companyIds.includes(id));
+        const newItems = next.itemIds.filter(id => !cur.itemIds.includes(id));
+        const allPrimary = t.role === 'product_manager' || t.linkedRep?.repKind === PHARMACY_KIND;
+        if (newCompanies.length) ops.push(prisma.userCompanyAssignment.createMany({
+          data: newCompanies.map(cid => ({
+            userId: t.id, companyId: cid,
+            isPrimary: allPrimary || (!leaders.has(t.id) && cur.primaryCompanyId == null && cid === next.primaryCompanyId),
+          })),
+          skipDuplicates: true,
+        }));
+        if (newItems.length) ops.push(prisma.userItemAssignment.createMany({
+          data: newItems.map(iid => ({ userId: t.id, itemId: iid })), skipDuplicates: true,
+        }));
+        if (!ops.length) continue;
+      } else {
+        // الأدوار المكتبية تُدار تلقائياً (كل شركات المكتب) — لا نلمس شركاتها هنا
+        if (!isOfficeScopedRole(t.role)) {
+          ops.push(
+            prisma.userCompanyAssignment.deleteMany({ where: { userId: t.id } }),
+            ...(companyIds.length ? [prisma.userCompanyAssignment.createMany({
+              data: companyIds.map(cid => ({ userId: t.id, companyId: cid, isPrimary: cid === primaryCompanyId })),
+              skipDuplicates: true,
+            })] : []),
+          );
+        }
         ops.push(
-          prisma.userCompanyAssignment.deleteMany({ where: { userId: t.id } }),
-          ...(companyIds.length ? [prisma.userCompanyAssignment.createMany({
-            data: companyIds.map(cid => ({ userId: t.id, companyId: cid, isPrimary: cid === primaryCompanyId })),
+          prisma.userItemAssignment.deleteMany({ where: { userId: t.id } }),
+          ...(itemIds.length ? [prisma.userItemAssignment.createMany({
+            data: itemIds.map(iid => ({ userId: t.id, itemId: iid })),
             skipDuplicates: true,
           })] : []),
         );
       }
-      ops.push(
-        prisma.userItemAssignment.deleteMany({ where: { userId: t.id } }),
-        ...(itemIds.length ? [prisma.userItemAssignment.createMany({
-          data: itemIds.map(iid => ({ userId: t.id, itemId: iid })),
-          skipDuplicates: true,
-        })] : []),
-      );
       await prisma.$transaction(ops);
+      before.push({ id: t.id, ...cur });
       try {
         await syncUserItemDerivedLinks(t.id);
       } catch (e) {
         console.warn('[syncManagerScopeToSubordinates] item link sync failed (non-fatal) for user', t.id, e.message);
       }
     }
+    // before = ما كان عند كل واحد، لإرجاعه عند الحاجة
+    if (before.length) {
+      await prisma.activityLog.create({
+        data: { action: 'rep_profile_update', module: 'admin-users', details: JSON.stringify({ targetUserId: managerId, syncToSubordinates: true, before }) },
+      }).catch(e => console.warn('[syncManagerScopeToSubordinates] activity log failed (non-fatal):', e.message));
+    }
 
-    res.json({ success: true, affectedCount: targets.length, companyIds, itemIds });
+    res.json({ success: true, affectedCount: targets.length - skipped.length, shared, skipped, companyIds, itemIds });
   } catch (err) {
     console.error('[syncManagerScopeToSubordinates] failed for manager', managerId, err);
     res.status(500).json({ error: 'فشلت المزامنة — حاول مرة أخرى.' });

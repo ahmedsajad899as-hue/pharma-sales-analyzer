@@ -37,6 +37,25 @@ export function broadcastMode({ managerId, directManagerIds, leadManagerIds, isP
 }
 
 /**
+ * مزامنة السوبر أدمن «مع كل التابعين»: نفس قواعد التعميم، وتعمل أيضاً من حساب غير مدير شركة
+ * (تيم ليدر، مدير منتج…). المندوب المشترك لا تُحذف شركاته ولا ايتماته عند مديره الآخر.
+ * @param {Parameters<typeof broadcastMode>[0] & { sourceIsCompanyManager:boolean,
+ *   sourceManagerIds:number[], seatCount:number }} p
+ *   sourceManagerIds = مدراء الشركات فوق المصدر؛ seatCount = مقاعد العضو في فرق المحافظات.
+ */
+export function syncMode({ sourceIsCompanyManager, sourceManagerIds, seatCount, ...p }) {
+  let mode;
+  if (sourceIsCompanyManager) mode = broadcastMode(p);
+  else {
+    const direct = uniq(p.directManagerIds);
+    const shared = direct.length > 1 || direct.some(id => !sourceManagerIds.includes(id));
+    mode = shared || p.isProvinceLeader ? 'merge' : 'replace';
+  }
+  // مشترك بمقاعد المحافظة بلا رابط مباشر بمدرائه
+  return mode === 'replace' && seatCount > 1 ? 'merge' : mode;
+}
+
+/**
  * شركات وايتمات العضو بعد التعميم.
  * @param {{companyIds:number[], itemIds:number[], primaryCompanyId:number|null}} manager
  * @param {{companyIds:number[], itemIds:number[], primaryCompanyId:number|null}} member

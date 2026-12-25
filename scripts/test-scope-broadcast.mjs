@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { broadcastMode, broadcastScope, editedItems } from '../server/modules/company-members/scope.rules.js';
+import { broadcastMode, broadcastScope, editedItems, syncMode } from '../server/modules/company-members/scope.rules.js';
 
 const m = (o) => broadcastMode({ managerId: 1, directManagerIds: [], leadManagerIds: [], isProvinceLeader: false, primaryCompanyId: 10, managerPrimaryId: 10, ...o });
 assert.equal(m({ directManagerIds: [1] }), 'replace');
@@ -11,6 +11,17 @@ assert.equal(m({ leadManagerIds: [1] }), 'replace');
 assert.equal(m({}), 'replace', 'بلا تيم ليدر وشركته شركة المدير');
 assert.equal(m({ leadManagerIds: [1, 2] }), 'replace', 'الشركة الرئيسية تحسم');
 assert.equal(m({ leadManagerIds: [1, 2], primaryCompanyId: 20 }), 'other');
+
+const sm = (o) => syncMode({ sourceIsCompanyManager: true, sourceManagerIds: [], seatCount: 0, managerId: 1, directManagerIds: [], leadManagerIds: [], isProvinceLeader: false, primaryCompanyId: 10, managerPrimaryId: 10, ...o });
+assert.equal(sm({ directManagerIds: [1] }), 'replace');
+assert.equal(sm({ directManagerIds: [1, 2] }), 'merge', 'المزامنة لا تمسح شركة المندوب المشترك الثانية');
+assert.equal(sm({ leadManagerIds: [1, 2], seatCount: 2 }), 'merge', 'مشترك بالمقاعد بلا رابط مباشر');
+assert.equal(sm({ directManagerIds: [2], leadManagerIds: [1, 2], seatCount: 1 }), 'other');
+const tl = { sourceIsCompanyManager: false, managerId: 5, sourceManagerIds: [1] };
+assert.equal(sm({ ...tl, directManagerIds: [1] }), 'replace', 'تيم ليدر ومندوبه تحت نفس المدير');
+assert.equal(sm({ ...tl, directManagerIds: [1, 2] }), 'merge');
+assert.equal(sm({ ...tl, directManagerIds: [2] }), 'merge');
+assert.equal(sm(tl), 'replace');
 
 const mgr = { companyIds: [10, 11], itemIds: [1, 2, 3], primaryCompanyId: 10 };
 let r = broadcastScope(mgr, { companyIds: [11, 12], itemIds: [9], primaryCompanyId: 11 }, 'replace', []);

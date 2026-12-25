@@ -746,11 +746,11 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
   };
 
   // مزامنة شركات/ايتمات هذا الحساب على كل من تحته بالتسلسل الإداري (مباشر
-  // وغير مباشر) — تُستبدل قوائمهم الحالية بنفس اختيار هذا المدير بالضبط.
+  // وغير مباشر) — تُستبدل قوائمهم، والمندوب المشترك مع مدير آخر يُضاف له فقط.
   const syncManagerScope = async () => {
     if (!detail) return;
     if (!confirm(
-      `سيتم استبدال شركات وايتمات كل المستخدمين التابعين لـ ${detail.displayName || detail.username} (مباشرين وغير مباشرين) بنفس شركاته (${draftCompanyIds.length}) وايتماته (${draftItemIds.length}) بالضبط.\n\nهل تريد المتابعة؟`
+      `سيتم استبدال شركات وايتمات كل المستخدمين التابعين لـ ${detail.displayName || detail.username} (مباشرين وغير مباشرين) بنفس شركاته (${draftCompanyIds.length}) وايتماته (${draftItemIds.length}).\n\nالمندوب المشترك مع مدير شركة آخر: تُضاف له فقط، وتبقى شركاته وايتماته الأخرى.\n\nهل تريد المتابعة؟`
     )) return;
     setSyncingScope(true);
     try {
@@ -764,7 +764,8 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
       }
       const j = await res.json().catch(() => null);
       const count = j?.affectedCount ?? 0;
-      showToast(count > 0 ? `✅ تمت مزامنة ${count} مستخدم/مستخدمين` : 'ℹ️ لا يوجد مستخدمون تابعون للمزامنة');
+      const sharedNote = j?.shared?.length ? ` — المشتركون (إضافة فقط): ${j.shared.join('، ')}` : '';
+      showToast(count > 0 ? `✅ تمت مزامنة ${count} مستخدم/مستخدمين${sharedNote}` : 'ℹ️ لا يوجد مستخدمون تابعون للمزامنة');
     } catch (e) {
       console.error('syncManagerScope error:', e);
       showToast('❌ تعذّر الاتصال بالخادم', '#dc2626');
@@ -2284,7 +2285,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
               {!OFFICE_SCOPED_ROLES.has(detail.role) && (detail.subordinatesOfUser ?? []).length > 0 && (
                 <Note tone="warn" style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
                   <span style={{ flex: 1, minWidth: 240 }}>
-                    🔄 مزامنة شركات وايتمات {detail.displayName || detail.username} ({draftCompanyIds.length} شركة، {draftItemIds.length} ايتم) مع <b>كل</b> من تحته بالتسلسل الإداري — مباشرين وغير مباشرين (تشمل قادة الفرق ومدراء المنتج والمندوبين). تستبدل قوائمهم الحالية بالكامل.
+                    🔄 مزامنة شركات وايتمات {detail.displayName || detail.username} ({draftCompanyIds.length} شركة، {draftItemIds.length} ايتم) مع <b>كل</b> من تحته بالتسلسل الإداري — مباشرين وغير مباشرين (تشمل قادة الفرق ومدراء المنتج والمندوبين). تستبدل قوائمهم الحالية، إلا المندوب المشترك مع مدير آخر: يُضاف له فقط وتبقى شركاته وايتماته الأخرى.
                   </span>
                   <button onClick={syncManagerScope} disabled={syncingScope} style={btnStyle('#c2410c', true)}>
                     {syncingScope ? '⏳ جارٍ المزامنة...' : '🔄 مزامنة مع كل التابعين'}
