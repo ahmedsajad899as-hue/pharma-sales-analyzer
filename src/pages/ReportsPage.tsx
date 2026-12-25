@@ -4973,7 +4973,7 @@ export default function ReportsPage({ activeFileIds, onNavigate, aiSalesTarget }
                 style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#047857', fontSize: 16, padding: 0, lineHeight: 1 }}>×</button>
             </div>
           )}
-          <IraqRepsMap reps={provReps} token={token} fileIds={activeFileIds} applyMonth={applyMonth} months={monthsState.months.map(m => m.ym)} ready={monthsReady} monthKey={selMonth} fromDate={fromDate} toDate={toDate} fmtVal={fmtVal} currencyLabel={fileCurrencyMode === 'USD' ? '$' : 'د.ع'}
+          <IraqRepsMap reps={provReps} token={token} fileIds={activeFileIds} applyMonth={applyMonth} months={monthsState.months.map(m => m.ym)} ready={monthsReady} repsLoaded={sciRepsLoaded} monthKey={selMonth} fromDate={fromDate} toDate={toDate} fmtVal={fmtVal} currencyLabel={fileCurrencyMode === 'USD' ? '$' : 'د.ع'}
             repKind={canToggleRepKind ? provKind : undefined}
             scopedProvinces={isMarketersManager ? marketersScope?.provinces : undefined}
             conditionRev={provCondRev}

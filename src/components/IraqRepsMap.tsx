@@ -58,6 +58,8 @@ interface Props {
   months?: string[];
   /** الشهر الافتراضي حُسم (شرائح الأشهر حُمِّلت) — قبله لا جلب. */
   ready?: boolean;
+  /** وصلت قائمة المندوبين — قبلها القائمة الفارغة تعني «لم تُحمَّل» لا «لا مندوبين». */
+  repsLoaded?: boolean;
   monthKey: string;
   fromDate: string;
   toDate: string;
@@ -109,7 +111,10 @@ const LABEL_NUDGE: Record<string, [number, number]> = {
 // إعادة تحميل المتصفح) — فالدخول للخريطة يعرض آخر بيانات فوراً ثم يُجدّدها بصمت.
 // bga = مناطق بغداد: a اسم المنطقة، s قسمها (الكرخ/الرصافة أو null)، v صافي المبيع
 type SalesRows = { prov: Map<string, { name: string; value: number }>; pc: { p: string; c: string; v: number }[]; bga: { a: string; s: string | null; v: number }[] };
-type CacheEntry = { v: any; t: number };
+// المفتاح = المستخدم + العرض + الشهر فقط، وsig = الملفات والمندوبون الذين حُسبت لهم. اختلاف sig لا يُخفي
+// آخر صفحة شاهدها المستخدم: تُعرض فوراً ثم تُستبدل بالجديد (طلب 2026-12-26، كان ينتظر ~20 ثانية).
+type CacheEntry = { v: any; t: number; sig?: string };
+const isFresh = (e: CacheEntry | undefined, sig: string) => !!e && e.sig === sig && Date.now() - e.t < FRESH_MS;
 const MEM = new Map<string, CacheEntry>();
 // رد /api/province-teams/directory كاملاً (بالايتمات) لنفس مفتاح t5 — نافذة الفرق تفتح منه فوراً بلا
 // إعادة الطلب الثقيل. في الذاكرة فقط (حجمه أكبر من أن يُحفظ في localStorage).
@@ -118,9 +123,10 @@ const FULL_DIR = new Map<string, { teams: any[]; t: number }>();
 // v8: province-map أعاد [] للمسوقين دقائق (12-03، خطأ groupBy) وخُزّن — الصفحة الباقية بالذاكرة لا تعيد الجلب
 // v9: عرض المسوقين لغير مديرهم — أرقام الفرق كانت تمحو أرقام المسوقين
 // v11: مسح ملف المسوقين 12-14 — أرقام قديمة بقيت بالمتصفح
-const LS_PREFIX = 'iqmap:v11:';
-const LS_MAX = 24;
-const FRESH_MS = 3 * 60 * 1000;
+// v12: مفتاح بلا رمز الجلسة ولا ترتيب الملفات
+const LS_PREFIX = 'iqmap:v12:';
+const LS_MAX = 40;
+const FRESH_MS = 30 * 1000;
 // 502/503/504 أو انقطاع (إعادة تشغيل السيرفر عند النشر): يُعاد الطلب بدل اعتبار الرد «لا بيانات».
 // إن بقي الفشل يُرمى خطأ فلا يُخزَّن فراغ في المخبأ (2026-12-01: أسماء ديسمبر اختفت بسبب 502 خُزّن فارغاً).
 async function fetchRetry(url: string, init: RequestInit, tries = 4): Promise<Response> {
@@ -146,31 +152,37 @@ function cacheGet(k: string): CacheEntry | undefined {
   } catch { /* تخزين غير متاح */ }
   return undefined;
 }
-function cacheSet(k: string, v: any) {
-  const e = { v, t: Date.now() }; MEM.set(k, e);
+function cacheSet(k: string, v: any, sig = '') {
+  const e: CacheEntry = { v, t: Date.now(), sig }; MEM.set(k, e);
   try {
     localStorage.setItem(LS_PREFIX + k, JSON.stringify(e));
     const keys: { k: string; t: number }[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (key?.startsWith(LS_PREFIX)) { try { keys.push({ k: key, t: JSON.parse(localStorage.getItem(key) || '{}').t || 0 }); } catch { keys.push({ k: key, t: 0 }); } }
+      if (key?.startsWith(LS_PREFIX) && !key.startsWith(`${LS_PREFIX}month|`)) { try { keys.push({ k: key, t: JSON.parse(localStorage.getItem(key) || '{}').t || 0 }); } catch { keys.push({ k: key, t: 0 }); } }
     }
     if (keys.length > LS_MAX) keys.sort((x, y) => x.t - y.t).slice(0, keys.length - LS_MAX).forEach(x => localStorage.removeItem(x.k));
   } catch { /* امتلاء/حظر — الذاكرة تكفي */ }
 }
-/** يرمي المخبأ كله (ذاكرة + localStorage). مفاتيحه تحمل conditionRev الذي يعود 0 مع كل تحميل
- *  للصفحة، فبعد مسح/حفظ ثم تحديث كانت الأرقام القديمة تُعرض كأنها حديثة (12-14: مسح ملف المسوقين). */
-function cacheClearAll() {
-  MEM.clear(); FULL_DIR.clear();
+/** تغيّرت البيانات: كل المحفوظ يصير قديماً — يُعرض مع «يُحدَّث…» ويُطلب الجديد حتماً، ولا يُعامل
+ *  كحديث أبداً (12-14: مسح ملف المسوقين ثم ظهرت أرقامه القديمة كأنها حديثة). */
+function cacheMarkStale() {
+  MEM.forEach(e => { e.t = 0; }); FULL_DIR.clear();
   try {
-    const keys: string[] = [];
-    for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k?.startsWith(LS_PREFIX)) keys.push(k); }
-    keys.forEach(k => localStorage.removeItem(k));
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k?.startsWith(LS_PREFIX) || k.startsWith(`${LS_PREFIX}month|`)) continue;
+      const e = JSON.parse(localStorage.getItem(k) || 'null');
+      if (e?.t) localStorage.setItem(k, JSON.stringify({ ...e, t: 0 }));
+    }
   } catch { /* تخزين غير متاح */ }
 }
 if (typeof window !== 'undefined') {
-  window.addEventListener('report-data-changed', cacheClearAll);
-  window.addEventListener('sales-files-changed', cacheClearAll);
+  window.addEventListener('report-data-changed', cacheMarkStale);
+  window.addEventListener('sales-files-changed', cacheMarkStale);
+  try { // مخابئ الإصدارات السابقة
+    Object.keys(localStorage).filter(k => k.startsWith('iqmap:') && !k.startsWith(LS_PREFIX)).forEach(k => localStorage.removeItem(k));
+  } catch { /* تخزين غير متاح */ }
 }
 const packSales = (r: SalesRows) => ({ prov: [...r.prov], pc: r.pc, bga: r.bga });
 const unpackSales = (v: any): SalesRows => ({ prov: new Map(v?.prov ?? []), pc: v?.pc ?? [], bga: v?.bga ?? [] });
@@ -287,7 +299,7 @@ function PlexusBackground() {
   return <canvas ref={ref} aria-hidden style={{ position: 'absolute', inset: 0, zIndex: 0, pointerEvents: 'none' }} />;
 }
 
-export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months = [], ready = true, monthKey, fromDate, toDate, fmtVal, currencyLabel, repKind, scopedProvinces, conditionRev = 0, onAddCondition, onOpenRep, selectedRepId, selectedProvince }: Props) {
+export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months = [], ready = true, repsLoaded = true, monthKey, fromDate, toDate, fmtVal, currencyLabel, repKind, scopedProvinces, conditionRev = 0, onAddCondition, onOpenRep, selectedRepId, selectedProvince }: Props) {
   const scopedKey = scopedProvinces?.join('|');
   const scopedSet = useMemo(() => (scopedProvinces ? new Set(scopedProvinces.map(norm)) : null), [scopedKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const marketersOnly = !!scopedSet;
@@ -310,11 +322,11 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
   const ownTeamId = user?.role === 'company_manager' ? user.id : null;
   // مدير شركة يفتح «المسوقين» يبقى على مبيع تيمه؛ مدير المسوقين وإدارة المكتب: ايتمات المسوقين كلها
   const marketerItems = marketersOnly || (marketers && !ownTeamId);
-  const salesKind = useRef(marketerItems);
   const [repData, setRepData] = useState<RepProvinceRow[]>([]);
   // نافذة ربط المسوّق باسمه في ملف المسوقين (MarketerFileNameLinkModal) — linkRev يعيد جلب أرقامهم بعد الحفظ
   const [linkRep, setLinkRep] = useState<{ id: number; name: string; province: string } | null>(null);
   const [linkRev, setLinkRev] = useState(0);
+  const [unmOpen, setUnmOpen] = useState(false); // قائمة أسماء الملف غير المربوطة
   const [salesRows, setSalesRows] = useState<SalesRows>(EMPTY_SALES);
   // خريطة بغداد: مفتوحة؟ + طريقة العرض + قسم/منطقة مختارة
   const [bgOpen, setBgOpen] = useState(false);
@@ -336,7 +348,8 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
   const wrapRef = useRef<HTMLDivElement>(null);
   const [wrapW, setWrapW] = useState(1200);
 
-  const repIdsKey = reps.map(r => r.id).join(',');
+  // مرتَّبة: ترتيب القائمة يتغيّر بين فتحة وأخرى فكان يُلغي المخبأ هنا وفي السيرفر
+  const repIdsKey = reps.map(r => r.id).sort((a, b) => a - b).join(',');
   const companyOf = useMemo(() => new Map(reps.map(r => [r.id, (r.company || '').trim() || NO_COMPANY])), [reps]);
 
   useEffect(() => {
@@ -352,7 +365,20 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
 
   const monthsRef = useRef(months); monthsRef.current = months;
   const tok = (token || '').slice(-12);
-  const fileKey = fileIds.join(',');
+  const fileKey = [...fileIds].sort((a, b) => a - b).join(',');
+  const uid = user?.id ? `u${user.id}` : tok;
+  // قبل حسم الشهر الافتراضي (طلب الأشهر): آخر شهر شاهده المستخدم
+  const lastMonthKey = `${LS_PREFIX}month|${uid}`;
+  const showMonth = !ready && monthKey === 'all' ? (() => { try { return localStorage.getItem(lastMonthKey) || monthKey; } catch { return monthKey; } })() : monthKey;
+  useEffect(() => {
+    if (!ready || !fileKey || monthKey === 'custom') return;
+    try { localStorage.setItem(lastMonthKey, monthKey); } catch { /* ignore */ }
+  }, [ready, fileKey, monthKey, lastMonthKey]);
+  // طلبات تحديث جارية فوق بيانات معروضة
+  const [pend, setPend] = useState(0);
+  const track = async (fn: () => Promise<unknown>) => { setPend(n => n + 1); try { await fn(); } finally { setPend(n => n - 1); } };
+  // ما المعروض الآن (عرض|شهر) لكل جزء: عند الانتقال لغيره بلا نسخة محفوظة يُفرَّغ بدل بقاء أرقام شهر آخر
+  const shown = useRef<Record<string, string>>({});
   const [loadingSales, setLoadingSales] = useState(false);
   const [loadingReps, setLoadingReps] = useState(false);
   const loading = loadingSales || loadingReps;
@@ -393,20 +419,21 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     const cacheable = monthKey !== 'custom';
     // s2: مبيع المكتب وحده (officeOnly) — مخبأ s القديم كان يشمل ميركاتو واللكوديشن
     // m = المسوقون: ايتمات مدير مسوقي المحافظات كلها (marketersItems)، لا ايتمات مدراء الشركات وحدها
-    const keyOf = (mk: string) => `s2|${marketerItems ? 'm' : ''}|${tok}|${ownTeamId ?? ''}|${fileKey}|${mk}`;
-    const hit = cacheable ? cacheGet(keyOf(monthKey)) : undefined;
+    const keyOf = (mk: string) => `s2|${marketerItems ? 'm' : ''}|${uid}|${ownTeamId ?? ''}|${mk}`;
+    const sig = fileKey;
+    const hit = cacheable ? cacheGet(keyOf(showMonth)) : undefined;
     if (hit) { setSalesRows(unpackSales(hit.v)); setLoadingSales(false); }
-    else if (salesKind.current !== marketerItems) setSalesRows(EMPTY_SALES); // لا يبقى رقم العرض الآخر
-    salesKind.current = marketerItems;
+    else if (shown.current.sales !== `${marketerItems}|${showMonth}`) setSalesRows(EMPTY_SALES); // لا يبقى رقم عرض أو شهر آخر
+    shown.current.sales = `${marketerItems}|${showMonth}`;
     // قبل حسم الشهر الافتراضي لا نجلب شيئاً — كان طلب «الكل» يُطلق ثم يُلغى ويهدر وقت السيرفر.
     if (!ready || !fileIds.length) {
-      if (!fileIds.length) setSalesRows(EMPTY_SALES);
+      if (ready && !fileIds.length) setSalesRows(EMPTY_SALES);
       return () => { dead = true; };
     }
 
     const H = { Authorization: `Bearer ${token}` };
     // stale = رد السيرفر المحفوظ من قبل آخر تغيّر (heavyGetCache) — يُعرض ثم يُطلب الجديد.
-    let lastSalesStale = false;
+    let lastSalesStale = false, salesBad = false;
     const fetchSales = async (p: URLSearchParams, fresh = false): Promise<SalesRows> => {
       // مبيع المحافظة = ملفات المكتب فقط، كرقم المندوب نفسه (لا ميركاتو ولا ملف اللكوديشن)
       p.set('officeOnly', '1');
@@ -417,6 +444,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
         fetchRetry(`/api/reports/overall?${p}&recordType=return`, { headers: h, signal: ac.signal }),
       ]);
       lastSalesStale = saleRes.headers.get('X-Heavy-Cache') === 'stale' || retRes.headers.get('X-Heavy-Cache') === 'stale';
+      salesBad = !saleRes.ok || !retRes.ok;
       const prov = new Map<string, { name: string; value: number }>();
       const pcMap = new Map<string, { p: string; c: string; v: number }>();
       const bgaMap = new Map<string, { a: string; s: string | null; v: number }>();
@@ -445,36 +473,37 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     };
 
     (async () => {
-      if (!hit || Date.now() - hit.t >= FRESH_MS) {
+      if (!isFresh(hit, sig)) await track(async () => {
         if (!hit) setLoadingSales(true);
         setErr('');
         try {
           let r = await fetchSales(paramsFor(monthKey));
           if (dead) return;
+          if (salesBad) { if (!hit) setSalesRows(r); else setErr('تعذّر تحديث المبيع'); return; }
           setSalesRows(r);
           if (lastSalesStale) {
             setLoadingSales(false);
             r = await fetchSales(paramsFor(monthKey), true);
-            if (dead) return;
+            if (dead || salesBad) return;
             setSalesRows(r);
           }
-          if (cacheable) cacheSet(keyOf(monthKey), packSales(r));
+          if (cacheable) cacheSet(keyOf(monthKey), packSales(r), sig);
         } catch (e: any) { if (!dead && e?.name !== 'AbortError') setErr(e.message || 'تعذّر تحميل الخريطة'); }
         finally { if (!dead) setLoadingSales(false); }
-      }
+      });
       // تحميل مسبق هادئ لأحدث الأشهر الأخرى كي يكون التبديل بينها فورياً.
       if (dead || !cacheable) return;
       for (const ym of prefetchMonths()) {
         const c = cacheGet(keyOf(ym));
-        if (c && Date.now() - c.t < FRESH_MS) continue;
+        if (isFresh(c, sig)) continue;
         await new Promise(r => setTimeout(r, 1200));
         if (dead) return;
-        try { const r = await fetchSales(paramsFor(ym)); if (dead) return; cacheSet(keyOf(ym), packSales(r)); } catch { return; }
+        try { const r = await fetchSales(paramsFor(ym)); if (dead) return; if (!salesBad) cacheSet(keyOf(ym), packSales(r), sig); } catch { return; }
       }
     })();
     return () => { dead = true; ac.abort(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fileKey, monthKey, tok, ready, ownTeamId, marketerItems]);
+  }, [fileKey, monthKey, showMonth, tok, uid, ready, ownTeamId, marketerItems]);
 
   // ── المندوبون العلميون بكل محافظة (بالتوازي مع المبيع) ─────────────────────
   useEffect(() => {
@@ -482,59 +511,65 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     const ac = new AbortController();
     const cacheable = monthKey !== 'custom';
     // conditionRev: رفع ملف المسوقين/اللكوديشن يغيّر مبيع المسوق فوراً بدل انتظار انتهاء المخبأ.
-    const keyOf = (mk: string) => `r|${liqMode ? 'l' : ''}|${tok}|${repIdsKey}|${fileKey}|${mk}|c${conditionRev}|n${linkRev}`;
-    const hit = cacheable && repIdsKey ? cacheGet(keyOf(monthKey)) : undefined;
+    const keyOf = (mk: string) => `r|${liqMode ? 'l' : marketers ? 'm' : ''}|${uid}|${mk}`;
+    const sig = `${repIdsKey}|${fileKey}|c${conditionRev}|n${linkRev}`;
+    const hit = cacheable ? cacheGet(keyOf(showMonth)) : undefined;
+    const nowShown = `${liqMode}|${marketers}|${showMonth}`;
     if (hit) { setRepData(hit.v); setLoadingReps(false); }
+    else if (shown.current.reps !== nowShown) setRepData([]);
+    shown.current.reps = nowShown;
     if (!ready || !repIdsKey) {
-      if (!repIdsKey && ready) setRepData([]);
+      if (!repIdsKey && ready && repsLoaded) setRepData([]);
       return () => { dead = true; };
     }
 
     const H = { Authorization: `Bearer ${token}` };
     // stale = رد السيرفر المحفوظ من قبل آخر تغيّر بالبيانات (heavyGetCache) — يُعرض فوراً
     // ثم يُعاد الطلب بـ X-Heavy-Fresh فينتظر الحساب الجديد الجاري ويستبدل الأرقام.
-    let lastStale = false;
+    let lastStale = false, repsBad = false;
     const fetchReps = async (p: URLSearchParams, fresh = false): Promise<RepProvinceRow[]> => {
       p.set('repIds', repIdsKey);
       if (liqMode) { p.set('liquidation', '1'); }
       const r = await fetchRetry(`/api/scientific-reps/province-map?${p}`, { headers: fresh ? { ...H, 'X-Heavy-Fresh': '1' } : H, signal: ac.signal });
       lastStale = r.headers.get('X-Heavy-Cache') === 'stale';
+      repsBad = !r.ok;
       if (!r.ok) return [];
       const j = await r.json();
       return j.data ?? [];
     };
 
     (async () => {
-      if (!hit || Date.now() - hit.t >= FRESH_MS) {
+      if (!isFresh(hit, sig)) await track(async () => {
         if (!hit) setLoadingReps(true);
         try {
           let r = await fetchReps(paramsFor(monthKey));
           if (dead) return;
+          if (repsBad) { if (!hit) setRepData(r); else setErr('تعذّر تحديث المندوبين'); return; }
           setRepData(r);
           if (lastStale) {
             setLoadingReps(false);
             r = await fetchReps(paramsFor(monthKey), true);
-            if (dead) return;
+            if (dead || repsBad) return;
             setRepData(r);
           }
-          if (cacheable) cacheSet(keyOf(monthKey), r);
+          if (cacheable) cacheSet(keyOf(monthKey), r, sig);
         } catch (e: any) { if (!dead && e?.name !== 'AbortError') setErr(e.message || 'تعذّر تحميل المندوبين'); }
         finally { if (!dead) setLoadingReps(false); }
-      }
+      });
       if (dead || !cacheable) return;
       // تقرير لكل مندوب (~95) يأخذ عشرات الثواني على معالج السيرفر الوحيد: شهر سابق واحد
       // فقط، وبعد مهلة أطول كي لا يزاحم ما يفتحه المستخدم الآن.
       for (const ym of prefetchMonths().slice(0, 1)) {
         const c = cacheGet(keyOf(ym));
-        if (c && Date.now() - c.t < FRESH_MS) continue;
+        if (isFresh(c, sig)) continue;
         await new Promise(r => setTimeout(r, 8000));
         if (dead) return;
-        try { const r = await fetchReps(paramsFor(ym)); if (dead) return; cacheSet(keyOf(ym), r); } catch { return; }
+        try { const r = await fetchReps(paramsFor(ym)); if (dead) return; if (!repsBad) cacheSet(keyOf(ym), r, sig); } catch { return; }
       }
     })();
     return () => { dead = true; ac.abort(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repIdsKey, fileKey, monthKey, tok, ready, liqMode, conditionRev, linkRev]);
+  }, [repIdsKey, repsLoaded, fileKey, monthKey, showMonth, tok, uid, ready, liqMode, marketers, conditionRev, linkRev]);
 
   // ── الكوديشن: ملفاته المرئية (مملوكة أو مُشارَكة، مفعّلة أم لا) ثم مبيعها بالمحافظة ──
   const [condFiles, setCondFiles] = useState<number[] | null>(null);
@@ -543,19 +578,22 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
   useEffect(() => {
     if (marketersOnly || liqMode) return; // condFiles تبقى كما هي فلا تُجلب المقارنة
     let dead = false;
+    const cf = cacheGet(`cf|${uid}`);
+    if (cf) setCondFiles(prev => prev ?? cf.v);
     fetch('/api/files', { headers: { Authorization: `Bearer ${token}` } })
-      .then(r => (r.ok ? r.json() : { data: [] }))
+      .then(r => { if (!r.ok) throw new Error(String(r.status)); return r.json(); })
       .then(j => {
         if (dead) return;
         const ids = (Array.isArray(j?.data) ? j.data : [])
           .filter((f: any) => String(f.mergeGroup ?? '').endsWith('|condition'))
           .map((f: any) => Number(f.id)).sort((a: number, b: number) => a - b);
-        setCondFiles(ids);
+        cacheSet(`cf|${uid}`, ids);
+        setCondFiles(prev => (prev?.join(',') === ids.join(',') ? prev : ids));
       })
-      .catch(() => { if (!dead) setCondFiles([]); });
+      .catch(() => { if (!dead) setCondFiles(prev => prev ?? []); });
     return () => { dead = true; };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tok, conditionRev, liqMode]);
+  }, [tok, uid, conditionRev, liqMode]);
 
   const condKey = (condFiles ?? []).join(',');
   const condRevSeen = useRef(conditionRev);
@@ -639,48 +677,55 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     return () => io.disconnect();
   }, []);
   useEffect(() => {
-    if (!ready) return;
-    repSalesAt.current = Date.now();
-    if (!liqMode) { setRepSales([]); setLoadingRepSales(false); return; }
-    const ac = new AbortController();
-    const key = `rs|${tok}|${fileKey}|${monthKey}`;
+    if (!liqMode) { setRepSales([]); shown.current.rs = ''; setLoadingRepSales(false); return; }
+    const key = `rs|${uid}|${showMonth}`;
     const cacheable = monthKey !== 'custom';
     const hit = cacheable ? cacheGet(key) : undefined;
     if (hit) setRepSales(hit.v);
+    else if (shown.current.rs !== showMonth) setRepSales([]);
+    shown.current.rs = showMonth;
+    if (!ready) return;
+    repSalesAt.current = Date.now();
+    const ac = new AbortController();
     let dead = false;
     setLoadingRepSales(!hit);
     const p = paramsFor(monthKey);
     p.delete('teamManagerId');
-    fetchRetry(`/api/rep-sales/province-summary?${p}`, { headers: { Authorization: `Bearer ${token}` }, signal: ac.signal })
+    track(() => fetchRetry(`/api/rep-sales/province-summary?${p}`, { headers: { Authorization: `Bearer ${token}` }, signal: ac.signal })
       .then(r => (r.ok ? r.json() : null))
       .then(j => {
-        if (!j) return;
+        if (!j || dead) return;
         const rows: RepSaleRow[] = j.rows ?? [];
-        if (cacheable) cacheSet(key, rows);
+        if (cacheable) cacheSet(key, rows, fileKey);
         setRepSales(rows);
       })
       .catch(() => { /* يبقى آخر رقم معروض */ })
-      .finally(() => { if (!dead) setLoadingRepSales(false); });
+      .finally(() => { if (!dead) setLoadingRepSales(false); }));
     return () => { dead = true; ac.abort(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [monthKey, tok, ready, repSalesTick, liqMode, fileKey]);
+  }, [monthKey, showMonth, tok, uid, ready, repSalesTick, liqMode, fileKey]);
+  const updating = pend > 0 && !loading && !loadingTeams && !loadingRepSales;
   const hasCond = liqMode || (condFiles?.length ?? 0) > 0;
 
   // ── فرق المحافظات لعرض الأسماء — تحسب التغطية فلا تُجلب إلا حين يظهر الجدول ──
   // تُعاد مع repSalesTick (عودة الصفحة للظهور) كمجموع المحافظة: طلبية حُفظت في اللكوديشن ثم
   // عاد المستخدم كانت تظهر في رقم المحافظة وتبقى «–» أمام المندوب (2026-11-17، امير مضر).
+  const dirKey = `t8|${tok}|${ownTeamId ?? ''}|${fileKey}|${monthKey}`; // نافذة الفرق: مطابقة تامة للملفات والشهر
   const teamsTickSeen = useRef(repSalesTick);
   useEffect(() => {
-    if (view !== 'names' || !ready || marketersOnly) return;
+    if (view !== 'names' || marketersOnly) return;
     let dead = false;
     const ac = new AbortController();
     const cacheable = monthKey !== 'custom';
-    const key = `t8|${tok}|${ownTeamId ?? ''}|${fileKey}|${monthKey}`;
+    const key = `t8|${uid}|${ownTeamId ?? ''}|${showMonth}`;
     const hit = cacheable ? cacheGet(key) : undefined;
     if (hit) { setTeams(hit.v); setLoadingTeams(false); }
+    else if (shown.current.teams !== showMonth) setTeams([]);
+    shown.current.teams = showMonth;
+    if (!ready) return () => { dead = true; };
     const ticked = teamsTickSeen.current !== repSalesTick;
     teamsTickSeen.current = repSalesTick;
-    if (hit && !ticked && Date.now() - hit.t < FRESH_MS) return () => { dead = true; };
+    if (!ticked && isFresh(hit, fileKey)) return () => { dead = true; };
     const load = async (fresh: boolean) => {
       if (!hit && !fresh) setLoadingTeams(true);
       let stale = false;
@@ -695,24 +740,24 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
         stale = r.headers.get('X-Heavy-Cache') === 'stale';
         // دور بلا فرق محافظات: الجدول يكتفي بأسماء province-map
         const j = r.ok ? await r.json() : { teams: [] };
-        if (dead) return;
+        if (dead || (!r.ok && hit)) return;
         const rows: TeamLite[] = (j.teams ?? []).map((t: any) => ({
           p: t.provinceName, leader: t.leaderName ?? null, lr: t.leaderRepId ?? null,
           reps: (t.reps ?? []).map((x: any) => ({ u: x.repUserId, id: x.repId ?? null, name: x.repName, active: x.repActive !== false, kind: x.repKind ?? 'scientific', co: x.teamCompany ?? '', all: x.net ?? 0, liq: x.personalNet ?? 0, ml: x.underLeader === true,
             tq: x.targetQty ?? 0, aq: (x.items ?? []).reduce((a: number, i: any) => a + (i.targetQty > 0 ? i.personalQty ?? 0 : 0), 0) })),
         }));
-        if (cacheable) cacheSet(key, rows);
-        FULL_DIR.set(key, { teams: j.teams ?? [], t: Date.now() });
+        if (cacheable && r.ok) cacheSet(key, rows, fileKey);
+        FULL_DIR.set(dirKey, { teams: j.teams ?? [], t: Date.now() });
         if (FULL_DIR.size > 6) FULL_DIR.delete(FULL_DIR.keys().next().value!);
         setTeams(rows);
       } catch (e: any) { if (!dead && e?.name !== 'AbortError' && !hit) setTeams([]); }
       finally { if (!dead) setLoadingTeams(false); }
       if (stale && !fresh && !dead) await load(true);
     };
-    load(false);
+    track(() => load(false));
     return () => { dead = true; ac.abort(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view, fileKey, monthKey, tok, ready, ownTeamId, repSalesTick]);
+  }, [view, fileKey, monthKey, showMonth, tok, uid, ready, ownTeamId, repSalesTick]);
 
   useEffect(() => {
     if (view !== 'names' || !token) return;
@@ -734,16 +779,25 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
   // ── تغطية أسماء ملف المسوقين (طلب 2026-12-14): أسماء الملف بلا مسوّق + من لم يُربط باسم ──
   const [coverage, setCoverage] = useState<{ unmatched: { name: string; key: string; rows: number; value: number; province: string | null }[]; linked: Set<number> } | null>(null);
   useEffect(() => {
-    if (!marketers || !ready || !fileIds.length || view !== 'names') { setCoverage(null); return; }
+    if (!marketers || view !== 'names') { setCoverage(null); return; }
+    const key = `cov|${uid}|${showMonth}`;
+    const hit = monthKey !== 'custom' ? cacheGet(key) : undefined;
+    setCoverage(hit ? { unmatched: hit.v.unmatched, linked: new Set<number>(hit.v.linked) } : null);
+    if (!ready || !fileIds.length) return;
     let dead = false;
     const ac = new AbortController();
     fetchRetry(`/api/scientific-reps/marketer-file-coverage?${paramsFor(monthKey)}`, { headers: { Authorization: `Bearer ${token}` }, signal: ac.signal })
       .then(r => (r.ok ? r.json() : null))
-      .then(j => { if (!dead && j?.data) setCoverage({ unmatched: j.data.unmatched ?? [], linked: new Set<number>(j.data.linkedRepIds ?? []) }); })
+      .then(j => {
+        if (dead || !j?.data) return;
+        const v = { unmatched: j.data.unmatched ?? [], linked: j.data.linkedRepIds ?? [] };
+        if (monthKey !== 'custom') cacheSet(key, v, fileKey);
+        setCoverage({ unmatched: v.unmatched, linked: new Set<number>(v.linked) });
+      })
       .catch(() => { /* تكميلي */ });
     return () => { dead = true; ac.abort(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [marketers, ready, fileKey, monthKey, tok, conditionRev, linkRev, view]);
+  }, [marketers, ready, fileKey, monthKey, showMonth, tok, uid, conditionRev, linkRev, view]);
   const unmatchedByProv = useMemo(() => {
     const m = new Map<string, { name: string; key: string; rows: number; value: number; province: string | null }[]>();
     for (const u of coverage?.unmatched ?? []) {
@@ -1088,7 +1142,6 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
 
   const pickProvince = (name: string) => { setSel(name); setDirProvince(name); setDirRepUserId(null); setTeamsOpen(true); };
   const openRepItems = (repUserId: number, province: string) => { setDirProvince(province); setDirRepUserId(repUserId); setTeamsOpen(true); };
-  const dirKey = `t8|${tok}|${ownTeamId ?? ''}|${fileKey}|${monthKey}`;
   const openBaghdad = () => { setBgOpen(true); setBgSide(null); setBgArea(null); setHover(null); };
 
   // أجزاء مشتركة بين جدول مقارنة الخريطة وجدول الأسماء
@@ -1359,25 +1412,22 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
             { key: 'cond', label: 'اللكوديشن', loading: loadingCond },
             { key: 'repSales', label: 'مبيع المندوبين', loading: loadingRepSales },
           ]} />
+          {updating && <span title="المعروض آخر بيانات محفوظة، والأرقام تتبدّل وحدها إن تغيّر شيء" style={{ fontSize: 11, color: '#94a3b8' }}>يُحدَّث…</span>}
+          {marketers && !!coverage?.unmatched.length && (
+            <button type="button" onClick={() => setUnmOpen(o => !o)} title="أسماء في ملف المسوقين بلا مسوّق — لا تُحسب لأحد"
+              style={{ marginInlineStart: 'auto', background: 'none', border: 'none', padding: 0, fontSize: 11.5, color: '#b45309', cursor: 'pointer', fontFamily: 'inherit' }}>
+              ⚠ {coverage.unmatched.length} غير مربوط
+            </button>
+          )}
         </div>
-        {marketers && (() => {
-          const shown = new Set(nameList.map(c => norm(c.name)));
-          const orphans = [...unmatchedByProv].filter(([k]) => !shown.has(k)).flatMap(([, v]) => v);
-          const all = coverage?.unmatched ?? [];
-          if (!all.length) return null;
-          const sum = all.reduce((a, u) => a + u.value, 0);
-          return (
-            <div style={{ margin: '0 0 8px', padding: '7px 10px', borderRadius: 10, background: '#fef2f2', border: '1px solid #fecaca', color: '#991b1b', fontSize: 12.5, lineHeight: 1.7 }}>
-              ⚠️ {all.length} اسم في ملف المسوقين لا يطابق أي مسوّق في التطبيق — {fmtVal(sum)} {currencyLabel} لا تُحسب لأحد
-              (لذلك لكوديشن الصفحة أقل من الملف). تظهر بالأحمر تحت محافظتها؛ اربطها من زر «غير مربوط» أو 🔗 بجانب المسوّق الصحيح.
-              <div style={{ marginTop: 3, fontWeight: 700 }}>
-                {all.map(u => `${u.name} — ${u.province && !orphans.includes(u) ? u.province : 'بلا محافظة معروفة'} (${fmtVal(u.value)} · ${u.rows} صف)`).join('، ')}
-              </div>
-            </div>
-          );
-        })()}
+        {marketers && unmOpen && !!coverage?.unmatched.length && (
+          <div style={{ margin: '0 0 6px', fontSize: 11.5, color: '#64748b', lineHeight: 1.7 }}>
+            {coverage.unmatched.map(u => <div key={u.key}>{u.name} — {u.province ?? 'بلا محافظة'} · {fmtVal(u.value)} {currencyLabel}</div>)}
+            <div style={{ color: '#94a3b8' }}>للربط: 🔗 بجانب المسوّق الصحيح.</div>
+          </div>
+        )}
         {nameList.length === 0 ? (
-          <div style={{ color: '#94a3b8', fontSize: 13, padding: 12 }}>{loading || loadingTeams ? 'جاري تحميل بيانات المحافظات…' : 'لا توجد مبيعات ولا فرق محافظات في الفترة المختارة.'}</div>
+          <div style={{ color: '#94a3b8', fontSize: 13, padding: 12 }}>{loading || loadingTeams || !ready ? 'جاري تحميل بيانات المحافظات…' : 'لا توجد مبيعات ولا فرق محافظات في الفترة المختارة.'}</div>
         ) : (
           // الهاتف: الجدول كله في عرض الشاشة (يصغر الخط قليلاً) بدل التمرير الجانبي
           <FitToWidth style={{ overflowX: 'auto' }}>
@@ -1409,11 +1459,11 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                           {n?.leader
                             ? <>{nameBtn(n.leader.id, n.leader.name, c.name, { leader: true })}<span style={{ fontSize: 12, fontWeight: 600, color: '#475569', marginInlineStart: 6 }}>{c.name}</span></>
                             : <span style={{ fontSize: 14, fontWeight: 800, color: '#334155' }}>{c.name}</span>}
-                          {isMobile && !n?.reps.length && <span style={{ fontSize: 11.5, color: '#64748b', marginInlineStart: 8 }}>لا يوجد {repWord}</span>}
+                          {isMobile && !n?.reps.length && <span style={{ fontSize: 11.5, color: '#64748b', marginInlineStart: 8 }}>{loadingReps || !ready || !repsLoaded ? '…' : `لا يوجد ${repWord}`}</span>}
                         </td>
                         {!isMobile && (
                           <td colSpan={showCompany ? 2 : 1} style={lead}>
-                            {!n?.reps.length && <span style={{ fontSize: 11.5, color: '#64748b' }}>لا يوجد {repWord}</span>}
+                            {!n?.reps.length && <span style={{ fontSize: 11.5, color: '#64748b' }}>{loadingReps || !ready || !repsLoaded ? '…' : `لا يوجد ${repWord}`}</span>}
                           </td>
                         )}
                         <td style={{ ...num, ...lead, fontWeight: 800, color: valColor(c.total) ?? '#111827' }}>{hideLeadNums ? null : c.total !== 0 ? fmtVal(c.total) : dash}</td>
@@ -1454,11 +1504,11 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                       {marketers && (unmatchedByProv.get(k) ?? []).map(u => (
                         <tr key={`um-${u.key}`} title="اسم مندوب في ملف المسوقين المرفوع لا يطابق أي مسوّق في التطبيق — صفوفه لا تُحسب لأحد. اربطه من زر 🔗 / «غير مربوط» بجانب المسوّق الصحيح">
                           <td style={td} />
-                          <td colSpan={showCompany ? 2 : 1} style={{ ...td, color: '#b91c1c', fontWeight: 700 }}>
-                            ⚠️ {u.name} <span style={{ fontWeight: 500, fontSize: 11.5 }}>· غير مطابق لأي مسوّق · {u.rows} صف</span>
+                          <td colSpan={showCompany ? 2 : 1} style={{ ...td, color: '#b45309', fontWeight: 500 }}>
+                            {u.name} <span style={{ fontSize: 11, color: '#94a3b8' }}>· غير مربوط</span>
                           </td>
                           <td style={num}>{dash}</td>
-                          {hasCond && <td style={{ ...num, color: '#b91c1c' }}>{fmtVal(u.value)}</td>}
+                          {hasCond && <td style={{ ...num, color: '#b45309' }}>{fmtVal(u.value)}</td>}
                         </tr>
                       ))}
                       {/* ترانزيت صيدلية لم يُعرف مسوقها (أكثر من مسوق بمنطقتها ولم يبع لها أحدهم) — في مجموع المحافظة فقط */}
@@ -1612,9 +1662,9 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
               الفرق
             </button>
           )}
-          <button type="button" disabled={exporting || loading || loadingTeams} onClick={exportExcel}
+          <button type="button" disabled={exporting || loading || loadingTeams || pend > 0} onClick={exportExcel}
             title="تصدير إكسل: المحافظات والمندوبين (مبيع + لكوديشن)، الشركات بكل محافظة، وايتمات كل مندوب"
-            style={{ ...toolbarBtn, background: '#ecfdf5', border: '1px solid #10b981', color: '#047857', opacity: exporting || loading || loadingTeams ? 0.55 : 1 }}>
+            style={{ ...toolbarBtn, background: '#ecfdf5', border: '1px solid #10b981', color: '#047857', opacity: exporting || loading || loadingTeams || pend > 0 ? 0.55 : 1 }}>
             {exporting ? '…' : 'إكسل'}
           </button>
           {onAddCondition && (
@@ -1630,7 +1680,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
           prefetched={monthKey !== 'custom' ? FULL_DIR.get(dirKey)?.teams ?? null : null} token={token} fileIds={fileIds} applyMonth={applyMonth} fmtVal={fmtVal} currencyLabel={currencyLabel} onClose={() => setTeamsOpen(false)} />
       )}
 
-      {err && <div style={{ color: '#be123c', fontSize: 13, marginBottom: 8 }}>{err}</div>}
+      {err && <div style={{ color: '#be123c', fontSize: 13, marginBottom: 8 }}>{err}{list.length > 0 ? ' — المعروض آخر بيانات محفوظة' : ''}</div>}
 
       {view === 'names' && renderNames()}
 
