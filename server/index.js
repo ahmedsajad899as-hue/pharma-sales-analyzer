@@ -25,7 +25,7 @@ import { backfillMercatoManualRows } from './lib/backfillMercatoManualRows.js';
 import { backfillVisitImportDuplicates } from './lib/visitImportDedup.js';
 import { updateConditionRow, deleteConditionRow, canEditConditionFile } from './modules/sales/sales.service.js';
 import { loadConditionSheets, attachMarketerReportRows, scopeSheetsToRoster, buildCompanySheet, buildConditionWorkbook, migrateRowsToConditionFiles, transitSourceFiles, filterSheetsByProvince, renameConditionFiles, attachConditionTeams, filterConditionByTeam } from './lib/conditionFile.js';
-import { buildDuplicateReview, deleteDuplicateRows, setDuplicateKeep } from './lib/duplicateReview.js';
+import { buildDuplicateReview, refreshReview, deleteDuplicateRows, setDuplicateKeep } from './lib/duplicateReview.js';
 import { flagConditionRowsInMercato, flagConditionTransitDups, flagConditionSelfDups } from './lib/manualDuplicateCheck.js';
 
 // ── New modules ──────────────────────────────────────────────
@@ -2769,8 +2769,10 @@ app.get('/api/files/:id/duplicates', requireAuth, async (req, res) => {
   const id = parseInt(req.params.id);
   if (isNaN(id)) return res.status(400).json({ error: 'معرّف غير صالح' });
   try {
-    const { data } = await getCondView(req.user, id, String(req.query.month || 'latest'), req.query.fresh === '1');
-    res.json({ success: true, data: { ...buildDuplicateReview(data), month: data.month, months: data.months?.months ?? [], canEdit: data.canEdit } });
+    const { data, tag } = await getCondView(req.user, id, String(req.query.month || 'latest'), req.query.fresh === '1');
+    const stale = tag === 'stale';
+    const review = buildDuplicateReview(data);
+    res.json({ success: true, data: { ...(stale ? await refreshReview(review) : review), stale, month: data.month, months: data.months?.months ?? [], canEdit: data.canEdit } });
   } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
 });
 app.post('/api/files/:id/duplicates/resolve', requireAuth, async (req, res) => {

@@ -1,7 +1,7 @@
 // اختبار منطق «هل الفاتورة محفوظة سابقاً؟» (server/lib/manualDuplicateCheck.js) بلا قاعدة بيانات.
 // npm run test:manual-duplicates
 import { __test, flagConditionTransitDups, flagConditionSelfDups } from '../server/lib/manualDuplicateCheck.js';
-import { buildDuplicateReview } from '../server/lib/duplicateReview.js';
+import { buildDuplicateReview, pruneReview } from '../server/lib/duplicateReview.js';
 import { repKindOf, repKindsByName, transitNoRepReason } from '../server/lib/conditionFile.js';
 import { addKeep, removeKeep, pickSharedSkips } from '../server/lib/dupKeep.js';
 
@@ -196,6 +196,15 @@ const why = (reps, o) => transitNoRepReason(reps, { kind: 'scientific', placeNam
 check('بلا مندوب: الايتم خارج ايتماته', why([{ name: 'ابراهيم', fits: true, place: true }]), 'الايتم ليس ضمن ايتمات مندوب علمي في كركوك: ابراهيم');
 check('بلا مندوب: ترانزيت فارمسي بلا مسوق', why([{ name: 'ابراهيم', fits: false, place: true }], { kind: 'pharmacy' }).includes('ولا يوجد مسوق'), true);
 check('بلا مندوب: المكان مجهول', why([], { placeName: '' }), 'لم تُعرف منطقة الصيدلية ولا محافظتها');
+
+// العرض الفوري من النسخة المحفوظة: ما حُسم أو مُسح بعد حسابها لا يظهر
+const p1 = mk({ id: 51, rep: 'أ' }), p2 = mk({ id: 52, rep: 'ب' });
+flagConditionSelfDups([{ rows: [p1, p2] }]);
+const cached = buildDuplicateReview({ sheets: [{ rows: [p1, p2] }], companySheet: null });
+const left = (m) => pruneReview(cached, new Map(m)).cases.length;
+check('النسخة المحفوظة: بلا تغيير تبقى', left([[51, null], [52, null]]), 1);
+check('النسخة المحفوظة: صف مُسح يُسقط البطاقة', left([[51, null]]), 0);
+check('النسخة المحفوظة: قرار محفوظ على أي طرف يُسقطها', `${left([[51, sh(52)], [52, null]])}/${left([[51, null], [52, sh(51)]])}`, '0/0');
 
 if (fail) { console.error(`\n${fail} اختبار فشل`); process.exit(1); }
 console.log('\nكل الاختبارات نجحت');

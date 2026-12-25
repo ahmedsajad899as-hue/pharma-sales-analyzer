@@ -8,7 +8,7 @@ import prisma from './prisma.js';
 import { matchHelpers } from './manualDuplicateCheck.js';
 import { refreshCumulativeFile } from './cumulativeFile.js';
 import { repCoreName } from './repNameMatch.js';
-import { DUP_KINDS, addKeep, removeKeep } from './dupKeep.js';
+import { DUP_KINDS, addKeep, removeKeep, isKept } from './dupKeep.js';
 
 const NO_REP = 'بلا مندوب';
 const bad = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -101,6 +101,32 @@ export function buildDuplicateReview({ sheets, companySheet, repKinds }) {
   }
   kept.sort((a, b) => String(b.at).localeCompare(String(a.at)));
   return { cases: out, kept };
+}
+
+/**
+ * نسخة العرض المحفوظة قد تسبق آخر قرار: يُسقط منها ما مُسح أو حُسم منذ حسابها، بقراءة صفوفها
+ * وحدها (بضع مئات بالمعرّف) بدل إعادة حساب ملف اللكوديشن كاملاً. نقيّة — alive: معرّف ← dupKeep.
+ */
+export function pruneReview(review, alive) {
+  const settled = (l) => isKept(alive.get(l.keep?.saleId), l.keep?.kind, l.keep?.otherId, l.keep?.sig)
+    || (l.keep?.kind === 'self' && isKept(alive.get(l.keep.otherId), 'self', l.keep.saleId));
+  return {
+    ...review,
+    cases: review.cases
+      .map(c => ({ ...c, lines: c.lines.filter(l => alive.has(l.a.id) && alive.has(l.b.id) && !settled(l)),
+        aRest: c.aRest.filter(l => alive.has(l.id)), bRest: c.bRest.filter(l => alive.has(l.id)) }))
+      .filter(c => c.lines.length),
+    kept: review.kept.filter(k => (alive.get(k.saleId) || []).some(e => e?.kind === k.kind && e.id === k.otherId)),
+  };
+}
+export async function refreshReview(review) {
+  const ids = [...new Set([
+    ...review.cases.flatMap(c => [...c.lines.flatMap(l => [l.a.id, l.b.id]), ...c.aRest.map(l => l.id), ...c.bRest.map(l => l.id)]),
+    ...review.kept.map(k => k.saleId),
+  ])];
+  if (!ids.length) return review;
+  const rows = await prisma.sale.findMany({ where: { id: { in: ids }, isHidden: false }, select: { id: true, rawData: true } });
+  return pruneReview(review, new Map(rows.map(r => [r.id, r.rawData?.includes('"dupKeep"') ? parseRaw(r.rawData).dupKeep : null])));
 }
 
 /** يتحقق من صيغة الأزواج ومن أن كل صفوف اللكوديشن تخصّ هذا الملف. */
