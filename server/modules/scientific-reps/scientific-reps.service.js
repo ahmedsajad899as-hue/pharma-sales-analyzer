@@ -14,7 +14,7 @@ import { attributeLine } from '../province-teams/province-teams.rules.js';
 import { countDistinctOrders, groupOrdersByWarehouse, isWarehouseSaleRow } from '../../lib/orderKey.js';
 import { CONDITION_VARIANT } from '../../lib/saleFingerprint.js';
 import { loadTransitSales, parseTransitRow, officeFileIdsOf } from '../../lib/transitOrders.js';
-import { pickProvinceTransitOwner, loadPharmacyOwners } from '../../lib/provinceMarketerTransit.js';
+import { pickProvinceTransitOwner, loadPharmacyOwners, loadNoTransitRepIds } from '../../lib/provinceMarketerTransit.js';
 import { PHARMACY_KIND, repSideOf, marketerHomeProvinces, pickMarketerLeaders, isPharmacyRep, parseCustomerInfoLabels, serializeCustomerInfoLabels, customerInfoLabelsWhere, normalizeOfficeSource, isOfficeWarehouseRow, OFFICE_SOURCE_WAREHOUSE, IGNORE_YAZEN_FOR_SCIENTIFIC, officeWarehouseMonths, monthRangesWhere, monthKeyUTC, looksLikePharmacyInfo, looksLikeCommercialInfo, customerInfoClassOf } from '../../lib/pharmacyRep.js';
 import { applyItemTiersToRows, TIER_SECONDARY } from '../../lib/itemTiers.js';
 import { normalizeAreaName } from '../../lib/itemResolver.js';
@@ -1957,7 +1957,8 @@ async function loadProvinceMarketerIndex() {
       select: { id: true, role: true, linkedRepId: true },
     });
     const repIds = [...new Set(users.map(u => u.linkedRepId))];
-    const [reps, links, allAreas] = await Promise.all([
+    const [noTransit, reps, links, allAreas] = await Promise.all([
+      loadNoTransitRepIds(),
       prisma.scientificRepresentative.findMany({ where: { id: { in: repIds } }, select: { id: true, name: true, customerInfoLabels: true } }),
       prisma.sciRepNameLink.findMany({ where: { scientificRepId: { in: repIds } }, select: { fromKey: true, scientificRepId: true } }),
       prisma.area.findMany({ select: { id: true, name: true } }),
@@ -1980,7 +1981,8 @@ async function loadProvinceMarketerIndex() {
     const coreCount = new Map();
     for (const r of reps) coreCount.set(repCoreKey(r.name), (coreCount.get(repCoreKey(r.name)) || 0) + 1);
     for (const r of reps) { const k = repCoreKey(r.name); if (k && coreCount.get(k) === 1 && !nameKeyToRep.has(k)) nameKeyToRep.set(k, r.id); }
-    return { list, repIds: new Set(repIds), nameKeyToRep };
+    // مرشّحو الترانزيت (list) بلا من أُوقف له؛ repIds يبقى كاملاً (لا مبيع مكتب مباشر لأيٍّ منهم).
+    return { list: list.filter(m => !noTransit.has(m.repId)), repIds: new Set(repIds), nameKeyToRep, noTransit };
   })();
   provinceMarketersCache = { at: Date.now(), promise };
   promise.catch(() => { if (provinceMarketersCache?.promise === promise) provinceMarketersCache = null; });
@@ -2058,7 +2060,10 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   const provinceTransit = pharmacyMode && !query.officeForExclusion
     ? await loadProvinceTransitContext().catch(err => { console.error('[provinceTransit] context failed:', err?.message || err); return null; })
     : null;
-  for (const m of pharmacyMembers) m.provinceMarketer = !!provinceTransit?.index.repIds.has(m.repId);
+  for (const m of pharmacyMembers) {
+    m.provinceMarketer = !!provinceTransit?.index.repIds.has(m.repId);
+    m.noTransit = !!provinceTransit?.index.noTransit.has(m.repId);
+  }
   sciLap('sci:setup');
 
   // ── Arabic normalizer (unify alef variants, teh marbuta, remove diacritics) ──
@@ -2579,7 +2584,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
       let owner;
       const ownerOf = () => (owner ??= pickProvinceTransitOwner(provinceTransit.index.list, { areaNorm: t.areaNorm, itemId: s.itemId, info, pharmacy: t.pharmacy }, provinceTransit.owners));
       // مسوّق اليزن أيضاً: الترانزيت لا يمرّ عبر اليزن في ميركاتو، فيبقى في سطر Liquidation (قرار 2026-11-17).
-      const hit = pharmacyMembers.some(m => (m.provinceMarketer
+      const hit = pharmacyMembers.some(m => !m.noTransit && (m.provinceMarketer
         ? ownerOf().repId === m.repId
         : m.areaNorms.has(t.areaNorm)
           && (!m.itemIds || m.itemIds.includes(s.itemId))

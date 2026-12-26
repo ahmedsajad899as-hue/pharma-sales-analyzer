@@ -93,7 +93,7 @@ export default function MarketerSalesModal({ token, repId, repName, province, pa
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '14px 18px', borderBottom: '1px solid #e2e8f0', flexWrap: 'wrap' }}>
           <div>
             <div style={{ fontSize: 18, fontWeight: 900, color: '#0f172a' }}>{repName}</div>
-            <div style={{ fontSize: 12, color: '#64748b' }}>{province} · ملف المسوقين + لكوديشن التطبيق + ترانزيت صيدلياته</div>
+            <div style={{ fontSize: 12, color: '#64748b' }}>{province} · ملف المسوقين المرفوع</div>
           </div>
           <span style={{ flex: 1 }} />
           {ready && (
@@ -117,7 +117,7 @@ export default function MarketerSalesModal({ token, repId, repName, province, pa
         {linesOpen && rows && (
           <RepLiquidationLines token={token} fileIds={[]} applyMonth={() => {}} fmtVal={fmtVal} currencyLabel={currencyLabel}
             repUserId={0} repName={repName} province={province} preloaded={rows} onEdited={canEdit ? onEdited : undefined}
-            subtitle="ملف المسوقين + لكوديشن التطبيق + ترانزيت صيدلياته، بلا تكرار" onClose={() => setLinesOpen(false)} />
+            subtitle="ملف المسوقين المرفوع، بلا تكرار" onClose={() => setLinesOpen(false)} />
         )}
 
         <div style={{ flex: 1, overflow: 'auto', padding: '0 14px 14px' }}>

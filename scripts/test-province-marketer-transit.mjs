@@ -76,4 +76,18 @@ t('المدن: aldiwaniyah ← القادسية، dhiqar ← ذي قار، almut
   assert.equal(provinceFromCity('mars'), '');
 });
 
+// 2026-12-26: مكتب النسق — لا ترانزيت لمسوقي المحافظات، ومسوقو بغداد كما هم.
+const { pickNoTransitRepIds, dropsProvinceTransit } = await import('../server/lib/provinceMarketerTransit.js');
+t('النسق: مسوق المحافظة موقوف، ومن قائده الكرخ أو من مكتب آخر لا', () => {
+  const u = (linkedRepId, office, leader = 'وليد') => ({ linkedRepId, displayName: 'م', office: { name: office }, managersOfUser: [{ manager: { displayName: leader } }] });
+  assert.deepEqual([...pickNoTransitRepIds([u(1, 'مكتب النسق العلمي'), u(2, 'مكتب النسق العلمي', 'ليدر الكرخ'), u(3, 'مكتب آخر'), u(null, 'مكتب النسق العلمي')])], [1]);
+});
+t('صف الترانزيت: يُحذف لمسوقي المحافظة، ويبقى لبغداد وللمكان المجهول', () => {
+  assert.equal(dropsProvinceTransit([{ noTransit: true }, { noTransit: true }], { provinceName: 'القادسية' }), true);
+  assert.equal(dropsProvinceTransit([{ noTransit: true }, { noTransit: false }], { provinceName: 'بغداد' }), false);
+  assert.equal(dropsProvinceTransit([], { provinceName: 'القادسية' }), true);
+  assert.equal(dropsProvinceTransit([], { provinceName: 'بغداد' }), false);
+  assert.equal(dropsProvinceTransit([], {}), false);
+});
+
 console.log(`\n${n} اختبار ناجح`);

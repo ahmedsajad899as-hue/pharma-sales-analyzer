@@ -9,12 +9,55 @@
 // فكان يُنسب لكلٍّ منهم كاملاً (المثنى 11/2026: ثلاثة مسوقين × 1,157,066). الآن:
 //   • مرشّح واحد (منطقة ∩ ايتم ∩ تسميات) ← له.
 //   • أكثر من مرشّح ← صاحب الصيدلية: من باع لها في ملف المسوقين. سجلّ «مبيعات المندوبين» لا يُقرأ هنا (12-15).
+//   • 2026-12-26: مكتب النسق مستثنى كلياً — لا ترانزيت لمسوقي محافظاته (loadNoTransitRepIds).
 //   • صاحبها غير معروف (لا أحد أو أكثر من واحد) ← لا يُنسب لمسوق؛ يدخل مجموع المحافظة فقط.
 // ════════════════════════════════════════════════════════════════════════════
 
 import prisma from './prisma.js';
 import { pharmacyKey } from './pharmacyKey.js';
 import { CONDITION_VARIANT } from './saleFingerprint.js';
+import { PROVINCE_MARKETER_WHERE, PROVINCE_MARKETERS_MANAGER_WHERE } from './provinceScope.js';
+
+// ── مكاتب لا يُحسب فيها الترانزيت لمسوقي المحافظات (قرار المستخدم 2026-12-26) ──────────
+// مكتب النسق: مبيع مسوق المحافظة = الملف المرفوع (دوفايد) وحده. طلبية الترانزيت يرفعها
+// المسوق نفسه في دوفايد، فاحتساب صف ملف المكتب معها يكرّرها. مسوقو بغداد لا يتأثرون،
+// والصف يبقى في مبيع المكتب وفي دفتر ستوك المذاخر كما هو.
+const NO_TRANSIT_OFFICE = 'النسق';
+const baghdadSide = (n) => /كرخ|رصاف/.test(n || '');
+const nameOf = (u) => u?.displayName || u?.username || '';
+
+/** نقيّ: من مسوقي المحافظات (ومديرهم) من لا يُحسب له ترانزيت. قائده/هو من الكرخ/الرصافة = مسوق بغداد. */
+export function pickNoTransitRepIds(users) {
+  return new Set(users
+    .filter(u => u.linkedRepId != null && String(u.office?.name || '').includes(NO_TRANSIT_OFFICE)
+      && !baghdadSide(nameOf(u)) && !(u.managersOfUser ?? []).some(m => baghdadSide(nameOf(m.manager))))
+    .map(u => u.linkedRepId));
+}
+
+/** @returns {Promise<Set<number>>} linkedRepId لمن لا يُحسب له ترانزيت */
+export async function loadNoTransitRepIds() {
+  const users = await prisma.user.findMany({
+    where: {
+      linkedRepId: { not: null }, office: { is: { name: { contains: NO_TRANSIT_OFFICE } } },
+      OR: [PROVINCE_MARKETER_WHERE, PROVINCE_MARKETERS_MANAGER_WHERE],
+    },
+    select: {
+      linkedRepId: true, displayName: true, username: true, office: { select: { name: true } },
+      managersOfUser: { select: { manager: { select: { displayName: true, username: true } } } },
+    },
+  });
+  return pickNoTransitRepIds(users);
+}
+
+/**
+ * نقيّ: هل يُحذف صف ترانزيت «فارمسي» من ملف اللكوديشن؟ matched = كل من تشمله منطقته وايتماته.
+ *   • كلهم موقوفون ← نعم. • بينهم من يُحسب له (مسوق بغداد) ← لا، ويأخذه هو.
+ *   • لا أحد ← نعم إن كانت الصيدلية في محافظة معروفة غير بغداد (لا يصير «بلا مندوب»).
+ */
+export function dropsProvinceTransit(matched, { provinceName = '' } = {}) {
+  if (matched.length) return matched.every(r => r.noTransit);
+  return !!provinceName && provinceName.trim() !== 'بغداد';
+}
 
 /**
  * @typedef {{repId:number, isLeader:boolean, areaNorms:Set<string>, itemIds:number[]|null, labels:string[]}} ProvinceMarketer

@@ -24,6 +24,7 @@ import { isOfficeWideRosterRole } from './officeScope.js';
 import { loadItemOwnerManagers } from './itemOwnerManager.js';
 import { loadManagerSeat, loadProvinceSeatReps } from './provinceSeats.js';
 import { loadTransitSales, officeFileIdsOf, parseTransitRow } from './transitOrders.js';
+import { loadNoTransitRepIds, dropsProvinceTransit } from './provinceMarketerTransit.js';
 import { PHARMACY_KIND, parseCustomerInfoLabels, normalizeCustomerInfoLabel, repSideOf } from './pharmacyRep.js';
 import { getDataVersion } from '../middleware/heavyGetCache.js';
 import { normalizeArabic, normalizeAreaName } from './itemResolver.js';
@@ -355,7 +356,8 @@ async function buildOfficeRepScopes(officeId) {
   });
   if (!users.length) return [];
   const repIds = [...new Set(users.map(u => u.linkedRepId))];
-  const [areaLinks, provRows, allAreas] = await Promise.all([
+  const [noTransit, areaLinks, provRows, allAreas] = await Promise.all([
+    loadNoTransitRepIds(),
     prisma.scientificRepArea.findMany({ where: { scientificRepId: { in: repIds } }, select: { scientificRepId: true, areaId: true } }),
     prisma.userProvinceAssignment.findMany({ where: { userId: { in: users.map(u => u.id) } }, select: { userId: true, provinceId: true } }),
     prisma.area.findMany({ select: { id: true, name: true, provinceId: true } }),
@@ -385,6 +387,7 @@ async function buildOfficeRepScopes(officeId) {
     const rk = repUsers[0].linkedRep;
     return ({
       // marketer: مسوّق (فارمسي لاين) — يأخذ ترانزيت «فارمسي» فقط بتسمياته، والعلمي ترانزيت «علمي/تجاري».
+      noTransit: noTransit.has(repId),
       marketer: rk?.repKind === PHARMACY_KIND, labels: parseCustomerInfoLabels(rk?.customerInfoLabels),
       name: repUsers[0].displayName || repUsers[0].username, areaNorms, directAreaNorms, provinceIds,
       leader: repUsers.some(u => u.role === 'team_leader'), wholeProvinceIds: new Set(provIds), itemIds: itemIds ? new Set(itemIds) : null });
@@ -461,7 +464,10 @@ async function loadTransitConditionRows(fileId, { month, officeFileIds, lookupFi
     return target === 'IQD' ? usd * (file.exchangeRate || 1470) : usd;
   };
 
-  return sales.map(s => {
+  // مكتب أُوقف فيه ترانزيت مسوقي المحافظات (النسق): الصف يخرج من ملف اللكوديشن كلياً.
+  const noProvinceTransit = scopes.some(r => r.noTransit);
+  let dropped = 0;
+  const out = sales.map(s => {
     const t = s.transit;
     const raw = parseRaw(s.rawData);
     const invoiceKey = Object.keys(raw).find(k => INVOICE_KEY_RE.test(k));
@@ -474,9 +480,15 @@ async function loadTransitConditionRows(fileId, { month, officeFileIds, lookupFi
     const fitsKind = (r) => t.kind === 'pharmacy'
       ? r.marketer && (!r.labels.length || r.labels.includes(normalizeCustomerInfoLabel(t.customerInfo)))
       : !r.marketer;
-    const reps = (t.areaNorm || t.provinceId)
-      ? pickTransitReps(scopes.filter(r => fitsKind(r) && inPlace(r) && (!r.itemIds || r.itemIds.has(s.itemId))), t).map(r => repCoreName(r.name))
+    const matched = (t.areaNorm || t.provinceId)
+      ? scopes.filter(r => fitsKind(r) && inPlace(r) && (!r.itemIds || r.itemIds.has(s.itemId)))
       : [];
+    if (noProvinceTransit && t.kind === 'pharmacy'
+      && dropsProvinceTransit(matched, { provinceName: t.provinceName || (t.areaName ? provinceOf({ areaName: t.areaName }) : '') })) {
+      dropped++;
+      return null;
+    }
+    const reps = pickTransitReps(matched.filter(r => !r.noTransit), t).map(r => repCoreName(r.name));
     const noRepReason = reps.length ? '' : transitNoRepReason(
       scopes.map(r => ({ name: repCoreName(r.name), fits: fitsKind(r), place: inPlace(r) })),
       { kind: t.kind, placeName: t.areaName || t.provinceName || '' });
@@ -507,7 +519,9 @@ async function loadTransitConditionRows(fileId, { month, officeFileIds, lookupFi
         sciCompanyId: s.item?.scientificCompanyId ?? null,
       },
     };
-  });
+  }).filter(Boolean);
+  if (dropped) console.log(`[condition] ترانزيت مسوقي المحافظات غير محتسب: ${dropped} صف من ${sales.length}`);
+  return out;
 }
 
 /** أدوار تُقيَّد رؤيتها بفريقها: لا ترى مبيعات مندوبي مدير آخر في الملف نفسه. */

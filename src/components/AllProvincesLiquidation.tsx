@@ -385,7 +385,7 @@ export default function AllProvincesLiquidation({ token, fileIds, applyMonth, fm
       <div onClick={e => e.stopPropagation()} style={{ background: '#fff', borderRadius: 10, width: 'min(1500px, 100%)', height: '92vh', display: 'flex', flexDirection: 'column', boxShadow: '0 20px 50px rgba(0,0,0,.25)' }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 16px 8px', flexWrap: 'wrap' }}>
           <div style={{ fontSize: 16, fontWeight: 800, color: INK }}
-            title={marketers ? 'كل مسوّق: ملف المسوقين + لكوديشن التطبيق + ترانزيت صيدلياته — نفس رقمه في الجدول' : 'كل مندوب: مبيعاته المؤكدة + ميركاتو وملف اللكوديشن باسمه، بلا تكرار'}>{title}</div>
+            title={marketers ? 'كل مسوّق: ملف المسوقين المرفوع — نفس رقمه في الجدول' : 'كل مندوب: مبيعاته المؤكدة + ميركاتو وملف اللكوديشن باسمه، بلا تكرار'}>{title}</div>
           <span style={{ flex: 1 }} />
           {!loading && !err && (
             <span style={{ fontSize: 12, color: MUTED, fontWeight: 600 }}>
