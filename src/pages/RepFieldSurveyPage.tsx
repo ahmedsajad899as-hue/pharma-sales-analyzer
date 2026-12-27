@@ -746,7 +746,7 @@ export default function RepFieldSurveyPage() {
   const specialtySelect = (value: string, onChange: (v: string) => void, opts: { className?: string; placeholder?: string; disabled?: boolean } = {}) => (
     <SearchPicker label="الاختصاص" className={opts.className} disabled={opts.disabled} options={specialtyOptions} value={value}
       valueLabel={value && !specialtySet.has(value) ? `${value} (قديم)` : value}
-      allLabel={opts.placeholder ?? '— اختر الاختصاص —'} placeholder="اكتب للبحث" onChange={onChange} />
+      allLabel={opts.placeholder ?? 'اختر الاختصاص'} placeholder="اكتب للبحث" onChange={onChange} />
   );
 
   // ── توحيد الاختصاصات تلقائياً: معاينة (من ← إلى) ثم تطبيق على كل الأطباء ──
@@ -1653,16 +1653,16 @@ export default function RepFieldSurveyPage() {
 
   return (
     <div className="page rfs-page">
-      <div className="page-header">
+      <div className={`page-header${isRep ? ' rfs-head--rep' : ''}`}>
         <div>
           <h1 className="page-title">{isMarketer ? 'سيرفي الصيدليات' : 'سيرفي المندوب العلمي'}</h1>
           <div className="page-subtitle">
             {isRep && mode === 'independent'
               ? `سيرفي مستقل: سجّل كل ${isMarketer ? 'الصيدليات' : 'الأطباء والصيدليات'} في مناطقك من جديد مع موقع كل اسم بدقة. تظهر لك سجلاتك فقط.`
               : isRep
-              ? `سجّل ${isMarketer ? 'الصيدليات' : 'الأطباء والصيدليات'} في مناطقك، مع تحديد موقع كل اسم بدقة. تظهر لك أيضاً أسماء زملاء مكتبك المسجَّلة في نفس مناطقك، ويمكنكم تعديلها جميعاً.`
+              ? `سجّل ${isMarketer ? 'الصيدليات' : 'الأطباء والصيدليات'} في مناطقك، مع تحديد موقع كل اسم بدقة. تظهر لك أيضاً أسماء زملاء مكتبك المسجَّلة في نفس مناطقك، ويمكنكم تعديلها جميعاً. ${isMarketer ? 'الصيدلية الموجودة في التطبيق عدّل معلوماتها ولا تضفها من جديد.' : 'الطبيب الموجود في التطبيق عدّل معلوماته ولا تضفه من جديد.'}`
               : canRecord
-              ? `سجّل ${isMarketer ? 'الصيدليات' : 'الأطباء والصيدليات'} بنفسك، مع تحديد موقع كل اسم بدقة. تظهر لك أيضاً سجلات مندوبي فريقك ويمكنك تعديلها.`
+              ? `سجّل ${isMarketer ? 'الصيدليات' : 'الأطباء والصيدليات'} بنفسك، مع تحديد موقع كل اسم بدقة. تظهر لك أيضاً سجلات مندوبي فريقك ويمكنك تعديلها. ${isMarketer ? 'الصيدلية الموجودة في التطبيق عدّل معلوماتها ولا تضفها من جديد.' : 'الطبيب الموجود في التطبيق عدّل معلوماته ولا تضفه من جديد.'}`
               : `السجلات الميدانية لمندوبي فريقك — للاطلاع${canExport ? ' والتصدير' : ''}.`}
           </div>
         </div>

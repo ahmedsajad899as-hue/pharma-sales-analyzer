@@ -4315,7 +4315,22 @@ body.rfs-map-fullscreen-lock { overflow: hidden; }
    الطويلة تختفي على الهاتف فقط. حجم خط الحقول يبقى 16px (أقل منه يكبّر الآيفون الصفحة). */
 .rfs-m-only { display: none; }
 @media (max-width: 640px) {
-  .rfs-record-card { padding: 12px 12px 14px; }
+  .rfs-page { padding-top: 10px; }
+  .rfs-page .page-header { margin-bottom: 8px; gap: 6px; position: relative; }
+  .rfs-page .page-title { font-size: 17px; margin-bottom: 2px; }
+  .rfs-page .page-subtitle { font-size: 11.5px; line-height: 1.5; }
+  .rfs-page .page-header .btn { padding: 5px 12px; }
+  /* المندوب له زر «تحديث» وحده: بجانب العنوان بدل سطر مستقل */
+  .rfs-head--rep .rfs-actions { position: absolute; inset-inline-end: 0; top: 0; }
+  .rfs-head--rep .page-title { padding-inline-end: 80px; min-height: 30px; }
+  .rfs-page .rfs-page-tabs { margin-bottom: 8px; padding: 3px; }
+  .rfs-page .rfs-page-tabs .tab { padding: 5px 12px; }
+  .rfs-record-card { padding: 10px 12px 14px; }
+  .rfs-record-card .rfs-form-grid .rfs-area-pick { margin-top: 0; }
+  .rfs-record-card .spick .form-input:not(.rfs-near-input) { padding-inline-end: 34px; }
+  /* قائمة الاختصاص بعرض النموذج كله (الحقل نفسه نصف السطر الأول من اليمين) */
+  .rfs-record-card .rfs-form-grid .spick-list { inset-inline-end: calc(-100% - 10px); }
+  .rfs-record-card .rfs-nearby-row .spick-list { inset-inline-end: calc(-100% - 8px); }
   .rfs-record-card .rfs-card-head { margin-bottom: 8px; gap: 8px; }
   .rfs-record-card .rfs-card-head .section-title { font-size: 16px; }
   .rfs-record-card .rfs-card-head .tabs .tab { padding: 5px 14px; font-size: 14px; }
