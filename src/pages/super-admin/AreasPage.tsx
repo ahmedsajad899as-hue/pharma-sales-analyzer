@@ -180,6 +180,15 @@ const CSS = `
 .ar-chip-row { display: flex; align-items: center; gap: 4px; min-height: 38px; padding-inline-end: 6px; border-radius: 8px; }
 .ar-chip-row[draggable="true"] { cursor: grab; }
 .ar-chip-row.is-checked { background: #eef2ff; }
+.ar-chip-row.is-merge-from { background: #fef2f2; box-shadow: inset 0 0 0 1.5px #f87171; border-radius: 8px; }
+.ar-chip-row.is-merge-from .ar-chip-name { text-decoration: line-through; }
+.ar-chip-row.is-merge-to { background: #f0fdf4; box-shadow: inset 0 0 0 1.5px #4ade80; border-radius: 8px; }
+.ar-merge { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; padding: 10px 12px; margin-bottom: 14px; border: 1px solid #e2e8f0; border-radius: 11px; background: #f8fafc; }
+.ar-merge-field { flex: 1 1 170px; min-width: 0; display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 600; }
+.ar-merge-field.is-from { color: #b91c1c; }
+.ar-merge-field.is-to { color: #15803d; }
+.ar-merge-field .ar-select { width: 100%; }
+.ar-merge-note { flex-basis: 100%; font-size: 12.5px; color: #475569; }
 .ar-chip-row.is-flash { animation: ar-flash 1.8s ease-out; }
 .ar-chip-main { flex: 1; min-width: 0; min-height: 38px; padding: 5px 11px; padding-inline-end: 2px; background: none; border: none; text-align: start; cursor: pointer; color: #1e293b; font-size: 13px; font-weight: 600; direction: rtl; }
 .ar-chip-main:hover { box-shadow: none !important; transform: none !important; }
@@ -380,22 +389,55 @@ function AddAreaForm({ province, provinces, subs, defaultSub, busy, onAdd, onOpe
   );
 }
 
+// ── دمج منطقتين: الأولى يُمسح اسمها وتنتقل كل بياناتها إلى الثانية. الاختيار من القائمتين أو بالضغط على البطاقات ──
+interface MergePick { from: number | null; to: number | null }
+function MergeBar({ pick, options, sales, busy, onPick, onMerge, onClose }: {
+  pick: MergePick; options: { id: number; label: string }[]; sales: Record<string, number> | null; busy: boolean;
+  onPick: (p: MergePick) => void; onMerge: () => void; onClose: () => void;
+}) {
+  const nameOf = (id: number | null) => options.find(o => o.id === id)?.label ?? '';
+  const moved = pick.from != null ? sales?.[pick.from] ?? 0 : 0;
+  const field = (key: 'from' | 'to', title: string) => (
+    <label className={`ar-merge-field is-${key}`}>
+      <span>{title}</span>
+      <select className="ar-select" value={pick[key] ?? ''} disabled={busy} onChange={e => onPick({ ...pick, [key]: e.target.value ? Number(e.target.value) : null })}>
+        <option value="">اختر منطقة…</option>
+        {options.filter(o => o.id !== pick[key === 'from' ? 'to' : 'from']).map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
+      </select>
+    </label>
+  );
+  const ready = pick.from != null && pick.to != null;
+  return (
+    <div className="ar-merge">
+      {field('from', 'يُمسح اسمها')}
+      <button className="ar-btn" disabled={busy || (pick.from == null && pick.to == null)} title="تبديل الاثنتين" onClick={() => onPick({ from: pick.to, to: pick.from })}>تبديل</button>
+      {field('to', 'تبقى')}
+      <button className="ar-btn is-primary" disabled={busy || !ready} onClick={onMerge}>دمج</button>
+      <button className="ar-btn" disabled={busy} onClick={onClose}>إغلاق</button>
+      <div className="ar-merge-note">
+        {ready ? `كل بيانات «${nameOf(pick.from)}»${moved > 0 ? ` (منها ${moved.toLocaleString('en-US')} سطر مبيعات)` : ''} تنتقل إلى «${nameOf(pick.to)}». التراجع من «سجل المناطق».`
+          : pick.from == null ? 'اضغط على المنطقة التي تريد مسح اسمها' : 'اضغط على المنطقة التي تبقى'}
+      </div>
+    </div>
+  );
+}
+
 const Caret = () => (
   <svg className="ar-caret" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2 3.5 5 6.5 8 3.5" /></svg>
 );
 
 // ── اسم منطقة: الضغط يفتح تفاصيلها، والسهم (للرئيسية) يعرض ما داخلها ─────────
 interface AreaChipProps {
-  a: Area; label: string; sales: number | null; main: boolean; checked: boolean; flash: boolean; under: string | null; kids: number; showOwner: boolean; open: boolean;
+  a: Area; label: string; mergeRole: 'from' | 'to' | null; sales: number | null; main: boolean; checked: boolean; flash: boolean; under: string | null; kids: number; showOwner: boolean; open: boolean;
   onActivate: (id: number) => void;
   onToggle: (id: number) => void;
   onExpand: (id: number) => void;
   onDragStart: (e: DragEvent, id: number) => void;
   onDragEnd: () => void;
 }
-const AreaChip = memo(function AreaChip({ a, label, sales, main, checked, flash, under, kids, showOwner, open, onActivate, onToggle, onExpand, onDragStart, onDragEnd }: AreaChipProps) {
+const AreaChip = memo(function AreaChip({ a, label, mergeRole, sales, main, checked, flash, under, kids, showOwner, open, onActivate, onToggle, onExpand, onDragStart, onDragEnd }: AreaChipProps) {
   return (
-    <div className={`ar-chip-row${main ? ' is-main' : ''}${checked ? ' is-checked' : ''}${flash ? ' is-flash' : ''}`} data-area-id={a.id}
+    <div className={`ar-chip-row${main ? ' is-main' : ''}${checked ? ' is-checked' : ''}${flash ? ' is-flash' : ''}${mergeRole ? ` is-merge-${mergeRole}` : ''}`} data-area-id={a.id}
       draggable onDragStart={e => onDragStart(e, a.id)} onDragEnd={onDragEnd}>
       <button className="ar-chip-main" onClick={() => onActivate(a.id)} title={a.name}>
         <span className="ar-chip-line">
@@ -953,6 +995,9 @@ export default function AreasPage() {
 
   const [newAreaProvince, setNewAreaProvince] = useState<number | ''>('');
   const [addOpen, setAddOpen]         = useState(false);
+  const [merge, setMerge]             = useState<MergePick | null>(null);
+  const mergeRef = useRef(merge);
+  mergeRef.current = merge;
   const [flashId, setFlashId]         = useState<number | null>(null);
   const [pulseKey, setPulseKey]       = useState<string | null>(null);
 
@@ -1120,7 +1165,7 @@ export default function AreasPage() {
     if (!flag && !search.trim()) enterGlobal();
     setFlag(f);
   };
-  const pickSelection = (s: Sel) => { setSelected(s); setSubTab('all'); if (s !== 'all') prevSel.current = s; };
+  const pickSelection = (s: Sel) => { setSelected(s); setSubTab('all'); setMerge(null); if (s !== 'all') prevSel.current = s; };
 
   // ── Area CRUD ────────────────────────────────────────────────────────────
   const createArea = async () => {
@@ -1305,8 +1350,8 @@ export default function AreasPage() {
     return false;
   };
 
-  const mergeInto = async (fromId: number, toId: number, fromName: string, toName: string): Promise<boolean> => {
-    if (!confirm(`دمج "${fromName}" داخل "${toName}"؟ ستُنقل كل بياناتها (مبيعات، أطباء، ...) ثم تُحذف "${fromName}". يمكن التراجع من «سجل المناطق».`)) return false;
+  const mergeInto = async (fromId: number, toId: number, fromName: string, toName: string, ask = true): Promise<boolean> => {
+    if (ask && !confirm(`دمج "${fromName}" داخل "${toName}"؟ ستُنقل كل بياناتها (مبيعات، أطباء، ...) ثم تُحذف "${fromName}". يمكن التراجع من «سجل المناطق».`)) return false;
     setBusy(true);
     try {
       const r = await sendMerge('/api/sa/areas/merge', 'POST', { fromId, toId });
@@ -1446,6 +1491,11 @@ export default function AreasPage() {
     return next;
   }), []);
   const activateChip = useCallback((id: number) => {
+    const m = mergeRef.current;
+    if (m) {
+      setMerge(m.from === id ? { ...m, from: null } : m.to === id ? { ...m, to: null } : m.from == null ? { ...m, from: id } : { ...m, to: id });
+      return;
+    }
     if (checkedRef.current.size > 0) toggleChecked(id);
     else setInspectId(id);
   }, [toggleChecked]);
@@ -1686,8 +1736,22 @@ export default function AreasPage() {
   const shownSales = salesById ? visibleIds.reduce((n, id) => n + (salesById[id] ?? 0), 0) : 0;
   // غير المؤكدة في المحافظة المفتوحة — مخفية عن القائمة، ورابطها في رأسها
   const waiting = narrowed || selected === 'all' ? 0 : areas.filter(a => a.needsReview && (selected === 'none' ? a.provinceId == null : a.provinceId === selected)).length;
+  const openMerge = () => {
+    const [from = null, to = null] = checked.size === 2 ? [...checked] : [];
+    setChecked(new Set()); setAddOpen(false); setMerge({ from, to });
+  };
+  const mergeOptions = !merge ? [] : sortedAreas
+    .filter(({ a }) => a.id === merge.from || a.id === merge.to || selected === 'all' || narrowed || (selected === 'none' ? a.provinceId == null : a.provinceId === selected))
+    .map(({ a }) => {
+      const prov = selected === 'all' || narrowed ? provinces.find(p => p.id === a.provinceId)?.name : null;
+      return { id: a.id, label: prov ? `${a.name} (${prov})` : a.name };
+    });
+  const runMerge = async () => {
+    const from = merge?.from != null ? areaById.get(merge.from) : null, to = merge?.to != null ? areaById.get(merge.to) : null;
+    if (from && to && await mergeInto(from.id, to.id, from.name, to.name, false)) { setMerge({ from: null, to: null }); setFlashId(to.id); }
+  };
   const renderChip = (a: Area, kids: Area[], open: boolean, nested: boolean) => (
-    <AreaChip key={a.id} a={a} label={flag ? a.name : labels.get(a.id) ?? a.name} sales={salesOf(a, kids)} main={mainIds.has(a.id)} checked={checked.has(a.id)} flash={flashId === a.id} under={nested || !nestParent(a) ? null : tree.parentName(a)}
+    <AreaChip key={a.id} a={a} mergeRole={merge?.from === a.id ? 'from' : merge?.to === a.id ? 'to' : null} label={flag ? a.name : labels.get(a.id) ?? a.name} sales={salesOf(a, kids)} main={mainIds.has(a.id)} checked={checked.has(a.id)} flash={flashId === a.id} under={nested || !nestParent(a) ? null : tree.parentName(a)}
       kids={kids.length} showOwner={flag === 'legacy'} open={open}
       onActivate={activateChip} onToggle={toggleChecked} onExpand={expandChip} onDragStart={chipDragStart} onDragEnd={chipDragEnd} />
   );
@@ -1800,7 +1864,8 @@ export default function AreasPage() {
               {waiting > 0 && <button className="ar-link" onClick={() => { const s = selected; toggleFlag('review'); setSelected(s); }}>{waiting} بانتظار المراجعة</button>}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-            {selectedProvince && !narrowed && !addOpen && <button className="ar-btn is-primary" onClick={() => setAddOpen(true)}>+ إضافة منطقة</button>}
+            {selectedProvince && !narrowed && !addOpen && <button className="ar-btn is-primary" onClick={() => { setMerge(null); setAddOpen(true); }}>+ إضافة منطقة</button>}
+            {!asList && !merge && visibleIds.length > 1 && <button className="ar-btn" disabled={anyBusy} onClick={openMerge}>دمج منطقتين</button>}
             {flag === 'review' && reviewQueue.length > 0 && <button className="ar-btn" onClick={() => setReviewOpen(true)}>مراجعة واحدة واحدة</button>}
             {asList && !flag && visibleIds.length > 0 && <button className="ar-btn" disabled={anyBusy} title="يسند محافظة لكل منطقة بلا محافظة من المبيعات أو الاسم" onClick={autoMatchProvinces}>مطابقة تلقائية</button>}
             {visibleIds.length > 0 && (
@@ -1812,6 +1877,8 @@ export default function AreasPage() {
             )}
             </div>
           </div>
+
+          {merge && !asList && <MergeBar pick={merge} options={mergeOptions} sales={salesById} busy={anyBusy} onPick={setMerge} onMerge={runMerge} onClose={() => setMerge(null)} />}
 
           {selectedProvince && !narrowed && addOpen && (
             <AddAreaForm key={`${selectedProvince.id}:${subTab}`} province={selectedProvince} provinces={provinces} subs={panelSubs} defaultSub={typeof subTab === 'number' ? subTab : ''}
@@ -1890,6 +1957,7 @@ export default function AreasPage() {
                 <option value="">داخل منطقة رئيسية…</option>
                 {dockParents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
               </select>
+              {checked.size === 2 && !asList && <button className="ar-dock-btn" disabled={anyBusy} onClick={openMerge}>دمج الاثنتين</button>}
               <button className="ar-dock-btn" onClick={() => setChecked(new Set())} style={{ marginInlineStart: 'auto' }}>إلغاء</button>
             </div>
           ) : undo && (
@@ -1907,7 +1975,7 @@ export default function AreasPage() {
           inQueue={reviewQueue.some(x => x.id === inspected.id)} token={token} origins={origins}
           onClose={closeDrawer} onRename={renameArea}
           onMove={(ids, p, s) => moveAreas(ids, p, s)} onSub={(id, s) => (s == null ? assignSubOnly([id], null) : moveAreas([id], inspected.provinceId, s))}
-          onPin={pinConflict} onSplit={splitConflict} onSplitByProvince={splitByProvince} onMerge={mergeInto} onDelete={openDelete} onConfirmReview={confirmReviewItem}
+          onPin={pinConflict} onSplit={splitConflict} onSplitByProvince={splitByProvince} onMerge={(from, to, a, b) => mergeInto(from, to, a, b)} onDelete={openDelete} onConfirmReview={confirmReviewItem}
           onHierarchy={applyHierarchy} onOpen={setInspectId} />
       )}
 

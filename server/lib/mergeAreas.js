@@ -1,6 +1,7 @@
 import { normalizeAreaName, normalizeArabic } from './itemResolver.js';
 import { invalidateAreaSnapshot } from './areaResolver.js';
 import { materializeChildAreas } from './areaHierarchy.js';
+import { provinceNameKeys } from './provinceNameCollision.js';
 import { surveyNamesOf, pointSurveyNamesTo, invalidateSurveyRenameCache } from './surveyAreaSync.js';
 import { bumpDataVersion } from './dataVersion.js';
 
@@ -135,7 +136,10 @@ export async function mergeAreaInto(prisma, oldId, canonicalId, { skipAlias = fa
     snap.children = (await tx.area.findMany({ where: { parentId: oldId, id: { notIn: [kidsTarget, canonicalId] } }, select: { id: true } })).map(a => a.id);
     await tx.area.updateMany({ where: { parentId: oldId, id: { not: kidsTarget } }, data: { parentId: kidsTarget } });
     snap.kidsTarget = kidsTarget;
-    if (old.parentId && old.parentId !== canonicalId && !canonical.parentId && canonical._count.children === 0) {
+    // إلا رئيسيةً هي اسم المحافظة نفسها: وراثتها تفتح الباقية لكل من عُيّن له اسم المحافظة
+    const oldParent = old.parentId ? await tx.area.findUnique({ where: { id: old.parentId }, select: { name: true, province: true } }) : null;
+    const underProvinceName = !!oldParent?.province && provinceNameKeys(oldParent.province).has(normalizeAreaName(oldParent.name));
+    if (old.parentId && !underProvinceName && old.parentId !== canonicalId && !canonical.parentId && canonical._count.children === 0) {
       await tx.area.update({ where: { id: canonicalId }, data: { parentId: old.parentId } });
     }
     // المناطق التي قد تتغيّر تعييناتها: الاثنتان وكل فرعيات الهدف

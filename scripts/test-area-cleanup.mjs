@@ -64,6 +64,25 @@ await undoAreaMerge(prisma, logId);
 assert.deepEqual(await state(), before);
 await assert.rejects(undoAreaMerge(prisma, logId), /سبق التراجع/);
 
+// مطوية تحت اسم المحافظة تُدمج في مستقلة: الباقية تبقى مستقلة ولا تُفتح لمن عنده اسم المحافظة
+{
+  const center = await area('نينوى', nin.id), town = await area('سنجار', nin.id), folded = await area('سنجار القديمة', nin.id, { parentId: center.id });
+  await prisma.userAreaAssignment.create({ data: { userId: rep2.id, areaId: center.id } });
+  await doctor('د سنجار', folded.id);
+  const s0 = await state();
+  const m = await mergeAreaInto(prisma, folded.id, town.id);
+  assert.equal((await prisma.area.findUnique({ where: { id: town.id } })).parentId, null);
+  assert.equal(await prisma.doctor.count({ where: { areaId: town.id } }), 1);
+  assert.equal(await prisma.userAreaAssignment.count({ where: { userId: rep2.id, areaId: town.id } }), 0);
+  await undoAreaMerge(prisma, m.logId);
+  assert.deepEqual(await state(), s0);
+  await prisma.doctor.deleteMany({ where: { areaId: folded.id } });
+  await prisma.userAreaAssignment.deleteMany({ where: { areaId: center.id } });
+  await prisma.areaMergeLog.deleteMany({ where: { id: m.logId } });
+  await prisma.area.deleteMany({ where: { id: { in: [folded.id, town.id] } } });
+  await prisma.area.delete({ where: { id: center.id } });
+}
+
 // ما نُقل بعد الدمج لمنطقة ثالثة لا يعود، والدمج المتسلسل يُتراجع عنه من الأحدث
 {
   const third = await area('حي النور', nin.id);
