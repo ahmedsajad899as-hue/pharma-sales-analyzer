@@ -794,7 +794,7 @@ ${row.item} — ${row.pharmacy || ''}`)) return;
   };
 
   const resolvePair = async (action: 'delete' | 'keep' | 'shared', pair: DupPair) => {
-    if (action === 'delete' && !window.confirm('مسح الصف المكرر نهائياً؟ تبقى الطلبية المقابلة وحدها.')) return;
+    if (action === 'delete' && !window.confirm('مسح الصف المكرر؟ تبقى الطلبية المقابلة وحدها. يمكن استرجاعه من «المحسومة» في مراجعة الطلبيات المكررة.')) return;
     setError('');
     try {
       await resolveDuplicates(fileId, token, action, [pair]);

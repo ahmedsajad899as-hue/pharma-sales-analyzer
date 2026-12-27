@@ -9,6 +9,7 @@ import { matchHelpers } from './manualDuplicateCheck.js';
 import { refreshCumulativeFile } from './cumulativeFile.js';
 import { repCoreName } from './repNameMatch.js';
 import { DUP_KINDS, addKeep, removeKeep, isKept } from './dupKeep.js';
+import { deleteAndRecord } from './duplicateDeletions.js';
 
 const NO_REP = 'بلا مندوب';
 const bad = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -110,13 +111,27 @@ export function buildDuplicateReview({ sheets, companySheet, repKinds }) {
 export function pruneReview(review, alive) {
   const settled = (l) => isKept(alive.get(l.keep?.saleId), l.keep?.kind, l.keep?.otherId, l.keep?.sig)
     || (l.keep?.kind === 'self' && isKept(alive.get(l.keep.otherId), 'self', l.keep.saleId));
+  // ما حُسم بالإبقاء بعد حساب النسخة يدخل «المحسومة» فوراً.
+  const known = new Set(review.kept.map(k => `${k.saleId}|${k.kind}|${k.otherId}`));
+  const added = [];
+  for (const c of review.cases) for (const l of c.lines) for (const [side, other] of [['a', 'b'], ['b', 'a']]) {
+    const row = l[side];
+    for (const e of alive.get(row.id) || []) {
+      if (e?.kind !== c.kind || !isKept([e], c.kind, l[other].id, l.keep?.sig)) continue;
+      const k = `${row.id}|${e.kind}|${e.id}`;
+      if (known.has(k)) continue;
+      known.add(k);
+      added.push({ saleId: row.id, kind: e.kind, otherId: e.id, at: e.at || '', by: e.by || '', shared: e.mode === 'shared', date: c[side].date, pharmacy: c[side].pharmacy, item: row.item, quantity: row.quantity, source: c[side].source });
+    }
+  }
   return {
     ...review,
     cases: review.cases
       .map(c => ({ ...c, lines: c.lines.filter(l => alive.has(l.a.id) && alive.has(l.b.id) && !settled(l)),
         aRest: c.aRest.filter(l => alive.has(l.id)), bRest: c.bRest.filter(l => alive.has(l.id)) }))
       .filter(c => c.lines.length),
-    kept: review.kept.filter(k => (alive.get(k.saleId) || []).some(e => e?.kind === k.kind && e.id === k.otherId)),
+    kept: [...added, ...review.kept.filter(k => (alive.get(k.saleId) || []).some(e => e?.kind === k.kind && e.id === k.otherId))]
+      .sort((a, b) => String(b.at).localeCompare(String(a.at))),
   };
 }
 export async function refreshReview(review) {
@@ -148,16 +163,21 @@ export async function deleteDuplicateRows({ fileId, pairs, user }) {
   const del = new Set(ids);
   if (clean.some(p => del.has(p.otherId))) throw bad('لا يمكن مسح الطلبيتين معاً — اختر واحدة');
   const others = [...new Set(clean.map(p => p.otherId))];
-  const alive = await prisma.sale.count({ where: { id: { in: others } } });
+  // المخفي (رفعة موقوفة) غير محسوب، فلا يصلح بديلاً عن الممسوح.
+  const alive = await prisma.sale.count({ where: { id: { in: others }, isHidden: false } });
   if (alive < others.length) throw bad('الطلبية المقابلة مُسحت مسبقاً، فلم يُمسح شيء. حدّث القائمة وراجعها من جديد.', 409);
-  const found = [...sales.values()];
+  // كل طلبية باقية تبرّر مسح صف واحد: صفان مقابل النظير نفسه ⇒ يُمسح أحدهما وتعود البقية للمراجعة.
+  const used = new Set();
+  const one = clean.filter(p => sales.has(p.saleId) && !used.has(p.otherId) && used.add(p.otherId));
+  const found = [...new Set(one.map(p => p.saleId))].map(id => sales.get(id));
+  let rows = [];
   if (found.length) {
     // نسخة في سجل الخادم للاسترجاع عند الخطأ.
     console.log(`[dup-review] delete file=${fileId} user=${user?.id}:`, JSON.stringify(found));
-    await prisma.sale.deleteMany({ where: { id: { in: found.map(s => s.id) }, uploadedFileId: fileId } });
+    rows = await deleteAndRecord({ fileId, pairs: one, user });
     await refreshCumulativeFile(fileId);
   }
-  return { deleted: found.length };
+  return { deleted: rows.length, rows };
 }
 
 /** keep=true يحفظ «ليست مكررة» (أو shared: «مكررة — احسبها للمندوبين»)، وfalse يتراجع عنه. */

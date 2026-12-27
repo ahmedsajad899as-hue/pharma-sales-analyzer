@@ -2,6 +2,7 @@
 // npm run test:manual-duplicates
 import { __test, flagConditionTransitDups, flagConditionSelfDups } from '../server/lib/manualDuplicateCheck.js';
 import { buildDuplicateReview, pruneReview } from '../server/lib/duplicateReview.js';
+import { parseDeleteLogLine } from '../server/lib/duplicateDeletions.js';
 import { repKindOf, repKindsByName, transitNoRepReason } from '../server/lib/conditionFile.js';
 import { addKeep, removeKeep, pickSharedSkips } from '../server/lib/dupKeep.js';
 
@@ -202,6 +203,10 @@ const p1 = mk({ id: 51, rep: 'أ' }), p2 = mk({ id: 52, rep: 'ب' });
 flagConditionSelfDups([{ rows: [p1, p2] }]);
 const cached = buildDuplicateReview({ sheets: [{ rows: [p1, p2] }], companySheet: null });
 const left = (m) => pruneReview(cached, new Map(m)).cases.length;
+const pk = pruneReview(cached, new Map([[51, [{ kind: 'self', id: 52, at: '2026-12-27', by: 'س' }]], [52, null]]));
+check('النسخة المحفوظة: الإبقاء الجديد يدخل المحسومة فوراً ومرة واحدة', `${pk.cases.length}/${pk.kept.length}/${pk.kept[0]?.saleId}`, '0/1/51');
+const logLine = parseDeleteLogLine('[dup-review] delete file=280 user=43: [{"id":7,"quantity":20}]');
+check('سجل الخادم القديم يُقرأ', `${logLine?.fileId}/${logLine?.userId}/${logLine?.sales[0].id}`, '280/43/7');
 check('النسخة المحفوظة: بلا تغيير تبقى', left([[51, null], [52, null]]), 1);
 check('النسخة المحفوظة: صف مُسح يُسقط البطاقة', left([[51, null]]), 0);
 check('النسخة المحفوظة: قرار محفوظ على أي طرف يُسقطها', `${left([[51, sh(52)], [52, null]])}/${left([[51, null], [52, sh(51)]])}`, '0/0');

@@ -4557,3 +4557,23 @@ model RoleplayLectureQuestion {
   @@index([key, known])
   @@map("roleplay_lecture_questions")
 }
+
+// ─── صفوف مُسحت من نافذة «الطلبيات المكررة» (lib/duplicateDeletions.js) ───
+// نسخة كاملة من الصف ليظهر في «المحسومة» ويمكن استرجاعه. بلا علاقات عمداً.
+model DuplicateDeletion {
+  id         Int       @id @default(autoincrement())
+  saleId     Int       @unique
+  fileId     Int
+  kind       String    @default("") // transit | mercato | self | "" (من سجل الخادم القديم)
+  otherId    Int       @default(0)
+  saleDate   DateTime?
+  snapshot   String // صف Sale كاملاً JSON
+  info       String    @default("{}") // للعرض: الصيدلية، الايتم، المندوب، الطلبية المقابلة
+  deletedBy  String    @default("")
+  deletedAt  DateTime?
+  restoredAt DateTime?
+
+  @@index([fileId, saleDate])
+  @@index([otherId])
+  @@map("duplicate_deletions")
+}

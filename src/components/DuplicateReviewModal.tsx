@@ -15,9 +15,12 @@ type RepKind = 'sci' | 'marketer' | 'commercial' | 'leader' | 'marketer_leader' 
 type Line = { id: number; item: string; company: string; quantity: number; bonus: number; unitPrice: number; total: number };
 type Order = { source: string; date: string; invoice: string; pharmacy: string; area: string; province: string; warehouse: string; rep: string; reps?: { name: string; kind: RepKind | null }[]; deletable: boolean; currency: string | null; noRepReason?: string };
 type CaseLine = { a: Line; b: Line; level: string; reasons: string[]; keep: DupPair };
-type DupCase = { key: string; kind: Kind; level: 'duplicate' | 'possible'; reasons: string[]; a: Order; b: Order; lines: CaseLine[]; aRest: Line[]; bRest: Line[]; total: number };
+type DupCase = { key: string; kind: Kind; level: 'duplicate' | 'possible'; reasons: string[]; a: Order; b: Order; lines: CaseLine[]; aRest: Line[]; bRest: Line[]; total: number; aPrior?: Deleted[]; bPrior?: Deleted[] };
 type Kept = { saleId: number; kind: Kind; otherId: number; at: string; by: string; shared?: boolean; date: string; pharmacy: string; item: string; quantity: number; source: string };
-type Data = { cases: DupCase[]; kept: Kept[]; month: string; months: { ym: string; label: string }[]; canEdit: boolean; stale?: boolean };
+type Brief = { pharmacy: string; item: string; rep: string; warehouse: string; invoice: string; date: string; quantity: number };
+/** صف مُسح — kind فارغ وother غائبة لما نُقل من سجل الخادم القديم. */
+type Deleted = { id: number; saleId: number; kind: Kind | ''; otherId: number; at: string; by: string; date: string; pharmacy: string; item: string; quantity: number; rep: string; other: Brief | null };
+type Data = { cases: DupCase[]; kept: Kept[]; deleted?: Deleted[]; month: string; months: { ym: string; label: string }[]; canEdit: boolean; stale?: boolean };
 
 export type DupFile = { id: number; name: string; currency: string };
 
@@ -31,10 +34,10 @@ export async function fetchDuplicates(fileId: number, token: string | null, mont
   return j.data;
 }
 /** keep = طلبيتان مختلفتان؛ shared = طلبية واحدة تُحسب لكلا المندوبين وتخرج من الستوك مرة واحدة. */
-export type DupAction = 'delete' | 'keep' | 'shared' | 'undo';
-export async function resolveDuplicates(fileId: number, token: string | null, action: DupAction, pairs: DupPair[]) {
+export type DupAction = 'delete' | 'keep' | 'shared' | 'undo' | 'restore';
+export async function resolveDuplicates(fileId: number, token: string | null, action: DupAction, pairs: DupPair[], deletionId?: number) {
   const res = await fetch(`/api/files/${fileId}/duplicates/resolve`, {
-    method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ action, pairs }),
+    method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ action, pairs, deletionId }),
   });
   const j = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(j.error || 'تعذّر الحفظ');
@@ -82,6 +85,18 @@ export const canShare = (repA?: string, repB?: string) => {
   const a = names(repA), b = names(repB);
   return a.length > 0 && b.length > 0 && !a.some(n => b.includes(n));
 };
+/** ما يخسره المندوب بمسح طلبيته: الباقية ليست باسمه، أو مُسحت مقابلها طلبية أخرى سابقاً. */
+function deleteWarnings(c: DupCase, side: 'a' | 'b'): string[] {
+  const other = side === 'a' ? 'b' : 'a';
+  const names = (v: string) => v.split('، ').map(x => x.trim()).filter(n => n && n !== 'بلا مندوب');
+  const stay = new Set(names(c[other].rep).map(norm));
+  const lost = names(c[side].rep).filter(n => !stay.has(norm(n)));
+  const out: string[] = [];
+  if (lost.length) out.push(stay.size ? `لن تُحسب بعد المسح لـ${lost.join('، ')}، بل لـ${c[other].rep} فقط.` : `الطلبية الباقية بلا مندوب، فلن تُحسب بعد المسح لـ${lost.join('، ')} ولا لأي مندوب.`);
+  const prior = (other === 'a' ? c.aPrior : c.bPrior) ?? [];
+  if (prior.length) out.push(`مُسحت سابقاً طلبية أخرى مقابل الطلبية الباقية نفسها (${prior.slice(0, 3).map(p => `${p.item} ${fmt(p.quantity)}${p.date ? ` بتاريخ ${p.date}` : ''}`).join('، ')}). قد تكون هذه طلبية جديدة.`);
+  return out;
+}
 const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(a, b) * 0.005;
 
 /** الطلبيتان في جدول واحد: المتشابه يُكتب مرة واحدة بالوسط، والمختلف يُظلَّل. */
@@ -145,7 +160,10 @@ function CompareTable({ c, canEdit, busy, onDelete }: { c: DupCase; canEdit: boo
             {(['a', 'b'] as const).map(k => <td key={k} style={cell}>{k === side ? lineCell(l) : <span style={MUTED}>—</span>}</td>)}
           </tr>
         ))}
-        {canEdit && <tr><td style={{ borderTop: line }} /><td style={cell}>{del('a')}</td><td style={cell}>{del('b')}</td></tr>}
+        {canEdit && <tr><td style={{ borderTop: line }} />{(['a', 'b'] as const).map(side => (
+          <td key={side} style={{ ...cell, verticalAlign: 'top' }}>{del(side)}
+            {c[side].deletable && deleteWarnings(c, side).map(w => <span key={w} style={{ display: 'block', marginTop: 5, fontSize: 11.5, lineHeight: 1.6, color: '#92400e' }}>تنبيه: {w}</span>)}
+          </td>))}</tr>}
       </tbody>
     </table>
   );
@@ -202,27 +220,33 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
     return () => window.removeEventListener('before-navigate-back', onBack, true);
   }, []);
 
-  const run = async (id: string, action: DupAction, pairs: DupPair[], msg: string) => {
+  const run = async (id: string, action: DupAction, pairs: DupPair[], msg: string, deletionId?: number) => {
     seq.current++; clearTimeout(timer.current); setUpdating(false);
     setBusy(id); setError(''); setDoneMsg('');
     try {
-      await resolveDuplicates(file.id, token, action, pairs);
+      const res = await resolveDuplicates(file.id, token, action, pairs, deletionId);
+      const removed: Deleted[] = action === 'delete' ? res?.rows ?? [] : [];
       const same = (p: DupPair, q: DupPair) => p.kind === q.kind && p.saleId === q.saleId && p.otherId === q.otherId;
-      const gone = new Set(action === 'delete' ? pairs.map(p => p.saleId) : []);
+      const gone = new Set(removed.map(r => r.saleId));
+      const saved = (d: Data): Kept[] => action !== 'keep' && action !== 'shared' ? [] : d.cases.flatMap(c => c.lines.filter(l => pairs.some(p => same(p, l.keep))).map(l => {
+        const side = l.a.id === l.keep.saleId ? 'a' as const : 'b' as const;
+        return { saleId: l.keep.saleId, kind: l.keep.kind, otherId: l.keep.otherId, at: new Date().toISOString(), by: '', shared: action === 'shared', date: c[side].date, pharmacy: c[side].pharmacy, item: l[side].item, quantity: l[side].quantity, source: c[side].source };
+      }));
       setData(d => d && ({
         ...d,
-        cases: action === 'undo' ? d.cases : d.cases
+        deleted: action === 'restore' ? d.deleted?.filter(x => x.id !== deletionId) : [...removed, ...(d.deleted ?? [])],
+        cases: action === 'undo' || action === 'restore' ? d.cases : d.cases
           .map(c => ({ ...c, lines: c.lines.filter(l => !gone.has(l.a.id) && !gone.has(l.b.id) && !((action === 'keep' || action === 'shared') && pairs.some(p => same(p, l.keep)))) }))
           .filter(c => c.lines.length > 0),
-        kept: action === 'undo' ? d.kept.filter(k => !pairs.some(p => same(p, k))) : d.kept.filter(k => !gone.has(k.saleId)),
+        kept: action === 'undo' ? d.kept.filter(k => !pairs.some(p => same(p, k))) : [...saved(d), ...d.kept.filter(k => !gone.has(k.saleId))],
       }));
-      setDoneMsg(msg);
+      setDoneMsg(action === 'delete' && removed.length < pairs.length ? `مُسح ${removed.length} من ${pairs.length}؛ الباقي ليس له مقابل كافٍ، راجعه من جديد` : msg);
       onChanged?.();
     } catch (e: any) { setError(e.message); }
     finally {
       setBusy(null);
       // القائمة عُدّلت هنا فوراً؛ إعادة الحساب الثقيلة تنتظر توقف القرارات (والتراجع يحتاجها ليعيد البطاقة).
-      timer.current = setTimeout(() => { void load(true); }, action === 'undo' ? 1200 : 20000);
+      timer.current = setTimeout(() => { void load(true); }, action === 'undo' || action === 'restore' ? 1200 : 20000);
     }
   };
 
@@ -230,7 +254,8 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
     const o = c[side];
     const items = c.lines.map(l => `• ${l[side].item} — ${fmt(l[side].quantity)}`).join('\n');
     const rest = side === 'a' ? c.aRest.length : c.bRest.length;
-    if (!window.confirm(`مسح نهائي من الطلبية ${side === 'a' ? 'الأولى' : 'الثانية'} (${o.source}${o.rep ? ` — ${o.rep}` : ''}):\n\n${items}\n\n${rest ? `تبقى فيها ${rest} من الايتمات الأخرى، وتبقى` : 'تبقى'} الطلبية ${side === 'a' ? 'الثانية' : 'الأولى'} كاملة.`)) return;
+    const warn = deleteWarnings(c, side).map(w => `\n\n⚠️ ${w}`).join('');
+    if (!window.confirm(`مسح من الطلبية ${side === 'a' ? 'الأولى' : 'الثانية'} (${o.source}${o.rep ? ` — ${o.rep}` : ''}):\n\n${items}\n\n${rest ? `تبقى فيها ${rest} من الايتمات الأخرى، وتبقى` : 'تبقى'} الطلبية ${side === 'a' ? 'الثانية' : 'الأولى'} كاملة. يمكن الاسترجاع من «المحسومة».${warn}`)) return;
     const pairs = c.lines.map(l => ({ kind: c.kind, saleId: l[side].id, otherId: l[side === 'a' ? 'b' : 'a'].id }));
     void run(c.key, 'delete', pairs, '✓ مُسح المكرر فقط، وبقيت الطلبية المقابلة');
   };
@@ -242,6 +267,11 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
   }, [data]);
   const shown = (data?.cases ?? []).filter(c => kind === 'all' || c.kind === kind);
   const canEdit = !!data?.canEdit;
+  // المحسومة = كل قرار: إبقاء أو مسح، الأحدث أولاً.
+  const decided = useMemo(() => [
+    ...(data?.kept ?? []).map(k => ({ at: k.at, k, d: null as Deleted | null })),
+    ...(data?.deleted ?? []).map(d => ({ at: d.at, k: null as Kept | null, d })),
+  ].sort((x, y) => y.at.localeCompare(x.at)), [data]);
   useEffect(() => { setLimit(FIRST_CARDS); }, [kind]);
   useEffect(() => {
     if (limit >= shown.length) return;
@@ -279,7 +309,7 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
             {(['transit', 'self', 'mercato'] as Kind[]).map(k => (
               <button key={k} style={chip(kind === k, mobile)} onClick={() => setKind(k)}>{KIND_LABEL[k]} {counts[k]}</button>
             ))}
-            <button style={chip(kind === 'kept', mobile)} onClick={() => setKind('kept')}>المحسومة {data.kept.length}</button>
+            <button style={chip(kind === 'kept', mobile)} onClick={() => setKind('kept')}>المحسومة {decided.length}</button>
           </div>
         )}
         {!mobile && counts.all > 0 && kind !== 'kept' && (
@@ -292,8 +322,22 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
           {loading ? <div style={{ color: '#64748b', fontSize: 13, padding: 20, textAlign: 'center' }}>جاري فحص الطلبيات…</div>
             : !data ? null
             : kind === 'kept' ? (
-              data.kept.length === 0 ? <div style={{ color: '#94a3b8', fontSize: 13, padding: 24, textAlign: 'center' }}>لا توجد طلبيات أُكّد أنها غير مكررة في هذا الشهر.</div>
-                : data.kept.map(k => {
+              decided.length === 0 ? <div style={{ color: '#94a3b8', fontSize: 13, padding: 24, textAlign: 'center' }}>لا توجد طلبيات محسومة في هذا الشهر.</div>
+                : decided.map(({ k, d }) => {
+                  if (d) {
+                    const o = d.other;
+                    return (
+                      <div key={`d${d.id}`} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', borderBottom: '1px solid #eef2f7', padding: '8px 4px', fontSize: 12.5 }}>
+                        <span style={{ flex: '1 1 260px' }}>
+                          <b>{d.pharmacy || 'صيدلية غير مذكورة'}</b> · {d.item} · الكمية {fmt(d.quantity)} · {d.date || 'بلا تاريخ'}{d.rep ? ` · ${d.rep}` : ''}
+                          <span style={{ display: 'block', color: '#94a3b8', fontSize: 11.5 }}><b style={{ color: '#b42318' }}>مُسحت</b>{d.kind ? ` · ${KIND_LABEL[d.kind]}` : ''}{d.by ? ` — مسحها ${d.by}` : ''}{d.at ? ` في ${d.at.slice(0, 10)}` : ''}</span>
+                          {o && <span style={{ display: 'block', color: '#64748b', fontSize: 11.5 }}>بقيت مقابلها: {[o.date, `الكمية ${fmt(o.quantity)}`, o.rep, o.invoice && `رقم ${o.invoice}`].filter(Boolean).join(' · ')}</span>}
+                        </span>
+                        {canEdit && <button disabled={!!busy} onClick={() => run(`d${d.id}`, 'restore', [], '✓ عادت الطلبية إلى الملف. إن كانت ما زالت مشتبهاً بها فستظهر في القائمة', d.id)} style={{ ...BTN, padding: '4px 10px', border: '1px solid #cbd5e1', background: '#fff', color: '#334155' }}>↩ استرجاع</button>}
+                      </div>
+                    );
+                  }
+                  if (!k) return null;
                   const id = `k${k.saleId}-${k.kind}-${k.otherId}`;
                   return (
                     <div key={id} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', borderBottom: '1px solid #eef2f7', padding: '8px 4px', fontSize: 12.5 }}>

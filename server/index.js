@@ -26,6 +26,7 @@ import { backfillVisitImportDuplicates } from './lib/visitImportDedup.js';
 import { updateConditionRow, deleteConditionRow, canEditConditionFile } from './modules/sales/sales.service.js';
 import { loadConditionSheets, attachMarketerReportRows, scopeSheetsToRoster, buildCompanySheet, buildConditionWorkbook, migrateRowsToConditionFiles, transitSourceFiles, filterSheetsByProvince, renameConditionFiles, attachConditionTeams, filterConditionByTeam } from './lib/conditionFile.js';
 import { buildDuplicateReview, refreshReview, deleteDuplicateRows, setDuplicateKeep } from './lib/duplicateReview.js';
+import { listDeletions, attachPriorDeletions, restoreDeletion, importDeletionsFromLog } from './lib/duplicateDeletions.js';
 import { flagConditionRowsInMercato, flagConditionTransitDups, flagConditionSelfDups } from './lib/manualDuplicateCheck.js';
 
 // ── New modules ──────────────────────────────────────────────
@@ -2800,8 +2801,10 @@ app.get('/api/files/:id/duplicates', requireAuth, async (req, res) => {
   try {
     const { data, tag } = await getCondView(req.user, id, String(req.query.month || 'latest'), req.query.fresh === '1');
     const stale = tag === 'stale';
-    const review = buildDuplicateReview(data);
-    res.json({ success: true, data: { ...(stale ? await refreshReview(review) : review), stale, month: data.month, months: data.months?.months ?? [], canEdit: data.canEdit } });
+    const built = buildDuplicateReview(data);
+    const review = stale ? await refreshReview(built) : built;
+    const [cases, deleted] = data.canEdit ? await Promise.all([attachPriorDeletions(review.cases), listDeletions(id, data.month)]) : [review.cases, []];
+    res.json({ success: true, data: { ...review, cases, deleted, stale, month: data.month, months: data.months?.months ?? [], canEdit: data.canEdit } });
   } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
 });
 app.post('/api/files/:id/duplicates/resolve', requireAuth, async (req, res) => {
@@ -2811,12 +2814,17 @@ app.post('/api/files/:id/duplicates/resolve', requireAuth, async (req, res) => {
     if (!(await canEditConditionFile(fileId, req.user))) return res.status(403).json({ error: 'لا تملك تعديل ملف اللكوديشن هذا' });
     const { action, pairs } = req.body || {};
     let data;
-    if (action === 'delete') data = await deleteDuplicateRows({ fileId, pairs, user: req.user });
+    if (action === 'restore') data = await restoreDeletion({ fileId, id: req.body.deletionId });
+    else if (action === 'delete') data = await deleteDuplicateRows({ fileId, pairs, user: req.user });
     else if (['keep', 'shared', 'undo'].includes(action)) data = await setDuplicateKeep({ fileId, pairs, user: req.user, keep: action !== 'undo', shared: action === 'shared' });
     else return res.status(400).json({ error: 'إجراء غير معروف' });
     res.json({ success: true, data });
   } catch (err) { res.status(err.status || err.statusCode || 500).json({ error: err.message }); }
 });
+setTimeout(() => {
+  importDeletionsFromLog().then(n => n && console.log(`[dup-review] imported ${n} old deletions from log`))
+    .catch(e => console.error('[dup-review] import:', e?.message));
+}, 15 * 1000);
 // تسخين: بعد الإقلاع بـ20 ثانية ثم كل دقيقتين — واحداً واحداً (السيرفر بمعالج واحد).
 async function warmCondViews() {
   for (const e of [...condViewCache.values()]) {
