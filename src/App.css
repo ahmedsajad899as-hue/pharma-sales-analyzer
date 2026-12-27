@@ -3926,6 +3926,8 @@ tr.rfs-area-head td, div.rfs-area-head { padding: 8px 12px; background: var(--c-
 .spick-row.is-sub.is-on { color: var(--c-accent); }
 .spick-row.is-main { font-weight: 700; }
 .spick-row.is-heading { cursor: default; font-weight: 700; }
+.rfs-edit-note { display: block; color: var(--c-danger, #dc2626); font-weight: 700; }
+.rfs-near-add { flex-shrink: 0; white-space: nowrap; color: var(--c-accent); }
 .rfs-area-field { display: flex; gap: 6px; }
 .rfs-area-field .btn { width: 52px; flex-shrink: 0; justify-content: center; }
 .rfs-area-field:has(> .btn) .spick-list { inset-inline-end: -58px; }

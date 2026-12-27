@@ -365,7 +365,7 @@ function captureWatch(onLive: (acc: number) => void): Promise<Coords> {
 interface KnownPharmacy { name: string; area: string }
 
 /** حقل صيدلية قريبة: يقترح المسجَّل أثناء الكتابة (منطقة الطبيب أولاً) كي لا تتكرر الصيدلية بصيغة أخرى. */
-function PharmacyInput({ value, onChange, placeholder, known, area }: { value: string; onChange: (v: string) => void; placeholder: string; known: KnownPharmacy[]; area: string }) {
+function PharmacyInput({ value, onChange, placeholder, known, area, autoFocus }: { value: string; onChange: (v: string) => void; placeholder: string; known: KnownPharmacy[]; area: string; autoFocus?: boolean }) {
   const [open, setOpen] = useState(false);
   const [at, setAt] = useState(-1);
   const q = normName(value);
@@ -386,7 +386,7 @@ function PharmacyInput({ value, onChange, placeholder, known, area }: { value: s
   const pick = (name: string) => { onChange(name); setOpen(false); setAt(-1); };
   return (
     <div className="spick">
-      <input className="form-input rfs-near-input" role="combobox" aria-expanded={found.length > 0} aria-autocomplete="list" autoComplete="off" placeholder={placeholder} value={value}
+      <input className="form-input rfs-near-input" autoFocus={autoFocus} aria-label={placeholder} role="combobox" aria-expanded={found.length > 0} aria-autocomplete="list" autoComplete="off" placeholder={placeholder} value={value}
         onChange={e => { onChange(e.target.value); setOpen(true); setAt(-1); }}
         onFocus={() => setOpen(true)}
         // نفس الاسم بفرق «صيدلية/ال/ة» يُحفظ بالصيغة المسجَّلة
@@ -416,17 +416,20 @@ function PharmacyFields({ value, onChange, placeholder, known, area }: { value: 
   const rows = value.length ? value : [''];
   const update = (i: number, v: string) => onChange(rows.map((x, j) => (j === i ? v : x)));
   const remove = (i: number) => onChange(rows.filter((_, j) => j !== i));
+  const [added, setAdded] = useState(-1); // الخانة المضافة الآن يُفتح فيها المؤشر
   return (
     <div className="rfs-pharmacy-fields">
       {rows.map((v, i) => (
         <div className="input-row" key={i}>
-          <PharmacyInput placeholder={placeholder} value={v} onChange={n => update(i, n)} known={known} area={area} />
-          {rows.length > 1 && (
+          <PharmacyInput placeholder={placeholder} value={v} onChange={n => update(i, n)} known={known} area={area} autoFocus={i === added} />
+          {i === 0 && (
+            <button type="button" className="btn btn--secondary btn--sm rfs-near-add" title="إضافة صيدلية أخرى" onClick={() => { setAdded(rows.length); onChange([...rows, '']); }}>+ إضافة</button>
+          )}
+          {i > 0 && (
             <button type="button" className="btn btn--secondary btn--sm" title="حذف" onClick={() => remove(i)}>✕</button>
           )}
         </div>
       ))}
-      <button type="button" className="rfs-add-more" onClick={() => onChange([...rows, ''])}>+ إضافة صيدلية أخرى</button>
     </div>
   );
 }
@@ -592,9 +595,11 @@ export default function RepFieldSurveyPage() {
   const repAreaSelect = (value: string, onChange: (v: string) => void) => {
     const list = repAreaList ?? [];
     const has = !value || list.includes(value);
+    const main = myAreas?.parents?.[value];
+    const shownName = main && areaKey(main) !== areaKey(value) ? `${main} / ${value}` : value; // يُحفظ اسم الفرعية وحده
     return (
       <div className="rfs-area-field">
-        <SearchPicker label="المنطقة" options={repAreaOptions} value={value} valueLabel={has ? value : `${value} (ليست من مناطقك)`}
+        <SearchPicker label="المنطقة" options={repAreaOptions} value={value} valueLabel={has ? shownName : `${value} (ليست من مناطقك)`}
           allLabel="اختر المنطقة" placeholder="اكتب للبحث" onChange={onChange} />
         {isRep && !provinceRep && <button type="button" className="btn btn--secondary btn--sm" title="اختيار منطقة ليست معيّنة لك — للسيرفي فقط" onClick={() => setOtherAreaOpen(true)}>🗺️</button>}
       </div>
@@ -1580,7 +1585,8 @@ export default function RepFieldSurveyPage() {
       'الاختصاص': e.specialty ?? '',
       'الكلاس': e.className ?? '',
       'الصيدليات القريبة': e.nearPharmacies.join('، '),
-      'المنطقة': e.areaName,
+      'المنطقة الرئيسية': areaLinks[e.areaName]?.parent ?? e.areaName,
+      'المنطقة الثانوية': areaLinks[e.areaName]?.parent ? e.areaName : '',
       'المندوب': e.repName ?? '',
       'الشركة': e.repName ? (repCompany.get(e.userId) ?? '') : '',
       'خط العرض': e.latitude,
@@ -1595,10 +1601,10 @@ export default function RepFieldSurveyPage() {
       'ملاحظات': e.notes ?? '',
     }));
     const summary = [...areaSummary].sort(summaryCmp).map(a => ({
-      'المنطقة الرئيسية': a.parent ?? '', 'المنطقة': a.area, 'أطباء': a.doctors, 'صيدليات': a.pharmacies, 'الإجمالي': a.doctors + a.pharmacies,
+      'المنطقة الرئيسية': a.parent ?? a.area, 'المنطقة الثانوية': a.parent ? a.area : '', 'أطباء': a.doctors, 'صيدليات': a.pharmacies, 'الإجمالي': a.doctors + a.pharmacies,
     }));
     summary.push({
-      'المنطقة الرئيسية': '', 'المنطقة': 'المجموع',
+      'المنطقة الرئيسية': 'المجموع', 'المنطقة الثانوية': '',
       'أطباء': areaSummary.reduce((s, a) => s + a.doctors, 0),
       'صيدليات': areaSummary.reduce((s, a) => s + a.pharmacies, 0),
       'الإجمالي': areaSummary.reduce((s, a) => s + a.doctors + a.pharmacies, 0),
@@ -1676,10 +1682,15 @@ export default function RepFieldSurveyPage() {
             {isRep && mode === 'independent'
               ? `سيرفي مستقل: سجّل كل ${isMarketer ? 'الصيدليات' : 'الأطباء والصيدليات'} في مناطقك من جديد مع موقع كل اسم بدقة. تظهر لك سجلاتك فقط.`
               : isRep
-              ? `سجّل ${isMarketer ? 'الصيدليات' : 'الأطباء والصيدليات'} في مناطقك، مع تحديد موقع كل اسم بدقة. تظهر لك أيضاً أسماء زملاء مكتبك المسجَّلة في نفس مناطقك، ويمكنكم تعديلها جميعاً. ${isMarketer ? 'الصيدلية الموجودة في التطبيق عدّل معلوماتها ولا تضفها من جديد.' : 'الطبيب الموجود في التطبيق عدّل معلوماته ولا تضفه من جديد.'}`
+              ? `سجّل ${isMarketer ? 'الصيدليات' : 'الأطباء والصيدليات'} في مناطقك، مع تحديد موقع كل اسم بدقة. تظهر لك أيضاً أسماء زملاء مكتبك المسجَّلة في نفس مناطقك، ويمكنكم تعديلها جميعاً.`
               : canRecord
-              ? `سجّل ${isMarketer ? 'الصيدليات' : 'الأطباء والصيدليات'} بنفسك، مع تحديد موقع كل اسم بدقة. تظهر لك أيضاً سجلات مندوبي فريقك ويمكنك تعديلها. ${isMarketer ? 'الصيدلية الموجودة في التطبيق عدّل معلوماتها ولا تضفها من جديد.' : 'الطبيب الموجود في التطبيق عدّل معلوماته ولا تضفه من جديد.'}`
+              ? `سجّل ${isMarketer ? 'الصيدليات' : 'الأطباء والصيدليات'} بنفسك، مع تحديد موقع كل اسم بدقة. تظهر لك أيضاً سجلات مندوبي فريقك ويمكنك تعديلها.`
               : `السجلات الميدانية لمندوبي فريقك — للاطلاع${canExport ? ' والتصدير' : ''}.`}
+            {canRecord && !(isRep && mode === 'independent') && (
+              <strong className="rfs-edit-note">
+                {isMarketer ? 'الصيدلية الموجودة في التطبيق عدّل معلوماتها ولا تضفها من جديد.' : 'الطبيب الموجود في التطبيق عدّل معلوماته ولا تضفه من جديد.'}
+              </strong>
+            )}
           </div>
         </div>
         <div className="rfs-actions">
@@ -1923,9 +1934,7 @@ export default function RepFieldSurveyPage() {
 
           {kind === 'doctor' && (
             <div className="rfs-nearby">
-              <div className="form-label">الصيدليات القريبة من الطبيب</div>
-              <div className="rfs-muted rfs-m-hide">اكتب كل صيدلية قريبة ثم اضغط إضافة. الطبيب يبقى سجلاً واحداً مهما عددت صيدلياته.</div>
-              <div style={{ marginTop: 8 }}>
+              <div>
                 <PharmacyFields value={doctorNear} onChange={setDoctorNear} placeholder="اسم الصيدلية القريبة" known={knownPharmacies} area={form.areaName} />
               </div>
             </div>

@@ -22,6 +22,7 @@ interface Entry {
   kind: 'doctor' | 'pharmacy';
   name: string;
   specialty: string | null;
+  areaParent?: string | null;
   className: string | null;
   areaName: string;
   notes: string | null;
@@ -194,7 +195,8 @@ export default function RepFieldSurveyAdmin({ onBack }: { onBack: () => void }) 
       'الاسم': r.name,
       'الاختصاص': r.specialty ?? '',
       'الصنف': r.className ?? '',
-      'المنطقة': r.areaName,
+      'المنطقة الرئيسية': r.areaParent ?? r.areaName,
+      'المنطقة الثانوية': r.areaParent ? r.areaName : '',
       'الصيدليات القريبة': r.nearPharmacies.join('، '),
       'أطباء مرتبطون': r.kind === 'pharmacy' ? r.linkedDoctors : '',
       'ملاحظات': r.notes ?? '',

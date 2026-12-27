@@ -491,7 +491,7 @@ export async function mySurveyAreas(user) {
   const parentByKey = new Map();
   for (const a of all) if (a.parent) { const k = normalizeAreaName(a.name); if (!parentByKey.has(k)) parentByKey.set(k, a.parent.name.trim()); }
   const parents = {};
-  for (const n of assigned) { const p = parentByKey.get(normalizeAreaName(n)); if (p) parents[n] = p; }
+  for (const n of [...assigned, ...extra]) { const p = parentByKey.get(normalizeAreaName(n)); if (p) parents[n] = p; }
   return { parents, assigned: sort(assigned), extra: sort(extra.filter(n => !own.has(normalizeAreaName(n)))), all: allList, provinceRep };
 }
 
@@ -1536,6 +1536,7 @@ export async function adminListEntries() {
     }
   }
 
+  const areaLinks = await areaLinksFor(rows.map(r => r.areaName));
   return rows.map(r => {
     const owner = person.get(r.userId);
     const companies = companiesOf.get(r.userId) ?? [];
@@ -1553,6 +1554,7 @@ export async function adminListEntries() {
       specialty: r.specialty,
       className: r.className,
       areaName: r.areaName,
+      areaParent: areaLinks[r.areaName]?.parent ?? null,
       notes: r.notes,
       phone: r.phone,
       photoUrl: r.photoUrl,
