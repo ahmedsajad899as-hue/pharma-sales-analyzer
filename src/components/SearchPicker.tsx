@@ -17,8 +17,9 @@ export function searchOptions(options: PickOption[], query: string): PickOption[
   return options.map(o => ({ o, r: rank(o) })).filter(x => x.r < 3).sort((a, b) => a.r - b.r).map(x => x.o);
 }
 
-export default function SearchPicker({ label, options, value, valueLabel, allLabel, placeholder, onChange }: {
+export default function SearchPicker({ label, options, value, valueLabel, allLabel, placeholder, onChange, className, disabled }: {
   label: string; options: PickOption[]; value: string; valueLabel: string; allLabel: string; placeholder: string; onChange: (value: string) => void;
+  className?: string; disabled?: boolean;
 }) {
   const [query, setQuery] = useState<string | null>(null); // null = مغلقة
   const [at, setAt] = useState(0);
@@ -50,12 +51,12 @@ export default function SearchPicker({ label, options, value, valueLabel, allLab
   };
 
   return (
-    <div ref={box} className="spick">
-      <input ref={input} className="form-input" role="combobox" aria-label={label} aria-expanded={open} aria-controls={id} aria-autocomplete="list" autoComplete="off"
+    <div ref={box} className={`spick${className ? ` ${className}` : ''}`}>
+      <input ref={input} className="form-input" disabled={disabled} role="combobox" aria-label={label} aria-expanded={open} aria-controls={id} aria-autocomplete="list" autoComplete="off"
         aria-activedescendant={open && rows[at] ? `${id}-${at}` : undefined}
         value={open ? query : value ? valueLabel : allLabel} placeholder={value ? valueLabel : placeholder}
         onFocus={show} onClick={show} onKeyDown={onKey} onChange={e => { setQuery(e.target.value); setAt(0); }} />
-      {value && !open ? <button type="button" className="spick-x" aria-label={`إلغاء ${valueLabel}`} onClick={() => pick('')}>✕</button> : <span className="spick-arrow" aria-hidden="true">▾</span>}
+      {value && !open && !disabled ? <button type="button" className="spick-x" aria-label={`إلغاء ${valueLabel}`} onClick={() => pick('')}>✕</button> : <span className="spick-arrow" aria-hidden="true">▾</span>}
       {open && (
         <div ref={list} id={id} className="spick-list" role="listbox" aria-label={label} onMouseDown={e => e.preventDefault()}>
           {rows.map((o, i) => (

@@ -272,7 +272,7 @@ interface Props {
   onReloadUsers: () => void;
 }
 
-/** المفتاح العام لـ«دخول المندوب باختيار اسمه» في شاشة الدخول (server/modules/auth/quickLogin.js) — مطفأ افتراضياً. */
+/** المفتاح العام لـ«الدخول باختيار الاسم» في شاشة الدخول (server/modules/auth/quickLogin.js) — مطفأ افتراضياً. */
 function QuickLoginSwitch({ token }: { token: string | null }) {
   const [on, setOn] = useState<boolean | null>(null);
   const [busy, setBusy] = useState(false);
@@ -283,7 +283,7 @@ function QuickLoginSwitch({ token }: { token: string | null }) {
   }, [token]);
   const flip = async () => {
     const next = !on;
-    if (!confirm(next ? 'تفعيل دخول المندوبين باختيار أسمائهم من شاشة الدخول (بدون كلمة مرور)؟' : 'إيقاف الدخول باختيار الاسم؟ (من دخل سابقاً يبقى داخلاً)')) return;
+    if (!confirm(next ? 'تفعيل الدخول باختيار الاسم من شاشة الدخول؟ (المندوب والتيم ليدر بدون كلمة مرور، والإدارة بكلمة المرور)' : 'إيقاف الدخول باختيار الاسم؟ (من دخل سابقاً يبقى داخلاً)')) return;
     setBusy(true);
     try {
       const r = await fetch('/api/sa/users/quick-login-setting', { method: 'PUT', headers: hdr, body: JSON.stringify({ enabled: next }) });
@@ -296,7 +296,7 @@ function QuickLoginSwitch({ token }: { token: string | null }) {
   if (on === null) return null;
   return (
     <button type="button" className="ud-btn" disabled={busy} onClick={flip}
-      title="زر «أنا مندوب — الدخول باختيار اسمي» في شاشة الدخول"
+      title="زر «الدخول باختيار اسمي» في شاشة الدخول"
       style={on ? { background: '#dcfce7', borderColor: '#86efac', color: '#166534' } : undefined}>
       {on ? '🟢 الدخول باختيار الاسم: مفعّل' : '⚪ الدخول باختيار الاسم: مطفأ'}
     </button>

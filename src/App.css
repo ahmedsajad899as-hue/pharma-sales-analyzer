@@ -3911,6 +3911,7 @@ tr.rfs-area-head td, div.rfs-area-head { padding: 8px 12px; background: var(--c-
 .rfs-dist-map .leaflet-tooltip { font-family: inherit; }
 /* قائمة اختيار بالبحث (SearchPicker) */
 .spick { position: relative; flex: 1 1 260px; min-width: 0; }
+.form-group > .spick { flex: 0 0 auto; }
 .spick .form-input { width: 100%; padding-inline-end: 40px; text-overflow: ellipsis; }
 .spick-arrow, .spick-x { position: absolute; inset-inline-end: 4px; top: 50%; transform: translateY(-50%); width: 32px; height: 32px; display: grid; place-items: center; color: var(--c-text-muted); }
 .spick-arrow { pointer-events: none; }
@@ -3922,6 +3923,9 @@ tr.rfs-area-head td, div.rfs-area-head { padding: 8px 12px; background: var(--c-
 .spick-row[aria-selected="true"] { background: var(--c-bg); }
 .spick-row.is-on { color: var(--c-accent); font-weight: 700; }
 .spick-row small { color: var(--c-text-muted); font-size: 12.5px; font-weight: 400; }
+.spick .rfs-near-input { padding-inline-end: 12px; }
+.rfs-spec-chip { flex: 0 1 190px; min-width: 150px; }
+.rfs-spec-cell { min-width: 220px; }
 .spick-none { padding: 10px; color: var(--c-text-muted); font-size: 13px; }
 .rfs-dupe { display: flex; flex-direction: column; gap: 6px; padding: 12px; margin-top: 12px; border: 1px solid var(--c-border); border-radius: var(--radius-md); content-visibility: auto; contain-intrinsic-size: auto 210px; }
 .rfs-dupe-head, .rfs-dupe-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }

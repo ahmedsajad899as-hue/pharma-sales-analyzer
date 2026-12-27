@@ -162,6 +162,12 @@ const SUGGEST_MAX = 5;
 // الخادم — server/lib/doctorSpecialties.js) فلا يُكتب نفس الاختصاص بصيغ مختلفة.
 const CLASS_OPTIONS = ['A', 'B', 'C'];
 interface SpecialtyGroup { group: string; items: string[] }
+// كلمات دارجة يُعثر بها على الاختصاص عند البحث، والمحفوظ دائماً اسم القائمة
+const SPECIALTY_HINTS: Record<string, string> = {
+  'كسور ومفاصل': 'عظام', 'جراحة المسالك البولية': 'مجاري بولية', 'أمراض الكلى': 'كلية', 'صدرية وتنفسية': 'ربو',
+  'غدد صماء وسكري': 'سكر', 'جهاز هضمي وكبد': 'معدة، ناظور', 'نسائية وتوليد': 'نساء، ولادة', 'أنف وأذن وحنجرة': 'ENT',
+  'جراحة أعصاب وعمود فقري': 'فقرات، ديسك', 'أشعة وسونار': 'رنين، مفراس', 'تحليلات مرضية': 'مختبر', 'طب عام': 'ممارس عام',
+};
 
 // تذكّر المنطقة الأخيرة لمدة 4 ساعات من آخر اختيار لها (تفضيل على هذا المتصفح فقط)
 const AREA_MEMORY_KEY = 'rfs-remembered-area';
@@ -356,7 +362,57 @@ function captureWatch(onLive: (acc: number) => void): Promise<Coords> {
 // لتثبيته. "+ إضافة" يفتح حقلاً إضافياً لصيدلية ثانية، لا يُستخدم لتأكيد الأولى.
 // listId: اقتراحات بأسماء الصيدليات المسجَّلة فعلاً — تمنع كتابة اسم قريب
 // (خطأ إملائي بسيط) يُنشئ سجلاً مكرراً بدل الربط بالصيدلية الموجودة.
-function PharmacyFields({ value, onChange, placeholder, listId }: { value: string[]; onChange: (v: string[]) => void; placeholder: string; listId?: string }) {
+interface KnownPharmacy { name: string; area: string }
+
+/** حقل صيدلية قريبة: يقترح المسجَّل أثناء الكتابة (منطقة الطبيب أولاً) كي لا تتكرر الصيدلية بصيغة أخرى. */
+function PharmacyInput({ value, onChange, placeholder, known, area }: { value: string; onChange: (v: string) => void; placeholder: string; known: KnownPharmacy[]; area: string }) {
+  const [open, setOpen] = useState(false);
+  const [at, setAt] = useState(-1);
+  const q = normName(value);
+  const found = useMemo(() => {
+    if (!open || q.length < 2) return [];
+    const a = areaKey(area);
+    const best = new Map<string, { p: KnownPharmacy; sc: number }>();
+    for (const p of known) {
+      const k = normName(p.name);
+      const base = suggestScore(q, k);
+      if (!base) continue;
+      const sc = base + (a && areaKey(p.area) === a ? 10 : 0);
+      if (sc > (best.get(k)?.sc ?? 0)) best.set(k, { p, sc });
+    }
+    return [...best.values()].sort((x, y) => y.sc - x.sc).slice(0, 8).map(x => x.p);
+  }, [open, q, known, area]);
+  const exact = useMemo(() => (q ? known.find(p => p.name === value.trim()) ?? known.find(p => normName(p.name) === q) : undefined), [q, value, known]);
+  const pick = (name: string) => { onChange(name); setOpen(false); setAt(-1); };
+  return (
+    <div className="spick">
+      <input className="form-input rfs-near-input" role="combobox" aria-expanded={found.length > 0} aria-autocomplete="list" autoComplete="off" placeholder={placeholder} value={value}
+        onChange={e => { onChange(e.target.value); setOpen(true); setAt(-1); }}
+        onFocus={() => setOpen(true)}
+        // نفس الاسم بفرق «صيدلية/ال/ة» يُحفظ بالصيغة المسجَّلة
+        onBlur={() => { setOpen(false); setAt(-1); if (exact && exact.name !== value) onChange(exact.name); }}
+        onKeyDown={e => {
+          if (!found.length) return;
+          if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); setAt(i => Math.max(0, Math.min(found.length - 1, i + (e.key === 'ArrowDown' ? 1 : -1)))); }
+          else if (e.key === 'Enter' && found[at]) { e.preventDefault(); pick(found[at].name); }
+          else if (e.key === 'Escape') { e.stopPropagation(); setOpen(false); }
+        }} />
+      {found.length > 0 && (
+        <div className="spick-list" role="listbox" aria-label="صيدليات مسجَّلة" onMouseDown={e => e.preventDefault()}>
+          <div className="spick-group" role="presentation">مسجَّلة سابقاً، اختر منها إن كانت هي</div>
+          {found.map((p, i) => (
+            <div key={p.name} role="option" aria-selected={i === at} className="spick-row" onClick={() => pick(p.name)} onMouseMove={() => { if (i !== at) setAt(i); }}>
+              <span>{p.name}</span><small>{p.area}</small>
+            </div>
+          ))}
+        </div>
+      )}
+      {q.length >= 2 && !open && !exact && <div className="rfs-muted">غير مسجَّلة سابقاً، ستُضاف كصيدلية جديدة.</div>}
+    </div>
+  );
+}
+
+function PharmacyFields({ value, onChange, placeholder, known, area }: { value: string[]; onChange: (v: string[]) => void; placeholder: string; known: KnownPharmacy[]; area: string }) {
   const rows = value.length ? value : [''];
   const update = (i: number, v: string) => onChange(rows.map((x, j) => (j === i ? v : x)));
   const remove = (i: number) => onChange(rows.filter((_, j) => j !== i));
@@ -364,7 +420,7 @@ function PharmacyFields({ value, onChange, placeholder, listId }: { value: strin
     <div className="rfs-pharmacy-fields">
       {rows.map((v, i) => (
         <div className="input-row" key={i}>
-          <input className="form-input" list={listId} placeholder={placeholder} value={v} onChange={e => update(i, e.target.value)} />
+          <PharmacyInput placeholder={placeholder} value={v} onChange={n => update(i, n)} known={known} area={area} />
           {rows.length > 1 && (
             <button type="button" className="btn btn--secondary btn--sm" title="حذف" onClick={() => remove(i)}>✕</button>
           )}
@@ -570,6 +626,11 @@ export default function RepFieldSurveyPage() {
     () => [...new Set(entries.filter(e => e.kind === 'doctor').map(e => e.name))].sort((a, b) => a.localeCompare(b, 'ar')),
     [entries],
   );
+  // المسجَّلة كصيدلية + المذكورة مع الأطباء فقط
+  const knownPharmacies = useMemo<KnownPharmacy[]>(() => [
+    ...entries.filter(e => e.kind === 'pharmacy').map(e => ({ name: e.name, area: e.areaName })),
+    ...entries.flatMap(e => e.nearPharmacies.map(name => ({ name, area: e.areaName }))),
+  ], [entries]);
   const knownPharmacyNames = useMemo(
     () => [...new Set(entries.filter(e => e.kind === 'pharmacy').map(e => e.name))].sort((a, b) => a.localeCompare(b, 'ar')),
     [entries],
@@ -676,23 +737,16 @@ export default function RepFieldSurveyPage() {
   };
   const knownAreas = useMemo(() => [...new Set([...(catalog?.areas.map(a => a.name) ?? []), ...(catalog && !areaGrouping.can ? [] : areaSummary.map(a => a.area))])].sort(compareAreaNames), [areaSummary, catalog, areaGrouping.can]);
   const specialtySet = useMemo(() => new Set(specialtyGroups.flatMap(g => g.items)), [specialtyGroups]);
-  // حقل الاختصاص: قائمة منسدلة فقط. قيمة قديمة خارج القائمة تبقى ظاهرة «(قديم)»
+  // حقل الاختصاص: بحث بالكتابة واختيار من القائمة فقط (النص غير المختار لا يُحفظ). قيمة قديمة خارج القائمة تبقى ظاهرة «(قديم)»
   // حتى يُختار بديلها — لا كتابة حرّة.
+  const specialtyOptions = useMemo<PickOption[]>(
+    () => specialtyGroups.flatMap(g => g.items.map(it => ({ value: it, label: it, group: g.group, hint: SPECIALTY_HINTS[it] }))),
+    [specialtyGroups],
+  );
   const specialtySelect = (value: string, onChange: (v: string) => void, opts: { className?: string; placeholder?: string; disabled?: boolean } = {}) => (
-    <select
-      className={opts.className ?? 'form-input'}
-      value={value}
-      disabled={opts.disabled}
-      onChange={e => onChange(e.target.value)}
-    >
-      <option value="">{opts.placeholder ?? '— اختر الاختصاص —'}</option>
-      {value && !specialtySet.has(value) && <option value={value}>{value} (قديم)</option>}
-      {specialtyGroups.map(g => (
-        <optgroup key={g.group} label={g.group}>
-          {g.items.map(it => <option key={it} value={it}>{it}</option>)}
-        </optgroup>
-      ))}
-    </select>
+    <SearchPicker label="الاختصاص" className={opts.className} disabled={opts.disabled} options={specialtyOptions} value={value}
+      valueLabel={value && !specialtySet.has(value) ? `${value} (قديم)` : value}
+      allLabel={opts.placeholder ?? '— اختر الاختصاص —'} placeholder="اكتب للبحث" onChange={onChange} />
   );
 
   // ── توحيد الاختصاصات تلقائياً: معاينة (من ← إلى) ثم تطبيق على كل الأطباء ──
@@ -766,7 +820,7 @@ export default function RepFieldSurveyPage() {
     renaming?.field === field && renaming.from === value ? (
       <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
         {field === 'specialty' ? (
-          specialtySelect(renaming.to, v => setRenaming({ field, from: value, to: v }), { disabled: renameBusy })
+          specialtySelect(renaming.to, v => setRenaming({ field, from: value, to: v }), { className: 'rfs-spec-cell', disabled: renameBusy })
         ) : (
           <input
             className="form-input"
@@ -1856,7 +1910,7 @@ export default function RepFieldSurveyPage() {
               <div className="form-label">الصيدليات القريبة من الطبيب</div>
               <div className="rfs-muted rfs-m-hide">اكتب كل صيدلية قريبة ثم اضغط إضافة. الطبيب يبقى سجلاً واحداً مهما عددت صيدلياته.</div>
               <div style={{ marginTop: 8 }}>
-                <PharmacyFields value={doctorNear} onChange={setDoctorNear} placeholder="اسم الصيدلية القريبة" listId="rfs-pharmacy-names" />
+                <PharmacyFields value={doctorNear} onChange={setDoctorNear} placeholder="اسم الصيدلية القريبة" known={knownPharmacies} area={form.areaName} />
               </div>
             </div>
           )}
@@ -2543,7 +2597,7 @@ export default function RepFieldSurveyPage() {
                 <div className="rfs-nearby">
                   <div className="form-label">الصيدليات القريبة</div>
                   <div style={{ marginTop: 8 }}>
-                    <PharmacyFields value={editNear} onChange={setEditNear} placeholder="اسم الصيدلية القريبة" listId="rfs-pharmacy-names" />
+                    <PharmacyFields value={editNear} onChange={setEditNear} placeholder="اسم الصيدلية القريبة" known={knownPharmacies} area={editForm.areaName} />
                   </div>
                 </div>
               )}
@@ -2569,7 +2623,7 @@ export default function RepFieldSurveyPage() {
                                 {specialtySelect(
                                   editDoctorNames[d.id].specialty,
                                   v => setEditDoctorNames({ ...editDoctorNames, [d.id]: { ...editDoctorNames[d.id], specialty: v } }),
-                                  { className: 'rfs-doctor-chip-input rfs-doctor-chip-input--sub', placeholder: 'الاختصاص' },
+                                  { className: 'rfs-spec-chip', placeholder: 'الاختصاص' },
                                 )}
                                 <button
                                   type="button"

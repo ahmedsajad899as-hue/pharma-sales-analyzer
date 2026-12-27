@@ -604,7 +604,38 @@ async function migrateLegacyParent(row) {
  * المندوب تُنشأ الآن صفاً صيدلية حقيقياً (بموقع الطبيب نفسه لحظة تسجيله) — فتظهر
  * في خانة الصيدليات أيضاً. الربط بالاسم (pharmacyIds في listEntries) يلتقطها
  * تلقائياً بلا أي تغيير إضافي، لأنه مبني على تطابق الاسم لا على معرّف صريح.
+ * المسجَّلة عند زميل في نفس المنطقة (ضمن نطاق المشاركة) لا تُنشأ ثانيةً: يُضاف
+ * المندوب إلى confirmedByIds فيها فتُربط بطبيبه (2026-12-27).
  */
+async function linkPeerPharmacies(userId, names, areaName) {
+  const linked = new Set();
+  if (!names.length) return linked;
+  try {
+    const owner = await prisma.user.findUnique({ where: { id: userId }, select: { id: true, role: true } });
+    const scope = await resolveRepSharedScope(owner);
+    if (!scope.peerIds.size) return linked;
+    const wanted = new Set(names.map(plainKey));
+    const peers = (await prisma.repFieldSurveyEntry.findMany({
+      where: { kind: 'pharmacy', closedReason: null, userId: { in: [...scope.peerIds] } },
+      select: { id: true, name: true, areaName: true },
+      orderBy: { id: 'asc' },
+    })).filter(p => wanted.has(plainKey(p.name)));
+    if (!peers.length) return linked;
+    const areaId = await resolveAreaId(areaName);
+    if (areaId == null) return linked;
+    const areaIds = await canonicalAreaIdMap(peers.map(p => p.areaName));
+    for (const p of peers) {
+      const k = plainKey(p.name);
+      if (linked.has(k) || areaIds.get(String(p.areaName ?? '').trim()) !== areaId) continue;
+      await prisma.repFieldSurveyEntry.update({ where: { id: p.id }, data: { confirmedByIds: { push: userId } } });
+      linked.add(k);
+    }
+  } catch (err) {
+    console.error('[rep-field-survey] link peer pharmacies failed', err?.message);
+  }
+  return linked;
+}
+
 async function ensureOwnPharmacies(userId, names, areaName, coords) {
   if (!names.length) return 0;
   const own = await prisma.repFieldSurveyEntry.findMany({
@@ -613,6 +644,7 @@ async function ensureOwnPharmacies(userId, names, areaName, coords) {
     select: { name: true },
   });
   const ownKeys = new Set(own.map(p => plainKey(p.name)));
+  for (const k of await linkPeerPharmacies(userId, names.filter(n => !ownKeys.has(plainKey(n))), areaName)) ownKeys.add(k);
   let created = 0;
   for (const name of names) {
     const k = plainKey(name);

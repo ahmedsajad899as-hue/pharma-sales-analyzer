@@ -1212,8 +1212,8 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
                 <div key={k}><div style={{ fontSize: 11, color: '#94a3b8', textTransform: 'uppercase', marginBottom: 3 }}>{k}</div><div style={{ fontWeight: 600 }}>{v}</div></div>
               ))}
               <ListNoteField key={detail.id} userId={detail.id} initial={(detail as any).listNote ?? ''} headers={H} onSaved={() => loadDetail(detail.id)} />
-              {(detail as any).quickLogin && ['scientific_rep', 'commercial_rep'].includes(detail.role) && (
-                <QuickLoginField userId={detail.id} ql={(detail as any).quickLogin} headers={H} onSaved={() => loadDetail(detail.id)} />
+              {(detail as any).quickLogin && (
+                <QuickLoginField userId={detail.id} byPassword={!['scientific_rep', 'commercial_rep', 'team_leader'].includes(detail.role)} ql={(detail as any).quickLogin} headers={H} onSaved={() => loadDetail(detail.id)} />
               )}
               {/* Linked Rep row */}
               <div style={{ gridColumn: '1 / -1' }}>
@@ -3117,7 +3117,7 @@ function ConflictBox({ existing, onGo }: { existing: any; onGo: () => void }) {
 }
 
 /** الدخول السريع باختيار الاسم (auth/quickLogin.js): حالة الحجز + فك القفل / مسح الرمز / تعطيل. */
-function QuickLoginField({ userId, ql, headers, onSaved }: { userId: number; ql: { lockedUntil: string | null; disabled: boolean; hasDevice: boolean; hasPin: boolean }; headers: () => Record<string, string>; onSaved: () => void }) {
+function QuickLoginField({ userId, byPassword, ql, headers, onSaved }: { userId: number; byPassword: boolean; ql: { lockedUntil: string | null; disabled: boolean; hasDevice: boolean; hasPin: boolean }; headers: () => Record<string, string>; onSaved: () => void }) {
   const [busy, setBusy] = useState(false);
   const [shownPin, setShownPin] = useState<string | null>(null);
   const act = async (body: Record<string, unknown>) => {
@@ -3141,7 +3141,7 @@ function QuickLoginField({ userId, ql, headers, onSaved }: { userId: number; ql:
   const setPin = () => {
     const p = prompt('الرمز الجديد للمندوب (4 إلى 6 أرقام):', '');
     if (p == null) return;
-    if (!/^d{4,6}$/.test(p.trim())) { alert('الرمز 4 إلى 6 أرقام.'); return; }
+    if (!/^\d{4,6}$/.test(p.trim())) { alert('الرمز 4 إلى 6 أرقام.'); return; }
     act({ setPin: p.trim() });
   };
   const locked = !!ql.lockedUntil && new Date(ql.lockedUntil).getTime() > Date.now();
@@ -3151,14 +3151,16 @@ function QuickLoginField({ userId, ql, headers, onSaved }: { userId: number; ql:
       <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>الدخول السريع باختيار الاسم</div>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
         <span style={{ fontWeight: 700 }}>
-          {ql.disabled ? '⛔ معطّل لهذا الحساب' : locked ? `🔒 محجوز لجهاز حتى ${new Date(ql.lockedUntil!).toLocaleString('ar-IQ')}` : ql.hasDevice ? '🔓 الحجز منتهٍ' : '— لم يُستخدم بعد'}
-          {ql.hasPin ? ' · 🔐 له رمز' : ''}
+          {ql.disabled ? '⛔ معطّل لهذا الحساب' : byPassword ? 'يختار اسمه ثم يكتب كلمة المرور' : locked ? `🔒 محجوز لجهاز حتى ${new Date(ql.lockedUntil!).toLocaleString('ar-IQ')}` : ql.hasDevice ? '🔓 الحجز منتهٍ' : '— لم يُستخدم بعد'}
+          {!byPassword && ql.hasPin ? ' · 🔐 له رمز' : ''}
         </span>
+        {!byPassword && <>
         {ql.hasDevice && <button type="button" disabled={busy} style={small} onClick={() => act({ unlock: true })}>فك القفل</button>}
         {ql.hasPin && <button type="button" disabled={busy} style={small} onClick={showPin}>👁 عرض الرمز</button>}
         <button type="button" disabled={busy} style={small} onClick={setPin}>{ql.hasPin ? 'تغيير الرمز' : 'تعيين رمز'}</button>
         {ql.hasPin && <button type="button" disabled={busy} style={small} onClick={() => { if (confirm('مسح رمز المندوب السري؟')) act({ clearPin: true }); }}>مسح الرمز</button>}
         {shownPin && <span style={{ fontFamily: 'monospace', fontSize: 16, fontWeight: 800, letterSpacing: 4, background: '#fef9c3', border: '1px solid #fde047', borderRadius: 6, padding: '2px 10px' }}>{shownPin}</span>}
+        </>}
         <button type="button" disabled={busy} style={small} onClick={() => act({ disabled: !ql.disabled })}>{ql.disabled ? 'تفعيل' : 'تعطيل'}</button>
       </div>
     </div>

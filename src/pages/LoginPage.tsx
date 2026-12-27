@@ -121,7 +121,7 @@ export default function LoginPage() {
         </div>
         <button type="button" onClick={() => setQuick(true)}
           style={{ width: '100%', padding: '11px 14px', borderRadius: 10, border: '1.5px solid #1a56db', background: 'rgba(26,86,219,0.06)', color: '#1a56db', fontWeight: 800, fontSize: 14, cursor: 'pointer' }}>
-          👤 أنا مندوب — الدخول باختيار اسمي
+          👤 الدخول باختيار اسمي
         </button>
         </>}
         </>)}

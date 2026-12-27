@@ -1,4 +1,4 @@
-// الدخول السريع للمندوب: يكتب اسمه ← يختاره من الاقتراحات ← يتأكد من المحافظة والشركة ← يدخل.
+// الدخول باختيار الاسم (كل المستخدمين؛ الإدارة تكتب كلمة المرور بعد اختيار الاسم): يكتب اسمه ← يختاره من الاقتراحات ← يتأكد من المحافظة والشركة ← يدخل.
 // الخادم (server/modules/auth/quickLogin.js) يحجز الحساب لهذا الجهاز 24 ساعة بعد الدخول.
 import { useEffect, useRef, useState } from 'react';
 import { useAuth, AuthUser } from '../context/AuthContext';
@@ -6,7 +6,7 @@ import { useAuth, AuthUser } from '../context/AuthContext';
 interface RepHit {
   id: number; name: string; kind: string; office: string | null;
   provinces: string[]; companies: string[];
-  hasPin: boolean; locked: boolean; lockedUntil: string | null; mine: boolean;
+  needPassword?: boolean; hasPin: boolean; locked: boolean; lockedUntil: string | null; mine: boolean;
 }
 
 const DEVICE_KEY = 'quick_login_device';
@@ -38,6 +38,7 @@ export default function QuickRepLogin({ onBack }: { onBack: () => void }) {
   const [searching, setSearching] = useState(false);
   const [picked, setPicked] = useState<RepHit | null>(null);
   const [pin, setPin] = useState('');
+  const [password, setPassword] = useState('');
   const [newPin, setNewPin] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -66,7 +67,7 @@ export default function QuickRepLogin({ onBack }: { onBack: () => void }) {
     try {
       const r = await fetch('/api/auth/quick/login', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId: picked.id, deviceId: deviceId(), pin: pin || undefined }),
+        body: JSON.stringify({ userId: picked.id, deviceId: deviceId(), pin: pin || undefined, password: picked.needPassword ? password : undefined }),
       });
       const d = await r.json();
       if (!r.ok) {
@@ -154,6 +155,15 @@ export default function QuickRepLogin({ onBack }: { onBack: () => void }) {
           </div>
         )}
 
+        {picked.needPassword && (
+          <div className="form-group" style={{ marginTop: 12 }}>
+            <label className="form-label" htmlFor="quick-password">كلمة المرور</label>
+            <input id="quick-password" className="form-input" type="password" autoComplete="current-password" autoFocus value={password}
+              onChange={e => setPassword(e.target.value)}
+              onKeyDown={e => { if (e.key === 'Enter' && password && !busy) doLogin(); }} />
+          </div>
+        )}
+
         {picked.hasPin && !picked.locked && (
           <div className="form-group" style={{ marginTop: 12 }}>
             <label className="form-label">رمزك السري</label>
@@ -164,11 +174,11 @@ export default function QuickRepLogin({ onBack }: { onBack: () => void }) {
           </div>
         )}
 
-        <button className="btn btn--primary" disabled={busy || picked.locked || (picked.hasPin && pin.length < 4)} onClick={doLogin}
+        <button className="btn btn--primary" disabled={busy || picked.locked || (picked.hasPin && pin.length < 4) || (picked.needPassword && !password)} onClick={doLogin}
           style={{ width: '100%', marginTop: 12, justifyContent: 'center' }}>
           {busy ? '…' : '✅ نعم، هذا أنا — دخول'}
         </button>
-        <button type="button" onClick={() => { setStep('search'); setPicked(null); setPin(''); setError(''); }}
+        <button type="button" onClick={() => { setStep('search'); setPicked(null); setPin(''); setPassword(''); setError(''); }}
           style={{ width: '100%', marginTop: 8, background: 'none', border: 'none', color: '#64748b', fontSize: 13, cursor: 'pointer' }}>
           ↩ ليس أنا — رجوع للبحث
         </button>
@@ -179,22 +189,22 @@ export default function QuickRepLogin({ onBack }: { onBack: () => void }) {
   return (
     <div className="login-form">
       {errBox}
-      <h3 style={{ textAlign: 'center', margin: '0 0 4px', fontSize: 17 }}>دخول المندوب باختيار الاسم</h3>
+      <h3 style={{ textAlign: 'center', margin: '0 0 4px', fontSize: 17 }}>الدخول باختيار الاسم</h3>
       <p style={{ textAlign: 'center', fontSize: 12, color: '#64748b', margin: '0 0 12px' }}>اكتب أول حرفين من اسمك ثم اختره من القائمة</p>
       <input className="form-input" autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="🔎 اسمك…" />
       <div style={{ marginTop: 8, maxHeight: 320, overflowY: 'auto' }}>
         {searching && hits.length === 0 && <div style={{ fontSize: 13, color: '#94a3b8', padding: 8 }}>جارٍ البحث…</div>}
         {!searching && q.trim().length >= 2 && hits.length === 0 && (
-          <div style={{ fontSize: 13, color: '#94a3b8', padding: 8 }}>لا يوجد مندوب بهذا الاسم — جرّب جزءاً آخر من اسمك أو ادخل بكلمة المرور.</div>
+          <div style={{ fontSize: 13, color: '#94a3b8', padding: 8 }}>لا يوجد مستخدم بهذا الاسم — جرّب جزءاً آخر من اسمك أو ادخل بكلمة المرور.</div>
         )}
         {hits.map(h => (
-          <button key={h.id} type="button" onClick={() => { setPicked(h); setStep('confirm'); setPin(''); setError(''); }}
+          <button key={h.id} type="button" onClick={() => { setPicked(h); setStep('confirm'); setPin(''); setPassword(''); setError(''); }}
             style={{ display: 'block', width: '100%', textAlign: 'right', background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: '9px 12px', marginBottom: 6, cursor: 'pointer', opacity: h.locked ? 0.6 : 1 }}>
             <div style={{ fontWeight: 800, color: '#0f172a', fontSize: 14 }}>
               {h.name} {h.locked ? '🔒' : h.mine ? '📱' : ''}
             </div>
             <div style={{ fontSize: 12, color: '#64748b' }}>
-              {[h.provinces.join('، '), h.companies.join('، ')].filter(Boolean).join(' · ') || h.kind}
+              {[h.kind, h.provinces.join('، '), h.companies.join('، ')].filter(Boolean).join(' · ')}
             </div>
           </button>
         ))}
