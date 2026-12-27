@@ -23,6 +23,7 @@ import { unknownAreaError } from '../../lib/areaResolver.js';
 import { dedupCrossFile } from '../../lib/crossFileDedup.js';
 import { dateRangeWhere, dropConditionRowsFoundInMercato, assignProvince, isInDateRange, isLiquidationRow, isPureMercatoRow, widenDateRange } from '../../lib/repLiquidation.js';
 import { loadMarketersManagerScope } from '../../lib/marketersManagerScope.js';
+import { loadTransitInYazen } from '../../lib/yazenTransit.js';
 import { ensureYazenMatches, matchedOfficeSaleIds } from '../../lib/yazenOfficeMatch.js';
 import { loadRepPeriod, clampQueryStart, historyNameWindows, nameForRange, periodJson } from '../../lib/repPeriods.js';
 import { versionMemo, idsKey } from '../../lib/versionMemo.js';
@@ -2571,14 +2572,17 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
     if (blockedItemIds.length) tw.push({ NOT: { itemId: { in: blockedItemIds } } });
     const transit = await loadTransitSales({ officeFileIds, lookupFileIds: fileIds, where: { AND: tw }, select: { ...select, rawData: true }, kind: 'pharmacy' });
     const blockedAreaSet = new Set(blockedAreaIds);
+    // الطلبية نفسها في مبيع اليزن: محسوبة هناك. officeByLabels لا يحسب اليزن أصلاً.
+    const inYazen = query.officeByLabels ? new Map() : await loadTransitInYazen(fileIds);
     for (const s of transit) {
       const t = s.transit;
+      if (inYazen.has(s.id)) continue;
       if (!t.areaNorm || (t.areaId && blockedAreaSet.has(t.areaId))) continue;
       const info = normalizeArabic(t.customerInfo || '');
       // مسوق المحافظة: الصف لصاحب الصيدلية وحده بين مسوقي المحافظة (مرة واحدة لكل صف).
       let owner;
       const ownerOf = () => (owner ??= pickProvinceTransitOwner(provinceTransit.index.list, { areaNorm: t.areaNorm, itemId: s.itemId, info, pharmacy: t.pharmacy }, provinceTransit.owners));
-      // مسوّق اليزن أيضاً: الترانزيت لا يمرّ عبر اليزن في ميركاتو، فيبقى في سطر Liquidation (قرار 2026-11-17).
+      // مسوّق اليزن أيضاً: الترانزيت يبقى في سطر Liquidation (قرار 2026-11-17)، إلا ما وُجد في اليزن (inYazen أعلاه، 2026-12-27).
       const hit = pharmacyMembers.some(m => !m.noTransit && (m.provinceMarketer
         ? ownerOf().repId === m.repId
         : m.areaNorms.has(t.areaNorm)

@@ -10,7 +10,7 @@ import readline from 'readline';
 import prisma from './prisma.js';
 import { refreshCumulativeFile } from './cumulativeFile.js';
 import { UNDATED_CUTOFF } from './salesMonths.js';
-import { listScientificTransit, parseTransitRow } from './transitOrders.js';
+import { listTransitLite, parseTransitRow } from './transitOrders.js';
 import { flagConditionSelfDups, flagConditionTransitDups } from './manualDuplicateCheck.js';
 
 const bad = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -103,7 +103,7 @@ export async function markLostToTransit(deleted, { officeFileIds, alive }) {
   const [snaps, twins, transits] = await Promise.all([
     prisma.duplicateDeletion.findMany({ where: { id: { in: maybe.map(d => d.id) } }, select: { id: true, snapshot: true } }),
     prisma.sale.findMany({ where: { id: { in: maybe.map(d => d.otherId).filter(Boolean) } }, select: { id: true, rawData: true, totalValue: true } }),
-    listScientificTransit(officeFileIds),
+    listTransitLite(officeFileIds, 'scientific'),
   ]);
   const itemOf = new Map(snaps.map(s => [s.id, parse(s.snapshot).itemId ?? null]));
   const twinKind = new Map(twins.map(s => [s.id, parseTransitRow(s.rawData, s.totalValue)?.kind]));

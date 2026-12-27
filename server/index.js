@@ -28,6 +28,7 @@ import { loadConditionSheets, attachMarketerReportRows, scopeSheetsToRoster, bui
 import { buildDuplicateReview, refreshReview, deleteDuplicateRows, setDuplicateKeep } from './lib/duplicateReview.js';
 import { listProvinceMismatches, resolveProvinceMismatch } from './modules/orders/province-check.js';
 import { listDeletions, markLostToTransit, restoreDeletions, attachPriorDeletions, restoreDeletion, importDeletionsFromLog } from './lib/duplicateDeletions.js';
+import { listTransitInYazen } from './lib/yazenTransit.js';
 import { flagConditionRowsInMercato, flagConditionTransitDups, flagConditionSelfDups } from './lib/manualDuplicateCheck.js';
 
 // ── New modules ──────────────────────────────────────────────
@@ -2814,7 +2815,9 @@ app.get('/api/files/:id/duplicates', requireAuth, async (req, res) => {
     const review = stale ? await refreshReview(built) : built;
     const [cases, deleted] = data.canEdit ? await Promise.all([attachPriorDeletions(review.cases), listLostDeletions(id, data, req.user)])
       .catch(e => { console.error('[dup-review] deletions:', e?.message); return [review.cases, []]; }) : [review.cases, []];
-    res.json({ success: true, data: { ...review, cases, deleted, stale, month: data.month, months: data.months?.months ?? [], canEdit: data.canEdit } });
+    const yazenTransit = data.canEdit ? await transitSourceFiles(req.user?.id ?? null).then(t => listTransitInYazen(t.lookupFileIds, data.month))
+      .catch(e => { console.error('[dup-review] yazen transit:', e?.message); return []; }) : [];
+    res.json({ success: true, data: { ...review, cases, deleted, yazenTransit, stale, month: data.month, months: data.months?.months ?? [], canEdit: data.canEdit } });
   } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
 });
 // ── «محافظة مختلفة» (orders/province-check.js): طلبية كروب محفوظة على محافظة/مندوب غير محافظته ──

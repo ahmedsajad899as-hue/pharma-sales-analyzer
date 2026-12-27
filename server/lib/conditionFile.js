@@ -24,6 +24,7 @@ import { isOfficeWideRosterRole } from './officeScope.js';
 import { loadItemOwnerManagers } from './itemOwnerManager.js';
 import { loadManagerSeat, loadProvinceSeatReps } from './provinceSeats.js';
 import { loadTransitSales, officeFileIdsOf, parseTransitRow } from './transitOrders.js';
+import { loadTransitInYazen } from './yazenTransit.js';
 import { loadNoTransitRepIds, dropsProvinceTransit } from './provinceMarketerTransit.js';
 import { PHARMACY_KIND, parseCustomerInfoLabels, normalizeCustomerInfoLabel, repSideOf } from './pharmacyRep.js';
 import { getDataVersion } from '../middleware/heavyGetCache.js';
@@ -442,7 +443,7 @@ async function loadTransitConditionRows(fileId, { month, officeFileIds, lookupFi
   });
   const officeId = file?.user?.officeId;
   if (!officeId) return [];
-  const [sales, scopes] = await Promise.all([
+  const [allTransit, scopes, inYazen] = await Promise.all([
     loadTransitSales({
       // «علمي/تجاري» لا يُحسب للعلميين (قرار المستخدم 2026-12-27) فلا يدخل ملف اللكوديشن أصلاً.
       officeFileIds, lookupFileIds, where: buildMonthFilter(month), kind: 'pharmacy',
@@ -454,7 +455,10 @@ async function loadTransitConditionRows(fileId, { month, officeFileIds, lookupFi
       },
     }),
     loadOfficeRepScopes(officeId),
+    loadTransitInYazen(lookupFileIds),
   ]);
+  // المحسوب أصلاً في مبيع اليزن لا يدخل الملف مرة ثانية.
+  const sales = allTransit.filter(s => !inYazen.has(s.id));
   if (!sales.length) return [];
 
   const { saleValueUSD } = await import('../modules/sales/sales.repository.js');

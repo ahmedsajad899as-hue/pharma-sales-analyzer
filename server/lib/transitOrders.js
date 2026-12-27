@@ -351,16 +351,16 @@ function transitCandidateIds(officeFileIds) {
   });
 }
 
-/** صفوف ترانزيت «علمي/تجاري» بلا حسم المنطقة (خفيفة) — لمعرفة ما مُسح مقابلها من اللكوديشن. */
-export async function listScientificTransit(officeFileIds) {
+/** صفوف ترانزيت نوع واحد بلا حسم المنطقة (خفيفة): علمي ← ما مُسح مقابلها من اللكوديشن، فارمسي ← مطابقتها باليزن. */
+export async function listTransitLite(officeFileIds, kind) {
   if (!officeFileIds?.length) return [];
   const rows = await prisma.sale.findMany({
     where: { id: { in: (await transitCandidateIds(officeFileIds)).slice(0, 20000) } },
-    select: { id: true, itemId: true, quantity: true, totalValue: true, saleDate: true, rawData: true, item: { select: { name: true } }, customer: { select: { name: true } } },
+    select: { id: true, itemId: true, quantity: true, totalValue: true, saleDate: true, recordType: true, uploadedFileId: true, rawData: true, item: { select: { name: true } }, customer: { select: { name: true } } },
   });
   return rows.flatMap(r => {
     const t = parseTransitRow(r.rawData, r.totalValue);
-    return t?.kind === 'scientific' ? [{ ...r, pharmacy: t.pharmacy }] : [];
+    return t?.kind === kind ? [{ ...r, pharmacy: t.pharmacy, areaHint: t.areaHint }] : [];
   });
 }
 

@@ -21,7 +21,9 @@ type Kept = { saleId: number; kind: Kind; otherId: number; at: string; by: strin
 type Brief = { pharmacy: string; item: string; rep: string; warehouse: string; invoice: string; date: string; quantity: number };
 /** lost: مُسح لأن الترانزيت كان يحسبه، وترانزيت العلميين لم يعد يُحسب. صف مُسح — kind فارغ وother غائبة لما نُقل من سجل الخادم القديم. */
 type Deleted = { id: number; saleId: number; kind: Kind | ''; otherId: number; at: string; by: string; date: string; pharmacy: string; item: string; quantity: number; rep: string; other: Brief | null; lost?: boolean };
-type Data = { cases: DupCase[]; kept: Kept[]; deleted?: Deleted[]; month: string; months: { ym: string; label: string }[]; canEdit: boolean; stale?: boolean };
+/** ترانزيت مسوّق موجود في مبيع اليزن: يُحسب مرة واحدة (اليزن) تلقائياً — للعرض فقط. */
+type YazenSide = { id: number; date: string; pharmacy: string; area: string; item: string; quantity: number; rep?: string; warehouse?: string };
+type Data = { cases: DupCase[]; kept: Kept[]; deleted?: Deleted[]; yazenTransit?: { transit: YazenSide; yazen: YazenSide }[]; month: string; months: { ym: string; label: string }[]; canEdit: boolean; stale?: boolean };
 
 export type DupFile = { id: number; name: string; currency: string };
 
@@ -187,7 +189,7 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
   const [floatClose, setFloatClose] = useState(false);
   const lastTop = useRef(0);
   const [busy, setBusy] = useState<string | null>(null);
-  const [kind, setKind] = useState<Kind | 'all' | 'kept' | 'province'>('all');
+  const [kind, setKind] = useState<Kind | 'all' | 'kept' | 'province' | 'yazen'>('all');
   const [prov, setProv] = useState<ProvinceCheck | null>(null);
   const [provErr, setProvErr] = useState('');
   const [doneMsg, setDoneMsg] = useState('');
@@ -345,10 +347,11 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
               <button key={k} style={chip(kind === k, mobile)} onClick={() => setKind(k)}>{KIND_LABEL[k]} {counts[k]}</button>
             ))}
             <button style={chip(kind === 'kept', mobile)} onClick={() => setKind('kept')}>المحسومة {decided.length}</button>
+            {canEdit && <button style={chip(kind === 'yazen', mobile)} onClick={() => setKind('yazen')}>ترانزيت باليزن {data.yazenTransit?.length ?? 0}</button>}
             {canEdit && <button style={chip(kind === 'province', mobile)} onClick={() => setKind('province')}>محافظة مختلفة {prov ? prov.orders.length : provErr ? '!' : '…'}</button>}
           </div>
         )}
-        {!mobile && counts.all > 0 && kind !== 'kept' && kind !== 'province' && (
+        {!mobile && counts.all > 0 && kind !== 'kept' && kind !== 'province' && kind !== 'yazen' && (
           <p style={{ margin: '0 0 10px', fontSize: 12, color: '#64748b' }}>كل بطاقة طلبيتان متشابهتان، والمظلل معلومة مختلفة بينهما.</p>
         )}
         {error && <div style={{ color: 'var(--c-danger)', background: 'var(--c-danger-bg)', borderRadius: 8, padding: '7px 10px', fontSize: 12.5, marginBottom: 8 }}>{error}</div>}
@@ -366,6 +369,19 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
             : !data ? null
             : kind === 'province' ? <ProvinceCheckPanel fileId={file.id} token={token} data={prov} error={provErr} onReload={loadProv}
                 onDone={(id, msg, saleIds) => { setProv(p => p && ({ ...p, orders: p.orders.map(o => o.orderId === id ? { ...o, lines: o.lines.filter(l => !saleIds.includes(l.saleId)) } : o).filter(o => o.lines.length) })); setDoneMsg(msg); setError(''); onChanged?.(); clearTimeout(timer.current); timer.current = setTimeout(() => { void load(true); }, 20000); }} />
+            : kind === 'yazen' ? (
+              <div style={{ background: '#fff', borderRadius: 8, padding: '4px 10px' }}>
+                <p style={{ margin: '6px 0', fontSize: 12, color: '#64748b' }}>ترانزيت مسوقين وُجدت نفس طلبيته في مبيع اليزن (نفس الصيدلية والايتم والكمية وتاريخ قريب). تُحسب مرة واحدة من اليزن، ولا تُحسب من الترانزيت.</p>
+                {!data.yazenTransit?.length ? <div style={{ color: '#94a3b8', fontSize: 13, padding: 24, textAlign: 'center' }}>لا يوجد ترانزيت مكرر مع اليزن في هذا الشهر.</div>
+                  : data.yazenTransit.map(({ transit: t, yazen: y }) => (
+                    <div key={t.id} style={{ borderTop: '1px solid #eef2f7', padding: '8px 4px', fontSize: 12.5, lineHeight: 1.7 }}>
+                      <b>{y.item || t.item}</b> · الكمية {fmt(t.quantity)}{y.rep ? ` · ${y.rep}` : ''}
+                      <span style={{ display: 'block' }}><b style={{ color: '#15803d' }}>اليزن (محسوبة):</b> {[y.pharmacy, y.area, y.date].filter(Boolean).join(' · ')}</span>
+                      <span style={{ display: 'block', color: '#64748b' }}><b>الترانزيت (غير محسوب):</b> {[t.pharmacy, t.area, t.date, t.warehouse && `عبر ${t.warehouse}`].filter(Boolean).join(' · ')}</span>
+                    </div>
+                  ))}
+              </div>
+            )
             : kind === 'kept' ? (
               decided.length === 0 ? <div style={{ color: '#94a3b8', fontSize: 13, padding: 24, textAlign: 'center' }}>لا توجد طلبيات محسومة في هذا الشهر.</div>
                 : decided.map(({ k, d }) => {

@@ -9,7 +9,11 @@
 // تعزل صفوف المكتب المطابقة.
 //
 // المطابقة ثقيلة نسبياً، فتُحسب في الخلفية بعد كل رفع/حذف وتُحفظ (YazenOfficeMatch)، والتقرير
-// يقرأ الجاهز. بصمة النطاق (عدد الصفوف + أكبر id + الملفات + أسماء المسوقين) تقرّر إعادة الحساب.
+// يقرأ الجاهز.
+//
+// 2026-12-27: طلبية ترانزيت المسوّق (صف مكتب لمذخر، والصيدلية في الملاحظة) قد تكون نفسها في
+// اليزن. تُطابَق هنا بصيدلية الملاحظة، وما طابق لا يُحسب ترانزيتاً ثانية (lib/yazenTransit.js).
+// بصمة النطاق (عدد الصفوف + أكبر id + الملفات + أسماء المسوقين) تقرّر إعادة الحساب.
 // ════════════════════════════════════════════════════════════════════════════
 
 import prisma from './prisma.js';
@@ -18,6 +22,7 @@ import { areSimilar } from './fuzzyMatch.js';
 import { matchHelpers } from './manualDuplicateCheck.js';
 import { CONDITION_VARIANT } from './saleFingerprint.js';
 import { normalizeRepName } from './repNameMatch.js';
+import { listTransitLite } from './transitOrders.js';
 import { PHARMACY_KIND, OFFICE_WAREHOUSE_SQL, isOfficeWarehouseRow } from './pharmacyRep.js';
 
 const DAY = 86400000;
@@ -150,6 +155,11 @@ export function prepareOfficeRow(s, ctx = EMPTY_CTX) {
   };
 }
 
+/** صف ترانزيت (listTransitLite) ← شكل المطابقة: صيدلية الملاحظة ومنطقتها لا المذخر ومنطقته. */
+export function prepareTransitRow(s, ctx = EMPTY_CTX) {
+  return { ...prepareOfficeRow({ ...s, customer: { name: s.pharmacy }, area: { name: s.areaHint ?? '' } }, ctx), transit: true };
+}
+
 /** ميركاتو قد يعدّ البونص ضمن الكمية أو خارجها. */
 const sameQty = (y, o) => Math.abs(y.qty - o.qty) < 0.001
   || (y.bonus > 0 && (Math.abs(y.qty + y.bonus - o.qty) < 0.001 || Math.abs(y.qty - y.bonus - o.qty) < 0.001));
@@ -237,7 +247,9 @@ function matchYazenToOfficeRaw(yazen, office) {
       }
     }
   };
-  pass(GAP_PREFERENCE, sameQty);
+  pass(GAP_PREFERENCE, (y, o) => !o.transit && sameQty(y, o));
+  // الترانزيت بعد الصف المباشر، وبالكمية نفسها فقط: ما يُطابَق منه يخرج من مبيع المسوّق.
+  pass(GAP_PREFERENCE, (y, o) => o.transit && sameQty(y, o));
   // صف مكتب بكمية مختلفة لا يُنسب لطلبية يزن إن كانت هناك طلبية يزن أخرى قد تكون هي أصله.
   const yazenByDay = new Map();
   for (const y of yazen) if (y.day != null) { if (!yazenByDay.has(y.day)) yazenByDay.set(y.day, []); yazenByDay.get(y.day).push(y); }
@@ -249,7 +261,7 @@ function matchYazenToOfficeRaw(yazen, office) {
     }
     return true;
   };
-  pass(ANY_QTY_GAPS, unambiguous);
+  pass(ANY_QTY_GAPS, (y, o) => !o.transit && unambiguous(y, o));
   return out;
 }
 
@@ -383,7 +395,7 @@ async function scopeFingerprint(files, names) {
 }
 
 // يُرفع مع أي تغيير في قواعد المطابقة، فيُعاد حساب كل نطاق عند الإقلاع.
-const MATCH_VERSION = 8;
+const MATCH_VERSION = 9;
 
 const yieldLoop = () => new Promise(r => setImmediate(r));
 
@@ -438,6 +450,8 @@ async function computeScope(scopeKey, { force = false } = {}) {
       const to = new Date(Math.max(...days) + 5 * DAY);
       const fmt = (d) => new Date(d).toISOString().slice(0, 10);
       let biggest = null;
+      const transitById = new Map((await listTransitLite(officeIds, 'pharmacy')).map(t => [t.id, t]));
+      const transitIds = new Set(transitById.keys());
       for (const fileId of officeIds) {
         const office = [];
         const BATCH = 5000;
@@ -451,7 +465,7 @@ async function computeScope(scopeKey, { force = false } = {}) {
             },
             orderBy: { id: 'asc' }, take: BATCH,
           });
-          for (const r of rows) office.push(prepareOfficeRow(r, ctx));
+          for (const r of rows) office.push(transitById.has(r.id) ? prepareTransitRow(transitById.get(r.id), ctx) : prepareOfficeRow(r, ctx));
           if (rows.length < BATCH) break;
           cursor = rows[rows.length - 1].id;
           await yieldLoop();
@@ -460,7 +474,7 @@ async function computeScope(scopeKey, { force = false } = {}) {
         await yieldLoop();
         const found = matchYazenToOffice(yazen, office);
         for (const m of found) { matches.push(m); matchedYazen.add(m.mercatoSaleId); }
-        console.log(`[yazen-match] file ${fileId}: ${office.length} office rows in window, matched ${found.length}/${yazen.length}`);
+        console.log(`[yazen-match] file ${fileId}: ${office.length} office rows in window, matched ${found.length}/${yazen.length}, transit ${found.filter(m => transitIds.has(m.officeSaleId)).length}/${office.filter(o => o.transit).length}`);
         if (!biggest || office.length > biggest.office.length) biggest = { fileId, office, found };
       }
       console.log(`[yazen-match] yazen ${fmt(Math.min(...days))}..${fmt(Math.max(...days))}, office files ${officeIds.length}`);

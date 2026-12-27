@@ -1,6 +1,6 @@
 // node scripts/test-yazen-match.mjs — مطابقة صفوف اليزن (ميركاتو) بصفوف ملف المكتب.
 import assert from 'node:assert/strict';
-import { prepareYazenRow, prepareOfficeRow, matchYazenToOffice } from '../server/lib/yazenOfficeMatch.js';
+import { prepareYazenRow, prepareOfficeRow, prepareTransitRow, matchYazenToOffice } from '../server/lib/yazenOfficeMatch.js';
 
 // ميركاتو: وقت الساعة كما هو (UTC). المكتب: منتصف ليل بغداد = 21:00 UTC من اليوم السابق.
 const mercatoAt = (d) => new Date(`${d}T08:12:00Z`);
@@ -120,6 +120,24 @@ run('الايتم المدموج (ItemMergeRule) = الايتم القانوني
 run('اسم ايتم المكتب من عمود «اسم المادة بالمكتب» بمعرّف مختلف', () => {
   const a = y({ item: 'AMOK BID 1G', row: { itemId: 50, rawData: JSON.stringify({ 'اسم المذخر': 'ALYAZEN', 'اسم المادة بالمكتب': 'AMOKLAVIN BID 1000MG 10TAB' }) } });
   assert.equal(matchYazenToOffice([a], [o()]).length, 1);
+});
+
+const tr = (p = {}) => prepareTransitRow({
+  id: nextId++, itemId: 1, quantity: 10, recordType: 'sale', saleDate: officeAt(p.date ?? '2026-11-11'), item: { name: 'AMOKLAVIN BID 1000MG 10TAB' },
+  customer: { name: 'مذخر الريان' }, pharmacy: p.pharmacy ?? 'النور', areaHint: p.area ?? '', ...p.row,
+});
+run('ترانزيت: يُطابَق بصيدلية الملاحظة لا بالمذخر', () => {
+  assert.equal(matchYazenToOffice([y()], [tr()]).length, 1);
+  assert.equal(matchYazenToOffice([y()], [tr({ pharmacy: 'الشفاء' })]).length, 0);
+});
+run('ترانزيت: كمية مختلفة أو تاريخ بعيد → لا يُسقط', () => {
+  assert.equal(matchYazenToOffice([y()], [tr({ row: { quantity: 6 } })]).length, 0);
+  assert.equal(matchYazenToOffice([y()], [tr({ date: '2026-11-15' })]).length, 0);
+});
+run('ترانزيت: الصف المباشر أولى، وطلبيتا ترانزيت مقابل يزن واحدة تُسقط واحدة فقط', () => {
+  const direct = o({ date: '2026-11-12' });
+  assert.equal(matchYazenToOffice([y()], [tr(), direct])[0].officeSaleId, direct.id);
+  assert.equal(matchYazenToOffice([y()], [tr(), tr()]).length, 1);
 });
 
 console.log('all yazen-match tests passed');
