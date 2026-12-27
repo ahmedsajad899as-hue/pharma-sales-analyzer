@@ -19,8 +19,8 @@ type CaseLine = { a: Line; b: Line; level: string; reasons: string[]; keep: DupP
 type DupCase = { key: string; kind: Kind; level: 'duplicate' | 'possible'; reasons: string[]; a: Order; b: Order; lines: CaseLine[]; aRest: Line[]; bRest: Line[]; total: number; aPrior?: Deleted[]; bPrior?: Deleted[] };
 type Kept = { saleId: number; kind: Kind; otherId: number; at: string; by: string; shared?: boolean; date: string; pharmacy: string; item: string; quantity: number; source: string };
 type Brief = { pharmacy: string; item: string; rep: string; warehouse: string; invoice: string; date: string; quantity: number };
-/** صف مُسح — kind فارغ وother غائبة لما نُقل من سجل الخادم القديم. */
-type Deleted = { id: number; saleId: number; kind: Kind | ''; otherId: number; at: string; by: string; date: string; pharmacy: string; item: string; quantity: number; rep: string; other: Brief | null };
+/** lost: مُسح لأن الترانزيت كان يحسبه، وترانزيت العلميين لم يعد يُحسب. صف مُسح — kind فارغ وother غائبة لما نُقل من سجل الخادم القديم. */
+type Deleted = { id: number; saleId: number; kind: Kind | ''; otherId: number; at: string; by: string; date: string; pharmacy: string; item: string; quantity: number; rep: string; other: Brief | null; lost?: boolean };
 type Data = { cases: DupCase[]; kept: Kept[]; deleted?: Deleted[]; month: string; months: { ym: string; label: string }[]; canEdit: boolean; stale?: boolean };
 
 export type DupFile = { id: number; name: string; currency: string };
@@ -264,6 +264,27 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
     }
   };
 
+  const lost = (data?.deleted ?? []).filter(d => d.lost);
+  const restoreLost = async () => {
+    if (!window.confirm(`استرجاع ${lost.length} صف إلى ملف اللكوديشن لتُحسب لمندوبيها؟\n\n${lost.slice(0, 12).map(d => `• ${d.pharmacy} — ${d.item} (${fmt(d.quantity)})${d.rep ? ` — ${d.rep}` : ''}`).join('\n')}${lost.length > 12 ? `\nو${lost.length - 12} غيرها` : ''}`)) return;
+    seq.current++; clearTimeout(timer.current); setUpdating(false);
+    setBusy('lost'); setError(''); setDoneMsg('');
+    try {
+      const res = await fetch(`/api/files/${file.id}/duplicates/resolve`, {
+        method: 'POST', headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'restoreMany', deletionIds: lost.map(d => d.id) }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || 'تعذّر الاسترجاع');
+      const { done, failed } = j.data as { done: number[]; failed: { id: number; error: string }[] };
+      window.dispatchEvent(new CustomEvent('report-data-changed'));
+      setData(d => d && ({ ...d, deleted: d.deleted?.filter(x => !done.includes(x.id)) }));
+      if (done.length) setDoneMsg(`✓ عاد ${done.length} صف إلى ملف اللكوديشن`);
+      if (failed.length) setError(`${done.length ? `عاد ${done.length}، و` : ''}تعذّر استرجاع ${failed.length}: ${failed[0].error}`);
+      onChanged?.();
+    } catch (e: any) { setError(e.message); }
+    finally { setBusy(null); timer.current = setTimeout(() => { void load(true); }, 1200); }
+  };
+
   const removeSide = (c: DupCase, side: 'a' | 'b') => {
     const o = c[side];
     const items = c.lines.map(l => `• ${l[side].item} — ${fmt(l[side].quantity)}`).join('\n');
@@ -285,7 +306,7 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
   const decided = useMemo(() => [
     ...(data?.kept ?? []).map(k => ({ at: k.at, k, d: null as Deleted | null })),
     ...(data?.deleted ?? []).map(d => ({ at: d.at, k: null as Kept | null, d })),
-  ].sort((x, y) => y.at.localeCompare(x.at)), [data]);
+  ].sort((x, y) => Number(!!y.d?.lost) - Number(!!x.d?.lost) || y.at.localeCompare(x.at)), [data]);
   useEffect(() => { setLimit(FIRST_CARDS); }, [kind]);
   useEffect(() => {
     if (limit >= shown.length) return;
@@ -333,6 +354,13 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
         {error && <div style={{ color: 'var(--c-danger)', background: 'var(--c-danger-bg)', borderRadius: 8, padding: '7px 10px', fontSize: 12.5, marginBottom: 8 }}>{error}</div>}
         {doneMsg && !error && <div style={{ color: 'var(--c-success)', background: 'var(--c-success-bg)', borderRadius: 8, padding: '7px 10px', fontSize: 12.5, marginBottom: 8 }}>{doneMsg}</div>}
 
+        {canEdit && lost.length > 0 && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', background: '#fff7ed', border: '1px solid #fdba74', color: '#9a3412', borderRadius: 8, padding: '8px 10px', fontSize: 12.5, marginBottom: 8, flexShrink: 0 }}>
+            <span style={{ flex: '1 1 260px' }}><b>{lost.length} صف غير محسوب لأي مندوب:</b> مُسح لأن الترانزيت كان يحسبه، والترانزيت لم يعد يُحسب للعلميين.</span>
+            {kind !== 'kept' && <button disabled={!!busy} onClick={() => setKind('kept')} style={SMALL}>عرضها</button>}
+            <button disabled={!!busy} onClick={() => void restoreLost()} style={{ ...SMALL, borderColor: '#ea580c', color: '#9a3412', opacity: busy ? 0.6 : 1 }}>{busy === 'lost' ? 'جاري الاسترجاع…' : 'استرجاعها كلها'}</button>
+          </div>
+        )}
         <div style={{ ...(mobile ? { zoom: 0.86 } : { overflow: 'auto', flex: 1, minHeight: 0 }), background: kind === 'kept' ? undefined : '#f1f5f9', borderRadius: 8, padding: kind === 'kept' ? 0 : mobile ? 6 : 12 }}>
           {loading ? <div style={{ color: '#64748b', fontSize: 13, padding: 20, textAlign: 'center' }}>جاري فحص الطلبيات…</div>
             : !data ? null
@@ -348,6 +376,7 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
                         <span style={{ flex: '1 1 260px' }}>
                           <b>{d.pharmacy || 'صيدلية غير مذكورة'}</b> · {d.item} · الكمية {fmt(d.quantity)} · {d.date || 'بلا تاريخ'}{d.rep ? ` · ${d.rep}` : ''}
                           <span style={{ display: 'block', color: '#94a3b8', fontSize: 11.5 }}><b style={{ color: '#b42318' }}>مُسحت</b>{d.kind ? ` · ${KIND_LABEL[d.kind]}` : ''}{d.by ? ` — مسحها ${d.by}` : ''}{d.at ? ` في ${d.at.slice(0, 10)}` : ''}</span>
+                          {d.lost && <span style={{ display: 'block', color: '#9a3412', fontSize: 11.5, fontWeight: 700 }}>غير محسوبة لأي مندوب الآن: كان الترانزيت يحسبها</span>}
                           {o && <span style={{ display: 'block', color: '#64748b', fontSize: 11.5 }}>بقيت مقابلها: {[o.date, `الكمية ${fmt(o.quantity)}`, o.rep, o.invoice && `رقم ${o.invoice}`].filter(Boolean).join(' · ')}</span>}
                         </span>
                         {canEdit && <button disabled={!!busy} onClick={() => run(`d${d.id}`, 'restore', [], '✓ عادت الطلبية إلى الملف. إن كانت ما زالت مشتبهاً بها فستظهر في القائمة', d.id)} style={{ ...BTN, padding: '4px 10px', border: '1px solid #cbd5e1', background: '#fff', color: '#334155' }}>↩ استرجاع</button>}

@@ -6303,7 +6303,7 @@ export default function ReportsPage({ activeFileIds: activeFileIdsProp, onNaviga
               {liq && (<>
                 {srcArrow('condition', 'Liquidation')}
                 <Icon name="uploadSales" size={13} style={{ color: '#64748b' }} />
-                <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b' }} title={provLiqReport ? 'ملف اللكوديشن باسم المندوب، عدا الموجود منه في Mercato' : 'ملف اللكوديشن (طلبيات البوت والفواتير) + طلبيات الترانزيت من ملف المكتب — مفصول عن Mercato وOffice'}>Liquidation</span>
+                <span style={{ fontSize: 11, fontWeight: 700, color: '#64748b' }} title={provLiqReport ? 'ملف اللكوديشن باسم المندوب، عدا الموجود منه في Mercato' : 'ملف اللكوديشن (طلبيات البوت والفواتير)، وللمسوقين ترانزيت الفارمسي من ملف المكتب — مفصول عن Mercato وOffice'}>Liquidation</span>
                 <span style={{ fontSize: 12.5, fontWeight: 800, color: liq.color, whiteSpace: 'nowrap' }}>{liq.valStr} <span style={{ fontSize: 14, fontWeight: 800, color: '#1d4ed8' }}>· {fmt(liq.count)}🧾</span></span>
               </>)}
               {provLiqReport && (sciReport.repSaleDuplicates ?? 0) > 0 && (

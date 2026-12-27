@@ -27,7 +27,7 @@ import { updateConditionRow, deleteConditionRow, canEditConditionFile } from './
 import { loadConditionSheets, attachMarketerReportRows, scopeSheetsToRoster, buildCompanySheet, buildConditionWorkbook, migrateRowsToConditionFiles, transitSourceFiles, filterSheetsByProvince, renameConditionFiles, attachConditionTeams, filterConditionByTeam } from './lib/conditionFile.js';
 import { buildDuplicateReview, refreshReview, deleteDuplicateRows, setDuplicateKeep } from './lib/duplicateReview.js';
 import { listProvinceMismatches, resolveProvinceMismatch } from './modules/orders/province-check.js';
-import { listDeletions, attachPriorDeletions, restoreDeletion, importDeletionsFromLog } from './lib/duplicateDeletions.js';
+import { listDeletions, markLostToTransit, restoreDeletions, attachPriorDeletions, restoreDeletion, importDeletionsFromLog } from './lib/duplicateDeletions.js';
 import { flagConditionRowsInMercato, flagConditionTransitDups, flagConditionSelfDups } from './lib/manualDuplicateCheck.js';
 
 // ── New modules ──────────────────────────────────────────────
@@ -2795,6 +2795,14 @@ app.get('/api/files/:id/condition-view', requireAuth, async (req, res) => {
     res.json({ success: true, data });
   } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
 });
+/** الممسوح في شهر العرض، مع تعليم ما لم يعد محسوباً بعد إلغاء ترانزيت العلميين. فشل التعليم لا يُخفي القائمة. */
+async function listLostDeletions(id, data, user) {
+  const deleted = await listDeletions(id, data.month);
+  try {
+    const { officeFileIds } = await transitSourceFiles(user?.id ?? null);
+    return await markLostToTransit(deleted, { officeFileIds, alive: [...data.sheets, ...(data.companySheet ? [data.companySheet] : [])].flatMap(s => s.rows) });
+  } catch (e) { console.error('[dup-review] lost:', e?.message); return deleted; }
+}
 // ── «الطلبيات المكررة» (lib/duplicateReview.js): قائمة المشتبه بها + قرار مسح/إبقاء ──
 app.get('/api/files/:id/duplicates', requireAuth, async (req, res) => {
   const id = parseInt(req.params.id);
@@ -2804,7 +2812,7 @@ app.get('/api/files/:id/duplicates', requireAuth, async (req, res) => {
     const stale = tag === 'stale';
     const built = buildDuplicateReview(data);
     const review = stale ? await refreshReview(built) : built;
-    const [cases, deleted] = data.canEdit ? await Promise.all([attachPriorDeletions(review.cases), listDeletions(id, data.month)])
+    const [cases, deleted] = data.canEdit ? await Promise.all([attachPriorDeletions(review.cases), listLostDeletions(id, data, req.user)])
       .catch(e => { console.error('[dup-review] deletions:', e?.message); return [review.cases, []]; }) : [review.cases, []];
     res.json({ success: true, data: { ...review, cases, deleted, stale, month: data.month, months: data.months?.months ?? [], canEdit: data.canEdit } });
   } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
@@ -2835,6 +2843,7 @@ app.post('/api/files/:id/duplicates/resolve', requireAuth, async (req, res) => {
     const { action, pairs } = req.body || {};
     let data;
     if (action === 'restore') data = await restoreDeletion({ fileId, id: req.body.deletionId });
+    else if (action === 'restoreMany') data = await restoreDeletions({ fileId, ids: req.body.deletionIds });
     else if (action === 'delete') data = await deleteDuplicateRows({ fileId, pairs, user: req.user });
     else if (['keep', 'shared', 'undo'].includes(action)) data = await setDuplicateKeep({ fileId, pairs, user: req.user, keep: action !== 'undo', shared: action === 'shared' });
     else return res.status(400).json({ error: 'إجراء غير معروف' });

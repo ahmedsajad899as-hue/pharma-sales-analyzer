@@ -386,7 +386,7 @@ async function buildOfficeRepScopes(officeId) {
     const { itemIds } = await resolveSciRepItemIds(repId, repUsers.map(u => ({ id: u.id })));
     const rk = repUsers[0].linkedRep;
     return ({
-      // marketer: مسوّق (فارمسي لاين) — يأخذ ترانزيت «فارمسي» فقط بتسمياته، والعلمي ترانزيت «علمي/تجاري».
+      // marketer: مسوّق (فارمسي لاين) — يأخذ ترانزيت «فارمسي» بتسمياته؛ العلمي لا ترانزيت له.
       noTransit: noTransit.has(repId),
       marketer: rk?.repKind === PHARMACY_KIND, labels: parseCustomerInfoLabels(rk?.customerInfoLabels),
       name: repUsers[0].displayName || repUsers[0].username, areaNorms, directAreaNorms, provinceIds,
@@ -444,7 +444,8 @@ async function loadTransitConditionRows(fileId, { month, officeFileIds, lookupFi
   if (!officeId) return [];
   const [sales, scopes] = await Promise.all([
     loadTransitSales({
-      officeFileIds, lookupFileIds, where: buildMonthFilter(month), kind: null,
+      // «علمي/تجاري» لا يُحسب للعلميين (قرار المستخدم 2026-12-27) فلا يدخل ملف اللكوديشن أصلاً.
+      officeFileIds, lookupFileIds, where: buildMonthFilter(month), kind: 'pharmacy',
       select: {
         quantity: true, totalValue: true, saleDate: true, itemId: true,
         item: { select: { name: true, scientificCompanyId: true, scientificCompany: { select: { name: true } }, company: { select: { name: true } } } },
@@ -476,15 +477,12 @@ async function loadTransitConditionRows(fileId, { month, officeFileIds, lookupFi
     const inPlace = (r) => (t.areaNorm
       ? r.areaNorms.has(t.areaNorm)
       : !!t.provinceId && (t.provinceStrict ? r.wholeProvinceIds : r.provinceIds).has(t.provinceId));
-    // ترانزيت «علمي/تجاري» للعلميين، و«فارمسي لاين» للمسوقين (بتسمياتهم إن حُدّدت).
-    const fitsKind = (r) => t.kind === 'pharmacy'
-      ? r.marketer && (!r.labels.length || r.labels.includes(normalizeCustomerInfoLabel(t.customerInfo)))
-      : !r.marketer;
+    // للمسوقين وحدهم، بتسمياتهم إن حُدّدت.
+    const fitsKind = (r) => r.marketer && (!r.labels.length || r.labels.includes(normalizeCustomerInfoLabel(t.customerInfo)));
     const matched = (t.areaNorm || t.provinceId)
       ? scopes.filter(r => fitsKind(r) && inPlace(r) && (!r.itemIds || r.itemIds.has(s.itemId)))
       : [];
-    if (noProvinceTransit && t.kind === 'pharmacy'
-      && dropsProvinceTransit(matched, { provinceName: t.provinceName || (t.areaName ? provinceOf({ areaName: t.areaName }) : '') })) {
+    if (noProvinceTransit && dropsProvinceTransit(matched, { provinceName: t.provinceName || (t.areaName ? provinceOf({ areaName: t.areaName }) : '') })) {
       dropped++;
       return null;
     }

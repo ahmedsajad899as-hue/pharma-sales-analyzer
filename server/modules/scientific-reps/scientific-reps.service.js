@@ -2345,10 +2345,6 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   }
 
   let areaIds = null;
-  // أسماء مناطق المندوب مطبَّعة — تُطابَق بها منطقة صيدلية الترانزيت (اسم لا معرّف) —
-  // ومحافظاته، لترانزيت عُرفت محافظته وحدها («النموذجية / الديوانية»).
-  const areaNormSet = new Set();
-  const provinceIdSet = new Set();
   if (areaLinks.length || provinceAreaIds.length) {
     // Always keep the directly-linked area IDs; also expand by NORMALISED name to
     // catch duplicate area records that spell the same place differently
@@ -2362,8 +2358,6 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
     );
     const matchingIds = allAreas.filter(a => assignedNorms.has(a.norm)).map(a => a.id);
     areaIds = [...new Set([...directAreaIds, ...matchingIds])];
-    for (const n of assignedNorms) areaNormSet.add(n);
-    for (const a of allAreas) if (directSet.has(a.id) && a.provinceId) provinceIdSet.add(a.provinceId);
   }
 
   const { itemIds, itemLinks } = await resolveSciRepItemIds(id, repUsers);
@@ -2562,13 +2556,14 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
 
   sciLap('sci:saleQuery');
   // ── طلبيات الترانزيت (lib/transitOrders.js) ───────────────────────────────
-  // صف ملف المكتب المرسَل لمذخر ليحوّله لصيدلية معيّنة. منطقته في الملف منطقة
-  // المذخر، فيُسحب من المسار العادي ويُنسب هنا بمنطقة الصيدلية ∩ مناطق المندوب
-  // والايتم ∩ ايتماته — بلا شرط المندوب التجاري (لا مندوب علمي في ملف المكتب).
-  // يُعرض بمنطقة الصيدلية واسمها، ويُعدّ ضمن الكوديشن (bySource في getReport).
-  // كلٌّ يُسقط ترانزيت نوعه فقط (العلمي: علمي/تجاري، المسوّق: فارمسي) ليُعاد بمنطقة الصيدلية أدناه.
-  const ownTransitKind = pharmacyMode ? 'pharmacy' : 'scientific';
-  rawSales = rawSales.filter(s => parseTransitRow(s.rawData, s.totalValue)?.kind !== ownTransitKind);
+  // صف ملف المكتب المرسَل لمذخر ليحوّله لصيدلية معيّنة، ومنطقته في الملف منطقة المذخر.
+  // المندوب العلمي (وتيم ليدره): لا يُحسب له أي ترانزيت (قرار المستخدم 2026-12-27) — مبيعه
+  // من لكوديشن الكروب والإدخال المباشر، والترانزيت نفسه يصل عبرهما. يبقى في مجموع المكتب والستوك.
+  // المسوّق: يُسحب ترانزيت «فارمسي» من المسار العادي ليُعاد بمنطقة الصيدلية أدناه.
+  rawSales = rawSales.filter(s => {
+    const t = parseTransitRow(s.rawData, s.totalValue);
+    return !t || (pharmacyMode && t.kind !== 'pharmacy');
+  });
   // ترانزيت «فارمسي لاين» للمسوّق (وفريقه إن كان تيم ليدر): منطقة الصيدلية ∩ مناطق العضو،
   // والايتم ∩ ايتماته، و«معلومات الزبون» ∩ تسمياته. منطقة الصيدلية وحدها (لا محافظة فقط).
   if (pharmacyMode && officeFileIds.length > 0 && recordType !== 'return' && pharmacyMembers.some(m => m.areaNorms.size)) {
@@ -2594,36 +2589,6 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
         ...s,
         areaId:   t.areaId ?? s.areaId,
         area:     s.area ? { ...s.area, id: t.areaId ?? s.area.id, name: t.areaName, ...('province' in s.area ? { province: t.provinceName ? { name: t.provinceName } : null } : {}) } : s.area,
-        customer: s.customer ? { ...s.customer, name: t.pharmacy } : s.customer,
-        customerId: null,
-      });
-    }
-  }
-
-  // ترانزيت «علمي/تجاري» للعلميين فقط.
-  if (!pharmacyMode && areaNormSet.size > 0 && officeFileIds.length > 0 && recordType !== 'return') {
-    const tw = [dateFilter];
-    if (hasItems) tw.push({ itemId: { in: itemIds } });
-    if (blockedItemIds.length) tw.push({ NOT: { itemId: { in: blockedItemIds } } });
-    if (blockedCustomerInfoNorms.length) {
-      tw.push({ OR: [
-        { customerInfoNorm: null },
-        { NOT: { OR: blockedCustomerInfoNorms.map(n => ({ customerInfoNorm: { contains: n, mode: 'insensitive' } })) } },
-      ] });
-    }
-    if (blockedCustomerInfoItemConds.length) tw.push({ OR: [{ customerInfoNorm: null }, { NOT: { OR: blockedCustomerInfoItemConds } }] });
-    const transit = await loadTransitSales({ officeFileIds, lookupFileIds: fileIds, where: { AND: tw }, select: { ...select, rawData: true } });
-    const blockedAreaSet = new Set(blockedAreaIds);
-    for (const s of transit) {
-      const t = s.transit;
-      const inProvince = t.provinceId && (t.provinceStrict ? wholeProvinceIdSet : provinceIdSet).has(t.provinceId);
-      if (t.areaNorm ? !areaNormSet.has(t.areaNorm) : !inProvince) continue;
-      if (t.areaId && blockedAreaSet.has(t.areaId)) continue;
-      rawSales.push({
-        ...s,
-        areaId:   t.areaId ?? s.areaId,
-        // province: null ← التصدير يملؤها من اسم المنطقة (لا محافظة المذخر).
-        area:     s.area ? { ...s.area, id: t.areaId ?? s.area.id, name: t.areaName || `${t.provinceName} (المحافظة)`, ...('province' in s.area ? { province: t.provinceName ? { name: t.provinceName } : null } : {}) } : s.area,
         customer: s.customer ? { ...s.customer, name: t.pharmacy } : s.customer,
         customerId: null,
       });

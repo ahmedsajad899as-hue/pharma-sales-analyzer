@@ -10,6 +10,8 @@ import readline from 'readline';
 import prisma from './prisma.js';
 import { refreshCumulativeFile } from './cumulativeFile.js';
 import { UNDATED_CUTOFF } from './salesMonths.js';
+import { listScientificTransit, parseTransitRow } from './transitOrders.js';
+import { flagConditionSelfDups, flagConditionTransitDups } from './manualDuplicateCheck.js';
 
 const bad = (message, status = 400) => Object.assign(new Error(message), { status });
 const parse = (s) => { try { return JSON.parse(s || '{}') || {}; } catch { return {}; } };
@@ -31,7 +33,7 @@ export function deletionView(d) {
   const info = parse(d.info);
   return {
     id: d.id, saleId: d.saleId, kind: d.kind, otherId: d.otherId, at: d.deletedAt ? new Date(d.deletedAt).toISOString() : '', by: d.deletedBy,
-    date: info.date || '', pharmacy: info.pharmacy || '', item: info.item || '', quantity: info.quantity || 0, rep: info.rep || '',
+    date: info.date || '', pharmacy: info.pharmacy || '', item: info.item || '', quantity: info.quantity || 0, rep: info.rep || '', warehouse: info.warehouse || '',
     other: info.other ?? null,
   };
 }
@@ -69,6 +71,51 @@ export async function listDeletions(fileId, month = 'all') {
   return rows.map(deletionView);
 }
 
+/**
+ * نقيّ: ممسوحات لم تعد محسوبة لأحد. مُسحت لأن ترانزيت المكتب كان يحسبها، ثم أُلغي ترانزيت
+ * العلميين (2026-12-27). rows/transits/alive بشكل صفوف اللكوديشن.
+ *   • مُسحت مقابل ترانزيت علمي معروف (isSci) ← نعم.
+ *   • منقولة من السجل القديم بلا مقابل معروف ← نعم إن طابقت ترانزيتاً علمياً.
+ *   • ما زالت لها نظيرة في ملف اللكوديشن ← لا، فهي محسوبة بها.
+ * @returns {Set<number>} saleId
+ */
+export function pickLostToTransit(deleted, transits, alive) {
+  const bare = (r) => ({ id: r.id, date: r.date, pharmacy: r.pharmacy, warehouse: r.warehouse, item: r.item, itemId: r.itemId ?? null, quantity: r.quantity });
+  const lost = new Set(deleted.filter(d => d.kind === 'transit' && d.sciTwin).map(d => d.row.id));
+  // كل صف وحده: ترانزيت واحد ربما مُسحت مقابله أكثر من طلبية.
+  if (transits.length) for (const d of deleted) {
+    if (!d.kind && flagConditionTransitDups([{ rows: [bare(d.row), ...transits.map(t => ({ ...bare(t), transit: true }))] }])) lost.add(d.row.id);
+  }
+  for (const d of deleted) {
+    if (!lost.has(d.row.id)) continue;
+    const near = alive.filter(r => !r.transit && r.id !== d.row.id && Number(r.quantity) === Number(d.row.quantity)).map(bare);
+    const row = bare(d.row);
+    flagConditionSelfDups([{ rows: [row, ...near] }]);
+    if (row.selfDup) lost.delete(row.id);
+  }
+  return lost;
+}
+
+/** يعلّم ممسوحات listDeletions بـ lost (راجع pickLostToTransit). alive = صفوف عرض اللكوديشن. */
+export async function markLostToTransit(deleted, { officeFileIds, alive }) {
+  const maybe = deleted.filter(d => !d.kind || d.kind === 'transit');
+  if (!maybe.length) return deleted;
+  const [snaps, twins, transits] = await Promise.all([
+    prisma.duplicateDeletion.findMany({ where: { id: { in: maybe.map(d => d.id) } }, select: { id: true, snapshot: true } }),
+    prisma.sale.findMany({ where: { id: { in: maybe.map(d => d.otherId).filter(Boolean) } }, select: { id: true, rawData: true, totalValue: true } }),
+    listScientificTransit(officeFileIds),
+  ]);
+  const itemOf = new Map(snaps.map(s => [s.id, parse(s.snapshot).itemId ?? null]));
+  const twinKind = new Map(twins.map(s => [s.id, parseTransitRow(s.rawData, s.totalValue)?.kind]));
+  const lost = pickLostToTransit(
+    // مقابله حُذف (أُعيد رفع ملف المكتب) ← يُبحث عنه بالمطابقة كالمنقول من السجل.
+    maybe.map(d => ({ kind: twinKind.has(d.otherId) ? d.kind : '', sciTwin: twinKind.get(d.otherId) === 'scientific', row: { ...d, id: d.saleId, itemId: itemOf.get(d.id) } })),
+    transits.map(t => ({ id: t.id, date: dayText(t.saleDate), pharmacy: t.pharmacy, warehouse: t.customer?.name ?? '', item: t.item?.name ?? '', itemId: t.itemId, quantity: Number(t.quantity) || 0 })),
+    alive,
+  );
+  return deleted.map(d => (lost.has(d.saleId) ? { ...d, lost: true } : d));
+}
+
 /** يُلحق بكل بطاقة ما مُسح سابقاً مقابل طلبيتها الباقية: مقابل واحد لا يبرّر مسح طلبيتين مختلفتين. */
 export async function attachPriorDeletions(cases) {
   const ids = [...new Set(cases.flatMap(c => c.lines.flatMap(l => [l.a.id, l.b.id])))];
@@ -82,7 +129,7 @@ export async function attachPriorDeletions(cases) {
 }
 
 /** يعيد الصف كما كان بمعرّفه وبياناته. */
-export async function restoreDeletion({ fileId, id }) {
+export async function restoreDeletion({ fileId, id, refresh = true }) {
   const d = await prisma.duplicateDeletion.findFirst({ where: { id: Number(id) || 0, fileId, restoredAt: null } });
   if (!d) throw bad('هذه الطلبية استُرجعت مسبقاً أو غير موجودة. حدّث القائمة.', 409);
   const sale = parse(d.snapshot);
@@ -98,8 +145,21 @@ export async function restoreDeletion({ fileId, id }) {
     if (e?.code === 'P2003') throw bad('تعذّر الاسترجاع: المندوب أو المنطقة أو الايتم حُذف أو دُمج بعد المسح.', 409);
     throw e;
   }
-  await refreshCumulativeFile(fileId);
+  if (refresh) await refreshCumulativeFile(fileId);
   return { restored: d.saleId };
+}
+
+/** استرجاع عدة صفوف؛ ما يتعذّر منها يُذكر سببه ولا يوقف الباقي. */
+export async function restoreDeletions({ fileId, ids }) {
+  const list = [...new Set((Array.isArray(ids) ? ids : []).map(Number))].filter(n => n > 0).slice(0, 500);
+  if (!list.length) throw bad('لا توجد طلبيات للاسترجاع');
+  const done = [], failed = [];
+  for (const id of list) {
+    try { await restoreDeletion({ fileId, id, refresh: false }); done.push(id); }
+    catch (e) { failed.push({ id, error: e.status ? e.message : 'تعذّر الاسترجاع' }); if (!e.status) console.error('[dup-review] restore:', id, e?.message); }
+  }
+  if (done.length) await refreshCumulativeFile(fileId);
+  return { done, failed };
 }
 
 /** سطر «[dup-review] delete» من سجل الخادم ← صفوفه. */

@@ -2,7 +2,7 @@
 // npm run test:manual-duplicates
 import { __test, flagConditionTransitDups, flagConditionSelfDups } from '../server/lib/manualDuplicateCheck.js';
 import { buildDuplicateReview, pruneReview } from '../server/lib/duplicateReview.js';
-import { parseDeleteLogLine } from '../server/lib/duplicateDeletions.js';
+import { parseDeleteLogLine, pickLostToTransit } from '../server/lib/duplicateDeletions.js';
 import { repKindOf, repKindsByName, transitNoRepReason } from '../server/lib/conditionFile.js';
 import { addKeep, removeKeep, pickSharedSkips } from '../server/lib/dupKeep.js';
 
@@ -210,6 +210,16 @@ check('سجل الخادم القديم يُقرأ', `${logLine?.fileId}/${logLi
 check('النسخة المحفوظة: بلا تغيير تبقى', left([[51, null], [52, null]]), 1);
 check('النسخة المحفوظة: صف مُسح يُسقط البطاقة', left([[51, null]]), 0);
 check('النسخة المحفوظة: قرار محفوظ على أي طرف يُسقطها', `${left([[51, sh(52)], [52, null]])}/${left([[51, null], [52, sh(51)]])}`, '0/0');
+
+// إلغاء ترانزيت العلميين (2026-12-27): ما مُسح مقابله لم يعد محسوباً لأحد
+const lr = (o) => ({ id: 1, date: '2026-12-20', pharmacy: 'البهجة', warehouse: 'الريان', item: 'Atropin', itemId: 9, quantity: 20, ...o });
+const lostOf = (d, t = [], alive = []) => [...pickLostToTransit(d, t, alive)].join();
+const tw = lr({ id: 100, date: '2026-12-18' });
+check('ممسوح مقابل ترانزيت علمي ⇒ غير محسوب', lostOf([{ kind: 'transit', sciTwin: true, row: lr() }]), '1');
+check('ممسوح مقابل ترانزيت فارمسي ⇒ محسوب للمسوق', lostOf([{ kind: 'transit', sciTwin: false, row: lr() }], [tw]), '');
+check('ممسوح قديم يطابق ترانزيتاً ⇒ غير محسوب، حتى لو صفّان', lostOf([{ kind: '', row: lr() }, { kind: '', row: lr({ id: 2 }) }], [tw]), '1,2');
+check('ممسوح قديم بلا ترانزيت مطابق ⇒ لا يُعلَّم', lostOf([{ kind: '', row: lr({ quantity: 5 }) }], [tw]), '');
+check('له نظيرة باقية في اللكوديشن ⇒ محسوب بها', lostOf([{ kind: 'transit', sciTwin: true, row: lr() }], [], [lr({ id: 3, date: '2026-12-21' })]), '');
 
 if (fail) { console.error(`\n${fail} اختبار فشل`); process.exit(1); }
 console.log('\nكل الاختبارات نجحت');
