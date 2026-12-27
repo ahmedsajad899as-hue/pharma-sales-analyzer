@@ -3932,7 +3932,11 @@ tr.rfs-area-head td, div.rfs-area-head { padding: 8px 12px; background: var(--c-
 .rfs-area-field .btn { width: 52px; flex-shrink: 0; justify-content: center; }
 .rfs-area-field:has(> .btn) .spick-list { inset-inline-end: -58px; }
 .spick-row small { color: var(--c-text-muted); font-size: 12.5px; font-weight: 400; }
-.spick .rfs-near-input { padding-inline-end: 12px; }
+.rfs-pharmacy-fields .input-row { position: relative; }
+/* الزر داخل خانة الصيدلية من اليسار، فتبقى الخانة وقائمتها بالعرض كله */
+.rfs-pharmacy-fields .spick .rfs-near-input { height: 42px; padding-inline-end: 124px; }
+.rfs-pharmacy-fields .input-row:not(:first-child) .rfs-near-input { padding-inline-end: 48px; }
+.rfs-pharmacy-fields .input-row > .btn { position: absolute; inset-inline-end: 4px; top: 4px; height: 34px; padding: 0 10px; }
 .rfs-spec-chip { flex: 0 1 190px; min-width: 150px; }
 .rfs-spec-cell { min-width: 220px; }
 .spick-none { padding: 10px; color: var(--c-text-muted); font-size: 13px; }

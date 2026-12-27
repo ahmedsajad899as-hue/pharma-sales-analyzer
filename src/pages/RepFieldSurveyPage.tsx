@@ -423,10 +423,10 @@ function PharmacyFields({ value, onChange, placeholder, known, area }: { value: 
         <div className="input-row" key={i}>
           <PharmacyInput placeholder={placeholder} value={v} onChange={n => update(i, n)} known={known} area={area} autoFocus={i === added} />
           {i === 0 && (
-            <button type="button" className="btn btn--secondary btn--sm rfs-near-add" title="إضافة صيدلية أخرى" onClick={() => { setAdded(rows.length); onChange([...rows, '']); }}>+ إضافة</button>
+            <button type="button" className="btn btn--secondary btn--sm rfs-near-add" title="إضافة صيدلية أخرى" onClick={() => { setAdded(rows.length); onChange([...rows, '']); }}>+ صيدلية أخرى</button>
           )}
           {i > 0 && (
-            <button type="button" className="btn btn--secondary btn--sm" title="حذف" onClick={() => remove(i)}>✕</button>
+            <button type="button" className="btn btn--secondary btn--sm rfs-near-del" title="حذف" onClick={() => remove(i)}>✕</button>
           )}
         </div>
       ))}
