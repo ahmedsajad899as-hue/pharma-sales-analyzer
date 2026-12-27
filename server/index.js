@@ -110,6 +110,7 @@ import { userRouter as clientRegistryRoutes, saRouter as clientRegistrySaRoutes 
 import { removeBaselineForDeletedStockFile } from './modules/stock-ledger/stock-ledger.service.js';
 import stockFlowRoutes           from './modules/stock-flow/stock-flow.routes.js';
 import officeStockRoutes         from './modules/office-stock/office-stock.routes.js';
+import installHelpRoutes        from './modules/install-help/install-help.routes.js';
 import smartAskRoutes           from './modules/smart-ask/smart-ask.routes.js';
 import telegramRoutes            from './modules/telegram/telegram.routes.js';
 import telegramLinksRoutes       from './modules/telegram/telegram-links.routes.js';
@@ -282,6 +283,7 @@ app.post('/api/diag/geo', (req, res) => {
 
 // ── Auth routes (PUBLIC — no token required) ─────────────────
 app.use('/api/auth', authRoutes);
+app.use('/api/install-help', installHelpRoutes); // عام: يعمل قبل الدخول
 
 // ── Super Admin routes (own JWT — no requireAuth middleware) ──
 app.use('/api/super-admin',         superAdminRoutes);

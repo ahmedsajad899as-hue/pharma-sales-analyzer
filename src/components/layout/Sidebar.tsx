@@ -1,3 +1,4 @@
+import { openInstallGuide, promptInstall, useInstallState } from '../../lib/pwaInstall';
 import { useState, useEffect, useRef } from 'react';
 import { refreshApp } from '../../lib/autoUpdate';
 import type { PageId } from '../../App';
@@ -29,40 +30,9 @@ export default function Sidebar({ activePage, onNavigate, isOpen, onToggle, acti
   const [showSwitchPanel, setShowSwitchPanel] = useState(false);
 
   // ── PWA Install ──────────────────────────────────────────────────────────
-  const installPromptRef = useRef<any>(null);
-  const [canInstall, setCanInstall] = useState(false);
-  const [showIosInstallModal, setShowIosInstallModal] = useState(false);
-  const isIos = typeof navigator !== 'undefined' && /iphone|ipad|ipod/i.test(navigator.userAgent);
-  const isStandalone = typeof window !== 'undefined' && (window.matchMedia('(display-mode: standalone)').matches || (window.navigator as any).standalone === true);
-  const showIosBtn = isIos && !isStandalone;
-  const [installDone, setInstallDone] = useState(false);
-
-  useEffect(() => {
-    // Check if already running as standalone PWA
-    if (window.matchMedia('(display-mode: standalone)').matches) return;
-    const handler = (e: any) => {
-      e.preventDefault();
-      installPromptRef.current = e;
-      setCanInstall(true);
-    };
-    window.addEventListener('beforeinstallprompt', handler);
-    window.addEventListener('appinstalled', () => {
-      setCanInstall(false);
-      setInstallDone(true);
-    });
-    return () => window.removeEventListener('beforeinstallprompt', handler);
-  }, []);
-
-  const handleInstall = async () => {
-    if (!installPromptRef.current) return;
-    installPromptRef.current.prompt();
-    const { outcome } = await installPromptRef.current.userChoice;
-    if (outcome === 'accepted') {
-      setCanInstall(false);
-      setInstallDone(true);
-    }
-    installPromptRef.current = null;
-  };
+  // الخطوات والتذكير في InstallGuide؛ هنا زر القائمة فقط
+  const { offer: offerInstall, canPrompt } = useInstallState();
+  const handleInstall = () => { if (canPrompt) promptInstall(); else openInstallGuide(); };
   // ────────────────────────────────────────────────────────────────────────;
 
 
@@ -278,21 +248,9 @@ export default function Sidebar({ activePage, onNavigate, isOpen, onToggle, acti
                 }}
               >{isLocal ? <Icon name="rocket" size={16} /> : <Icon name="monitor" size={16} />}</button>
             )}
-            {canInstall && (
+            {offerInstall && (
               <button
                 onClick={handleInstall}
-                title="تثبيت التطبيق"
-                style={{
-                  width: 34, height: 34, borderRadius: 8, flexShrink: 0,
-                  background: 'linear-gradient(135deg, #16a34a, #22c55e)', border: 'none',
-                  color: '#fff', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  boxShadow: '0 2px 6px rgba(22,163,74,0.4)',
-                }}
-              ><Icon name="export" size={16} /></button>
-            )}
-            {showIosBtn && (
-              <button
-                onClick={() => setShowIosInstallModal(true)}
                 title="تثبيت التطبيق"
                 style={{
                   width: 34, height: 34, borderRadius: 8, flexShrink: 0,
@@ -444,25 +402,9 @@ export default function Sidebar({ activePage, onNavigate, isOpen, onToggle, acti
                 {isLocal ? <Icon name="rocket" size={14} /> : <Icon name="monitor" size={14} />} {isLocal ? 'فتح على Production' : 'فتح على Local'}
               </button>
               )}
-              {canInstall && (
+              {offerInstall && (
                 <button
                   onClick={() => { handleInstall(); setMobileMenuOpen(false); }}
-                  style={{
-                    background: 'linear-gradient(135deg, #16a34a, #22c55e)',
-                    border: 'none',
-                    borderRadius: 8, padding: '10px 14px', fontSize: 14,
-                    fontWeight: 700, color: '#fff',
-                    cursor: 'pointer', width: '100%', textAlign: 'center',
-                    display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8,
-                    boxShadow: '0 2px 10px rgba(22,163,74,0.4)',
-                  }}
-                >
-                  <Icon name="export" size={16} /> تثبيت التطبيق
-                </button>
-              )}
-              {showIosBtn && (
-                <button
-                  onClick={() => { setShowIosInstallModal(true); setMobileMenuOpen(false); }}
                   style={{
                     background: 'linear-gradient(135deg, #16a34a, #22c55e)',
                     border: 'none',
@@ -607,119 +549,6 @@ export default function Sidebar({ activePage, onNavigate, isOpen, onToggle, acti
               </p>
             )}
           </div>
-        </div>
-      )}
-
-      {/* ── iOS Install Instructions Modal ── */}
-      {showIosInstallModal && (
-        <div
-          onClick={() => setShowIosInstallModal(false)}
-          style={{
-            position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.6)',
-            zIndex: 999999, display: 'flex', alignItems: 'flex-end', justifyContent: 'center',
-          }}
-        >
-          <div
-            onClick={e => e.stopPropagation()}
-            style={{
-              background: '#fff', borderRadius: '20px 20px 0 0',
-              padding: '24px 20px 36px',
-              width: '100%', maxWidth: 480,
-              direction: 'rtl',
-              boxShadow: '0 -8px 40px rgba(0,0,0,0.25)',
-            }}
-          >
-            {/* Header */}
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
-              <h2 style={{ margin: 0, fontSize: 17, fontWeight: 800, color: '#1e293b' }}>📲 إضافة إلى الشاشة الرئيسية</h2>
-              <button
-                onClick={() => setShowIosInstallModal(false)}
-                style={{ background: 'none', border: 'none', fontSize: 22, cursor: 'pointer', color: '#94a3b8', lineHeight: 1, display: 'flex', alignItems: 'center' }}
-              ><Icon name="close" size={18} /></button>
-            </div>
-
-            {/* Steps */}
-            {[
-              {
-                num: 1,
-                title: 'افتح الموقع في متصفح Safari',
-                desc: 'يجب استخدام Safari — المتصفح الافتراضي لـ iPhone',
-                icon: '🧭',
-              },
-              {
-                num: 2,
-                title: 'اضغط على أيقونة المشاركة ↑',
-                desc: 'الأيقونة في شريط الأدوات السفلي بالمتصفح',
-                icon: '⬆️',
-              },
-              {
-                num: 3,
-                title: 'اضغط "إضافة إلى الشاشة الرئيسية"',
-                desc: 'ثم اضغط "إضافة" في أعلى يسار النافذة',
-                icon: <Icon name="home" size={16} />,
-              },
-            ].map(step => (
-              <div key={step.num} style={{
-                display: 'flex', gap: 14, alignItems: 'flex-start',
-                padding: '14px 0',
-                borderBottom: step.num < 3 ? '1px solid #f1f5f9' : 'none',
-              }}>
-                <div style={{
-                  width: 36, height: 36, borderRadius: '50%',
-                  background: '#1e293b', color: '#fff',
-                  display: 'flex', alignItems: 'center', justifyContent: 'center',
-                  fontWeight: 800, fontSize: 15, flexShrink: 0,
-                }}>{step.num}</div>
-                <div style={{ flex: 1 }}>
-                  <div style={{ fontWeight: 700, fontSize: 15, color: '#1e293b', marginBottom: 3 }}>
-                    {step.icon} {step.title}
-                  </div>
-                  <div style={{ fontSize: 13, color: '#64748b' }}>{step.desc}</div>
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
-
-      {/* ── PWA INSTALL BANNER (mobile, floating) ── */}
-      {canInstall && !mobileMenuOpen && (
-        <div
-          style={{
-            position: 'fixed',
-            bottom: 68, /* above mobile bottom nav */
-            left: '50%',
-            transform: 'translateX(-50%)',
-            zIndex: 9990,
-            display: 'none', /* hidden on desktop — shown via media query below */
-          }}
-          className="pwa-install-banner"
-        >
-          <button
-            onClick={handleInstall}
-            style={{
-              background: 'linear-gradient(135deg, #16a34a, #22c55e)',
-              border: 'none',
-              borderRadius: 28,
-              padding: '11px 24px',
-              fontSize: 14,
-              fontWeight: 700,
-              color: '#fff',
-              cursor: 'pointer',
-              display: 'flex',
-              alignItems: 'center',
-              gap: 8,
-              boxShadow: '0 4px 20px rgba(22,163,74,0.5)',
-              whiteSpace: 'nowrap',
-            }}
-          >
-            <Icon name="export" size={16} /> تثبيت التطبيق
-          </button>
-          <style>{`
-            @media (max-width: 767px) {
-              .pwa-install-banner { display: block !important; }
-            }
-          `}</style>
         </div>
       )}
     </>

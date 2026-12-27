@@ -1213,7 +1213,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
               ))}
               <ListNoteField key={detail.id} userId={detail.id} initial={(detail as any).listNote ?? ''} headers={H} onSaved={() => loadDetail(detail.id)} />
               {(detail as any).quickLogin && (
-                <QuickLoginField userId={detail.id} byPassword={!['scientific_rep', 'commercial_rep', 'team_leader'].includes(detail.role)} ql={(detail as any).quickLogin} headers={H} onSaved={() => loadDetail(detail.id)} />
+                <QuickLoginField key={`ql${detail.id}`} userId={detail.id} byPassword={!['scientific_rep', 'commercial_rep', 'team_leader'].includes(detail.role)} ql={(detail as any).quickLogin} headers={H} onSaved={() => loadDetail(detail.id)} />
               )}
               {/* Linked Rep row */}
               <div style={{ gridColumn: '1 / -1' }}>
@@ -3117,26 +3117,25 @@ function ConflictBox({ existing, onGo }: { existing: any; onGo: () => void }) {
 }
 
 /** الدخول السريع باختيار الاسم (auth/quickLogin.js): حالة الحجز + فك القفل / مسح الرمز / تعطيل. */
-function QuickLoginField({ userId, byPassword, ql, headers, onSaved }: { userId: number; byPassword: boolean; ql: { lockedUntil: string | null; disabled: boolean; hasDevice: boolean; hasPin: boolean }; headers: () => Record<string, string>; onSaved: () => void }) {
+function QuickLoginField({ userId, byPassword, ql, headers, onSaved }: { userId: number; byPassword: boolean; ql: { lockedUntil: string | null; disabled: boolean; hasDevice: boolean; hasPin: boolean; pin: string | null }; headers: () => Record<string, string>; onSaved: () => void }) {
   const [busy, setBusy] = useState(false);
-  const [shownPin, setShownPin] = useState<string | null>(null);
+  const [shownPw, setShownPw] = useState<string | null>(null);
   const act = async (body: Record<string, unknown>) => {
     setBusy(true);
     try {
       const r = await fetch(`/api/sa/users/${userId}/quick-login`, { method: 'PUT', headers: headers(), body: JSON.stringify(body) });
       if (!r.ok) { alert((await r.json().catch(() => ({}))).error || 'تعذّر الحفظ'); return; }
-      setShownPin(typeof body.setPin === 'string' ? body.setPin : null);
       onSaved();
     } catch { alert('تعذّر الحفظ'); }
     finally { setBusy(false); }
   };
-  const showPin = async () => {
+  const showPw = async () => {
     try {
-      const r = await fetch(`/api/sa/users/${userId}/quick-pin`, { headers: headers() });
+      const r = await fetch(`/api/sa/users/${userId}/password`, { headers: headers() });
       const d = await r.json();
       if (!r.ok) throw new Error(d.error);
-      setShownPin(d.pin);
-    } catch (e: any) { alert(e.message || 'تعذّر عرض الرمز'); }
+      setShownPw(d.password);
+    } catch (e: any) { alert(e.message || 'تعذّر عرض كلمة المرور'); }
   };
   const setPin = () => {
     const p = prompt('الرمز الجديد للمندوب (4 إلى 6 أرقام):', '');
@@ -3146,20 +3145,23 @@ function QuickLoginField({ userId, byPassword, ql, headers, onSaved }: { userId:
   };
   const locked = !!ql.lockedUntil && new Date(ql.lockedUntil).getTime() > Date.now();
   const small = { ...btnStyle('#475569', true), fontSize: 12, padding: '4px 10px' };
+  const codeBox = { fontFamily: 'monospace', fontSize: 16, fontWeight: 800, letterSpacing: 4, background: '#fef9c3', border: '1px solid #fde047', borderRadius: 6, padding: '2px 10px' } as const;
   return (
     <div style={{ gridColumn: '1 / -1' }}>
       <div style={{ fontSize: 11, color: '#94a3b8', marginBottom: 4 }}>الدخول السريع باختيار الاسم</div>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', fontSize: 13 }}>
         <span style={{ fontWeight: 700 }}>
           {ql.disabled ? '⛔ معطّل لهذا الحساب' : byPassword ? 'يختار اسمه ثم يكتب كلمة المرور' : locked ? `🔒 محجوز لجهاز حتى ${new Date(ql.lockedUntil!).toLocaleString('ar-IQ')}` : ql.hasDevice ? '🔓 الحجز منتهٍ' : '— لم يُستخدم بعد'}
-          {!byPassword && ql.hasPin ? ' · 🔐 له رمز' : ''}
-        </span>
+          </span>
+        {!byPassword && (ql.pin
+          ? <span>🔐 رمز الدخول: <b dir="ltr" style={codeBox}>{ql.pin}</b></span>
+          : <span style={{ color: '#94a3b8' }}>{ql.hasPin ? '🔐 له رمز قديم — يظهر هنا بعد دخوله القادم به' : 'بلا رمز'}</span>)}
+        {byPassword && <button type="button" style={small} onClick={() => (shownPw === null ? showPw() : setShownPw(null))}>{shownPw === null ? '👁 عرض كلمة المرور' : '🙈 إخفاء'}</button>}
+        {byPassword && shownPw !== null && <b dir="ltr" style={{ ...codeBox, letterSpacing: 1 }}>{shownPw}</b>}
         {!byPassword && <>
         {ql.hasDevice && <button type="button" disabled={busy} style={small} onClick={() => act({ unlock: true })}>فك القفل</button>}
-        {ql.hasPin && <button type="button" disabled={busy} style={small} onClick={showPin}>👁 عرض الرمز</button>}
         <button type="button" disabled={busy} style={small} onClick={setPin}>{ql.hasPin ? 'تغيير الرمز' : 'تعيين رمز'}</button>
         {ql.hasPin && <button type="button" disabled={busy} style={small} onClick={() => { if (confirm('مسح رمز المندوب السري؟')) act({ clearPin: true }); }}>مسح الرمز</button>}
-        {shownPin && <span style={{ fontFamily: 'monospace', fontSize: 16, fontWeight: 800, letterSpacing: 4, background: '#fef9c3', border: '1px solid #fde047', borderRadius: 6, padding: '2px 10px' }}>{shownPin}</span>}
         </>}
         <button type="button" disabled={busy} style={small} onClick={() => act({ disabled: !ql.disabled })}>{ql.disabled ? 'تفعيل' : 'تعطيل'}</button>
       </div>

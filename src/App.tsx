@@ -5,6 +5,7 @@ import { getAuthUserRaw } from './lib/authStorage';
 import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import Sidebar from './components/layout/Sidebar';
 import LoginPage from './pages/LoginPage';
+import InstallGuide from './components/InstallGuide';
 import RepNameMatchModal from './components/RepNameMatchModal';
 import AreaLinkPrompt, { checkNewAreas } from './components/AreaLinkPrompt';
 import SalesFolderWatcher from './components/SalesFolderWatcher';
@@ -867,6 +868,7 @@ export default function App() {
       <AuthProvider>
         <LanguageProvider>
           <AppInner />
+          <InstallGuide />
         </LanguageProvider>
       </AuthProvider>
     </ErrorBoundary>

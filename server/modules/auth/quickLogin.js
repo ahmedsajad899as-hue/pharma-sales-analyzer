@@ -23,6 +23,18 @@ const ROLE_LABELS = {
   office_employee: 'موظف مكتب', commercial_supervisor: 'مشرف تجاري', commercial_team_leader: 'تيم ليدر تجاري',
   manager: 'مدير', admin: 'مدير النظام',
 };
+// رقم الهاتف إجباري للدخول باختيار الاسم: من لا رقم محفوظ له يكتبه مرة واحدة فيُحفظ في User.phone.
+const phoneDigits = (v) => String(v ?? '')
+  .replace(/[٠-٩]/g, d => d.charCodeAt(0) - 0x660).replace(/[۰-۹]/g, d => d.charCodeAt(0) - 0x6f0)
+  .replace(/\D/g, '');
+/** موبايل عراقي بأي كتابة (+964 / 00964 / 7… / أرقام عربية) → 07xxxxxxxxx، أو null إن لم يكن صحيحاً. */
+export function normalizeMobile(v) {
+  const local = phoneDigits(v).replace(/^(00)?964/, '').replace(/^0/, '');
+  return /^7\d{9}$/.test(local) ? `0${local}` : null;
+}
+/** الرقم المحفوظ سابقاً (قد يكون غير عراقي) يكفي إن كان كاملاً — لا نستبدله. */
+const hasPhone = (v) => phoneDigits(v).length >= 10;
+
 export const LOCK_MS = 24 * 60 * 60 * 1000;
 
 // المفتاح العام: الميزة مطفأة للجميع حتى يفعّلها السوبر أدمن. وجود صف بهذا المفتاح في
@@ -70,7 +82,7 @@ async function loadReps() {
   const users = await prisma.user.findMany({
     where: { isActive: true, quickLoginDisabled: false },
     select: {
-      id: true, username: true, displayName: true, role: true,
+      id: true, username: true, displayName: true, role: true, phone: true,
       quickLoginDeviceId: true, quickLoginLockedUntil: true, quickLoginPinHash: true,
       linkedRep: { select: { name: true, repKind: true } },
       office: { select: { name: true } },
@@ -102,6 +114,7 @@ async function loadReps() {
       deviceId: u.quickLoginDeviceId,
       lockedUntil: u.quickLoginLockedUntil,
       hasPin: !!u.quickLoginPinHash,
+      needPhone: !hasPhone(u.phone),
     };
   });
   cache = { at: Date.now(), rows };
@@ -111,6 +124,16 @@ export function invalidateQuickLoginCache() { cache.at = 0; }
 
 const lockedForOther = (lockedUntil, holder, deviceId) =>
   !!lockedUntil && new Date(lockedUntil).getTime() > Date.now() && holder && holder !== deviceId;
+
+// تثبيت التطبيق على الآيفون: الأيقونة لها تخزين منفصل عن سفاري فتأتي بمعرّف جهاز جديد
+// على الهاتف نفسه. صاحب الجلسة يفتح دليل التنزيل ⇒ دخول واحد من جهاز جديد خلال ساعة.
+const handoffs = new Map(); // userId → حتى متى
+const handoffOpen = (id) => (handoffs.get(id) || 0) > Date.now();
+/** POST /api/auth/quick/handoff  (يتطلب توكن) */
+export function quickHandoff(req, res) {
+  handoffs.set(req.user.id, Date.now() + 60 * 60_000);
+  res.json({ success: true });
+}
 
 /** GET /api/auth/quick/search?q=…  (عام — بلا توكن) */
 export async function quickSearch(req, res) {
@@ -126,12 +149,12 @@ export async function quickSearch(req, res) {
       .slice(0, 10)
       .map(r => (r.needPassword ? {
         id: r.id, name: r.name, kind: r.kind, office: r.office, provinces: r.provinces, companies: r.companies,
-        needPassword: true, hasPin: false, locked: false, lockedUntil: null, mine: false,
+        needPhone: r.needPhone, needPassword: true, hasPin: false, locked: false, lockedUntil: null, mine: false,
       } : {
         id: r.id, name: r.name, kind: r.kind, office: r.office,
-        provinces: r.provinces, companies: r.companies, needPassword: false, hasPin: r.hasPin,
-        locked: lockedForOther(r.lockedUntil, r.deviceId, deviceId),
-        lockedUntil: lockedForOther(r.lockedUntil, r.deviceId, deviceId) ? r.lockedUntil : null,
+        provinces: r.provinces, companies: r.companies, needPhone: r.needPhone, needPassword: false, hasPin: r.hasPin,
+        locked: !handoffOpen(r.id) && lockedForOther(r.lockedUntil, r.deviceId, deviceId),
+        lockedUntil: !handoffOpen(r.id) && lockedForOther(r.lockedUntil, r.deviceId, deviceId) ? r.lockedUntil : null,
         mine: !!r.deviceId && r.deviceId === deviceId,
       }));
     res.json({ success: true, data: rows });
@@ -148,7 +171,7 @@ function countFail(id) {
   pinFails.set(id, { count: (f && Date.now() < f.until ? f.count : 0) + 1, until: Date.now() + 15 * 60_000 });
 }
 
-/** POST /api/auth/quick/login  { userId, deviceId, pin?, password? } */
+/** POST /api/auth/quick/login  { userId, deviceId, pin?, password?, phone? } */
 export async function quickLogin(req, res) {
   try {
     const userId = parseInt(req.body?.userId);
@@ -177,7 +200,8 @@ export async function quickLogin(req, res) {
       pinFails.delete(user.id);
     }
 
-    if (!byPassword && lockedForOther(user.quickLoginLockedUntil, user.quickLoginDeviceId, deviceId)) {
+    const newDevice = !byPassword && lockedForOther(user.quickLoginLockedUntil, user.quickLoginDeviceId, deviceId);
+    if (newDevice && !handoffOpen(user.id)) {
       const hrs = Math.ceil((new Date(user.quickLoginLockedUntil).getTime() - Date.now()) / 3_600_000);
       logActivity({ userId: user.id, action: 'quick_login_blocked', module: 'auth', details: `محاولة دخول سريع من جهاز آخر وهو محجوز`, req });
       return res.status(423).json({
@@ -198,11 +222,27 @@ export async function quickLogin(req, res) {
       pinFails.delete(user.id);
     }
 
+    // بعد التحقق من الرمز/كلمة المرور فقط، وقبل حجز الجهاز
+    const data = {};
+    if (!hasPhone(user.phone)) {
+      const phone = normalizeMobile(req.body?.phone);
+      if (!phone) {
+        return res.status(400).json({
+          error: req.body?.phone ? 'رقم الهاتف غير صحيح — اكتبه هكذا: 07xxxxxxxxx' : 'أدخل رقم هاتفك للدخول.',
+          needPhone: true,
+        });
+      }
+      data.phone = phone;
+    }
     if (!byPassword) {
-      await prisma.user.update({
-        where: { id: user.id },
-        data: { quickLoginDeviceId: deviceId, quickLoginLockedUntil: new Date(Date.now() + LOCK_MS) },
-      });
+      data.quickLoginDeviceId = deviceId;
+      data.quickLoginLockedUntil = new Date(Date.now() + LOCK_MS);
+      // رمز وُضع قبل حفظ النسخة المقروءة: نحفظها الآن ليراه السوبر أدمن
+      if (user.quickLoginPinHash && !user.quickLoginPinEncrypted) data.quickLoginPinEncrypted = encryptPassword(pin);
+    }
+    if (Object.keys(data).length) {
+      await prisma.user.update({ where: { id: user.id }, data });
+      if (newDevice) handoffs.delete(user.id); // دخول واحد فقط
       invalidateQuickLoginCache();
     }
 

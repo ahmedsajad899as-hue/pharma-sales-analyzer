@@ -18,6 +18,7 @@ interface Summary {
 const FEATURE_LABEL: Record<string, string> = {
   'telegram-bot-chat': 'محادثة البوت',
   'bot-order-text': 'طلبية نصية',
+  'install-help': 'مساعدة تنزيل التطبيق',
   'assistant-command': 'أوامر المساعد',
   'smart-ask': 'اسأل بياناتك',
   'invoice-read': 'صور الفواتير',
@@ -68,6 +69,7 @@ const MODEL_FEATURE_LABEL: Record<string, string> = {
   'invoice-pdf': 'فواتير PDF',
   'invoice-gate': 'فحص كروبات المذاخر',
   'bot-order-text': 'الطلبيات النصية',
+  'install-help': 'مساعدة تنزيل التطبيق',
   'viber-screenshot': 'سكرين شوت طلبيات الفايبر',
 };
 

@@ -17,6 +17,7 @@ const FEATURE_MODELS = {
   'bot-order-text': 'gemini-3.5-flash-lite',
   // 2026-12-20: النموذجان 9/9 على حالات مصطنعة، والخفيف 2.5 ثانية مقابل 57؛ النتيجة اقتراح يراجعه المستخدم
   'survey-dedupe': 'gemini-3.5-flash-lite',
+  'install-help': 'gemini-3.5-flash-lite', // أسئلة تنزيل التطبيق: الدليل كله في النداء
 };
 export const modelForFeature = (feature) => FEATURE_MODELS[feature] || DEFAULT_MODEL;
 const apiUrl = (model) => `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;

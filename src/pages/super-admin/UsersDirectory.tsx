@@ -3,6 +3,7 @@
 // جانبية. الصف يعرض الأساس فقط، وكل تفصيلة وإجراء آخر في اللوحة أو قائمة «⋯».
 // الجلب والحفظ يبقيان في UsersPage؛ هذا الملف عرض وتنقّل فقط.
 // ════════════════════════════════════════════════════════════════════════════
+import { useSuperAdmin } from '../../context/SuperAdminContext';
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { Spinner } from './OfficesPage';
@@ -195,6 +196,7 @@ function UserDrawer({ u, users, onClose, onGoPlace, onOpenProfile, onEdit, onTog
               <dd><button type="button" className="ud-dlink" onClick={() => onGoPlace(place)}>{place.label}</button>{place.more.length > 0 && <> ، {place.more.join('، ')}</>}</dd>
               <dt>المكتب</dt><dd>{u.office?.name || '—'}</dd>
               <dt>الهاتف</dt><dd dir="ltr" style={{ textAlign: 'right' }}>{u.phone || '—'}</dd>
+              <QuickPinRow userId={u.id} role={u.role} />
               {u.side && <><dt>القسم</dt><dd>{u.side}</dd></>}
               <dt>تاريخ الإنشاء</dt><dd>{fmtCreated(u.createdAt)}</dd>
               {(u.provinceAssignments?.length ?? 0) > 0 && <><dt>المحافظات</dt><dd>{u.provinceAssignments!.map(p => p.province.name).join('، ')}</dd></>}
@@ -270,6 +272,24 @@ interface Props {
   onReloadStructure: () => void;
   /** إعادة جلب المستخدمين بصمت (بعد تبديل «مبيع المكتب» للمسوقين). */
   onReloadUsers: () => void;
+}
+
+/** رمز الدخول الذي وضعه المندوب/التيم ليدر لنفسه — ظاهر للسوبر أدمن. بقية الأدوار تدخل بكلمة المرور. */
+function QuickPinRow({ userId, role }: { userId: number; role: string }) {
+  const { token } = useSuperAdmin();
+  const [text, setText] = useState('…');
+  const uses = ['scientific_rep', 'commercial_rep', 'team_leader'].includes(role);
+  useEffect(() => {
+    if (!uses) return;
+    let live = true;
+    setText('…');
+    fetch(`/api/sa/users/${userId}`, { headers: { Authorization: `Bearer ${token}` } })
+      .then(r => (r.ok ? r.json() : Promise.reject()))
+      .then(d => { const q = d.data?.quickLogin; if (live) setText(q?.pin || (q?.hasPin ? 'رمز قديم — يظهر بعد دخوله القادم' : 'بلا رمز')); })
+      .catch(() => { if (live) setText('تعذّر التحميل'); });
+    return () => { live = false; };
+  }, [userId, uses, token]);
+  return uses ? <><dt>رمز الدخول</dt><dd>{text}</dd></> : null;
 }
 
 /** المفتاح العام لـ«الدخول باختيار الاسم» في شاشة الدخول (server/modules/auth/quickLogin.js) — مطفأ افتراضياً. */
