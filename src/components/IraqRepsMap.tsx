@@ -113,7 +113,16 @@ const LABEL_NUDGE: Record<string, [number, number]> = {
 type SalesRows = { prov: Map<string, { name: string; value: number }>; pc: { p: string; c: string; v: number }[]; bga: { a: string; s: string | null; v: number }[] };
 // المفتاح = المستخدم + العرض + الشهر فقط، وsig = الملفات والمندوبون الذين حُسبت لهم. اختلاف sig لا يُخفي
 // آخر صفحة شاهدها المستخدم: تُعرض فوراً ثم تُستبدل بالجديد (طلب 2026-12-26، كان ينتظر ~20 ثانية).
-type CacheEntry = { v: any; t: number; sig?: string };
+// at = وقت حساب السيرفر (X-Heavy-At): نسخة السيرفر المحفوظة لا تستبدل المعروض إلا إن كانت أحدث منه.
+type CacheEntry = { v: any; t: number; sig?: string; at?: number };
+const heavyH = (H: Record<string, string>, fresh = false): Record<string, string> => ({ ...H, ...(fresh ? { 'X-Heavy-Fresh': '1' } : { 'X-Heavy-Long': '1' }) });
+const heavyInfo = (...rs: Response[]) => ({
+  stale: rs.some(r => r.headers.get('X-Heavy-Cache') === 'stale'),
+  at: Math.min(...rs.map(r => Number(r.headers.get('X-Heavy-At')) || 0)),
+});
+const newerThan = (hit: CacheEntry | undefined, sig: string, at: number) => !hit || hit.sig !== sig || at > (hit.at || hit.t);
+// التحميل المسبق للأشهر الأخرى: ما حُفظ خلال 10 دقائق يكفي — فتحه يعرضه ثم يتحقق منه.
+const prefetched = (e: CacheEntry | undefined, sig: string) => !!e && e.sig === sig && Date.now() - e.t < 10 * 60 * 1000;
 const isFresh = (e: CacheEntry | undefined, sig: string) => !!e && e.sig === sig && Date.now() - e.t < FRESH_MS;
 const MEM = new Map<string, CacheEntry>();
 // رد /api/province-teams/directory كاملاً (بالايتمات) لنفس مفتاح t5 — نافذة الفرق تفتح منه فوراً بلا
@@ -152,19 +161,28 @@ function cacheGet(k: string): CacheEntry | undefined {
   } catch { /* تخزين غير متاح */ }
   return undefined;
 }
-function cacheSet(k: string, v: any, sig = '') {
-  const e: CacheEntry = { v, t: Date.now(), sig }; MEM.set(k, e);
+/** stale = نسخة قديمة من السيرفر: تُحفظ لتُعرض في الفتحة القادمة، ولا تُعامل كحديثة. */
+function cacheSet(k: string, v: any, sig = '', at = 0, stale = false) {
+  const e: CacheEntry = { v, t: stale ? 0 : Date.now(), sig, at: at || undefined }; MEM.set(k, e);
   try {
-    localStorage.setItem(LS_PREFIX + k, JSON.stringify(e));
+    const s = JSON.stringify(e);
+    try { localStorage.setItem(LS_PREFIX + k, s); }
+    catch { // امتلاء: نُخلي نصف محفوظاتنا الأقدم ونحاول مرة — وإلا ضاعت آخر صفحة عند إعادة الفتح
+      const old = Object.keys(localStorage).filter(x => x.startsWith(LS_PREFIX) && !x.startsWith(`${LS_PREFIX}month|`) && x !== LS_PREFIX + k)
+        .map(x => { try { const j = JSON.parse(localStorage.getItem(x) || '{}'); return { x, t: j.at || j.t || 0 }; } catch { return { x, t: 0 }; } })
+        .sort((a, b) => a.t - b.t);
+      old.slice(0, Math.ceil(old.length / 2)).forEach(o => localStorage.removeItem(o.x));
+      localStorage.setItem(LS_PREFIX + k, s);
+    }
     const keys: { k: string; t: number }[] = [];
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (key?.startsWith(LS_PREFIX) && !key.startsWith(`${LS_PREFIX}month|`)) { try { keys.push({ k: key, t: JSON.parse(localStorage.getItem(key) || '{}').t || 0 }); } catch { keys.push({ k: key, t: 0 }); } }
+      if (key?.startsWith(LS_PREFIX) && !key.startsWith(`${LS_PREFIX}month|`)) { try { const j = JSON.parse(localStorage.getItem(key) || '{}'); keys.push({ k: key, t: j.at || j.t || 0 }); } catch { keys.push({ k: key, t: 0 }); } }
     }
     if (keys.length > LS_MAX) keys.sort((x, y) => x.t - y.t).slice(0, keys.length - LS_MAX).forEach(x => localStorage.removeItem(x.k));
   } catch { /* امتلاء/حظر — الذاكرة تكفي */ }
 }
-/** تغيّرت البيانات: كل المحفوظ يصير قديماً — يُعرض مع «يُحدَّث…» ويُطلب الجديد حتماً، ولا يُعامل
+/** تغيّرت البيانات: كل المحفوظ يصير قديماً — يُعرض مع شريط التحميل ويُطلب الجديد حتماً، ولا يُعامل
  *  كحديث أبداً (12-14: مسح ملف المسوقين ثم ظهرت أرقامه القديمة كأنها حديثة). */
 function cacheMarkStale() {
   MEM.forEach(e => { e.t = 0; }); FULL_DIR.clear();
@@ -374,9 +392,20 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     if (!ready || !fileKey || monthKey === 'custom') return;
     try { localStorage.setItem(lastMonthKey, monthKey); } catch { /* ignore */ }
   }, [ready, fileKey, monthKey, lastMonthKey]);
-  // طلبات تحديث جارية فوق بيانات معروضة
-  const [pend, setPend] = useState(0);
-  const track = async (fn: () => Promise<unknown>) => { setPend(n => n + 1); try { await fn(); } finally { setPend(n => n - 1); } };
+  // الطلبات الجارية لكل جزء — ولو فوق بيانات معروضة: شريط التحميل يتبعها (طلب 2026-12-27)
+  type Part = 'sales' | 'reps' | 'teams' | 'repSales';
+  const [busy, setBusy] = useState<Record<Part, number>>({ sales: 0, reps: 0, teams: 0, repSales: 0 });
+  const pendRef = useRef(0);
+  const track = async (part: Part, fn: () => Promise<unknown>) => {
+    const add = (d: number) => { pendRef.current += d; setBusy(b => ({ ...b, [part]: b[part] + d })); };
+    add(1); try { await fn(); } finally { add(-1); }
+  };
+  const pend = busy.sales + busy.reps + busy.teams + busy.repSales;
+  // السيرفر بمعالج واحد: التحميل المسبق لا يبدأ قبل أن تكتمل الصفحة المفتوحة نفسها
+  const idle = async (ms: number, dead: () => boolean) => {
+    await new Promise(r => setTimeout(r, ms));
+    while (!dead() && (pendRef.current > 0 || document.hidden)) await new Promise(r => setTimeout(r, 1000));
+  };
   // ما المعروض الآن (عرض|شهر) لكل جزء: عند الانتقال لغيره بلا نسخة محفوظة يُفرَّغ بدل بقاء أرقام شهر آخر
   const shown = useRef<Record<string, string>>({});
   const [loadingSales, setLoadingSales] = useState(false);
@@ -433,17 +462,17 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
 
     const H = { Authorization: `Bearer ${token}` };
     // stale = رد السيرفر المحفوظ من قبل آخر تغيّر (heavyGetCache) — يُعرض ثم يُطلب الجديد.
-    let lastSalesStale = false, salesBad = false;
-    const fetchSales = async (p: URLSearchParams, fresh = false): Promise<SalesRows> => {
+    let info = { stale: false, at: 0 }, salesBad = false;
+    const fetchSales = async (p: URLSearchParams, fresh = false, prefetch = false): Promise<SalesRows> => {
       // مبيع المحافظة = ملفات المكتب فقط، كرقم المندوب نفسه (لا ميركاتو ولا ملف اللكوديشن)
       p.set('officeOnly', '1');
       if (marketerItems) { p.set('marketersItems', '1'); p.delete('teamManagerId'); }
-      const h = fresh ? { ...H, 'X-Heavy-Fresh': '1' } : H;
+      const h = { ...heavyH(H, fresh), ...(prefetch ? { 'X-Heavy-Prefetch': '1' } : {}) };
       const [saleRes, retRes] = await Promise.all([
         fetchRetry(`/api/reports/overall?${p}&recordType=sale`, { headers: h, signal: ac.signal }),
         fetchRetry(`/api/reports/overall?${p}&recordType=return`, { headers: h, signal: ac.signal }),
       ]);
-      lastSalesStale = saleRes.headers.get('X-Heavy-Cache') === 'stale' || retRes.headers.get('X-Heavy-Cache') === 'stale';
+      info = heavyInfo(saleRes, retRes);
       salesBad = !saleRes.ok || !retRes.ok;
       const prov = new Map<string, { name: string; value: number }>();
       const pcMap = new Map<string, { p: string; c: string; v: number }>();
@@ -473,21 +502,22 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     };
 
     (async () => {
-      if (!isFresh(hit, sig)) await track(async () => {
+      if (!isFresh(hit, sig)) await track('sales', async () => {
         if (!hit) setLoadingSales(true);
         setErr('');
         try {
           let r = await fetchSales(paramsFor(monthKey));
           if (dead) return;
           if (salesBad) { if (!hit) setSalesRows(r); else setErr('تعذّر تحديث المبيع'); return; }
-          setSalesRows(r);
-          if (lastSalesStale) {
+          if (!info.stale || newerThan(hit, sig, info.at)) setSalesRows(r);
+          if (info.stale) {
+            if (cacheable && newerThan(hit, sig, info.at)) cacheSet(keyOf(monthKey), packSales(r), sig, info.at, true);
             setLoadingSales(false);
             r = await fetchSales(paramsFor(monthKey), true);
             if (dead || salesBad) return;
             setSalesRows(r);
           }
-          if (cacheable) cacheSet(keyOf(monthKey), packSales(r), sig);
+          if (cacheable) cacheSet(keyOf(monthKey), packSales(r), sig, info.at);
         } catch (e: any) { if (!dead && e?.name !== 'AbortError') setErr(e.message || 'تعذّر تحميل الخريطة'); }
         finally { if (!dead) setLoadingSales(false); }
       });
@@ -495,10 +525,10 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
       if (dead || !cacheable) return;
       for (const ym of prefetchMonths()) {
         const c = cacheGet(keyOf(ym));
-        if (isFresh(c, sig)) continue;
-        await new Promise(r => setTimeout(r, 1200));
+        if (prefetched(c, sig)) continue;
+        await idle(3000, () => dead);
         if (dead) return;
-        try { const r = await fetchSales(paramsFor(ym)); if (dead) return; if (!salesBad) cacheSet(keyOf(ym), packSales(r), sig); } catch { return; }
+        try { const r = await fetchSales(paramsFor(ym), false, true); if (dead) return; if (!salesBad && (!info.stale || newerThan(c, sig, info.at))) cacheSet(keyOf(ym), packSales(r), sig, info.at, info.stale); } catch { return; }
       }
     })();
     return () => { dead = true; ac.abort(); };
@@ -526,12 +556,12 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     const H = { Authorization: `Bearer ${token}` };
     // stale = رد السيرفر المحفوظ من قبل آخر تغيّر بالبيانات (heavyGetCache) — يُعرض فوراً
     // ثم يُعاد الطلب بـ X-Heavy-Fresh فينتظر الحساب الجديد الجاري ويستبدل الأرقام.
-    let lastStale = false, repsBad = false;
-    const fetchReps = async (p: URLSearchParams, fresh = false): Promise<RepProvinceRow[]> => {
+    let info = { stale: false, at: 0 }, repsBad = false;
+    const fetchReps = async (p: URLSearchParams, fresh = false, prefetch = false): Promise<RepProvinceRow[]> => {
       p.set('repIds', repIdsKey);
       if (liqMode) { p.set('liquidation', '1'); }
-      const r = await fetchRetry(`/api/scientific-reps/province-map?${p}`, { headers: fresh ? { ...H, 'X-Heavy-Fresh': '1' } : H, signal: ac.signal });
-      lastStale = r.headers.get('X-Heavy-Cache') === 'stale';
+      const r = await fetchRetry(`/api/scientific-reps/province-map?${p}`, { headers: { ...heavyH(H, fresh), ...(prefetch ? { 'X-Heavy-Prefetch': '1' } : {}) }, signal: ac.signal });
+      info = heavyInfo(r);
       repsBad = !r.ok;
       if (!r.ok) return [];
       const j = await r.json();
@@ -539,20 +569,21 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     };
 
     (async () => {
-      if (!isFresh(hit, sig)) await track(async () => {
+      if (!isFresh(hit, sig)) await track('reps', async () => {
         if (!hit) setLoadingReps(true);
         try {
           let r = await fetchReps(paramsFor(monthKey));
           if (dead) return;
           if (repsBad) { if (!hit) setRepData(r); else setErr('تعذّر تحديث المندوبين'); return; }
-          setRepData(r);
-          if (lastStale) {
+          if (!info.stale || newerThan(hit, sig, info.at)) setRepData(r);
+          if (info.stale) {
+            if (cacheable && newerThan(hit, sig, info.at)) cacheSet(keyOf(monthKey), r, sig, info.at, true);
             setLoadingReps(false);
             r = await fetchReps(paramsFor(monthKey), true);
             if (dead || repsBad) return;
             setRepData(r);
           }
-          if (cacheable) cacheSet(keyOf(monthKey), r, sig);
+          if (cacheable) cacheSet(keyOf(monthKey), r, sig, info.at);
         } catch (e: any) { if (!dead && e?.name !== 'AbortError') setErr(e.message || 'تعذّر تحميل المندوبين'); }
         finally { if (!dead) setLoadingReps(false); }
       });
@@ -561,15 +592,15 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
       // فقط، وبعد مهلة أطول كي لا يزاحم ما يفتحه المستخدم الآن.
       for (const ym of prefetchMonths().slice(0, 1)) {
         const c = cacheGet(keyOf(ym));
-        if (isFresh(c, sig)) continue;
-        await new Promise(r => setTimeout(r, 8000));
+        if (prefetched(c, sig)) continue;
+        await idle(8000, () => dead);
         if (dead) return;
-        try { const r = await fetchReps(paramsFor(ym)); if (dead) return; if (!repsBad) cacheSet(keyOf(ym), r, sig); } catch { return; }
+        try { const r = await fetchReps(paramsFor(ym), false, true); if (dead) return; if (!repsBad && (!info.stale || newerThan(c, sig, info.at))) cacheSet(keyOf(ym), r, sig, info.at, info.stale); } catch { return; }
       }
     })();
     return () => { dead = true; ac.abort(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [repIdsKey, repsLoaded, fileKey, monthKey, showMonth, tok, uid, ready, liqMode, marketers, conditionRev, linkRev]);
+  }, [repIdsKey, !repIdsKey && repsLoaded, fileKey, monthKey, showMonth, tok, uid, ready, liqMode, marketers, conditionRev, linkRev]);
 
   // ── الكوديشن: ملفاته المرئية (مملوكة أو مُشارَكة، مفعّلة أم لا) ثم مبيعها بالمحافظة ──
   const [condFiles, setCondFiles] = useState<number[] | null>(null);
@@ -691,20 +722,24 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     setLoadingRepSales(!hit);
     const p = paramsFor(monthKey);
     p.delete('teamManagerId');
-    track(() => fetchRetry(`/api/rep-sales/province-summary?${p}`, { headers: { Authorization: `Bearer ${token}` }, signal: ac.signal })
-      .then(r => (r.ok ? r.json() : null))
-      .then(j => {
-        if (!j || dead) return;
-        const rows: RepSaleRow[] = j.rows ?? [];
-        if (cacheable) cacheSet(key, rows, fileKey);
+    const load = async (fresh: boolean): Promise<void> => {
+      const r = await fetchRetry(`/api/rep-sales/province-summary?${p}`, { headers: heavyH({ Authorization: `Bearer ${token}` }, fresh), signal: ac.signal });
+      if (!r.ok) return;
+      const { stale, at } = heavyInfo(r);
+      const rows: RepSaleRow[] = (await r.json()).rows ?? [];
+      if (dead) return;
+      if (!stale || newerThan(hit, fileKey, at)) {
+        if (cacheable) cacheSet(key, rows, fileKey, at, stale);
         setRepSales(rows);
-      })
+      }
+      if (stale && !fresh) { setLoadingRepSales(false); await load(true); }
+    };
+    track('repSales', () => load(false)
       .catch(() => { /* يبقى آخر رقم معروض */ })
       .finally(() => { if (!dead) setLoadingRepSales(false); }));
     return () => { dead = true; ac.abort(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [monthKey, showMonth, tok, uid, ready, repSalesTick, liqMode, fileKey]);
-  const updating = pend > 0 && !loading && !loadingTeams && !loadingRepSales;
   const hasCond = liqMode || (condFiles?.length ?? 0) > 0;
 
   // ── فرق المحافظات لعرض الأسماء — تحسب التغطية فلا تُجلب إلا حين يظهر الجدول ──
@@ -733,11 +768,11 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
         const p = new URLSearchParams();
         latest.current.applyMonth(p);
         if (fileIds.length) p.set('fileIds', fileKey);
-        const H: Record<string, string> = { Authorization: `Bearer ${token}` };
-        if (fresh) H['X-Heavy-Fresh'] = '1';
+        const H = heavyH({ Authorization: `Bearer ${token}` }, fresh);
         const r = await fetchRetry(`/api/province-teams/directory?${p}`, { headers: H, signal: ac.signal });
         // رد قديم (heavyGetCache): يُعرض الآن، ثم طلب fresh ينتظر الحساب الجديد ويستبدله.
-        stale = r.headers.get('X-Heavy-Cache') === 'stale';
+        const info = heavyInfo(r);
+        stale = info.stale;
         // دور بلا فرق محافظات: الجدول يكتفي بأسماء province-map
         const j = r.ok ? await r.json() : { teams: [] };
         if (dead || (!r.ok && hit)) return;
@@ -746,15 +781,18 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
           reps: (t.reps ?? []).map((x: any) => ({ u: x.repUserId, id: x.repId ?? null, name: x.repName, active: x.repActive !== false, kind: x.repKind ?? 'scientific', co: x.teamCompany ?? '', all: x.net ?? 0, liq: x.personalNet ?? 0, ml: x.underLeader === true,
             tq: x.targetQty ?? 0, aq: (x.items ?? []).reduce((a: number, i: any) => a + (i.targetQty > 0 ? i.personalQty ?? 0 : 0), 0) })),
         }));
-        if (cacheable && r.ok) cacheSet(key, rows, fileKey);
-        FULL_DIR.set(dirKey, { teams: j.teams ?? [], t: Date.now() });
-        if (FULL_DIR.size > 6) FULL_DIR.delete(FULL_DIR.keys().next().value!);
-        setTeams(rows);
+        // نسخة سيرفر أقدم من المعروض: تُتجاهل، والجديد يأتي من load(true) أدناه
+        if (!stale || newerThan(hit, fileKey, info.at)) {
+          if (cacheable && r.ok) cacheSet(key, rows, fileKey, info.at, stale);
+          FULL_DIR.set(dirKey, { teams: j.teams ?? [], t: Date.now() });
+          if (FULL_DIR.size > 6) FULL_DIR.delete(FULL_DIR.keys().next().value!);
+          setTeams(rows);
+        }
       } catch (e: any) { if (!dead && e?.name !== 'AbortError' && !hit) setTeams([]); }
       finally { if (!dead) setLoadingTeams(false); }
       if (stale && !fresh && !dead) await load(true);
     };
-    track(() => load(false));
+    track('teams', () => load(false));
     return () => { dead = true; ac.abort(); };
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [view, fileKey, monthKey, showMonth, tok, uid, ready, ownTeamId, repSalesTick]);
@@ -1406,13 +1444,12 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap', marginBottom: 6, minHeight: 22 }}>
           <span style={{ fontSize: 14, fontWeight: 900, color: '#0f172a' }}>{marketers ? 'مسوقو المحافظات' : 'مندوبو المحافظات'}</span>
           <LoadingTrack width={isMobile ? 130 : 220} steps={[
-            { key: 'sales', label: 'مبيع المحافظات', loading: loadingSales },
-            { key: 'reps', label: 'المندوبون', loading: loadingReps },
-            { key: 'teams', label: 'فرق المحافظات', loading: loadingTeams },
+            { key: 'sales', label: 'مبيع المحافظات', loading: loadingSales || busy.sales > 0 },
+            { key: 'reps', label: 'المندوبون', loading: loadingReps || busy.reps > 0 },
+            { key: 'teams', label: 'فرق المحافظات', loading: loadingTeams || busy.teams > 0 },
             { key: 'cond', label: 'اللكوديشن', loading: loadingCond },
-            { key: 'repSales', label: 'مبيع المندوبين', loading: loadingRepSales },
+            { key: 'repSales', label: 'مبيع المندوبين', loading: loadingRepSales || busy.repSales > 0 },
           ]} />
-          {updating && <span title="المعروض آخر بيانات محفوظة، والأرقام تتبدّل وحدها إن تغيّر شيء" style={{ fontSize: 11, color: '#94a3b8' }}>يُحدَّث…</span>}
           {marketers && !!coverage?.unmatched.length && (
             <button type="button" onClick={() => setUnmOpen(o => !o)} title="أسماء في ملف المسوقين بلا مسوّق — لا تُحسب لأحد"
               style={{ marginInlineStart: 'auto', background: 'none', border: 'none', padding: 0, fontSize: 11.5, color: '#b45309', cursor: 'pointer', fontFamily: 'inherit' }}>

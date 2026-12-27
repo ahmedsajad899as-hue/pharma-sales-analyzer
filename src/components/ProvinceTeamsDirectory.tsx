@@ -98,6 +98,9 @@ export default function ProvinceTeamsDirectory({ token, fileIds, applyMonth, fmt
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  // فُتحت أثناء تحديث الصفحة: الأرقام الجديدة تصلها أيضاً بدل بقاء القديمة حتى إغلاقها
+  useEffect(() => { if (prefetched && !loading) setTeams(prefetched); }, [prefetched, loading]);
+
   // المندوب المضغوط اسمه: مرّر إلى جدوله (قد لا يكون الأول في فريقه)
   useEffect(() => {
     if (!focusKey.current || openRep !== focusKey.current || !focusRef.current) return;

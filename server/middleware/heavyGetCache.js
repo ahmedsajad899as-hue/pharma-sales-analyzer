@@ -28,6 +28,9 @@ import { getDataVersion as currentVersion, onDataVersion } from '../lib/dataVers
 
 const FRESH_MS = 30 * 60 * 1000;        // شبكة أمان فقط — الإبطال الحقيقي برقم النسخة
 const STALE_MAX_MS = 6 * 60 * 60 * 1000; // أقدم رد يُعرض مؤقتاً ريثما يُحسب الجديد
+// صفحة تعرض آخر نسخة ثم تستبدلها بنفسها (X-Heavy-Long: 1 — «مندوبين المحافظات»): تأخذ آخر رد
+// محفوظ مهما قدُم حتى أسبوع، بدل انتظار الحساب كاملاً أول فتحة في الصباح (طلب 2026-12-27).
+const LONG_STALE_MS = 7 * 24 * 60 * 60 * 1000;
 const WRITER_FRESH_MS = 3 * 60 * 1000;   // من غيّر البيانات بنفسه لا يُعطى القديم
 const MAX_ENTRIES = 400;
 const MAX_BYTES = 64 * 1024 * 1024;      // ذاكرة السيرفر محدودة (~1GB)
@@ -41,6 +44,9 @@ const WARM_MAX_KEYS = 12;
 // في الدورة، ولا يبدأ دورة قبل 3 دقائق من سابقتها. ما يُستثنى يبقى «قديماً» يُعرض فوراً
 // ويُعاد حسابه حين يُطلب فعلاً.
 const WARM_MAX_COMPUTE_MS = 20 * 1000;
+// خريطة المحافظات صارت ~13 ثانية وحدها و25–35 مع زحمة: كانت تتجاوز الحد فتُستثنى من التسخين دائماً.
+const WARM_MAX_PROVINCE_MS = 45 * 1000;
+const PROVINCE_MAP = /\/api\/scientific-reps\/province-map\?/;
 const WARM_RUN_BUDGET_MS = 60 * 1000;
 const WARM_MIN_GAP_MS = 3 * 60 * 1000;
 const computeMs = new Map(); // key -> مدة آخر حساب
@@ -71,6 +77,10 @@ export const getDataVersion = currentVersion;
 
 const cache = new Map();    // key -> { at, ver, status, body }
 let cacheBytes = 0;
+// ردود صفحة المحافظات أغلى ما في المخبأ (حتى 35 ثانية) وأصغره حجماً — كان التحميل المسبق لتقارير
+// المندوبين (80+ رداً) يطردها. تُطرد أخيراً، ما لم يتجاوز عددها KEEP_MAX.
+const KEEP = /\/api\/(scientific-reps\/province-map|province-teams\/directory|rep-sales\/province-summary)\?/;
+const KEEP_MAX = 150;
 let dirty = false;          // تغيّر منذ آخر حفظ على القرص
 const inflight = new Map(); // key -> Promise<{ status, body } | null>
 const recent = new Map();   // key -> { auth, url, at } — آخر فتح حقيقي (للتسخين)
@@ -106,11 +116,24 @@ function store(key, entry) {
   cache.set(key, entry);
   cacheBytes += entry.body.length;
   dirty = true;
-  while (cache.size > MAX_ENTRIES || cacheBytes > MAX_BYTES) drop(cache.keys().next().value);
+  while (cache.size > MAX_ENTRIES || cacheBytes > MAX_BYTES) drop(evictKey());
+}
+/** الأقدم استعمالاً من غير ردود المحافظات؛ منها فقط إن زادت على KEEP_MAX أو لم يبقَ غيرها. */
+function evictKey() {
+  const first = cache.keys().next().value;
+  let kept = 0, other;
+  for (const k of cache.keys()) {
+    if (KEEP.test(k)) kept++; else other ??= k;
+  }
+  if (other === undefined || kept <= KEEP_MAX) return other ?? first;
+  for (const k of cache.keys()) if (KEEP.test(k)) return k;
+  return first;
 }
 
-const send = (res, status, body, tag) => {
+// X-Heavy-At = وقت حساب الرد: الواجهة لا تستبدل ما تعرضه بنسخة أقدم منه.
+const send = (res, status, body, tag, at) => {
   res.set('X-Heavy-Cache', tag);
+  if (at) res.set('X-Heavy-At', String(at));
   res.status(status).type('application/json').send(body);
 };
 
@@ -149,7 +172,7 @@ async function runWarm() {
     for (const [key, r] of list) {
       const e = cache.get(key);
       if (e && e.ver === currentVersion()) continue;
-      if ((computeMs.get(key) ?? 0) > WARM_MAX_COMPUTE_MS || Date.now() - t0 > WARM_RUN_BUDGET_MS) { skipped++; continue; }
+      if ((computeMs.get(key) ?? 0) > (PROVINCE_MAP.test(key) ? WARM_MAX_PROVINCE_MS : WARM_MAX_COMPUTE_MS) || Date.now() - t0 > WARM_RUN_BUDGET_MS) { skipped++; continue; }
       // المستخدم أولاً: ننتظر حساباته (حتى دقيقة) قبل أن نشغل المعالج بالتسخين.
       for (let i = 0; i < 120 && userComputing > 0; i++) await wait(500);
       await refreshInBackground(key, r.auth, r.url);
@@ -174,7 +197,8 @@ export function heavyGetCache(req, res, next) {
   const isWarm = req.headers['x-heavy-warm'] === '1';
   const wantFresh = isWarm || req.headers['x-heavy-fresh'] === '1'
     || Date.now() - (writerAt.get(token) || 0) < WRITER_FRESH_MS;
-  if (!isWarm) {
+  // تحميل مسبق لأشهر أخرى: لا يُسخَّن بعد كل تغيّر — لم يفتحه المستخدم فعلاً.
+  if (!isWarm && req.headers['x-heavy-prefetch'] !== '1') {
     recent.delete(key); recent.set(key, { auth, url, at: Date.now() });
     if (recent.size > 200) recent.delete(recent.keys().next().value);
   }
@@ -183,10 +207,11 @@ export function heavyGetCache(req, res, next) {
   const hit = cache.get(key);
   if (hit && hit.ver === ver && Date.now() - hit.at < FRESH_MS) {
     cache.delete(key); cache.set(key, hit); // LRU
-    return send(res, hit.status, hit.body, 'hit');
+    return send(res, hit.status, hit.body, 'hit', hit.at);
   }
-  if (hit && !wantFresh && Date.now() - hit.at < STALE_MAX_MS) {
-    send(res, hit.status, hit.body, 'stale');
+  const staleMax = req.headers['x-heavy-long'] === '1' ? LONG_STALE_MS : STALE_MAX_MS;
+  if (hit && !wantFresh && Date.now() - hit.at < staleMax) {
+    send(res, hit.status, hit.body, 'stale', hit.at);
     refreshInBackground(key, auth, url);
     return;
   }
@@ -195,7 +220,7 @@ export function heavyGetCache(req, res, next) {
   if (pending) {
     pending.then(r => {
       if (res.headersSent) return;
-      if (r) send(res, r.status, r.body, 'shared');
+      if (r) send(res, r.status, r.body, 'shared', r.at);
       else next(); // الأول فشل — احسب مستقلاً
     });
     return;
@@ -223,11 +248,13 @@ export function heavyGetCache(req, res, next) {
     const ok = status < 400 && body.length <= MAX_BODY;
     // نسخة تغيّرت أثناء الحساب: الرد يُرسل لصاحبه ولا يُخبَّأ كأنه حديث — يُخزَّن بنسخته
     // القديمة فيُعرض «قديماً» لاحقاً ويُعاد حسابه.
-    if (ok) store(key, { at: Date.now(), ver, status, body });
+    const at = Date.now();
+    if (ok) store(key, { at, ver, status, body });
     computeMs.set(key, Date.now() - tCompute);
     if (computeMs.size > 500) computeMs.delete(computeMs.keys().next().value);
-    finish(ok ? { status, body } : null);
+    finish(ok ? { status, body, at } : null);
     res.set('X-Heavy-Cache', 'miss');
+    res.set('X-Heavy-At', String(at));
     return res.type('application/json').send(body);
   };
   // رد بلا res.json (خطأ عبر send مثلاً) أو معالج عالق: المنتظرون يحسبون مستقلين بعد مهلة.
@@ -248,7 +275,7 @@ const SAVE_EVERY_MS = 3 * 60 * 1000;
 function snapshot() {
   const now = Date.now();
   const entries = [];
-  for (const [key, e] of cache) if (now - e.at < STALE_MAX_MS) entries.push([key, e.at, e.status, e.body]);
+  for (const [key, e] of cache) if (now - e.at < (KEEP.test(key) ? LONG_STALE_MS : STALE_MAX_MS)) entries.push([key, e.at, e.status, e.body]);
   const rec = [...recent.entries()].filter(([, r]) => now - r.at < WARM_RECENT_MS);
   return JSON.stringify({ v: 1, savedAt: now, entries, recent: rec, computeMs: [...computeMs.entries()] });
 }
@@ -290,7 +317,7 @@ export function loadHeavyCacheFromDisk() {
   const now = Date.now();
   // الأقدم أولاً كي يبقى الأحدث في آخر LRU
   for (const [key, at, status, body] of (data.entries || []).sort((a, b) => a[1] - b[1])) {
-    if (typeof body !== 'string' || now - at >= STALE_MAX_MS) continue;
+    if (typeof body !== 'string' || now - at >= (KEEP.test(key) ? LONG_STALE_MS : STALE_MAX_MS)) continue;
     store(key, { at, ver: -1, status, body }); // ver -1 = قديم دائماً → يُعرض ويُعاد حسابه
   }
   for (const [key, r] of data.recent || []) if (r?.auth && r?.url && now - r.at < WARM_RECENT_MS) recent.set(key, r);

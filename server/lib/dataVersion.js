@@ -28,8 +28,23 @@ const IGNORED = new Set([
   'RegisteredClientLog', 'RegisteredDoctor', 'RegisteredDoctorRef',
   'RoleplayCard', 'RoleplayExam', 'RoleplayExamRep', 'RoleplaySession',
   'RoleplayLecture', 'RoleplayLectureRun', 'RoleplayLectureQuestion',
+  // حالة السحب اليومي من Dofied (آخر تشغيل/رسالة): كانت تُكتب كل 10 دقائق فتُبطل كل التقارير بلا أي تغيّر
+  'DofiedSync',
   'SurveyAIAnalysis', 'SurveyExport', 'FilterPreset', 'YazenMatchRun', 'AiModelSetting', 'AiBillingSetting',
 ]);
+// جداول يقرأها التقرير لكن بعض حقولها عدّادات/حالة فقط: تحديث لا يمسّ غير هذه الحقول لا يُبطل.
+// (كل رسالة في كروب واتساب تزيد عدّاد الكروب — كانت تعيد حساب تقارير المحافظات كلها.)
+const QUIET_FIELDS = {
+  WaGroupLink: new Set(['messageCount', 'orderCount', 'attachedCount', 'failedCount', 'skippedCount', 'knownSenders', 'lastMessageAt', 'lastOrderAt']),
+  User: new Set(['quickLoginDeviceId', 'quickLoginLockedUntil']),
+};
+/** تحديث لا يمسّ إلا حقول العدّادات؟ */
+export function isQuietUpdate({ model, action, args }) {
+  const quiet = QUIET_FIELDS[model];
+  if (!quiet || (action !== 'update' && action !== 'updateMany')) return false;
+  const keys = Object.keys(args?.data ?? {});
+  return keys.length > 0 && keys.every(k => quiet.has(k));
+}
 const WRITE_ACTIONS = new Set([
   'create', 'createMany', 'createManyAndReturn', 'update', 'updateMany', 'upsert', 'delete', 'deleteMany',
   'executeRaw', 'executeRawUnsafe',
@@ -70,7 +85,7 @@ export function onDataVersion(fn) { listeners.add(fn); return () => listeners.de
 /** وسيط Prisma ($use): يزيد النسخة بعد كل كتابة فعلية ناجحة. */
 export async function prismaDataVersionMiddleware(params, next) {
   const result = await next(params);
-  if (WRITE_ACTIONS.has(params.action) && !(params.model && IGNORED.has(params.model))) {
+  if (WRITE_ACTIONS.has(params.action) && !(params.model && IGNORED.has(params.model)) && !isQuietUpdate(params)) {
     const many = params.action === 'updateMany' || params.action === 'deleteMany' || params.action === 'createMany';
     const n = many ? result?.count : (params.action.startsWith('executeRaw') ? result : 1);
     if (!(many && n === 0)) bumpDataVersion(`${params.model || 'raw'}.${params.action}`);
