@@ -1,5 +1,6 @@
 /** قائمة منسدلة باختيار واحد تُكتب فيها للبحث. تفتح على كل الخيارات، وتتصفّى مع الكتابة. */
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react';
+import { usePopupBack } from '../hooks/useBackHandler';
 import { areaKey } from '../lib/areaTree';
 
 /** hint: سطر ثانوي يُبحث فيه أيضاً (محافظة المنطقة). group: عنوان يسبق أول خيار منه */
@@ -41,6 +42,7 @@ export default function SearchPicker({ label, options, value, valueLabel, allLab
     document.addEventListener('pointerdown', away);
     return () => document.removeEventListener('pointerdown', away);
   }, [open]);
+  usePopupBack(open, () => { setQuery(null); input.current?.blur(); }, box);
   useEffect(() => { list.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest' }); }, [at, query]);
 
   const show = () => {

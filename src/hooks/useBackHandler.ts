@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type RefObject } from 'react';
 
 /**
  * Registers a 'before-navigate-back' handler that closes the topmost open layer.
@@ -24,6 +24,28 @@ export function useBackHandler(
     window.addEventListener('before-navigate-back', handle);
     return () => window.removeEventListener('before-navigate-back', handle);
   }, []); // register once; layersRef keeps values fresh
+}
+
+/** قوائم الاقتراحات المفتوحة الآن — الأخيرة هي العليا. */
+const popups: Array<{ visible: () => boolean; close: () => void }> = [];
+
+/** يناديها App قبل نوافذ الصفحات: تغلق القائمة العليا وحدها، فتبقى النافذة التي تحتها. */
+export function closeTopPopup(): boolean {
+  const top = popups.filter(p => p.visible()).pop();
+  top?.close();
+  return !!top;
+}
+
+/** قائمة اقتراحات: رجوع الهاتف أو سحب الشاشة يغلقها فقط. anchor مخفي (صفحة أخرى مفتوحة) = لا تعترض. */
+export function usePopupBack(open: boolean, close: () => void, anchor: RefObject<HTMLElement | null>) {
+  const closeRef = useRef(close);
+  closeRef.current = close;
+  useEffect(() => {
+    if (!open) return;
+    const entry = { visible: () => !!anchor.current?.getClientRects().length, close: () => closeRef.current() };
+    popups.push(entry);
+    return () => { popups.splice(popups.indexOf(entry), 1); };
+  }, [open, anchor]);
 }
 
 /**

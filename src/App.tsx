@@ -1,6 +1,7 @@
 ﻿import { useState, useEffect, useCallback, useRef, Component, lazy, Suspense } from 'react';
 import type { ReactNode } from 'react';
 import { AuthProvider, useAuth, isMarketerUser, MARKETER_HIDDEN_PAGES } from './context/AuthContext';
+import { closeTopPopup } from './hooks/useBackHandler';
 import { getAuthUserRaw } from './lib/authStorage';
 import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import Sidebar from './components/layout/Sidebar';
@@ -558,6 +559,13 @@ function AppInner() {
       // 0. Close mobile sidebar first if it's open
       if (sidebarOpenRef.current && window.innerWidth < 768) {
         setSidebarOpen(false);
+        history.pushState({ page: activePageRef.current, appShell: true }, '');
+        clearExitState();
+        return;
+      }
+
+      // 0b. قائمة اقتراحات مفتوحة تُغلق وحدها قبل أي نافذة تحتها
+      if (closeTopPopup()) {
         history.pushState({ page: activePageRef.current, appShell: true }, '');
         clearExitState();
         return;

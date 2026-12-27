@@ -8,6 +8,7 @@ import RepSurveyConfirmations from '../components/RepSurveyConfirmations';
 import SurveyAreaGroupModal from '../components/SurveyAreaGroupModal';
 import SurveyAreaPlacesModal from '../components/SurveyAreaPlacesModal';
 import SurveyMergeModal, { type MergeChoice } from '../components/SurveyMergeModal';
+import { usePageBackHandler, usePopupBack } from '../hooks/useBackHandler';
 import SearchPicker, { type PickOption } from '../components/SearchPicker';
 import SurveyDuplicates, { type DupToast } from '../components/SurveyDuplicates';
 import type { DupScan } from '../lib/surveyDuplicates';
@@ -384,9 +385,11 @@ function PharmacyInput({ value, onChange, placeholder, known, area, autoFocus }:
   }, [open, q, known, area]);
   const exact = useMemo(() => (q ? known.find(p => p.name === value.trim()) ?? known.find(p => normName(p.name) === q) : undefined), [q, value, known]);
   const pick = (name: string) => { onChange(name); setOpen(false); setAt(-1); };
+  const input = useRef<HTMLInputElement>(null);
+  usePopupBack(found.length > 0, () => { setOpen(false); input.current?.blur(); }, input);
   return (
     <div className="spick">
-      <input className="form-input rfs-near-input" autoFocus={autoFocus} aria-label={placeholder} role="combobox" aria-expanded={found.length > 0} aria-autocomplete="list" autoComplete="off" placeholder={placeholder} value={value}
+      <input ref={input} className="form-input rfs-near-input" autoFocus={autoFocus} aria-label={placeholder} role="combobox" aria-expanded={found.length > 0} aria-autocomplete="list" autoComplete="off" placeholder={placeholder} value={value}
         onChange={e => { onChange(e.target.value); setOpen(true); setAt(-1); }}
         onFocus={() => setOpen(true)}
         // نفس الاسم بفرق «صيدلية/ال/ة» يُحفظ بالصيغة المسجَّلة
@@ -1164,6 +1167,8 @@ export default function RepFieldSurveyPage() {
       .map(x => x.e);
   }, [suggestOn, typedQ, form.areaName, entries, kind, user?.id]);
   const showSuggest = suggestions.length > 0 && !confirming && dismissedQ !== typedQ;
+  const suggestBox = useRef<HTMLDivElement>(null);
+  usePopupBack(showSuggest, () => setDismissedQ(typedQ), suggestBox);
 
   const distanceTo = (e: Entry): number | null => {
     if (!coords) return null;
@@ -1466,6 +1471,12 @@ export default function RepFieldSurveyPage() {
   const [editLocError, setEditLocError] = useState('');
   const [editLiveAcc, setEditLiveAcc]   = useState<number | null>(null);
   const [editSaving, setEditSaving] = useState(false);
+  // رجوع الهاتف يغلق النافذة المفتوحة ويبقى في الصفحة
+  usePageBackHandler('rep-field-survey', [
+    [editing, () => { if (!editSaving) setEditing(null); }],
+    [otherAreaOpen, () => { if (!otherAreaBusy) setOtherAreaOpen(false); }],
+    [viewing, () => setViewing(null)],
+  ]);
   const [editError, setEditError]   = useState('');
   const [editPhoto, setEditPhoto]   = useState<{ blob: Blob; url: string } | null>(null);
 
@@ -1868,7 +1879,7 @@ export default function RepFieldSurveyPage() {
                 onChange={e => setField('name', e.target.value)} />
               <div className="rfs-muted rfs-m-hide">{kind === 'doctor' ? 'اكتب الاسم مباشرة بدون «د.» أو «دكتور».' : 'اكتب الاسم مباشرة بدون كلمة «صيدلية».'} {suggestOn ? 'إن ظهر لك الاسم مسجَّلاً سابقاً فأكّده بدل إدخاله من جديد.' : 'إن ظهر الاسم ضمن الاقتراحات فاختره لتفادي تكرار نفس الاسم بصياغة مختلفة.'}</div>
               {showSuggest && (
-                <div className="rfs-suggest">
+                <div className="rfs-suggest" ref={suggestBox}>
                   <div className="rfs-suggest-title">هل تقصد {kind === 'doctor' ? 'هذا الطبيب' : 'هذه الصيدلية'}؟ (مسجَّل سابقاً)</div>
                   {suggestions.map(s => {
                     const dist = distanceTo(s);
