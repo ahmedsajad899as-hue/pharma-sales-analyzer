@@ -14,8 +14,13 @@ interface Owner {
 }
 /** سيرفي المندوب: المجموع، والمُدخَل في الفترة المختارة، وآخر إدخال */
 interface Survey { doctors: number; pharmacies: number; newDoctors: number; newPharmacies: number; lastAt: string | null }
+/** تحديد الموقع: failing = متعطل الآن، وإلا فقد تصلّح في fixedAt */
+interface Geo { failing: boolean; reason: string; since: string; lastAt: string; tries: number; fixedAt: string | null }
+export const GEO_REASONS: Record<string, string> = {
+  denied: 'إذن الموقع مرفوض', accuracy: 'دقة الموقع ضعيفة', timeout: 'لم تصل إشارة الموقع', unsupported: 'المتصفح لا يدعم الموقع',
+};
 interface UserRow extends Owner {
-  survey: Survey | null;
+  survey: Survey | null; geo: Geo | null;
   lastSeenAt: string | null; sessions: number; minutes: number; ops: number; devices: number; device: string | null; pages: PageUse[];
 }
 interface Session {
@@ -25,7 +30,7 @@ interface Session {
 }
 interface Detail {
   owner: Owner & { managers: string[] };
-  survey: Survey | null; confirmed: number;
+  survey: Survey | null; confirmed: number; geo: Geo | null;
   sessions: Session[];
   blocked: { at: string; device: string | null; ip: string | null }[];
   devices: { id: string; label: string; ip: string | null; firstAt: string; lastAt: string; alsoUsedBy: { id: number; name: string }[] }[];
@@ -62,7 +67,7 @@ const date = (iso: string) => new Date(iso).toLocaleDateString(LOC, { timeZone: 
 const dateTime = (iso: string) => new Date(iso).toLocaleString(LOC, { timeZone: TZ, day: 'numeric', month: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 const dur = (m: number) => (m < 1 ? '< 1 د' : m < 60 ? `${m} د` : `${Math.floor(m / 60)} س${m % 60 ? ` ${m % 60} د` : ''}`);
 const count = (n: number, one: string, two: string, few: string, many: string) => (n === 1 ? one : n === 2 ? two : n <= 10 ? `${n} ${few}` : `${n} ${many}`);
-function ago(iso: string) {
+export function ago(iso: string) {
   const m = Math.floor((Date.now() - new Date(iso).getTime()) / 60_000);
   if (m < 1) return 'الآن';
   if (m < 60) return `قبل ${count(m, 'دقيقة', 'دقيقتين', 'دقائق', 'دقيقة')}`;
@@ -89,7 +94,7 @@ const presetRange = (p: string) => (p === '1' ? { from: day(1), to: day(1) } : {
 export default function AppUsage({ base, token, extra }: { base: string; token: string | null; extra?: ReactNode }) {
   const [preset, setPreset] = useState<Preset>('0');
   const [range, setRange] = useState(() => presetRange('0'));
-  const [show, setShow] = useState<'in' | 'out' | 'all'>('in');
+  const [show, setShow] = useState<'in' | 'out' | 'all' | 'geo'>('in');
   const [q, setQ] = useState('');
   const [rows, setRows] = useState<UserRow[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -116,7 +121,7 @@ export default function AppUsage({ base, token, extra }: { base: string; token: 
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     return (rows ?? []).filter(u => {
       // الحساب المعطّل الذي لم يدخل لا يُعدّ غائباً
-      if (show === 'in' ? !u.sessions : show === 'out' && (u.sessions > 0 || !u.isActive)) return false;
+      if (show === 'geo' ? !u.geo?.failing : show === 'in' ? !u.sessions : show === 'out' && (u.sessions > 0 || !u.isActive)) return false;
       const hay = [u.name, u.username, u.phone, roleOf(u), ...u.provinces, ...u.companies].join(' ').toLowerCase();
       return words.every(w => hay.includes(w));
     });
@@ -135,7 +140,7 @@ export default function AppUsage({ base, token, extra }: { base: string; token: 
       </div>
       <div className="apu-bar">
         <Seg label="العرض" value={show} onChange={setShow}
-          options={[['in', `دخلوا ${rows ? entered : ''}`], ['out', `لم يدخلوا ${rows ? rows.filter(u => !u.sessions && u.isActive).length : ''}`], ['all', 'الكل']] as const} />
+          options={[['in', `دخلوا ${rows ? entered : ''}`], ['out', `لم يدخلوا ${rows ? rows.filter(u => !u.sessions && u.isActive).length : ''}`], ['all', 'الكل'], ['geo', `مشكلة موقع ${rows ? rows.filter(u => u.geo?.failing).length : ''}`]] as const} />
         <input type="search" aria-label="بحث" placeholder="الاسم أو المحافظة أو الهاتف أو الشركة" value={q} onChange={e => setQ(e.target.value)} />
       </div>
 
@@ -147,7 +152,10 @@ export default function AppUsage({ base, token, extra }: { base: string; token: 
           </div>
           {list.map(u => (
             <button type="button" className="apu-row" key={u.id} onClick={() => setOpenId(u.id)}>
-              <span><b>{u.name}</b><small>{roleOf(u)}{u.companies[0] ? ` · ${u.companies[0]}` : ''}{u.isActive ? '' : ' · معطّل'}</small></span>
+              <span><b>{u.name}</b><small>{roleOf(u)}{u.companies[0] ? ` · ${u.companies[0]}` : ''}{u.isActive ? '' : ' · معطّل'}</small>
+                {u.geo && (u.geo.failing
+                  ? <small className="apu-warn">فشل تحديد الموقع · {ago(u.geo.lastAt)}</small>
+                  : <small className="apu-on">تصلّح تحديد الموقع · {ago(u.geo.fixedAt!)}</small>)}</span>
               <span title={u.provinces.join('، ')}>{provinceText(u.provinces)}</span>
               <span>{isNow(u.lastSeenAt) ? <span className="apu-on">متصل الآن</span> : u.lastSeenAt ? dateTime(u.lastSeenAt) : 'لم يدخل أبداً'}</span>
               <span><span className="apu-k">الجلسات: </span>{u.sessions}</span>
@@ -161,7 +169,7 @@ export default function AppUsage({ base, token, extra }: { base: string; token: 
               <span className="apu-wide">{u.device ?? '—'}{u.devices > 1 && <small> · {u.devices} أجهزة</small>}</span>
             </button>
           ))}
-          {!list.length && <div className="apu-row" style={{ display: 'block' }}>{q ? 'لا نتائج لهذا البحث.' : show === 'in' ? 'لم يدخل أحد في هذه الفترة.' : 'لا توجد حسابات.'}</div>}
+          {!list.length && <div className="apu-row" style={{ display: 'block' }}>{q ? 'لا نتائج لهذا البحث.' : show === 'geo' ? 'لا أحد عنده مشكلة موقع الآن.' : show === 'in' ? 'لم يدخل أحد في هذه الفترة.' : 'لا توجد حسابات.'}</div>}
         </div>
       )}
       {active && openId !== null && <UserDetail key={openId} url={`${base}/${openId}?from=${range.from}&to=${range.to}`} token={token} onClose={close} onOpen={setOpenId} />}
@@ -206,6 +214,14 @@ function UserDetail({ url, token, onClose, onOpen }: { url: string; token: strin
               <div><dt>المدير</dt><dd>{o.managers.join('، ') || '—'}</dd></div>
               <div><dt>تاريخ إنشاء الحساب</dt><dd>{dateTime(o.createdAt)}</dd></div>
             </dl>
+
+            {d.geo && <>
+              <h3>تحديد الموقع</h3>
+              <div className="apu-item">
+                {d.geo.failing ? <b className="apu-warn">متعطل: {GEO_REASONS[d.geo.reason] ?? d.geo.reason}</b> : <b className="apu-on">تصلّح {ago(d.geo.fixedAt!)} ({dateTime(d.geo.fixedAt!)})</b>}
+                <div className="apu-muted">{!d.geo.failing && <>كانت المشكلة: {GEO_REASONS[d.geo.reason] ?? d.geo.reason} · </>}بدأت {dateTime(d.geo.since)} · المحاولات الفاشلة: {d.geo.tries} · آخرها {dateTime(d.geo.lastAt)}</div>
+              </div>
+            </>}
 
             <h3>سيرفي المندوب</h3>
             {!d.survey && !d.confirmed ? <span className="apu-muted">لم يُدخل أي طبيب أو صيدلية.</span> : (

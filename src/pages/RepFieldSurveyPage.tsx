@@ -1,3 +1,4 @@
+import { sendEngagementPing } from '../lib/engagementPing';
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import * as XLSX from 'xlsx';
@@ -282,8 +283,21 @@ async function reportGeoFailure(stage: string, err: any, ms: number) {
   } catch { /* تشخيص فقط */ }
 }
 
+/** التقاط الموقع + إبلاغ «سجل الدخول» بالنتيجة: من تعطّل عنده ومتى تصلّح. */
+async function captureBestLocation(onLive: (acc: number) => void): Promise<Coords> {
+  try {
+    const c = await readBestLocation(onLive);
+    sendEngagementPing('geo_ok', 'rep-field-survey');
+    return c;
+  } catch (e: any) {
+    sendEngagementPing('geo_fail', 'rep-field-survey', undefined, e?.geo ?? 'timeout');
+    throw e;
+  }
+}
+const geoError = (message: string, geo: string) => Object.assign(new Error(message), { geo });
+
 // قراءة متواصلة للموقع حتى تبلغ الدقة الهدف (أو تنتهي المهلة فنأخذ الأفضل)
-function captureBestLocation(onLive: (acc: number) => void): Promise<Coords> {
+function readBestLocation(onLive: (acc: number) => void): Promise<Coords> {
   const t0 = Date.now();
   return captureWatch(onLive).catch(async (e: any) => {
     void reportGeoFailure('watch', e, Date.now() - t0);
@@ -300,7 +314,7 @@ function captureBestLocation(onLive: (acc: number) => void): Promise<Coords> {
     } catch (e2: any) {
       if (e2 instanceof Error && !(e2 as any).code) throw e2;
       void reportGeoFailure('single', e2, Date.now() - t0);
-      if (e2?.code === 1) throw new Error(permissionDeniedMessage(e2.message));
+      if (e2?.code === 1) throw geoError(permissionDeniedMessage(e2.message), 'denied');
       throw new Error('تعذّر تحديد الموقع. تأكد من تفعيل GPS وحاول في مكان مفتوح.' + lowAccuracyHint());
     }
   });
@@ -309,7 +323,7 @@ function captureBestLocation(onLive: (acc: number) => void): Promise<Coords> {
 function captureWatch(onLive: (acc: number) => void): Promise<Coords> {
   return new Promise((resolve, reject) => {
     if (!navigator.geolocation) {
-      reject(new Error('المتصفح لا يدعم تحديد الموقع.'));
+      reject(geoError('المتصفح لا يدعم تحديد الموقع.', 'unsupported'));
       return;
     }
     let best: GeolocationPosition | null = null;
@@ -331,7 +345,7 @@ function captureWatch(onLive: (acc: number) => void): Promise<Coords> {
       }
       const acc = best.coords.accuracy;
       if (acc > MAX_ACC_M) {
-        reject(new Error(`الدقة الحالية ±${Math.round(acc)} م غير كافية. اخرج إلى مكان مفتوح أو استخدم الهاتف مع GPS ثم أعد المحاولة.` + lowAccuracyHint()));
+        reject(geoError(`الدقة الحالية ±${Math.round(acc)} م غير كافية. اخرج إلى مكان مفتوح أو استخدم الهاتف مع GPS ثم أعد المحاولة.` + lowAccuracyHint(), 'accuracy'));
         return;
       }
       resolve({ latitude: best.coords.latitude, longitude: best.coords.longitude, accuracy: acc });

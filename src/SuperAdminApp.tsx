@@ -60,6 +60,7 @@ import AreaChangesPage from './pages/super-admin/AreaChangesPage';
 import TelegramLinksPage from './pages/super-admin/TelegramLinksPage';
 import AiUsagePage from './pages/super-admin/AiUsagePage';
 import AppUsageSaPage from './pages/super-admin/AppUsageSaPage';
+import GeoFixedNotice from './components/GeoFixedNotice';
 import ViberLinksPage from './pages/super-admin/ViberLinksPage';
 import WhatsAppLinksPage from './pages/super-admin/WhatsAppLinksPage';
 import WaChats from './components/WaChats';
@@ -237,6 +238,8 @@ function SuperAdminShell() {
       direction: 'rtl', overflow: 'hidden',
       background: '#f4f6fa',
     }}>
+
+      {admin.isMaster && <GeoFixedNotice base="/api/sa/app-usage" token={token} onOpen={() => setPage('app-usage')} />}
 
       {/* ── Sidebar ───────────────────────────────────────── */}
       {mobile && drawerOpen && (

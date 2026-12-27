@@ -7,7 +7,7 @@ import { Router } from 'express';
 import prisma from '../../lib/prisma.js';
 import { userFeatureOn } from '../../lib/userFeatures.js';
 import { requireMasterAdmin } from '../../middleware/superAdminMiddleware.js';
-import { buildSessions, summarizeSessions, deviceLabel, parseRange, provincesOf, surveyByUser } from './app-usage.logic.js';
+import { buildSessions, summarizeSessions, deviceLabel, parseRange, provincesOf, surveyByUser, geoStates, geoFixNotable, GEO_ACTIONS, DAY_MS } from './app-usage.logic.js';
 
 export const FEATURE_KEY = 'app_usage';
 const LOG = { userId: true, action: true, module: true, details: true, ipAddress: true, userAgent: true, deviceId: true, createdAt: true };
@@ -36,10 +36,34 @@ async function surveyStats(userIds, range) {
   return surveyByUser(...await Promise.all([q({}), q({ createdAt: { gte: range.start, lt: range.end } })]));
 }
 
+/** حالة الموقع لكل مستخدم: فشل قائم خلال 30 يوماً، أو إصلاح خلال 7 أيام. */
+async function geoByUser(where) {
+  const rows = await prisma.activityLog.findMany({
+    where: { ...where, action: { in: GEO_ACTIONS }, createdAt: { gte: new Date(Date.now() - 30 * DAY_MS) } },
+    select: { userId: true, action: true, details: true, createdAt: true },
+  });
+  const states = geoStates(rows);
+  for (const [id, g] of states) if (!g.failing && Date.now() - g.fixedAt.getTime() > 7 * DAY_MS) states.delete(id);
+  return states;
+}
+
+/** من تصلّح عنده الموقع — للتبليغ (GeoFixedNotice). */
+async function geoFixed(req, res) {
+  const states = [...await geoByUser({ user: { is: req.usageScope } })].filter(([id, g]) => id && geoFixNotable(g));
+  const users = states.length ? await prisma.user.findMany({
+    where: { id: { in: states.map(([id]) => id) } }, select: { id: true, displayName: true, username: true },
+  }) : [];
+  const names = new Map(users.map(u => [u.id, nameOf(u)]));
+  res.json({
+    success: true,
+    data: states.map(([id, g]) => ({ id, name: names.get(id), fixedAt: g.fixedAt, reason: g.reason })).sort((a, b) => b.fixedAt - a.fixedAt),
+  });
+}
+
 async function overview(req, res) {
   const range = parseRange(req.query.from, req.query.to);
   const users = await prisma.user.findMany({ where: req.usageScope, select: OWNER });
-  const [logs, last, survey] = await Promise.all([
+  const [logs, last, survey, geo] = await Promise.all([
     prisma.activityLog.findMany({
       where: { user: { is: req.usageScope }, createdAt: { gte: range.start, lt: range.end } }, select: LOG,
     }),
@@ -49,12 +73,13 @@ async function overview(req, res) {
       where: { user: { is: req.usageScope }, NOT: [{ action: { startsWith: 'SA ' } }, { action: 'quick_login_blocked' }] },
     }),
     surveyStats(users.map(u => u.id), range),
+    geoByUser({ user: { is: req.usageScope } }),
   ]);
   const byUser = new Map();
   for (const r of logs) { if (!byUser.has(r.userId)) byUser.set(r.userId, []); byUser.get(r.userId).push(r); }
   const lastBy = new Map(last.map(l => [l.userId, l._max.createdAt]));
   const rows = users.map(u => ({
-    ...ownerOf(u), lastSeenAt: lastBy.get(u.id) ?? null, survey: survey.get(u.id) ?? null, ...summarizeSessions(buildSessions(byUser.get(u.id) ?? [])),
+    ...ownerOf(u), lastSeenAt: lastBy.get(u.id) ?? null, survey: survey.get(u.id) ?? null, geo: geo.get(u.id) ?? null, ...summarizeSessions(buildSessions(byUser.get(u.id) ?? [])),
   })).sort((a, b) => new Date(b.lastSeenAt ?? 0) - new Date(a.lastSeenAt ?? 0));
   res.json({ success: true, data: { from: range.from, to: range.to, users: rows } });
 }
@@ -69,7 +94,7 @@ async function detail(req, res) {
   if (!user) return res.status(404).json({ error: 'الحساب غير موجود' });
 
   const range = parseRange(req.query.from, req.query.to);
-  const [logs, devices, survey, confirmed] = await Promise.all([
+  const [logs, devices, survey, confirmed, geo] = await Promise.all([
     prisma.activityLog.findMany({ where: { userId: id, createdAt: { gte: range.start, lt: range.end } }, select: LOG }),
     prisma.activityLog.groupBy({
       by: ['deviceId'], where: { userId: id, deviceId: { not: null }, action: { not: 'quick_login_blocked' } },
@@ -77,6 +102,7 @@ async function detail(req, res) {
     }),
     surveyStats([id], range),
     prisma.repFieldSurveyConfirmation.count({ where: { userId: id, source: 'confirm' } }),
+    geoByUser({ userId: id }),
   ]);
   const ids = devices.map(d => d.deviceId);
   // نفس الجهاز بحسابات أخرى: يكشف من يستخدم أكثر من حساب
@@ -96,7 +122,7 @@ async function detail(req, res) {
     data: {
       from: range.from, to: range.to,
       owner: { ...ownerOf(user), managers: user.managersOfUser.map(m => nameOf(m.manager)) },
-      survey: survey.get(id) ?? null, confirmed,
+      survey: survey.get(id) ?? null, confirmed, geo: geo.get(id) ?? null,
       sessions: buildSessions(logs),
       blocked: logs.filter(r => r.action === 'quick_login_blocked')
         .map(r => ({ at: r.createdAt, device: deviceLabel(r.userAgent), ip: r.ipAddress })).sort((a, b) => b.at - a.at),
@@ -123,6 +149,7 @@ function build(gate) {
   const r = Router();
   r.use(gate);
   r.get('/', safe(overview));
+  r.get('/geo-fixed', safe(geoFixed)); // قبل /:userId
   r.get('/:userId', safe(detail));
   return r;
 }

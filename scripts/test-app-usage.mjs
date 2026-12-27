@@ -1,6 +1,6 @@
 // سجل الدخول والاستخدام — npm run test:app-usage
 import assert from 'node:assert/strict';
-import { buildSessions, summarizeSessions, parseRange, deviceLabel, provincesOf, surveyByUser } from '../server/modules/app-usage/app-usage.logic.js';
+import { buildSessions, summarizeSessions, parseRange, deviceLabel, provincesOf, surveyByUser, geoStates, geoFixNotable } from '../server/modules/app-usage/app-usage.logic.js';
 import { requestMeta } from '../server/lib/activityLogger.js';
 
 const row = (hm, action, o = {}) => ({ action, module: 'app', details: null, deviceId: null, userAgent: null, ipAddress: null, createdAt: new Date(`2026-12-27T${hm}:00Z`), ...o });
@@ -49,6 +49,18 @@ assert.deepEqual(provincesOf({ areaAssignments: [area('بغداد'), area('بغ�
 const g = (userId, kind, n, d) => ({ userId, kind, _count: { _all: n }, _max: { createdAt: new Date(d) } });
 assert.deepEqual(surveyByUser([g(1, 'doctor', 5, '2026-12-01'), g(1, 'pharmacy', 3, '2026-12-05')], [g(1, 'pharmacy', 2, '2026-12-05')]).get(1),
   { doctors: 5, pharmacies: 3, newDoctors: 0, newPharmacies: 2, lastAt: new Date('2026-12-05') });
+
+// الموقع: فشل متكرر ثم نجاح = تصلّح؛ فشل جديد بعده = متعطل من جديد
+const geo = (hm, action, details = null) => ({ userId: 1, action, details, createdAt: new Date(`2026-12-27T${hm}:00Z`) });
+let st = geoStates([geo('08:05', 'geo_fail', 'denied'), geo('08:00', 'geo_fail', 'denied')]).get(1);
+assert.deepEqual([st.failing, st.tries, st.since.toISOString()], [true, 2, '2026-12-27T08:00:00.000Z']);
+st = geoStates([geo('08:00', 'geo_fail', 'denied'), geo('08:02', 'geo_ok')]).get(1);
+assert.ok(!st.failing && geoFixNotable(st));
+assert.ok(!geoFixNotable(geoStates([geo('08:00', 'geo_fail', 'accuracy'), geo('08:02', 'geo_ok')]).get(1)), 'إشارة ضعفت لحظة');
+assert.ok(geoFixNotable(geoStates([geo('08:00', 'geo_fail', 'timeout'), geo('08:30', 'geo_ok')]).get(1)));
+assert.equal(geoStates([geo('08:00', 'geo_fail', 'denied'), geo('08:02', 'geo_ok'), geo('09:00', 'geo_fail', 'timeout')]).get(1).tries, 1);
+assert.equal(geoStates([geo('08:00', 'geo_ok')]).size, 0);
+assert.equal(buildSessions([geo('08:00', 'geo_fail', 'denied')])[0].opsCount, 0);
 
 const m = requestMeta({ headers: { 'x-forwarded-for': '5.5.5.5, 10.0.0.1', 'user-agent': 'u'.repeat(999) }, body: { deviceId: { $ne: 1 } } });
 assert.deepEqual([m.ipAddress, m.userAgent.length, m.deviceId], ['5.5.5.5', 300, null]);

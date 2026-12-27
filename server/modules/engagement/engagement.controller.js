@@ -1,7 +1,8 @@
 import prisma from '../../lib/prisma.js';
 import { requestMeta } from '../../lib/activityLogger.js';
+import { GEO_ACTIONS, GEO_REASONS } from '../app-usage/app-usage.logic.js';
 
-const PING_TYPES = new Set(['app_open', 'page_view', 'heartbeat', 'search', 'calculate']);
+const PING_TYPES = new Set(['app_open', 'page_view', 'heartbeat', 'search', 'calculate', ...GEO_ACTIONS]);
 // سقف دفاعي على الخادم لثواني كل نبضة (كل نبضة تمثّل دقيقة كاملة = 60 من
 // src/hooks/useEngagementHeartbeat.ts) — يحمي من نبضة مزوَّرة/معطوبة بقيمة ضخمة.
 const MAX_HEARTBEAT_SECONDS = 90;
@@ -19,7 +20,7 @@ const dayKey = (d) => new Date(new Date(d).getTime() + BAGHDAD_OFFSET_MS).toISOS
 // visited" events. ActivityLog's global middleware only logs write requests,
 // so these would otherwise never be recorded.
 export async function pingActivity(req, res) {
-  const { type, page, seconds } = req.body || {};
+  const { type, page, seconds, reason } = req.body || {};
   if (!PING_TYPES.has(type)) return res.status(400).json({ error: 'نوع غير صالح' });
   if (!req.user?.id) return res.status(401).json({ error: 'غير مصرح' });
 
@@ -29,12 +30,21 @@ export async function pingActivity(req, res) {
     details = String(clamped);
   }
 
+  if (type === 'geo_fail') details = GEO_REASONS.includes(reason) ? reason : 'timeout';
+
   req._skipActivity = true; // avoid a duplicate generic "POST /api/engagement/ping" row
   // نكتب مباشرة عبر prisma بدل logActivity() هنا تحديداً: تلك الدالة تبتلع أي
   // خطأ كتابة صامتاً بتصميمها (كي لا تُسقط الطلبات الأصلية)، فلو فشلت الكتابة
   // لسبب ما لن يظهر أي أثر لا عند العميل ولا في سجلات الخادم — وهذا بالذبط ما
   // يمنع تشخيص مشكلة "الأرقام لا تتحرك". هنا نسجّل الخطأ صراحة عند فشله.
   try {
+    // نجاح الموقع يُحفظ فقط إن كان آخر ما سُجّل فشلاً (= تصلّح)، لا مع كل التقاط
+    if (type === 'geo_ok') {
+      const last = await prisma.activityLog.findFirst({
+        where: { userId: req.user.id, action: { in: GEO_ACTIONS } }, orderBy: { createdAt: 'desc' }, select: { action: true },
+      });
+      if (last?.action !== 'geo_fail') return res.json({ success: true });
+    }
     await prisma.activityLog.create({
       data: { userId: req.user.id, action: type, module: page || 'app', details, ...requestMeta(req) },
     });

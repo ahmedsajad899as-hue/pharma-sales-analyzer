@@ -18,7 +18,7 @@ button.apu-row:hover, button.apu-row:focus-visible { background: var(--c-accent-
 .apu-head { font-size: 12px; font-weight: 700; color: var(--c-text-secondary, #5a6a8a); background: var(--c-bg, #f0f2f7); }
 .apu-row b { display: block; font-size: 13.5px; }
 .apu-row small, .apu-dt small { color: var(--c-text-secondary, #5a6a8a); font-size: 12px; }
-.apu-row small.apu-on, .apu-row .apu-wide > small[title] { display: block; }
+.apu-row small.apu-on, .apu-row small.apu-warn, .apu-row .apu-wide > small[title] { display: block; }
 .apu-row small.apu-on { color: var(--c-success, #0d9f6e); }
 .apu-on { color: var(--c-success, #0d9f6e); font-weight: 700; }
 .apu-k { display: none; }
@@ -33,13 +33,19 @@ button.apu-row:hover, button.apu-row:focus-visible { background: var(--c-accent-
 .apu-item { border: 1px solid var(--c-border, #dde3ef); border-radius: 10px; padding: 10px 12px; font-size: 13px; line-height: 1.8; overflow-wrap: anywhere; }
 .apu-item ul { margin: 4px 0 0; padding-inline-start: 18px; }
 .apu-item summary { cursor: pointer; }
-.apu-warn { color: var(--c-danger, #dc2626); }
+.apu-warn, .apu-row small.apu-warn { color: var(--c-danger, #dc2626); font-weight: 700; }
+.apu-fixed { position: fixed; inset-inline-start: 16px; bottom: 16px; z-index: 900; width: min(340px, calc(100vw - 32px)); background: var(--c-surface, #fff); color: var(--c-text-primary, #1a2332); border: 1px solid var(--c-success, #0d9f6e); border-radius: 10px; padding: 12px 14px; font-size: 13.5px; line-height: 1.8; box-shadow: 0 6px 20px rgba(15, 23, 42, .18); }
+.apu-fixed small { color: var(--c-text-secondary, #5a6a8a); }
+.apu-fixed .apu-bar { margin-top: 8px; }
+.apu-fixed button { font: inherit; font-size: 13px; cursor: pointer; }
 @media (max-width: 760px) {
   .apu-head { display: none; }
   .apu-row { grid-template-columns: 1fr 1fr; gap: 3px 10px; padding: 10px 12px; }
   .apu-row > .apu-wide { grid-column: 1 / -1; }
   .apu-k { display: inline; color: var(--c-text-secondary, #5a6a8a); }
   .apu-bar input { font-size: 16px; }
+  .apu-seg { max-width: 100%; overflow-x: auto; }
+  .apu-fixed { bottom: calc(76px + env(safe-area-inset-bottom)); }
   .apu-ov { padding: 0; }
   .apu-dlg { border-radius: 0; min-height: 100dvh; }
 }

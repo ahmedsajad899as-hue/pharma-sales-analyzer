@@ -67,6 +67,27 @@ export function surveyByUser(totals, inRange) {
   return out;
 }
 
+// ── تحديد الموقع ──────────────────────────────────────────────────────────────
+// الواجهة ترسل geo_fail مع كل فشل، وgeo_ok مع كل نجاح (يُحفظ فقط إن كان آخر ما سُجّل فشلاً).
+export const GEO_ACTIONS = ['geo_fail', 'geo_ok'];
+export const GEO_REASONS = ['denied', 'accuracy', 'timeout', 'unsupported'];
+const GEO_NOTABLE_MS = 10 * 60 * 1000;
+
+/** صفوف الموقع → لكل مستخدم حالته الأخيرة. tries وsince منذ أول فشل بعد آخر نجاح. */
+export function geoStates(rows) {
+  const out = new Map();
+  for (const r of [...rows].sort((a, b) => at(a) - at(b))) {
+    const cur = out.get(r.userId);
+    if (r.action === 'geo_fail') {
+      const open = cur?.failing ? cur : { failing: true, since: r.createdAt, tries: 0, fixedAt: null };
+      out.set(r.userId, { ...open, tries: open.tries + 1, lastAt: r.createdAt, reason: r.details });
+    } else if (cur?.failing) out.set(r.userId, { ...cur, failing: false, fixedAt: r.createdAt });
+  }
+  return out;
+}
+/** إصلاح يستحق التبليغ: إذن مرفوض عاد، أو تعطّل دام 10 دقائق — لا إشارة GPS ضعفت لحظة. */
+export const geoFixNotable = (g) => !g.failing && (g.reason === 'denied' || new Date(g.fixedAt) - new Date(g.since) >= GEO_NOTABLE_MS);
+
 const at = (r) => new Date(r.createdAt).getTime();
 
 /** الصفوف التي لا تحمل معرّف جهاز (عمليات الحفظ، الدخول القديم) تأخذ جهاز أقرب إشارة خلال 30 دقيقة. */
@@ -116,7 +137,7 @@ export function buildSessions(rows) {
     } else if (r.action === 'page_view') { if (page) touch().views++; }
     else if (r.action === 'login') s.login = /دخول سريع/.test(r.details || '') ? 'quick' : 'password';
     else if (r.action === 'logout') s.loggedOut = true;
-    else if (r.action !== 'app_open') {
+    else if (r.action !== 'app_open' && !GEO_ACTIONS.includes(r.action)) {
       s.opsCount++;
       if (s.ops.length < MAX_OPS) s.ops.push({ at: new Date(t).toISOString(), action: WRITE.test(r.action) ? r.action.split(' ')[0] : r.action, module: r.module, details: repName(r.details) });
     }

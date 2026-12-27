@@ -100,6 +100,7 @@ const FMSPage             = lazyWithRetry(_importFMS);
 const SalesDataPage           = lazyWithRetry(_importSalesData);
 const StockLedgerPage         = lazyWithRetry(_importStockLedger);
 const StockFlowPage           = lazyWithRetry(_importStockFlow);
+const GeoFixedNotice          = lazyWithRetry(() => import('./components/GeoFixedNotice'));
 const AppUsagePage            = lazyWithRetry(_importAppUsage);
 const AiCostsPage             = lazyWithRetry(_importAiCosts);
 const SmartAskPage            = lazyWithRetry(_importSmartAsk);
@@ -876,6 +877,9 @@ function AppInner() {
         <SalesFolderWatcher userId={user.id} token={token} onUploaded={onFolderUploaded} />
       )}
       {token && <AreaLinkPrompt token={token} />}
+      {token && user?.role === 'office_employee' && hasFeature('app_usage') && (
+        <Suspense fallback={null}><GeoFixedNotice base="/api/app-usage" token={token} onOpen={() => navigateTo('app-usage')} /></Suspense>
+      )}
       {mercatoRepNameCheckIds && token && (
         <RepNameMatchModal
           token={token}
