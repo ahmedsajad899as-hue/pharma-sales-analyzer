@@ -217,7 +217,7 @@ async function loadProvinceIndex() {
 }
 
 /** مندوبو مكتب الحساب مع محافظاتهم (تعيين محافظة + فريق محافظة + مناطق داخل محافظة). */
-async function loadOfficeReps(user) {
+export async function loadOfficeReps(user) {
   const officeWhere = user.officeId ? { officeId: user.officeId } : { id: user.id };
   const [reps, teamAssigns, linkedAreas, provinceIndex] = await Promise.all([
     prisma.user.findMany({
@@ -357,7 +357,7 @@ export const repSlotOpen = (r) => !r?.scientificRep || r._repPick === 'leader' |
 const senderCovers = (rep, r) => Boolean(rep && r && (rep.items?.size
   ? (r._itemId != null && rep.items.has(r._itemId))
   : (r._scientificCompanyId != null && rep.companies?.has(r._scientificCompanyId))));
-const repNameKey = (s) => normalizeAreaName(String(s ?? '')).replace(/\s+/g, ' ').trim();
+export const repNameKey = (s) => normalizeAreaName(String(s ?? '')).replace(/\s+/g, ' ').trim();
 const senderMayOverride =(r) => r && r._repSource !== 'sender' && r._repPick !== 'memory';
 
 /** province = محافظة الكروب المعروفة: المرسل يُطابَق بمندوبيها (أو بمندوب بلا محافظة مسجّلة بعد). */

@@ -26,6 +26,7 @@ import { backfillVisitImportDuplicates } from './lib/visitImportDedup.js';
 import { updateConditionRow, deleteConditionRow, canEditConditionFile } from './modules/sales/sales.service.js';
 import { loadConditionSheets, attachMarketerReportRows, scopeSheetsToRoster, buildCompanySheet, buildConditionWorkbook, migrateRowsToConditionFiles, transitSourceFiles, filterSheetsByProvince, renameConditionFiles, attachConditionTeams, filterConditionByTeam } from './lib/conditionFile.js';
 import { buildDuplicateReview, refreshReview, deleteDuplicateRows, setDuplicateKeep } from './lib/duplicateReview.js';
+import { listProvinceMismatches, resolveProvinceMismatch } from './modules/orders/province-check.js';
 import { listDeletions, attachPriorDeletions, restoreDeletion, importDeletionsFromLog } from './lib/duplicateDeletions.js';
 import { flagConditionRowsInMercato, flagConditionTransitDups, flagConditionSelfDups } from './lib/manualDuplicateCheck.js';
 
@@ -2807,6 +2808,24 @@ app.get('/api/files/:id/duplicates', requireAuth, async (req, res) => {
       .catch(e => { console.error('[dup-review] deletions:', e?.message); return [review.cases, []]; }) : [review.cases, []];
     res.json({ success: true, data: { ...review, cases, deleted, stale, month: data.month, months: data.months?.months ?? [], canEdit: data.canEdit } });
   } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
+});
+// ── «محافظة مختلفة» (orders/province-check.js): طلبية كروب محفوظة على محافظة/مندوب غير محافظته ──
+app.get('/api/files/:id/province-check', requireAuth, async (req, res) => {
+  const id = parseInt(req.params.id);
+  if (isNaN(id)) return res.status(400).json({ error: 'معرّف غير صالح' });
+  try {
+    if (!(await canEditConditionFile(id, req.user))) return res.status(403).json({ error: 'لا تملك تعديل ملف اللكوديشن هذا' });
+    res.json({ success: true, data: await listProvinceMismatches(id, String(req.query.month || 'all')) });
+  } catch (err) { console.error('[province-check]', err?.message); res.status(err.status || 500).json({ error: err.message }); }
+});
+app.post('/api/files/:id/province-check/resolve', requireAuth, async (req, res) => {
+  const fileId = parseInt(req.params.id);
+  if (isNaN(fileId)) return res.status(400).json({ error: 'معرّف غير صالح' });
+  try {
+    if (!(await canEditConditionFile(fileId, req.user))) return res.status(403).json({ error: 'لا تملك تعديل ملف اللكوديشن هذا' });
+    const { action, lines } = req.body || {};
+    res.json({ success: true, data: await resolveProvinceMismatch({ fileId, user: req.user, action, lines }) });
+  } catch (err) { res.status(err.status || err.statusCode || 500).json({ error: err.message }); }
 });
 app.post('/api/files/:id/duplicates/resolve', requireAuth, async (req, res) => {
   const fileId = parseInt(req.params.id);

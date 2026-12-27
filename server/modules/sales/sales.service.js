@@ -3482,7 +3482,8 @@ async function loadEditableConditionRow(fileId, saleId, user) {
   return { sale, ownerId };
 }
 
-export async function updateConditionRow({ fileId, saleId, user, fields }) {
+/** area = منطقة محسومة بمعرّفها (تصحيح محافظة الكروب) — الاسم وحده قد يقع على حيّ بمحافظة أخرى. */
+export async function updateConditionRow({ fileId, saleId, user, fields, area = null }) {
   const { sale, ownerId } = await loadEditableConditionRow(fileId, saleId, user);
   const userId = ownerId; // الكيانات الجديدة باسم المالك (راجع أعلاه)
   const f = fields || {};
@@ -3548,6 +3549,7 @@ export async function updateConditionRow({ fileId, saleId, user, fields }) {
     data.areaId = a.id;
     if (h) setRaw(h.area, name);
   }
+  if (area) { data.areaId = area.id; if (h) setRaw(h.area, area.name); if (raw.province) raw.province = area.name; delete raw._areaPending; }
   if (has('rep')) {
     const name = str('rep');
     if (!name) throw new AppError('اسم المندوب مطلوب.', 422, 'BAD_REP');

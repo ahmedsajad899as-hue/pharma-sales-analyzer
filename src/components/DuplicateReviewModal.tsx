@@ -8,6 +8,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { createPortal } from 'react-dom';
 import { useIsMobile } from '../hooks/useIsMobile';
+import ProvinceCheckPanel, { fetchProvinceCheck, type ProvinceCheck } from './ProvinceCheckPanel';
 
 type Kind = 'transit' | 'mercato' | 'self';
 export type DupPair = { saleId: number; kind: Kind; otherId: number; sig?: string; readOnly?: boolean };
@@ -186,7 +187,9 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
   const [floatClose, setFloatClose] = useState(false);
   const lastTop = useRef(0);
   const [busy, setBusy] = useState<string | null>(null);
-  const [kind, setKind] = useState<Kind | 'all' | 'kept'>('all');
+  const [kind, setKind] = useState<Kind | 'all' | 'kept' | 'province'>('all');
+  const [prov, setProv] = useState<ProvinceCheck | null>(null);
+  const [provErr, setProvErr] = useState('');
   const [doneMsg, setDoneMsg] = useState('');
   const mobile = useIsMobile();
   // كل قرار يزيد الرقم: جلب بدأ قبله يحمل القائمة القديمة فيُهمَل.
@@ -211,6 +214,17 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
     finally { if (my === seq.current) { setLoading(false); setUpdating(false); } }
   }, [file.id, token, month]);
   useEffect(() => { void load(false); return () => { seq.current++; clearTimeout(timer.current); }; }, [load]);
+
+  // طلبيات كروب محفوظة على محافظة أخرى — بعد القائمة الرئيسية كي لا تؤخرها.
+  const provMonth = data?.canEdit ? data.month : null;
+  const provSeq = useRef(0);
+  const loadProv = useCallback(async () => {
+    const my = ++provSeq.current;
+    if (!provMonth) return;
+    setProvErr('');
+    try { const d = await fetchProvinceCheck(file.id, token, provMonth); if (my === provSeq.current) setProv(d); } catch (e: any) { if (my === provSeq.current) setProvErr(e.message); }
+  }, [file.id, token, provMonth]);
+  useEffect(() => { setProv(null); void loadProv(); }, [loadProv]);
 
   // زر الرجوع في الهاتف يغلق هذه النافذة وحدها.
   const closeRef = useRef(onClose); closeRef.current = onClose;
@@ -310,9 +324,10 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
               <button key={k} style={chip(kind === k, mobile)} onClick={() => setKind(k)}>{KIND_LABEL[k]} {counts[k]}</button>
             ))}
             <button style={chip(kind === 'kept', mobile)} onClick={() => setKind('kept')}>المحسومة {decided.length}</button>
+            {canEdit && <button style={chip(kind === 'province', mobile)} onClick={() => setKind('province')}>محافظة مختلفة {prov ? prov.orders.length : provErr ? '!' : '…'}</button>}
           </div>
         )}
-        {!mobile && counts.all > 0 && kind !== 'kept' && (
+        {!mobile && counts.all > 0 && kind !== 'kept' && kind !== 'province' && (
           <p style={{ margin: '0 0 10px', fontSize: 12, color: '#64748b' }}>كل بطاقة طلبيتان متشابهتان، والمظلل معلومة مختلفة بينهما.</p>
         )}
         {error && <div style={{ color: 'var(--c-danger)', background: 'var(--c-danger-bg)', borderRadius: 8, padding: '7px 10px', fontSize: 12.5, marginBottom: 8 }}>{error}</div>}
@@ -321,6 +336,8 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
         <div style={{ ...(mobile ? { zoom: 0.86 } : { overflow: 'auto', flex: 1, minHeight: 0 }), background: kind === 'kept' ? undefined : '#f1f5f9', borderRadius: 8, padding: kind === 'kept' ? 0 : mobile ? 6 : 12 }}>
           {loading ? <div style={{ color: '#64748b', fontSize: 13, padding: 20, textAlign: 'center' }}>جاري فحص الطلبيات…</div>
             : !data ? null
+            : kind === 'province' ? <ProvinceCheckPanel fileId={file.id} token={token} data={prov} error={provErr} onReload={loadProv}
+                onDone={(id, msg, saleIds) => { setProv(p => p && ({ ...p, orders: p.orders.map(o => o.orderId === id ? { ...o, lines: o.lines.filter(l => !saleIds.includes(l.saleId)) } : o).filter(o => o.lines.length) })); setDoneMsg(msg); setError(''); onChanged?.(); clearTimeout(timer.current); timer.current = setTimeout(() => { void load(true); }, 20000); }} />
             : kind === 'kept' ? (
               decided.length === 0 ? <div style={{ color: '#94a3b8', fontSize: 13, padding: 24, textAlign: 'center' }}>لا توجد طلبيات محسومة في هذا الشهر.</div>
                 : decided.map(({ k, d }) => {
