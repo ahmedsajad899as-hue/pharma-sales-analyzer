@@ -84,9 +84,52 @@ interface CompanyMember {
   unassigned?: boolean;
   /** يصلان للتيم ليدر فقط (تفاصيل مندوبيه) */
   phone?: string | null;
-  itemNames?: string[];
+  items?: { name: string; companyId: number | null }[];
   /** التيم ليدر الحالي (تيم ليدر الشركة أو المحافظة) */
   teamLeader?: { id: number; name: string } | null;
+}
+
+/** الشركة الرئيسية للمندوب، والمشترك بين تيمين: شركتا تيميه. المسوّق لا شركة له. */
+const primaryCompanies = (m: CompanyMember) => {
+  if (isMarketerMember(m)) return [];
+  const team = m.companies.filter(c => m.teamCompany?.split(' + ').includes(c.name));
+  return team.length ? team : m.companies.filter(c => c.isPrimary);
+};
+
+/** تفاصيل المندوب عند التيم ليدر: الشركة الرئيسية ثم الباقي، والايتمات تظهر بالضغط على الشركة. */
+function MemberCompanies({ member }: { member: CompanyMember }) {
+  const [openId, setOpenId] = useState<number | null>(null);
+  const primary = primaryCompanies(member);
+  const others = member.companies.filter(c => !primary.includes(c)).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  const items = member.items ?? [];
+  const open = member.companies.find(c => c.id === openId);
+  const shown = items.filter(i => i.companyId === openId);
+  const row = (label: string, list: CompanyMember['companies'], main: boolean) => list.length > 0 && (
+    <div className="is-wide">
+      <small>{label}</small>
+      <div className="tl-cos">
+        {list.map(c => (
+          <button key={c.id} type="button" className={main ? 'is-main' : undefined} aria-expanded={openId === c.id}
+            onClick={() => setOpenId(v => (v === c.id ? null : c.id))}>
+            <span dir="auto">{c.name}</span>
+            <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ transform: openId === c.id ? 'rotate(180deg)' : undefined }}><path d="M2 3.5 5 6.5 8 3.5" /></svg>
+          </button>
+        ))}
+      </div>
+      {open && list.includes(open) && (
+        <div className="tl-items">
+          <small>ايتمات {open.name}{shown.length > 0 && ` (${shown.length})`}</small>
+          {shown.length > 0 ? <ul dir="auto">{shown.map((i, n) => <li key={n} dir="auto">{i.name}</li>)}</ul>
+            : <p>{items.length ? 'لا ايتمات محددة له من هذه الشركة' : isMarketerMember(member) ? 'كل ايتمات الشركة' : 'لم تُحدَّد له ايتمات، يعمل على ايتمات مديره'}</p>}
+        </div>
+      )}
+    </div>
+  );
+  if (!member.companies.length) return <span className="is-wide"><small>الشركات</small><i>بلا شركات</i></span>;
+  return <>
+    {row(primary.length > 1 ? 'الشركات الرئيسية' : 'الشركة الرئيسية', primary, true)}
+    {row(primary.length ? 'شركات أخرى' : isMarketerMember(member) ? 'شركات يعمل عليها' : 'الشركات', others, false)}
+  </>;
 }
 
 /** مدير شركة في صف «شركات وايتمات المدراء» أعلى الصفحة. */
@@ -892,8 +935,7 @@ export default function UsersPage() {
                     <span><small>الهاتف</small>{member.phone ? <a href={`tel:${member.phone}`} dir="ltr">{member.phone}</a> : <i>غير مسجّل</i>}</span>
                     <span><small>اسم الدخول</small><b dir="auto">{member.username}</b></span>
                     {!!member.provinces?.length && <span><small>المحافظة</small><b>{member.provinces.join('، ')}</b></span>}
-                    <span className="is-wide"><small>الشركات</small><b>{member.companies.map(c => c.name).join('، ') || 'بلا شركات'}</b></span>
-                    <span className="is-wide"><small>الايتمات</small><b dir="auto">{member.itemNames?.length ? member.itemNames.join(' · ') : itemsLabel(member)}</b></span>
+                    <MemberCompanies member={member} />
                   </div>
                 );
 
@@ -906,6 +948,7 @@ export default function UsersPage() {
                         <span className="m-user-name" style={{ fontWeight: isLead ? 800 : 600, color: member.isActive ? '#1e293b' : '#94a3b8' }}>{name}</span>
                         <span className="m-user-sub">
                           {String(roleLabel).replace(/^[^\p{L}]+/u, '')}{isLead && ` · ${childCount} تحته`}
+                          {isTeamLeadView && primaryCompanies(member).length > 0 && <> · <bdi>{primaryCompanies(member).map(c => c.name).join(' + ')}</bdi></>}
                           {!member.isActive && <b style={{ color: '#dc2626' }}> · غير نشط</b>}
                           {canAssignTL(member) && !member.teamLeader && !teamLeaders.some(t => member.managerIds?.includes(t.id)) && <b style={{ color: '#b91c1c' }}> · بلا تيم ليدر</b>}
                         </span>
@@ -944,6 +987,7 @@ export default function UsersPage() {
                         <div style={{ fontSize: 11, color: '#6366f1', marginTop: 2 }}>
                           {roleLabel}
                           {isLead && <span style={{ color: '#64748b', marginRight: 6 }}>· {childCount} تحته</span>}
+                          {isTeamLeadView && primaryCompanies(member).length > 0 && <> · <bdi>{primaryCompanies(member).map(c => c.name).join(' + ')}</bdi></>}
                           {!member.isActive && <span style={{ color: '#ef4444', marginRight: 6 }}>● غير نشط</span>}
                         </div>
                       </div>

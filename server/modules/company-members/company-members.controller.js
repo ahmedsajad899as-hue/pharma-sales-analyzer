@@ -550,8 +550,8 @@ export async function listCompanyMembers(req, res, next) {
           select: { isPrimary: true, company: { select: { id: true, name: true } } },
         },
         _count: { select: { itemAssignments: true } },
-        // تفاصيل المندوب عند التيم ليدر: هاتفه وأسماء ايتماته
-        ...(isTeamLeader ? { phone: true, itemAssignments: { select: { item: { select: { name: true } } } } } : {}),
+        // تفاصيل المندوب عند التيم ليدر: هاتفه وايتماته موزعة على شركاتها
+        ...(isTeamLeader ? { phone: true, itemAssignments: { select: { item: { select: { name: true, scientificCompanyId: true } } } } } : {}),
         managersOfUser: { select: { managerId: true, manager: { select: { role: true, isActive: true, username: true, displayName: true } } } },
       },
       orderBy: { username: 'asc' },
@@ -579,7 +579,8 @@ export async function listCompanyMembers(req, res, next) {
       itemCount: m._count.itemAssignments,
       ...(isTeamLeader ? {
         phone: m.phone,
-        itemNames: m.itemAssignments.map(a => a.item.name).sort((a, b) => a.localeCompare(b, 'ar')),
+        items: m.itemAssignments.map(a => ({ name: a.item.name, companyId: a.item.scientificCompanyId }))
+          .sort((a, b) => a.name.localeCompare(b.name, 'ar')),
       } : {}),
       managerIds: m.managersOfUser.map(a => a.managerId),
       isProvinceMember: provinceMembers.has(m.id),
