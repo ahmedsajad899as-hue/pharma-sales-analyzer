@@ -86,7 +86,7 @@ export default function QuickRepLogin({ onRings }: { onRings: (levels: RingLevel
   const finishPin = async (save: boolean) => {
     const p = pending.current; if (!p) return;
     if (save) {
-      if (!/^\d{4,6}$/.test(newPin)) { setError('الرمز 4 إلى 6 أرقام.'); return; }
+      if (!/^\d{6,10}$/.test(newPin)) { setError('الرمز من 6 إلى 10 أرقام.'); return; }
       setBusy(true); setError('');
       try {
         const r = await fetch('/api/auth/quick/pin', {
@@ -101,8 +101,9 @@ export default function QuickRepLogin({ onRings }: { onRings: (levels: RingLevel
   };
 
   // القوس الأول: الاسم، الثاني: الهاتف، الثالث: الرمز أو كلمة المرور
+  // الرمز الجديد 6–10 أرقام؛ عند الدخول نقبل من 4 لأن رموزاً قديمة أقصر
   const phoneDone = !picked?.needPhone || phoneOk(phone);
-  const secretDone = step === 'pin-setup' ? newPin.length >= 4
+  const secretDone = step === 'pin-setup' ? newPin.length >= 6
     : picked?.needPassword ? !!password : picked?.hasPin ? pin.length >= 4 : true;
   const canGo = !!picked && !picked.locked && phoneDone && secretDone && !busy;
   const nameLevel = picked ? 1 : Math.min(q.trim().length / 8, 0.7);
@@ -118,9 +119,9 @@ export default function QuickRepLogin({ onRings }: { onRings: (levels: RingLevel
       <form className="login-form" onSubmit={e => { e.preventDefault(); finishPin(true); }}>
         {errBox}
         <div className="lg-who"><h2>ضع رمزاً لحسابك</h2></div>
-        <p className="lg-note">من 4 إلى 6 أرقام، حتى لا يدخل أحد غيرك باسمك. هذا اختياري، وتستطيع الإدارة الاطلاع عليه إن نسيته.</p>
-        <input className="form-input lg-code" aria-label="الرمز الجديد" inputMode="numeric" autoComplete="off" maxLength={6} autoFocus value={newPin} onChange={e => setNewPin(digits(e.target.value))} />
-        <button type="submit" className="lg-go" disabled={busy || newPin.length < 4}>{busy ? 'جارٍ الحفظ' : 'حفظ الرمز والدخول'}</button>
+        <p className="lg-note">من 6 إلى 10 أرقام، حتى لا يدخل أحد غيرك باسمك. هذا اختياري، وتستطيع الإدارة الاطلاع عليه إن نسيته.</p>
+        <input className="form-input lg-code" aria-label="الرمز الجديد" inputMode="numeric" autoComplete="off" maxLength={10} autoFocus value={newPin} onChange={e => setNewPin(digits(e.target.value))} />
+        <button type="submit" className="lg-go" disabled={busy || newPin.length < 6}>{busy ? 'جارٍ الحفظ' : 'حفظ الرمز والدخول'}</button>
         <button type="button" className="lg-link" onClick={() => finishPin(false)}>الدخول بدون رمز</button>
       </form>
     );
@@ -153,7 +154,7 @@ export default function QuickRepLogin({ onRings }: { onRings: (levels: RingLevel
         {picked.hasPin && !picked.locked && (
           <div className="form-group">
             <label className="form-label" htmlFor="quick-pin">رمزك السري</label>
-            <input id="quick-pin" className="form-input lg-code" type="text" autoComplete="off" inputMode="numeric" maxLength={6}
+            <input id="quick-pin" className="form-input lg-code" type="text" autoComplete="off" inputMode="numeric" maxLength={10}
               value={pin} onChange={e => setPin(digits(e.target.value))} />
           </div>
         )}

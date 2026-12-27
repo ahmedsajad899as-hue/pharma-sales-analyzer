@@ -47,7 +47,7 @@
 .lg-who h2{margin:0;font-size:20px;font-weight:800;color:#0f172a}
 .lg-who dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:10px 0 0;font-size:14.5px}
 .lg-who dt{color:#52627f}.lg-who dd{margin:0;font-weight:600;color:#1f2d47}
-.lg .lg-code{text-align:center;letter-spacing:8px;font-size:21px}
+.lg .lg-code{text-align:center;letter-spacing:5px;font-size:21px}
 
 /* هاتف قصير أو لوحة المفاتيح مفتوحة: نصغّر الشعار ليبقى النموذج ظاهراً */
 @media (max-width:899px) and (max-height:620px){

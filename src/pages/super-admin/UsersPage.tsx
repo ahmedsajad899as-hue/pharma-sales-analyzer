@@ -3138,9 +3138,9 @@ function QuickLoginField({ userId, byPassword, ql, headers, onSaved }: { userId:
     } catch (e: any) { alert(e.message || 'تعذّر عرض كلمة المرور'); }
   };
   const setPin = () => {
-    const p = prompt('الرمز الجديد للمندوب (4 إلى 6 أرقام):', '');
+    const p = prompt('الرمز الجديد للمندوب (من 6 إلى 10 أرقام):', '');
     if (p == null) return;
-    if (!/^\d{4,6}$/.test(p.trim())) { alert('الرمز 4 إلى 6 أرقام.'); return; }
+    if (!/^\d{6,10}$/.test(p.trim())) { alert('الرمز من 6 إلى 10 أرقام.'); return; }
     act({ setPin: p.trim() });
   };
   const locked = !!ql.lockedUntil && new Date(ql.lockedUntil).getTime() > Date.now();

@@ -263,7 +263,7 @@ export async function quickLogin(req, res) {
 export async function setQuickPin(req, res) {
   try {
     const pin = String(req.body?.pin ?? '').trim();
-    if (pin && !/^\d{4,6}$/.test(pin)) return res.status(400).json({ error: 'الرمز 4 إلى 6 أرقام.' });
+    if (pin && !/^\d{6,10}$/.test(pin)) return res.status(400).json({ error: 'الرمز من 6 إلى 10 أرقام.' });
     await prisma.user.update({
       where: { id: req.user.id },
       data: { quickLoginPinHash: pin ? await bcrypt.hash(pin, 10) : null, quickLoginPinEncrypted: pin ? encryptPassword(pin) : null },
@@ -284,7 +284,7 @@ export async function saQuickLogin(req, res) {
     if (req.body?.clearPin) { data.quickLoginPinHash = null; data.quickLoginPinEncrypted = null; }
     if (req.body?.setPin != null) {
       const pin = String(req.body.setPin).trim();
-      if (!/^\d{4,6}$/.test(pin)) return res.status(400).json({ error: 'الرمز 4 إلى 6 أرقام.' });
+      if (!/^\d{6,10}$/.test(pin)) return res.status(400).json({ error: 'الرمز من 6 إلى 10 أرقام.' });
       data.quickLoginPinHash = await bcrypt.hash(pin, 10);
       data.quickLoginPinEncrypted = encryptPassword(pin);
       pinFails.delete(id);
