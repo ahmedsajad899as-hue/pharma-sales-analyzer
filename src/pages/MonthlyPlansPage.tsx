@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
-import { useBackHandler } from '../hooks/useBackHandler';
+import { useBackHandler, usePopupBack, usePageBackHandler, closeTopOverlay } from '../hooks/useBackHandler';
 import { useAuth } from '../context/AuthContext';
 import { cachedFetch, invalidateCache, getCached } from '../utils/apiCache';
 import * as XLSX from 'xlsx';
@@ -343,7 +343,6 @@ export default function MonthlyPlansPage() {
   const silenceTimerRef     = useRef<any>(null);
   const voicePanelRef       = useRef<HTMLDivElement | null>(null);
   const recordingStartRef   = useRef<number>(0); // timestamp when recording started
-  const activePlanRef       = useRef<typeof activePlan>(null); // for popstate closure
   const plansRef            = useRef<Plan[]>([]);  // for AI action handler closure
   // keep legacy refs so voice-result UI still works
   const wantListeningRef = useRef(false);
@@ -533,7 +532,6 @@ export default function MonthlyPlansPage() {
   useEffect(() => { plansRef.current = plans; }, [plans]);
 
   // Keep ref in sync for popstate handler
-  useEffect(() => { activePlanRef.current = activePlan; }, [activePlan]);
 
   // Persist last open plan to localStorage
   useEffect(() => {
@@ -569,18 +567,19 @@ export default function MonthlyPlansPage() {
     return () => { cancelled = true; };
   }, [activePlan?.id, activePlan?.month, activePlan?.year, isManagerOrAdmin, H]);
 
-  // Mobile back button: inside a plan → go back to plan list
-  useEffect(() => {
-    const handlePopState = (e: PopStateEvent) => {
-      if (activePlanRef.current && !e.state?.planId) {
-        setActivePlan(null);
-        setSearchQuery('');
-        setVisitFilter('all');
-      }
-    };
-    window.addEventListener('popstate', handlePopState);
-    return () => window.removeEventListener('popstate', handlePopState);
-  }, []);
+  // رجوع الهاتف: القائمة ثم النافذة المفتوحة، ثم من البلان إلى قائمة البلانات بنفس مكانها
+  usePopupBack(sFocusItemDD, () => setSFocusItemDD(false));
+  usePopupBack(sFocusAreaDD, () => setSFocusAreaDD(false));
+  usePopupBack(sFocusSpecDD, () => setSFocusSpecDD(false));
+  usePopupBack(sFocusClassDD, () => setSFocusClassDD(false));
+  const listScrollRef = useRef(0);
+  usePageBackHandler('monthly-plans', [[activePlan, () => {
+    if (closeTopOverlay()) return; // نافذة فوق البلان: تُغلق هي ويبقى البلان
+    setActivePlan(null);
+    setSearchQuery('');
+    setVisitFilter('all');
+    requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo({ top: listScrollRef.current, behavior: 'instant' })));
+  }]]);
 
   // Auto-refresh when app regains focus or comes to foreground (mobile <-> desktop sync)
   useEffect(() => {
@@ -1705,7 +1704,7 @@ export default function MonthlyPlansPage() {
                   const pct    = Math.min(100, Math.round((totalV / (p.targetCalls || 150)) * 100));
                   return (
                     <div key={p.id} className="card" onClick={() => {
-                      history.pushState({ page: 'monthly-plans', planId: p.id }, '');
+                      listScrollRef.current = window.scrollY;
                       setActivePlan(p); setSearchQuery(''); setVisitFilter('all'); setSelectMode(false); setSelectedEntries(new Set());
                     }}
                       style={{ padding: 16, cursor: 'pointer', transition: 'all 0.15s' }}

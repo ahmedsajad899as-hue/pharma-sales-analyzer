@@ -7,6 +7,7 @@
 // ════════════════════════════════════════════════════════════════════════════
 
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { usePopupBack } from '../hooks/useBackHandler';
 import { Plus, Trash2, Send, Share2, Check, RotateCcw, Pencil, X, Warehouse, Ban, ChevronDown, Camera, Search, ClipboardList, LayoutList, Sparkles, Clock, CircleCheck, MapPin, CalendarDays, UserRound, Hash, CircleDot, Pill, ZoomIn, ZoomOut, Minus, ChevronLeft, ChevronRight, ClipboardPaste, Copy, Image as ImageIcon, FileSpreadsheet, SlidersHorizontal } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { usePageReshow } from '../hooks/usePageReshow';
@@ -1095,6 +1096,7 @@ function GroupMenu({ groupBy, isManager, options, filter, onGroup, onPick }: {
   const [open, setOpen] = useState(false);
   const [expanded, setExpanded] = useState<GroupType | null>(null);
   const ref = useRef<HTMLDivElement>(null);
+  usePopupBack(open, () => setOpen(false), ref);
   useEffect(() => {
     if (!open) return;
     const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };
@@ -2271,6 +2273,7 @@ function WarehousePicker({ warehouses, value, onChange, onNew, showBot }: {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const ref = useRef<HTMLDivElement>(null);
+  usePopupBack(open, () => setOpen(false), ref);
   useEffect(() => {
     if (!open) { setQ(''); return; }
     const close = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setOpen(false); };

@@ -1,4 +1,5 @@
 import { useState, useEffect, Component } from 'react';
+import { useBackGuard } from './hooks/useBackHandler';
 import type { ReactNode } from 'react';
 import { SuperAdminProvider, useSuperAdmin } from './context/SuperAdminContext';
 import { useIsMobile } from './hooks/useIsMobile';
@@ -207,6 +208,7 @@ function StatsBar({ token, onOpenItems, mobile }: { token: string; onOpenItems: 
 
 function SuperAdminShell() {
   const { admin, logout, token } = useSuperAdmin();
+  useBackGuard();
   const [page,          setPage]          = useState<Page>(() => (localStorage.getItem('sa_last_page') as Page) || 'offices');
   const [collapsed,      setCollapsed]      = useState(false);
   // الهاتف: الشريط الجانبي درج منزلق فوق المحتوى (مغلق افتراضياً) فتأخذ الصفحة العرض كاملاً

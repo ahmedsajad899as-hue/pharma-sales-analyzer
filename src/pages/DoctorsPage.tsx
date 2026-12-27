@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useRef, useMemo, Fragment } from 'react';
-import { useBackHandler } from '../hooks/useBackHandler';
+import { useBackHandler, usePopupBack } from '../hooks/useBackHandler';
 import { useAuth, isMarketerUser } from '../context/AuthContext';
 import DoctorVisitsImportModal from '../components/DoctorVisitsImportModal';
 import { type Src, type SourceTotals } from '../components/PharmacySourceBits';
@@ -33,6 +33,7 @@ function SmartSearch({ value, onChange, suggestions, placeholder, style, inputSt
   const filtered = q.length >= 1
     ? suggestions.filter(s => s.toLowerCase().includes(q) && s.toLowerCase() !== q).slice(0, 8)
     : [];
+  usePopupBack(open && filtered.length > 0, () => setOpen(false), ref);
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -766,6 +767,9 @@ export default function DoctorsPage() {
   const [areaStatsPopup, setAreaStatsPopup]       = useState<{ areaName: string; total: number; withSales: string[]; withReturnsOnly: string[]; noData: string[] } | null>(null);
 
   // Back button: close open modals/panels in priority order
+  usePopupBack(fAreaShowSugg, () => setFAreaShowSugg(false));
+  usePopupBack(fItemShowSugg, () => setFItemShowSugg(false));
+  usePopupBack(openItemDropdowns.size > 0, () => setOpenItemDropdowns(new Set()));
   useBackHandler([
     [modal !== null,               () => setModal(null)],
     [pharmModal !== null,          () => setPharmModal(null)],

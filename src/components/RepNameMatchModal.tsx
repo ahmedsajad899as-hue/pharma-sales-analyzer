@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { usePopupBack } from '../hooks/useBackHandler';
 
 /**
  * مطابقة أسماء المندوبين في ملفات ميركاتو مع حسابات المندوبين — ثلاث قوائم:
@@ -66,6 +67,7 @@ function RepSelect({ reps, value, onChange, withNone, placeholder, linkedBy }: {
   const selected = value && value !== 'none' ? reps.find(r => String(r.id) === value) : null;
   const shown = value === 'none' ? '🚫 ليس أحد المندوبين — تجاهله' : selected ? repLabel(selected) : placeholder;
 
+  usePopupBack(open, () => { setOpen(false); btnRef.current?.blur(); }, btnRef);
   useEffect(() => {
     if (!open) return;
     const onDown = (ev: MouseEvent) => {

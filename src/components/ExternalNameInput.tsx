@@ -5,6 +5,7 @@
  * المصدر: GET /api/scientific-reps/external-names. بلا token = خانة نصية عادية.
  */
 import { useEffect, useRef, useState, type CSSProperties } from 'react';
+import { usePopupBack } from '../hooks/useBackHandler';
 
 const API = import.meta.env.VITE_API_URL || '';
 interface Hit { name: string; linkedTo: string | null; rows?: number }
@@ -34,6 +35,7 @@ export default function ExternalNameInput({ source, value, onChange, token, plac
     return () => { clearTimeout(t); ac.abort(); };
   }, [value, source, token, open]);
 
+  usePopupBack(open && hits !== null, () => { setOpen(false); ref.current?.blur(); }, ref);
   useEffect(() => {
     if (!open) return;
     const place = () => { const r = ref.current?.getBoundingClientRect(); if (r) setPos({ top: r.bottom + 3, left: r.left, width: Math.max(r.width, 260) }); };

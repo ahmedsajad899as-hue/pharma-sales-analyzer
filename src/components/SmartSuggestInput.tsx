@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { usePopupBack } from '../hooks/useBackHandler';
 
 /**
  * حقل نصي حرّ + اقتراحات ذكية: تظهر القائمة فور التركيز على الخانة (حتى قبل
@@ -42,6 +43,7 @@ export default function SmartSuggestInput({ value, onChange, options, placeholde
   ).slice(0, maxSuggestions);
 
   useEffect(() => { setHighlight(-1); }, [value, open]);
+  usePopupBack(open && filtered.length > 0, () => setOpen(false), boxRef);
 
   useEffect(() => {
     if (!open) return;

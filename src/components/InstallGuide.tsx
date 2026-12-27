@@ -260,7 +260,7 @@ export default function InstallGuide() {
             <button type="button" className="ig-link is-help" onClick={() => setHelp(true)}>عندي مشكلة — اسأل</button>
           </div>
         </>}
-        <button type="button" className="ig-link is-later" onClick={close}>لاحقاً</button>
+        <button type="button" className="ig-link is-later" data-back-close onClick={close}>لاحقاً</button>
       </div>
     </div>
   );

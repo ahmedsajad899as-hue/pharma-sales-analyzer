@@ -13,6 +13,7 @@
 // ════════════════════════════════════════════════════════════════════════════
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { usePopupBack } from '../../hooks/useBackHandler';
 import { createPortal } from 'react-dom';
 import { X, ClipboardPaste, Image as ImageIcon, Trash2, Plus, Check, Send, Pencil, Users, Images, LayoutGrid, MessageSquareText, Clock3 } from 'lucide-react';
 import { compressImage } from '../../lib/localImage';
@@ -315,6 +316,7 @@ function ItemSearch({ catalog, value, autoFocus, onText, onPick }: {
   const [open, setOpen] = useState(Boolean(autoFocus));
   const box = useRef<HTMLDivElement>(null);
   const results = useMemo(() => searchCatalog(catalog, value), [catalog, value]);
+  usePopupBack(open && results.length > 0, () => setOpen(false), box);
   return (
     <div className="vi-isearch" ref={box}>
       <input className="form-input vi-line__input" value={value} autoFocus={autoFocus} placeholder="اكتب اسم الصنف…"
@@ -356,6 +358,7 @@ function AreaSearch({ areas, value, disabled, onText, onCommit }: {
   }, [areas, value]);
   const pick = (a: AreaOpt) => { const name = a.canon || a.name; onText(name); typedAt.current = name; setOpen(false); onCommit(name); };
   const box = useRef<HTMLDivElement>(null);
+  usePopupBack(open && results.length > 0, () => setOpen(false), box);
   return (
     <div className="vi-isearch" ref={box}>
       <input className="form-input" value={value} disabled={disabled} placeholder="المنطقة"
@@ -390,6 +393,7 @@ function WarehouseSearch({ warehouses, placeholder, onPick }: { warehouses: Wh[]
     return list.slice(0, 30);
   }, [warehouses, q]);
   const box = useRef<HTMLDivElement>(null);
+  usePopupBack(open && results.length > 0, () => setOpen(false), box);
   return (
     <div className="vi-isearch" ref={box}>
       <input className="form-input vi-wh-add" value={q} placeholder={placeholder}

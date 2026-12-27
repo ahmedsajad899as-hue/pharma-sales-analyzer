@@ -1,5 +1,6 @@
 ﻿import { useState, useEffect, useCallback, useRef, useMemo } from 'react';
 import { useAuth } from '../context/AuthContext';
+import { usePopupBack } from '../hooks/useBackHandler';
 import { usePharmacyNetFiles } from '../hooks/usePharmacyNetFiles';
 import * as XLSX from 'xlsx';
 import { Icon } from '../config/icons';
@@ -256,6 +257,7 @@ export default function PharmacyAnalysisPage() {
   // اختيار متعدد: نفس النوع = «أو» (ايتم أ أو ب)، أنواع مختلفة = «و» (ايتمات × منطقة)
   const [alertPicks, setAlertPicks]     = useState<{ kind: 'item' | 'pharma' | 'area'; value: string }[]>([]);
   const [alertSuggestOpen, setAlertSuggestOpen] = useState(false);
+  usePopupBack(alertSuggestOpen, () => setAlertSuggestOpen(false));
   // إعدادات التنبيهات التلقائية (المُجدوِل في السيرفر يقرأها)
   // التنبيهات تُحسب لكل زوج (صيدلية × ايتم)، فتبلغ عشرات الآلاف على ملف كبير
   // (24,725 زوجاً ⇒ 19,541 تنبيهاً). رسمها كلها دفعةً واحدة يعني ~160 ألف عنصر

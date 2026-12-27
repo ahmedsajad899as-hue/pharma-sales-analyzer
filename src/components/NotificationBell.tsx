@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef, useCallback } from 'react';
+import { usePopupBack } from '../hooks/useBackHandler';
 import { createPortal } from 'react-dom';
 import { useAuth } from '../context/AuthContext';
 
@@ -105,6 +106,7 @@ export default function NotificationBell({ compact = false }: { compact?: boolea
   }, [load]);
 
   // إغلاق عند النقر خارج الزر أو القائمة (القائمة الآن في portal منفصل عن boxRef)
+  usePopupBack(open, () => setOpen(false), boxRef);
   useEffect(() => {
     if (!open) return;
     const onDoc = (e: MouseEvent) => {

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { usePopupBack } from '../hooks/useBackHandler';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
 import type { Entry } from '../pages/RepFieldSurveyPage';
@@ -365,7 +366,8 @@ export default function RepFieldSurveyMap({ entries, onEdit, pharmacyOnly = fals
     if (areaFilter && !allAreaGroups.some(g => g.area === areaFilter)) setAreaFilter(null);
   }, [areaFilter, allAreaGroups]);
 
-  // إغلاق قائمة المناطق عند الضغط خارجها
+  // إغلاق قائمة المناطق عند الضغط خارجها أو الرجوع
+  usePopupBack(areaMenuOpen, () => setAreaMenuOpen(false), areaMenuRef);
   useEffect(() => {
     if (!areaMenuOpen) return;
     const onDocClick = (ev: MouseEvent) => {

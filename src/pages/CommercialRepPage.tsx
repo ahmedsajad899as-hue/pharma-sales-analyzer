@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useRef } from 'react';
+import { usePopupBack } from '../hooks/useBackHandler';
 import { useAuth } from '../context/AuthContext';
 import * as XLSX from 'xlsx';
 
@@ -226,6 +227,7 @@ export default function CommercialRepPage() {
 
   // ── Search suggestions ─────────────────────────────────────
   const [showSuggestions, setShowSuggestions] = useState(false);
+  usePopupBack(showSuggestions, () => setShowSuggestions(false));
   const [pharmNames, setPharmNames]           = useState<string[]>([]);
   const [pharmAreaMap, setPharmAreaMap]       = useState<Record<string, string>>({});
   const pharmacySuggestions = filterPharmacy.trim().length > 0

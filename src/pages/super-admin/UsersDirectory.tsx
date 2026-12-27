@@ -4,6 +4,7 @@
 // الجلب والحفظ يبقيان في UsersPage؛ هذا الملف عرض وتنقّل فقط.
 // ════════════════════════════════════════════════════════════════════════════
 import { useSuperAdmin } from '../../context/SuperAdminContext';
+import { usePopupBack } from '../../hooks/useBackHandler';
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { CSSProperties, ReactNode } from 'react';
 import { Spinner } from './OfficesPage';
@@ -59,6 +60,7 @@ const IconDown = ({ size = 13 }: { size?: number }) => <Svg size={size}><path d=
 // ── القائمة المنبثقة: موضعها يُحسب من الزر كي لا يقصّها حدّ الجدول أو أسفل الشاشة ──────
 function PopMenu({ anchor, items, onClose }: { anchor: HTMLElement; items: MenuItem[]; onClose: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
+  usePopupBack(true, onClose, ref);
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;

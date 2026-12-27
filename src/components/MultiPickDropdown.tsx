@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { usePopupBack } from '../hooks/useBackHandler';
 
 /**
  * قائمة منسدلة باختيار متعدد (بحث + مربعات اختيار). value فارغة = «الكل».
@@ -17,6 +18,7 @@ export default function MultiPickDropdown({ label, options, value, onChange, all
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const boxRef = useRef<HTMLDivElement>(null);
+  usePopupBack(open, () => setOpen(false), boxRef);
 
   useEffect(() => {
     if (!open) return;

@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { useBackHandler } from '../hooks/useBackHandler';
+import { useBackHandler, usePopupBack } from '../hooks/useBackHandler';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import PharmacyRepKindModal from '../components/PharmacyRepKindModal';
@@ -321,6 +321,7 @@ export default function ScientificRepsPage({ activeFileIds = [] }: { activeFileI
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
 
+  usePopupBack(whScopeOpen, () => setWhScopeOpen(false), whScopeRef);
   useEffect(() => {
     if (!whScopeOpen) return;
     const h = (e: MouseEvent) => { if (whScopeRef.current && !whScopeRef.current.contains(e.target as Node)) setWhScopeOpen(false); };
@@ -516,6 +517,8 @@ export default function ScientificRepsPage({ activeFileIds = [] }: { activeFileI
       .finally(() => setCiItemsLoading(false));
   }, [ciSelectedNames, token]);
 
+  usePopupBack(showCiNameSuggest, () => setShowCiNameSuggest(false), ciNameSuggestRef);
+  usePopupBack(showBlockSuggest, () => setShowBlockSuggest(false), blockSuggestRef);
   // Close the customer-info name suggestion dropdown on outside click (same
   // rationale as the blockSuggestRef effect below it).
   useEffect(() => {

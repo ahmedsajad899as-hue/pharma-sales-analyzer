@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react';
+import { usePopupBack } from '../hooks/useBackHandler';
 import type { PageId } from '../App';
 import AnalysisRenderer from '../components/AnalysisRenderer';
 import DailyCallsMap, { type VisitPoint } from '../components/DailyCallsMap';
@@ -1326,6 +1327,16 @@ export default function DashboardPage({ onNavigate, activeFileIds, onFileActivat
       .finally(() => setActiveStatsLoading(false));
   }, [activeFileIds, token]);
 
+  // رجوع الهاتف يغلق القائمة المفتوحة فقط
+  usePopupBack(clEditDocSpecialtyShow, () => setClEditDocSpecialtyShow(false));
+  usePopupBack(clEditDocPharmacyShow, () => setClEditDocPharmacyShow(false));
+  usePopupBack(clEditDocAreaShow, () => setClEditDocAreaShow(false));
+  usePopupBack(clManualSpecialtyShow, () => setClManualSpecialtyShow(false));
+  usePopupBack(clManualPharmacyShow, () => setClManualPharmacyShow(false));
+  usePopupBack(clManualAreaShow, () => setClManualAreaShow(false));
+  usePopupBack(clPharmacyAreaShowSugg, () => setClPharmacyAreaShowSugg(false));
+  usePopupBack(visitInfoPopup !== null || showItemNotesId !== null, () => { setVisitInfoPopup(null); setShowItemNotesId(null); });
+  usePopupBack(openDropdown !== null, () => setOpenDropdown(null), dropdownRef);
   // Close dropdown on outside click
   useEffect(() => {
     const handler = (e: MouseEvent) => {

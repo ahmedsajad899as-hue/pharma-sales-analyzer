@@ -1,4 +1,5 @@
 import { useState, useCallback, useEffect, useRef, useMemo, Fragment } from 'react';
+import { usePopupBack } from '../hooks/useBackHandler';
 import * as XLSX from 'xlsx-js-style';
 import { buildTargetActuals, normalizeItemName, fuzzyItemMatch } from '../utils/itemNameMatch';
 import { useAuth } from '../context/AuthContext';
@@ -1280,6 +1281,7 @@ export default function ReportsPage({ activeFileIds: activeFileIdsProp, onNaviga
   const [overallReturns, setOverallReturns] = useState<OverallReport | null>(null);
   const [overallSearch, setOverallSearch]   = useState('');
   const [overallSuggOpen, setOverallSuggOpen] = useState(false);
+  usePopupBack(overallSuggOpen, () => setOverallSuggOpen(false));
   const [overallSelectedTags, setOverallSelectedTags] = useState<{name: string; type: 'item'|'area'|'company'}[]>([]);
   const [showOverallModal, setShowOverallModal] = useState(false);
   const [modalOverallQuery, setModalOverallQuery] = useState('');;

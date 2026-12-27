@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef, Fragment } from 'react';
+import { usePopupBack } from '../hooks/useBackHandler';
 import { useAuth, isMarketerUser } from '../context/AuthContext';
 import { Icon } from '../config/icons';
 import type { IconName } from '../config/icons';
@@ -332,6 +333,10 @@ export default function DailyPlanPage() {
       setItems(Array.isArray(ij) ? ij : (ij.data ?? ij.items ?? []));
     }).catch(() => {});
   }, [token, H]);
+
+  usePopupBack(postponeAnalysisOpen, () => setPostponeAnalysisOpen(false), postponeBoxRef);
+  usePopupBack(actionsMenuFor != null, () => setActionsMenuFor(null), actionsMenuRef);
+  usePopupBack(pharmOpen && pharmSugg.length > 0, () => setPharmOpen(false), pharmBoxRef);
 
   // ── Close the postpone-reasons analysis panel on outside click ──
   useEffect(() => {

@@ -1,5 +1,5 @@
 ﻿import { useState, useRef, useMemo, useCallback, useEffect } from 'react';
-import { useBackHandler } from '../hooks/useBackHandler';
+import { useBackHandler, usePopupBack } from '../hooks/useBackHandler';
 import * as XLSX from 'xlsx';
 import { useAuth } from '../context/AuthContext';
 import { Icon } from '../config/icons';
@@ -293,6 +293,8 @@ export default function SalesDataPage() {
   // NOTE: defined later in this component, after `activeFile` is declared.
 
   // Back button: close open overlays/panels
+  usePopupBack(suggestOpen, () => setSuggestOpen(false));
+  usePopupBack(!!openFilterCol, () => setOpenFilterCol(null));
   useBackHandler([
     [showShortages,           () => setShowShortages(false)],
     [showImport,              () => { setShowImport(false); setImportErr(''); }],

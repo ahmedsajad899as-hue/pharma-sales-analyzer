@@ -1,7 +1,7 @@
 ﻿import { useState, useEffect, useCallback, useRef, Component, lazy, Suspense } from 'react';
 import type { ReactNode } from 'react';
 import { AuthProvider, useAuth, isMarketerUser, MARKETER_HIDDEN_PAGES } from './context/AuthContext';
-import { closeTopPopup } from './hooks/useBackHandler';
+import { closeTopOverlay, closeTopPopup } from './hooks/useBackHandler';
 import { getAuthUserRaw } from './lib/authStorage';
 import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import Sidebar from './components/layout/Sidebar';
@@ -511,6 +511,7 @@ function AppInner() {
 
   // Keep a ref so the popstate closure always sees the latest activePage
   const activePageRef = useRef(activePage);
+  const pageScrollRef = useRef<Partial<Record<PageId, number>>>({}); // مكان كل صفحة لحظة مغادرتها
   useEffect(() => { activePageRef.current = activePage; }, [activePage]);
 
   // Keep a ref so the popstate closure always sees the latest sidebarOpen
@@ -519,6 +520,8 @@ function AppInner() {
 
   // Sync with browser history so mobile back button navigates within the app
   useEffect(() => {
+    // المتصفح يعيد التمرير القديم مع كل رجوع فتقفز الصفحة لأعلاها عند إغلاق نافذة — نديره نحن
+    history.scrollRestoration = 'manual';
     const saved = (localStorage.getItem('lastPage') as PageId) || 'dashboard';
     // Single base entry – when popped we know user wants to exit
     history.replaceState({ page: saved }, '');
@@ -585,6 +588,13 @@ function AppInner() {
         return;
       }
 
+      // 1a. نافذة مفتوحة لم تربطها صفحتها بالرجوع
+      if (closeTopOverlay()) {
+        history.pushState({ page: activePageRef.current, appShell: true }, '');
+        clearExitState();
+        return;
+      }
+
       // 1b. If we landed on a navEntry (pushed by navigateTo), skip it silently.
       //     This happens when the user closes a drawer then presses back a second
       //     time — the navigateTo entry for the current page sits below the
@@ -602,6 +612,8 @@ function AppInner() {
         // may have been unmounted, and a bare setActivePage would show a blank page.
         setMountedPages(prev => keepMounted(prev, targetPage));
         setActivePage(targetPage);
+        const top = pageScrollRef.current[targetPage] ?? 0;
+        requestAnimationFrame(() => requestAnimationFrame(() => window.scrollTo({ top, behavior: 'instant' })));
         clearExitState();
         return;
       }
@@ -677,6 +689,7 @@ function AppInner() {
     // Only push a new history entry when moving to a different page.
     // Pushing same-page entries creates orphan entries that cause false exit triggers.
     if (page !== activePageRef.current) {
+      pageScrollRef.current[activePageRef.current] = window.scrollY;
       history.pushState({ page, navEntry: true }, '');
       sendEngagementPing('page_view', page);
     }

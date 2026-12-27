@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { usePopupBack } from '../hooks/useBackHandler';
 
 /**
  * اختيار عدة مندوبين دفعةً واحدة (Pharmacy Net): مجموعات (الكرخ/الرصافة/المحافظات…)
@@ -36,6 +37,7 @@ export default function RepMultiPicker({ groups, presets = [], selected, onChang
   };
   const closeRef = useRef(close);
   closeRef.current = close;
+  usePopupBack(open, close, boxRef);
 
   useEffect(() => {
     if (!open) return;

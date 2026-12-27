@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
+import { usePopupBack } from '../hooks/useBackHandler';
 import { useAuth } from '../context/AuthContext';
 import AnalysisRenderer from '../components/AnalysisRenderer';
 import { usePharmacyNetFiles, type UpFile } from '../hooks/usePharmacyNetFiles';
@@ -175,6 +176,7 @@ export default function ItemAnalysisPage() {
   const [itemsLoading, setItemsLoading] = useState(false);
   const [itemSearch, setItemSearch]     = useState('');
   const [searchFocused, setSearchFocused] = useState(false);
+  usePopupBack(searchFocused, () => setSearchFocused(false));
   const [selectedId, setSelectedId]     = useState<number | null>(() => {
     const s = sessionStorage.getItem('item_insight_id');
     return s ? Number(s) : null;
