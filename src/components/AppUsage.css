@@ -11,13 +11,15 @@
 .apu-muted { color: var(--c-text-secondary, #5a6a8a); font-size: 12.5px; }
 .apu-err { color: var(--c-danger, #dc2626); margin: 0; }
 .apu-list { border: 1px solid var(--c-border, #dde3ef); border-radius: 10px; overflow: hidden; background: var(--c-surface, #fff); }
-.apu-row { display: grid; grid-template-columns: minmax(150px, 1.5fr) minmax(120px, 1fr) 62px 74px minmax(130px, 1.5fr) minmax(110px, 1fr); gap: 10px; align-items: center; padding: 9px 14px; width: 100%; text-align: start; border: 0; border-bottom: 1px solid var(--c-border-light, #edf0f7); background: none; color: inherit; font-size: 13px; }
+.apu-row { display: grid; grid-template-columns: minmax(130px, 1.4fr) minmax(76px, .8fr) minmax(100px, 1fr) 54px 62px minmax(140px, 1.4fr) minmax(110px, 1.3fr) minmax(96px, 1fr); gap: 10px; align-items: center; padding: 9px 14px; width: 100%; text-align: start; border: 0; border-bottom: 1px solid var(--c-border-light, #edf0f7); background: none; color: inherit; font-size: 13px; }
 .apu-row > * { min-width: 0; overflow-wrap: anywhere; }
 .apu-row:last-child { border-bottom: 0; }
 button.apu-row:hover, button.apu-row:focus-visible { background: var(--c-accent-light, #ebf0fc); }
 .apu-head { font-size: 12px; font-weight: 700; color: var(--c-text-secondary, #5a6a8a); background: var(--c-bg, #f0f2f7); }
 .apu-row b { display: block; font-size: 13.5px; }
 .apu-row small, .apu-dt small { color: var(--c-text-secondary, #5a6a8a); font-size: 12px; }
+.apu-row small.apu-on, .apu-row .apu-wide > small[title] { display: block; }
+.apu-row small.apu-on { color: var(--c-success, #0d9f6e); }
 .apu-on { color: var(--c-success, #0d9f6e); font-weight: 700; }
 .apu-k { display: none; }
 .apu-ov { position: fixed; inset: 0; background: rgba(15, 23, 42, .45); z-index: 3000; display: flex; justify-content: center; align-items: flex-start; padding: 24px 12px; overflow-y: auto; }
@@ -35,7 +37,7 @@ button.apu-row:hover, button.apu-row:focus-visible { background: var(--c-accent-
 @media (max-width: 760px) {
   .apu-head { display: none; }
   .apu-row { grid-template-columns: 1fr 1fr; gap: 3px 10px; padding: 10px 12px; }
-  .apu-row > :nth-child(5), .apu-row > :nth-child(6) { grid-column: 1 / -1; }
+  .apu-row > .apu-wide { grid-column: 1 / -1; }
   .apu-k { display: inline; color: var(--c-text-secondary, #5a6a8a); }
   .apu-bar input { font-size: 16px; }
   .apu-ov { padding: 0; }

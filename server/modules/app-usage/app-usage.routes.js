@@ -7,7 +7,7 @@ import { Router } from 'express';
 import prisma from '../../lib/prisma.js';
 import { userFeatureOn } from '../../lib/userFeatures.js';
 import { requireMasterAdmin } from '../../middleware/superAdminMiddleware.js';
-import { buildSessions, summarizeSessions, deviceLabel, parseRange } from './app-usage.logic.js';
+import { buildSessions, summarizeSessions, deviceLabel, parseRange, provincesOf, surveyByUser } from './app-usage.logic.js';
 
 export const FEATURE_KEY = 'app_usage';
 const LOG = { userId: true, action: true, module: true, details: true, ipAddress: true, userAgent: true, deviceId: true, createdAt: true };
@@ -15,19 +15,31 @@ const OWNER = {
   id: true, username: true, displayName: true, role: true, phone: true, isActive: true, createdAt: true,
   linkedRep: { select: { repKind: true } },
   office: { select: { name: true } },
+  provinceAssignments: { select: { province: { select: { name: true } } } },
+  subProvinceAssignments: { select: { subProvince: { select: { province: { select: { name: true } } } } } },
+  areaAssignments: { select: { area: { select: { province: { select: { name: true } } } } } },
   companyAssignments: { select: { isPrimary: true, company: { select: { name: true } } } },
 };
 const nameOf = (u) => u.displayName || u.username;
 const ownerOf = (u) => ({
   id: u.id, name: nameOf(u), username: u.username, role: u.role, repKind: u.linkedRep?.repKind ?? null,
-  phone: u.phone, isActive: u.isActive, createdAt: u.createdAt, office: u.office?.name ?? null,
+  phone: u.phone, isActive: u.isActive, createdAt: u.createdAt, office: u.office?.name ?? null, provinces: provincesOf(u),
   companies: [...u.companyAssignments].sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary)).map(c => c.company.name),
 });
+
+/** ما أدخله كل مستخدم في سيرفي المندوب (سجلاته هو، لا ما أكّده من سجلات زملائه). */
+async function surveyStats(userIds, range) {
+  const q = (extra) => prisma.repFieldSurveyEntry.groupBy({
+    by: ['userId', 'kind'], where: { userId: { in: userIds }, kind: { in: ['doctor', 'pharmacy'] }, ...extra },
+    _count: { _all: true }, _max: { createdAt: true },
+  });
+  return surveyByUser(...await Promise.all([q({}), q({ createdAt: { gte: range.start, lt: range.end } })]));
+}
 
 async function overview(req, res) {
   const range = parseRange(req.query.from, req.query.to);
   const users = await prisma.user.findMany({ where: req.usageScope, select: OWNER });
-  const [logs, last] = await Promise.all([
+  const [logs, last, survey] = await Promise.all([
     prisma.activityLog.findMany({
       where: { user: { is: req.usageScope }, createdAt: { gte: range.start, lt: range.end } }, select: LOG,
     }),
@@ -36,12 +48,13 @@ async function overview(req, res) {
       by: ['userId'], _max: { createdAt: true },
       where: { user: { is: req.usageScope }, NOT: [{ action: { startsWith: 'SA ' } }, { action: 'quick_login_blocked' }] },
     }),
+    surveyStats(users.map(u => u.id), range),
   ]);
   const byUser = new Map();
   for (const r of logs) { if (!byUser.has(r.userId)) byUser.set(r.userId, []); byUser.get(r.userId).push(r); }
   const lastBy = new Map(last.map(l => [l.userId, l._max.createdAt]));
   const rows = users.map(u => ({
-    ...ownerOf(u), lastSeenAt: lastBy.get(u.id) ?? null, ...summarizeSessions(buildSessions(byUser.get(u.id) ?? [])),
+    ...ownerOf(u), lastSeenAt: lastBy.get(u.id) ?? null, survey: survey.get(u.id) ?? null, ...summarizeSessions(buildSessions(byUser.get(u.id) ?? [])),
   })).sort((a, b) => new Date(b.lastSeenAt ?? 0) - new Date(a.lastSeenAt ?? 0));
   res.json({ success: true, data: { from: range.from, to: range.to, users: rows } });
 }
@@ -56,12 +69,14 @@ async function detail(req, res) {
   if (!user) return res.status(404).json({ error: 'الحساب غير موجود' });
 
   const range = parseRange(req.query.from, req.query.to);
-  const [logs, devices] = await Promise.all([
+  const [logs, devices, survey, confirmed] = await Promise.all([
     prisma.activityLog.findMany({ where: { userId: id, createdAt: { gte: range.start, lt: range.end } }, select: LOG }),
     prisma.activityLog.groupBy({
       by: ['deviceId'], where: { userId: id, deviceId: { not: null }, action: { not: 'quick_login_blocked' } },
       _min: { createdAt: true }, _max: { createdAt: true }, orderBy: { _max: { createdAt: 'desc' } }, take: 20,
     }),
+    surveyStats([id], range),
+    prisma.repFieldSurveyConfirmation.count({ where: { userId: id, source: 'confirm' } }),
   ]);
   const ids = devices.map(d => d.deviceId);
   // نفس الجهاز بحسابات أخرى: يكشف من يستخدم أكثر من حساب
@@ -81,6 +96,7 @@ async function detail(req, res) {
     data: {
       from: range.from, to: range.to,
       owner: { ...ownerOf(user), managers: user.managersOfUser.map(m => nameOf(m.manager)) },
+      survey: survey.get(id) ?? null, confirmed,
       sessions: buildSessions(logs),
       blocked: logs.filter(r => r.action === 'quick_login_blocked')
         .map(r => ({ at: r.createdAt, device: deviceLabel(r.userAgent), ip: r.ipAddress })).sort((a, b) => b.at - a.at),

@@ -1,6 +1,6 @@
 // سجل الدخول والاستخدام — npm run test:app-usage
 import assert from 'node:assert/strict';
-import { buildSessions, summarizeSessions, parseRange, deviceLabel } from '../server/modules/app-usage/app-usage.logic.js';
+import { buildSessions, summarizeSessions, parseRange, deviceLabel, provincesOf, surveyByUser } from '../server/modules/app-usage/app-usage.logic.js';
 import { requestMeta } from '../server/lib/activityLogger.js';
 
 const row = (hm, action, o = {}) => ({ action, module: 'app', details: null, deviceId: null, userAgent: null, ipAddress: null, createdAt: new Date(`2026-12-27T${hm}:00Z`), ...o });
@@ -41,6 +41,14 @@ assert.equal(deviceLabel('Mozilla/5.0 (Linux; Android 14; SM-S918B Build/UP1A) A
 assert.equal(deviceLabel('Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36'), 'أندرويد · كروم');
 assert.equal(deviceLabel('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131 Safari/537 Edg/131'), 'كمبيوتر ويندوز · إيدج');
 assert.equal(deviceLabel(null), null);
+
+// المحافظة: التعيين الصريح يغلب المشتق من المناطق
+const area = n => ({ area: { province: n && { name: n } } });
+assert.deepEqual(provincesOf({ provinceAssignments: [{ province: { name: 'بابل' } }], areaAssignments: [area('بغداد')] }), ['بابل']);
+assert.deepEqual(provincesOf({ areaAssignments: [area('بغداد'), area('بغداد'), area(null)] }), ['بغداد']);
+const g = (userId, kind, n, d) => ({ userId, kind, _count: { _all: n }, _max: { createdAt: new Date(d) } });
+assert.deepEqual(surveyByUser([g(1, 'doctor', 5, '2026-12-01'), g(1, 'pharmacy', 3, '2026-12-05')], [g(1, 'pharmacy', 2, '2026-12-05')]).get(1),
+  { doctors: 5, pharmacies: 3, newDoctors: 0, newPharmacies: 2, lastAt: new Date('2026-12-05') });
 
 const m = requestMeta({ headers: { 'x-forwarded-for': '5.5.5.5, 10.0.0.1', 'user-agent': 'u'.repeat(999) }, body: { deviceId: { $ne: 1 } } });
 assert.deepEqual([m.ipAddress, m.userAgent.length, m.deviceId], ['5.5.5.5', 300, null]);

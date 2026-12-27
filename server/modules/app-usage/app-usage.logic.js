@@ -44,6 +44,29 @@ export function deviceLabel(ua) {
   return br ? `${os} · ${br}` : os;
 }
 
+/** محافظات الحساب: المعيَّنة له صراحةً (محافظة أو قسم منها)، وإلا فالمشتقة من مناطقه. */
+export function provincesOf(u) {
+  const names = (list) => [...new Set(list.filter(Boolean))];
+  const set = names([
+    ...(u.provinceAssignments ?? []).map(p => p.province.name),
+    ...(u.subProvinceAssignments ?? []).map(s => s.subProvince.province.name),
+  ]);
+  return set.length ? set : names((u.areaAssignments ?? []).map(a => a.area.province?.name));
+}
+
+/** صفوف groupBy(userId, kind) لسيرفي المندوب → لكل مستخدم: المجموع، وما أدخله في الفترة، وآخر إدخال. */
+export function surveyByUser(totals, inRange) {
+  const out = new Map();
+  const get = (id) => { if (!out.has(id)) out.set(id, { doctors: 0, pharmacies: 0, newDoctors: 0, newPharmacies: 0, lastAt: null }); return out.get(id); };
+  for (const r of totals) {
+    const s = get(r.userId);
+    s[r.kind === 'doctor' ? 'doctors' : 'pharmacies'] += r._count._all;
+    if (!s.lastAt || r._max.createdAt > s.lastAt) s.lastAt = r._max.createdAt;
+  }
+  for (const r of inRange) get(r.userId)[r.kind === 'doctor' ? 'newDoctors' : 'newPharmacies'] += r._count._all;
+  return out;
+}
+
 const at = (r) => new Date(r.createdAt).getTime();
 
 /** الصفوف التي لا تحمل معرّف جهاز (عمليات الحفظ، الدخول القديم) تأخذ جهاز أقرب إشارة خلال 30 دقيقة. */

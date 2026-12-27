@@ -10,9 +10,12 @@ import './AppUsage.css';
 interface PageUse { page: string; minutes: number; views: number }
 interface Owner {
   id: number; name: string; username: string; role: string; repKind: string | null; phone: string | null;
-  isActive: boolean; createdAt: string; office: string | null; companies: string[];
+  isActive: boolean; createdAt: string; office: string | null; provinces: string[]; companies: string[];
 }
+/** سيرفي المندوب: المجموع، والمُدخَل في الفترة المختارة، وآخر إدخال */
+interface Survey { doctors: number; pharmacies: number; newDoctors: number; newPharmacies: number; lastAt: string | null }
 interface UserRow extends Owner {
+  survey: Survey | null;
   lastSeenAt: string | null; sessions: number; minutes: number; ops: number; devices: number; device: string | null; pages: PageUse[];
 }
 interface Session {
@@ -22,6 +25,7 @@ interface Session {
 }
 interface Detail {
   owner: Owner & { managers: string[] };
+  survey: Survey | null; confirmed: number;
   sessions: Session[];
   blocked: { at: string; device: string | null; ip: string | null }[];
   devices: { id: string; label: string; ip: string | null; firstAt: string; lastAt: string; alsoUsedBy: { id: number; name: string }[] }[];
@@ -57,6 +61,17 @@ const time = (iso: string) => new Date(iso).toLocaleTimeString(LOC, { timeZone: 
 const date = (iso: string) => new Date(iso).toLocaleDateString(LOC, { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'numeric', year: 'numeric' });
 const dateTime = (iso: string) => new Date(iso).toLocaleString(LOC, { timeZone: TZ, day: 'numeric', month: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
 const dur = (m: number) => (m < 1 ? '< 1 د' : m < 60 ? `${m} د` : `${Math.floor(m / 60)} س${m % 60 ? ` ${m % 60} د` : ''}`);
+const count = (n: number, one: string, two: string, few: string, many: string) => (n === 1 ? one : n === 2 ? two : n <= 10 ? `${n} ${few}` : `${n} ${many}`);
+function ago(iso: string) {
+  const m = Math.floor((Date.now() - new Date(iso).getTime()) / 60_000);
+  if (m < 1) return 'الآن';
+  if (m < 60) return `قبل ${count(m, 'دقيقة', 'دقيقتين', 'دقائق', 'دقيقة')}`;
+  const h = Math.floor(m / 60);
+  if (h < 24) return `قبل ${count(h, 'ساعة', 'ساعتين', 'ساعات', 'ساعة')}`;
+  return `قبل ${count(Math.floor(h / 24), 'يوم', 'يومين', 'أيام', 'يوماً')}`;
+}
+const provinceText = (p: string[]) => (!p.length ? '—' : p.length > 3 ? `${p.length} محافظات` : p.join('، '));
+const newText = (s: Survey) => [s.newDoctors && `${s.newDoctors} طبيب`, s.newPharmacies && `${s.newPharmacies} صيدلية`].filter(Boolean).join('، ');
 const isNow = (iso: string | null) => !!iso && Date.now() - new Date(iso).getTime() < 5 * 60_000;
 
 function Seg<T extends string>({ value, options, onChange, label }: { value: T; options: readonly (readonly [T, string])[]; onChange: (v: T) => void; label: string }) {
@@ -102,7 +117,7 @@ export default function AppUsage({ base, token, extra }: { base: string; token: 
     return (rows ?? []).filter(u => {
       // الحساب المعطّل الذي لم يدخل لا يُعدّ غائباً
       if (show === 'in' ? !u.sessions : show === 'out' && (u.sessions > 0 || !u.isActive)) return false;
-      const hay = [u.name, u.username, u.phone, roleOf(u), ...u.companies].join(' ').toLowerCase();
+      const hay = [u.name, u.username, u.phone, roleOf(u), ...u.provinces, ...u.companies].join(' ').toLowerCase();
       return words.every(w => hay.includes(w));
     });
   }, [rows, show, q]);
@@ -121,23 +136,29 @@ export default function AppUsage({ base, token, extra }: { base: string; token: 
       <div className="apu-bar">
         <Seg label="العرض" value={show} onChange={setShow}
           options={[['in', `دخلوا ${rows ? entered : ''}`], ['out', `لم يدخلوا ${rows ? rows.filter(u => !u.sessions && u.isActive).length : ''}`], ['all', 'الكل']] as const} />
-        <input type="search" aria-label="بحث" placeholder="الاسم أو الهاتف أو الشركة" value={q} onChange={e => setQ(e.target.value)} />
+        <input type="search" aria-label="بحث" placeholder="الاسم أو المحافظة أو الهاتف أو الشركة" value={q} onChange={e => setQ(e.target.value)} />
       </div>
 
       {error && <p role="alert" className="apu-err">{error}</p>}
       {!rows ? !error && <p>جارٍ التحميل…</p> : (
         <div className="apu-list">
           <div className="apu-row apu-head" aria-hidden="true">
-            <span>صاحب الحساب</span><span>آخر ظهور</span><span>الجلسات</span><span>المدة</span><span>أكثر ما استخدم</span><span>الجهاز</span>
+            <span>صاحب الحساب</span><span>المحافظة</span><span>آخر ظهور</span><span>الجلسات</span><span>المدة</span><span>سيرفي المندوب</span><span>أكثر ما استخدم</span><span>الجهاز</span>
           </div>
           {list.map(u => (
             <button type="button" className="apu-row" key={u.id} onClick={() => setOpenId(u.id)}>
               <span><b>{u.name}</b><small>{roleOf(u)}{u.companies[0] ? ` · ${u.companies[0]}` : ''}{u.isActive ? '' : ' · معطّل'}</small></span>
+              <span title={u.provinces.join('، ')}>{provinceText(u.provinces)}</span>
               <span>{isNow(u.lastSeenAt) ? <span className="apu-on">متصل الآن</span> : u.lastSeenAt ? dateTime(u.lastSeenAt) : 'لم يدخل أبداً'}</span>
               <span><span className="apu-k">الجلسات: </span>{u.sessions}</span>
               <span><span className="apu-k">المدة: </span>{u.sessions ? dur(u.minutes) : '—'}</span>
-              <span>{u.pages.slice(0, 3).map(p => pageName(p.page)).join('، ') || '—'}{u.pages.length > 3 && <small> +{u.pages.length - 3}</small>}</span>
-              <span>{u.device ?? '—'}{u.devices > 1 && <small> · {u.devices} أجهزة</small>}</span>
+              <span className="apu-wide">{!u.survey ? <><span className="apu-k">سيرفي المندوب: </span>—</> : <>
+                {u.survey.doctors} طبيب · {u.survey.pharmacies} صيدلية
+                {newText(u.survey) && <small className="apu-on">في الفترة: {newText(u.survey)}</small>}
+                {u.survey.lastAt && <small title={dateTime(u.survey.lastAt)}>آخر إدخال {ago(u.survey.lastAt)}</small>}
+              </>}</span>
+              <span className="apu-wide">{u.pages.slice(0, 3).map(p => pageName(p.page)).join('، ') || '—'}{u.pages.length > 3 && <small> +{u.pages.length - 3}</small>}</span>
+              <span className="apu-wide">{u.device ?? '—'}{u.devices > 1 && <small> · {u.devices} أجهزة</small>}</span>
             </button>
           ))}
           {!list.length && <div className="apu-row" style={{ display: 'block' }}>{q ? 'لا نتائج لهذا البحث.' : show === 'in' ? 'لم يدخل أحد في هذه الفترة.' : 'لا توجد حسابات.'}</div>}
@@ -179,11 +200,23 @@ function UserDetail({ url, token, onClose, onOpen }: { url: string; token: strin
             <dl className="apu-dt">
               <div><dt>اسم الدخول</dt><dd><bdi>{o.username}</bdi></dd></div>
               <div><dt>الهاتف</dt><dd>{o.phone ? <a href={`tel:${o.phone}`}><bdi>{o.phone}</bdi></a> : 'غير مسجّل'}</dd></div>
+              <div><dt>المحافظة</dt><dd>{o.provinces.join('، ') || '—'}</dd></div>
               <div><dt>المكتب</dt><dd>{o.office ?? '—'}</dd></div>
               <div><dt>الشركات</dt><dd>{o.companies.join('، ') || '—'}</dd></div>
               <div><dt>المدير</dt><dd>{o.managers.join('، ') || '—'}</dd></div>
               <div><dt>تاريخ إنشاء الحساب</dt><dd>{dateTime(o.createdAt)}</dd></div>
             </dl>
+
+            <h3>سيرفي المندوب</h3>
+            {!d.survey && !d.confirmed ? <span className="apu-muted">لم يُدخل أي طبيب أو صيدلية.</span> : (
+              <dl className="apu-dt">
+                <div><dt>الأطباء</dt><dd>{d.survey?.doctors ?? 0}</dd></div>
+                <div><dt>الصيدليات</dt><dd>{d.survey?.pharmacies ?? 0}</dd></div>
+                <div><dt>أدخل في الفترة المختارة</dt><dd>{(d.survey && newText(d.survey)) || 'لا شيء'}</dd></div>
+                <div><dt>آخر إدخال</dt><dd>{d.survey?.lastAt ? <>{ago(d.survey.lastAt)} <small>({dateTime(d.survey.lastAt)})</small></> : '—'}</dd></div>
+                {d.confirmed > 0 && <div><dt>أسماء مسجّلة سابقاً أكّدها</dt><dd>{d.confirmed}</dd></div>}
+              </dl>
+            )}
 
             <h3>الأجهزة</h3>
             {!d.devices.length && <span className="apu-muted">لم يُسجَّل جهاز بعد. يظهر عند أول استخدام بعد 27/12/2026.</span>}
