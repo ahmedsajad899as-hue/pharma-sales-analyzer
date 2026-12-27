@@ -542,7 +542,7 @@ export default function RepFieldSurveyPage() {
   );
   // المندوب العلمي: المنطقة اختيار لا كتابة (طلب المستخدم 2026-12-21) — مناطقه المعيّنة +
   // مناطق «للسيرفي فقط» أضافها بزر «🗺️ منطقة أخرى» (لا تعيين ولا مبيعات).
-  const [myAreas, setMyAreas] = useState<{ assigned: string[]; extra: string[]; all: { name: string; province: string | null; mine: boolean }[]; provinceRep?: boolean } | null>(null);
+  const [myAreas, setMyAreas] = useState<{ assigned: string[]; extra: string[]; parents?: Record<string, string>; all: { name: string; province: string | null; mine: boolean }[]; provinceRep?: boolean } | null>(null);
   // مندوب محافظة (غير بغداد): لا «منطقة أخرى» ولا «التأكيدات» حالياً (طلب المستخدم 2026-12-23)
   const provinceRep = isRep && !!myAreas?.provinceRep;
   // خانة المنطقة اختيار لا كتابة: المندوب العلمي، وتيم ليدر المحافظات (طلب المستخدم 2026-12-23)
@@ -565,21 +565,37 @@ export default function RepFieldSurveyPage() {
       ? { ...f, areaName: repAreaList.length === 1 ? repAreaList[0] : '' }
       : f));
   }, [repAreaList, areaPickOnly]);
+  // كل رئيسية وتحتها فرعياتها، ثم المناطق المفردة، ثم «للسيرفي فقط»
+  const repAreaOptions = useMemo<PickOption[]>(() => {
+    if (!myAreas) return [];
+    const parents = myAreas.parents ?? {};
+    const byKey = new Map(myAreas.assigned.map(a => [areaKey(a), a]));
+    const kids = new Map<string, { name: string; list: string[] }>();
+    for (const a of myAreas.assigned) {
+      const p = parents[a];
+      if (!p || areaKey(p) === areaKey(a)) continue;
+      const g = kids.get(areaKey(p)) ?? { name: byKey.get(areaKey(p)) ?? p, list: [] };
+      g.list.push(a);
+      kids.set(areaKey(p), g);
+    }
+    const nested = new Set([...kids.values()].flatMap(g => g.list));
+    return [
+      ...[...kids.entries()].sort((a, b) => compareAreaNames(a[1].name, b[1].name)).flatMap(([k, g]): PickOption[] => [
+        // رئيسية ليست من مناطقه: عنوان فقط
+        byKey.has(k) ? { value: g.name, label: g.name, main: true } : { value: `heading:${k}`, label: g.name, heading: true },
+        ...g.list.sort(compareAreaNames).map(a => ({ value: a, label: a, hint: g.name, sub: true })),
+      ]),
+      ...myAreas.assigned.filter(a => !nested.has(a) && !kids.has(areaKey(a))).sort(compareAreaNames).map(a => ({ value: a, label: a })),
+      ...myAreas.extra.map(a => ({ value: a, label: `${a} 🗺️`, group: 'للسيرفي فقط' })),
+    ];
+  }, [myAreas]);
   const repAreaSelect = (value: string, onChange: (v: string) => void) => {
     const list = repAreaList ?? [];
     const has = !value || list.includes(value);
     return (
-      <div className="rfs-area-pick" style={{ display: 'flex', gap: 6 }}>
-        <select className="form-input" style={{ flex: 1 }} value={value} onChange={e => onChange(e.target.value)}>
-          <option value="">اختر المنطقة…</option>
-          {!has && <option value={value}>{value} (ليست من مناطقك)</option>}
-          {myAreas && myAreas.assigned.length > 0 && (
-            <optgroup label="مناطقي">{myAreas.assigned.map(a => <option key={a} value={a}>{a}</option>)}</optgroup>
-          )}
-          {myAreas && myAreas.extra.length > 0 && (
-            <optgroup label="للسيرفي فقط">{myAreas.extra.map(a => <option key={a} value={a}>{a} 🗺️</option>)}</optgroup>
-          )}
-        </select>
+      <div className="rfs-area-field">
+        <SearchPicker label="المنطقة" options={repAreaOptions} value={value} valueLabel={has ? value : `${value} (ليست من مناطقك)`}
+          allLabel="اختر المنطقة" placeholder="اكتب للبحث" onChange={onChange} />
         {isRep && !provinceRep && <button type="button" className="btn btn--secondary btn--sm" title="اختيار منطقة ليست معيّنة لك — للسيرفي فقط" onClick={() => setOtherAreaOpen(true)}>🗺️</button>}
       </div>
     );

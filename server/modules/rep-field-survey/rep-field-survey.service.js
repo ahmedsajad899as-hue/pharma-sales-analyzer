@@ -466,7 +466,7 @@ async function assignedSurveyAreaNames(userId) {
     .map(n => String(n ?? '').trim()).filter(n => n && n !== 'غير محدد'))];
 }
 
-/** GET /areas/mine — { assigned, extra, all: [{ name, province }] } لحقل المنطقة وزر «منطقة أخرى». */
+/** GET /areas/mine — { assigned, extra, parents: { فرعية: رئيسيتها }, all: [{ name, province }] } لحقل المنطقة وزر «منطقة أخرى». */
 export async function mySurveyAreas(user) {
   const sort = (l) => [...new Set(l)].sort((a, b) => a.localeCompare(b, 'ar'));
   const [assigned, extra, all, provinceRep] = await Promise.all([
@@ -474,7 +474,7 @@ export async function mySurveyAreas(user) {
     extraSurveyAreaNames(user.id),
     prisma.area.findMany({
       where: { needsReview: false, NOT: { name: 'غير محدد' } },
-      select: { name: true, province: { select: { name: true } } },
+      select: { name: true, province: { select: { name: true } }, parent: { select: { name: true } } },
       orderBy: { name: 'asc' },
     }),
     isProvinceSurveyRep(user.id),
@@ -488,7 +488,11 @@ export async function mySurveyAreas(user) {
     seen.add(k);
     allList.push({ name: a.name.trim(), province: a.province?.name ?? null, mine: own.has(k) });
   }
-  return { assigned: sort(assigned), extra: sort(extra.filter(n => !own.has(normalizeAreaName(n)))), all: allList, provinceRep };
+  const parentByKey = new Map();
+  for (const a of all) if (a.parent) { const k = normalizeAreaName(a.name); if (!parentByKey.has(k)) parentByKey.set(k, a.parent.name.trim()); }
+  const parents = {};
+  for (const n of assigned) { const p = parentByKey.get(normalizeAreaName(n)); if (p) parents[n] = p; }
+  return { parents, assigned: sort(assigned), extra: sort(extra.filter(n => !own.has(normalizeAreaName(n)))), all: allList, provinceRep };
 }
 
 /**
