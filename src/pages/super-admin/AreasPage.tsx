@@ -1509,7 +1509,9 @@ export default function AreasPage() {
       .sort((x, y) => Number(mainIds.has(y.a.id)) - Number(mainIds.has(x.a.id)) || compareAreaNames(x.a.name, y.a.name)),
     [areas, mainIds],
   );
-  const tree = useMemo(() => areaTreeInfo(areas), [areas]);
+  // ما طُوي تحت اسم المحافظة نفسها يُعرض مع بقية مناطقها؛ التداخل للرئيسيات الفعلية فقط (الدورة)
+  const nestParent = useCallback((a: Area) => (a.parentId && !mainIds.has(a.parentId) ? a.parentId : null), [mainIds]);
+  const tree = useMemo(() => areaTreeInfo(areas.map(a => ({ id: a.id, name: a.name, parentId: nestParent(a) }))), [areas, nestParent]);
   const areaById = useMemo(() => new Map(areas.map(a => [a.id, a])), [areas]);
   const queueById = useMemo(() => new Map(reviewQueue.map(x => [x.id, x])), [reviewQueue]);
   useEffect(() => { setFlipped(new Set()); }, [q, flag]);
@@ -1531,9 +1533,9 @@ export default function AreasPage() {
     const counts = new Map<string, number>();
     // الفرعية لا تُعدّ وحدها ما دامت مطوية داخل رئيسيتها
     const byId = new Map(matches.map(a => [a.id, a]));
-    for (const a of matches) { if (!q && !flag && a.parentId && byId.get(a.parentId)?.provinceId === a.provinceId) continue; const k = a.provinceId == null ? 'none' : String(a.provinceId); counts.set(k, (counts.get(k) ?? 0) + 1); }
+    for (const a of matches) { const pid = nestParent(a); if (!q && !flag && pid && byId.get(pid)?.provinceId === a.provinceId) continue; const k = a.provinceId == null ? 'none' : String(a.provinceId); counts.set(k, (counts.get(k) ?? 0) + 1); }
     return counts;
-  }, [matches, q, flag]);
+  }, [matches, q, flag, nestParent]);
 
   const panelSubs = useMemo(
     () => (typeof selected === 'number' ? subProvinces.filter(s => s.provinceId === selected) : [])
@@ -1550,7 +1552,8 @@ export default function AreasPage() {
     const scopeById = new Map(inScope.map(a => [a.id, a]));
     for (const a of inScope) {
       const sid = effectiveSubId(a, subById);
-      const parent = !q && !flag && a.parentId ? scopeById.get(a.parentId) : undefined;
+      const pid = nestParent(a);
+      const parent = !q && !flag && pid ? scopeById.get(pid) : undefined;
       if (parent && effectiveSubId(parent, subById) === sid) continue;
       const k = sid == null ? 'direct' : String(sid);
       counts.set(k, (counts.get(k) ?? 0) + 1);
@@ -1584,9 +1587,9 @@ export default function AreasPage() {
         : inScope.filter(a => effectiveSubId(a, subById) === subTab);
       if (rows.length > 0) out.push({ key: 'one', title: null, areas: rows });
     }
-    return { sections: out, subCounts: counts, visibleIds: out.flatMap(s => s.areas.map(a => a.id)), selectedTotal: q || flag ? inScope.length : inScope.filter(a => !(a.parentId && scopeById.has(a.parentId))).length };
+    return { sections: out, subCounts: counts, visibleIds: out.flatMap(s => s.areas.map(a => a.id)), selectedTotal: q || flag ? inScope.length : inScope.filter(a => !scopeById.has(nestParent(a) ?? -1)).length };
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
-  }, [matches, selected, subTab, panelSubs, provincesSorted, subById, flag, queueById, q]);
+  }, [matches, selected, subTab, panelSubs, provincesSorted, subById, flag, queueById, q, nestParent]);
 
   // الفرعية تظهر داخل رئيسيتها فقط؛ وإن غابت رئيسيتها عن العرض (بحث/فلتر) تظهر وحدها.
   const visibleSet = useMemo(() => new Set(visibleIds), [visibleIds]);
@@ -1669,14 +1672,14 @@ export default function AreasPage() {
     const item = flag === 'review' ? queueById.get(a.id) : undefined;
     const sub = effectiveSubId(a, subById);
     return (
-      <AreaRow key={a.id} a={a} checked={checked.has(a.id)} under={tree.parentName(a)} origin={origins[a.id]} busy={anyBusy} suggestions={item?.suggestions}
+      <AreaRow key={a.id} a={a} checked={checked.has(a.id)} under={nestParent(a) ? tree.parentName(a) : null} origin={origins[a.id]} busy={anyBusy} suggestions={item?.suggestions}
         provinceVal={a.provinceId == null ? '__none' : sub != null ? `${a.provinceId}:${sub}` : String(a.provinceId)} options={provinceOptions}
         onActivate={activateChip} onToggle={toggleChecked} onDragStart={chipDragStart} onDragEnd={chipDragEnd}
         onProvince={val => { const t = parseTarget(val); moveAreas([a.id], t.provinceId, t.subProvinceId); }}
         onLink={item && (s => linkReviewItem(a.id, s.id, a.name, s.name))} onConfirm={item && (() => confirmReviewItem(a.id, a.name))} />
     );
   };
-  const isCard = (a: Area) => !(a.parentId && visibleSet.has(a.parentId));
+  const isCard = (a: Area) => !visibleSet.has(nestParent(a) ?? -1);
   const countOf = (rows: Area[]) => (narrowed ? rows.length : rows.filter(isCard).length);
   const salesOf = (a: Area, kids: Area[]) => (salesById ? [a, ...kids].reduce((n, x) => n + (salesById[x.id] ?? 0), 0) : null);
   const shownCount = countOf(sections.flatMap(s => s.areas));
@@ -1684,7 +1687,7 @@ export default function AreasPage() {
   // غير المؤكدة في المحافظة المفتوحة — مخفية عن القائمة، ورابطها في رأسها
   const waiting = narrowed || selected === 'all' ? 0 : areas.filter(a => a.needsReview && (selected === 'none' ? a.provinceId == null : a.provinceId === selected)).length;
   const renderChip = (a: Area, kids: Area[], open: boolean, nested: boolean) => (
-    <AreaChip key={a.id} a={a} label={flag ? a.name : labels.get(a.id) ?? a.name} sales={salesOf(a, kids)} main={mainIds.has(a.id)} checked={checked.has(a.id)} flash={flashId === a.id} under={nested ? null : tree.parentName(a)}
+    <AreaChip key={a.id} a={a} label={flag ? a.name : labels.get(a.id) ?? a.name} sales={salesOf(a, kids)} main={mainIds.has(a.id)} checked={checked.has(a.id)} flash={flashId === a.id} under={nested || !nestParent(a) ? null : tree.parentName(a)}
       kids={kids.length} showOwner={flag === 'legacy'} open={open}
       onActivate={activateChip} onToggle={toggleChecked} onExpand={expandChip} onDragStart={chipDragStart} onDragEnd={chipDragEnd} />
   );
@@ -1850,7 +1853,7 @@ export default function AreasPage() {
             </div>
           )}
 
-          {sections.filter(sec => asList || sec.areas.some(a => !(a.parentId && visibleSet.has(a.parentId)))).map(sec => (
+          {sections.filter(sec => asList || sec.areas.some(isCard)).map(sec => (
             <div key={sec.key} className="ar-group">
               {sec.title && (
                 <div className="ar-sec">
