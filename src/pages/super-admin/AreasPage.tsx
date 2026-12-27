@@ -176,7 +176,6 @@ const CSS = `
 .ar-title small { margin-inline-start: 6px; font-size: 12px; font-weight: 500; color: #64748b; }
 .ar-chip { min-width: 0; background: #fff; border: 1px solid #e2e8f0; border-radius: 8px; transition: border-color .12s, background .12s; }
 .ar-chip:hover { border-color: #a5b4fc; }
-.ar-chip.is-open { grid-column: 1 / -1; border-color: #c7d2fe; }
 .ar-chip-row { display: flex; align-items: center; gap: 4px; min-height: 38px; padding-inline-end: 6px; border-radius: 8px; }
 .ar-chip-row[draggable="true"] { cursor: grab; }
 .ar-chip-row.is-checked { background: #eef2ff; }
@@ -197,13 +196,8 @@ const CSS = `
 .ar-chip-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .ar-chip-n { flex-shrink: 0; font-size: 11.5px; font-weight: 500; color: #64748b; font-variant-numeric: tabular-nums; }
 .ar-chip-row.is-main .ar-chip-name { font-weight: 800; }
-.ar-more { flex-shrink: 0; display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border: none; border-radius: 6px; background: #f1f5f9; color: #475569; font-size: 11.5px; font-weight: 700; cursor: pointer; }
-.ar-more:hover { background: #e0e7ff; color: #3730a3; }
 .ar-caret { flex-shrink: 0; transition: transform .15s; }
-.is-open > .ar-chip-row .ar-caret, .ar-fold.is-open > .ar-fold-head .ar-caret { transform: rotate(180deg); }
-.ar-kidlist { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 2px 8px; padding: 6px 8px 8px; border-top: 1px solid #eef1f6; background: #f8fafc; border-radius: 0 0 8px 8px; }
-.ar-kidlist .ar-chip-row, .ar-kidlist .ar-chip-main { min-height: 32px; }
-.ar-kidlist .ar-chip-main { font-size: 12.5px; font-weight: 500; }
+.ar-fold.is-open > .ar-fold-head .ar-caret { transform: rotate(180deg); }
 
 .ar-lines { border: 1px solid #e2e8f0; border-radius: 10px; background: #fff; overflow: hidden; }
 .ar-line { display: grid; grid-template-columns: 18px minmax(130px, 1.1fr) minmax(110px, 1fr) auto; align-items: center; gap: 10px; min-height: 44px; padding: 5px 12px; }
@@ -310,7 +304,7 @@ const CSS = `
   .ar-tile { flex-shrink: 0; }
   .ar-tile-wide { grid-column: auto; }
   .ar-rail-hint { display: none; }
-  .ar-chips, .ar-kidlist { grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); }
+  .ar-chips { grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); }
   .ar-line, .ar-line.is-review { grid-template-columns: 18px minmax(0, 1fr); padding: 9px 12px; }
   .ar-line > :nth-child(n+3) { grid-column: 2; justify-content: flex-start; }
 }
@@ -428,14 +422,13 @@ const Caret = () => (
 
 // ── اسم منطقة: الضغط يفتح تفاصيلها، والسهم (للرئيسية) يعرض ما داخلها ─────────
 interface AreaChipProps {
-  a: Area; label: string; mergeRole: 'from' | 'to' | null; sales: number | null; main: boolean; checked: boolean; flash: boolean; under: string | null; kids: number; showOwner: boolean; open: boolean;
+  a: Area; label: string; mergeRole: 'from' | 'to' | null; sales: number | null; main: boolean; checked: boolean; flash: boolean; showOwner: boolean;
   onActivate: (id: number) => void;
   onToggle: (id: number) => void;
-  onExpand: (id: number) => void;
   onDragStart: (e: DragEvent, id: number) => void;
   onDragEnd: () => void;
 }
-const AreaChip = memo(function AreaChip({ a, label, mergeRole, sales, main, checked, flash, under, kids, showOwner, open, onActivate, onToggle, onExpand, onDragStart, onDragEnd }: AreaChipProps) {
+const AreaChip = memo(function AreaChip({ a, label, mergeRole, sales, main, checked, flash, showOwner, onActivate, onToggle, onDragStart, onDragEnd }: AreaChipProps) {
   return (
     <div className={`ar-chip-row${main ? ' is-main' : ''}${checked ? ' is-checked' : ''}${flash ? ' is-flash' : ''}${mergeRole ? ` is-merge-${mergeRole}` : ''}`} data-area-id={a.id}
       draggable onDragStart={e => onDragStart(e, a.id)} onDragEnd={onDragEnd}>
@@ -445,15 +438,9 @@ const AreaChip = memo(function AreaChip({ a, label, mergeRole, sales, main, chec
           {sales != null && <span className="ar-chip-n" title={`${sales.toLocaleString('en-US')} سطر مبيعات`}>{sales.toLocaleString('en-US')}</span>}
         </span>
         {a.needsReview && <span className="ar-under">بانتظار المراجعة</span>}
-        {under && <span className="ar-under">داخل {under}</span>}
         {showOwner && a.userId != null && <span className="ar-under">{a.user?.username ?? `#${a.userId}`}</span>}
       </button>
       <button className={`ar-check${checked ? ' is-on' : ''}`} aria-pressed={checked} aria-label={`تحديد ${a.name}`} title="تحديد" onClick={() => onToggle(a.id)}>{checked ? '✓' : ''}</button>
-      {kids > 0 && (
-        <button className="ar-more" aria-expanded={open} aria-label={`المناطق داخل ${a.name}`} title={`${kids} منطقة داخل ${a.name}`} onClick={() => onExpand(a.id)}>
-          +{kids}<Caret />
-        </button>
-      )}
     </div>
   );
 });
@@ -1010,7 +997,6 @@ export default function AreasPage() {
   const [mergeLogOpen, setMergeLogOpen] = useState(false);
   const [toolsOpen, setToolsOpen]     = useState(false);
   // رئيسيات عكس المستخدمُ حالتها الافتراضية (مطوية، أو مفتوحة إن طابق البحثُ ما داخلها)
-  const [flipped, setFlipped]         = useState<Set<number>>(new Set());
 
   const checkedRef = useRef(checked);
   checkedRef.current = checked;
@@ -1508,7 +1494,6 @@ export default function AreasPage() {
     setTimeout(() => setDragCount(ids.length), 0);
   }, []);
   const chipDragEnd = useCallback(() => { setDragCount(0); setDropKey(null); dragIds.current = []; }, []);
-  const expandChip = useCallback((id: number) => setFlipped(prev => { const n = new Set(prev); if (!n.delete(id)) n.add(id); return n; }), []);
   const closeDrawer = useCallback(() => setInspectId(null), []);
   const closeReview = useCallback(() => setReviewOpen(false), []);
 
@@ -1559,12 +1544,9 @@ export default function AreasPage() {
       .sort((x, y) => Number(mainIds.has(y.a.id)) - Number(mainIds.has(x.a.id)) || compareAreaNames(x.a.name, y.a.name)),
     [areas, mainIds],
   );
-  // ما طُوي تحت اسم المحافظة نفسها يُعرض مع بقية مناطقها؛ التداخل للرئيسيات الفعلية فقط (الدورة)
-  const nestParent = useCallback((a: Area) => (a.parentId && !mainIds.has(a.parentId) ? a.parentId : null), [mainIds]);
-  const tree = useMemo(() => areaTreeInfo(areas.map(a => ({ id: a.id, name: a.name, parentId: nestParent(a) }))), [areas, nestParent]);
+  const tree = useMemo(() => areaTreeInfo(areas), [areas]);
   const areaById = useMemo(() => new Map(areas.map(a => [a.id, a])), [areas]);
   const queueById = useMemo(() => new Map(reviewQueue.map(x => [x.id, x])), [reviewQueue]);
-  useEffect(() => { setFlipped(new Set()); }, [q, flag]);
   const conflictCount = useMemo(() => areas.filter(a => a.provinceConflict).length, [areas]);
   const legacyCount = useMemo(() => areas.filter(a => a.userId != null).length, [areas]);
 
@@ -1581,11 +1563,9 @@ export default function AreasPage() {
 
   const tileCounts = useMemo(() => {
     const counts = new Map<string, number>();
-    // الفرعية لا تُعدّ وحدها ما دامت مطوية داخل رئيسيتها
-    const byId = new Map(matches.map(a => [a.id, a]));
-    for (const a of matches) { const pid = nestParent(a); if (!q && !flag && pid && byId.get(pid)?.provinceId === a.provinceId) continue; const k = a.provinceId == null ? 'none' : String(a.provinceId); counts.set(k, (counts.get(k) ?? 0) + 1); }
+    for (const a of matches) { const k = a.provinceId == null ? 'none' : String(a.provinceId); counts.set(k, (counts.get(k) ?? 0) + 1); }
     return counts;
-  }, [matches, q, flag, nestParent]);
+  }, [matches]);
 
   const panelSubs = useMemo(
     () => (typeof selected === 'number' ? subProvinces.filter(s => s.provinceId === selected) : [])
@@ -1599,12 +1579,8 @@ export default function AreasPage() {
       : matches.filter(a => a.provinceId === selected);
 
     const counts = new Map<string, number>();
-    const scopeById = new Map(inScope.map(a => [a.id, a]));
     for (const a of inScope) {
       const sid = effectiveSubId(a, subById);
-      const pid = nestParent(a);
-      const parent = !q && !flag && pid ? scopeById.get(pid) : undefined;
-      if (parent && effectiveSubId(parent, subById) === sid) continue;
       const k = sid == null ? 'direct' : String(sid);
       counts.set(k, (counts.get(k) ?? 0) + 1);
     }
@@ -1637,12 +1613,9 @@ export default function AreasPage() {
         : inScope.filter(a => effectiveSubId(a, subById) === subTab);
       if (rows.length > 0) out.push({ key: 'one', title: null, areas: rows });
     }
-    return { sections: out, subCounts: counts, visibleIds: out.flatMap(s => s.areas.map(a => a.id)), selectedTotal: q || flag ? inScope.length : inScope.filter(a => !scopeById.has(nestParent(a) ?? -1)).length };
+    return { sections: out, subCounts: counts, visibleIds: out.flatMap(s => s.areas.map(a => a.id)), selectedTotal: inScope.length };
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
-  }, [matches, selected, subTab, panelSubs, provincesSorted, subById, flag, queueById, q, nestParent]);
-
-  // الفرعية تظهر داخل رئيسيتها فقط؛ وإن غابت رئيسيتها عن العرض (بحث/فلتر) تظهر وحدها.
-  const visibleSet = useMemo(() => new Set(visibleIds), [visibleIds]);
+  }, [matches, selected, subTab, panelSubs, provincesSorted, subById, flag, queueById]);
 
   const exactExists = useMemo(() => !!q && sortedAreas.some(r => r.key === q), [sortedAreas, q]);
 
@@ -1722,17 +1695,14 @@ export default function AreasPage() {
     const item = flag === 'review' ? queueById.get(a.id) : undefined;
     const sub = effectiveSubId(a, subById);
     return (
-      <AreaRow key={a.id} a={a} checked={checked.has(a.id)} under={nestParent(a) ? tree.parentName(a) : null} origin={origins[a.id]} busy={anyBusy} suggestions={item?.suggestions}
+      <AreaRow key={a.id} a={a} checked={checked.has(a.id)} under={a.parentId && !mainIds.has(a.parentId) ? tree.parentName(a) : null} origin={origins[a.id]} busy={anyBusy} suggestions={item?.suggestions}
         provinceVal={a.provinceId == null ? '__none' : sub != null ? `${a.provinceId}:${sub}` : String(a.provinceId)} options={provinceOptions}
         onActivate={activateChip} onToggle={toggleChecked} onDragStart={chipDragStart} onDragEnd={chipDragEnd}
         onProvince={val => { const t = parseTarget(val); moveAreas([a.id], t.provinceId, t.subProvinceId); }}
         onLink={item && (s => linkReviewItem(a.id, s.id, a.name, s.name))} onConfirm={item && (() => confirmReviewItem(a.id, a.name))} />
     );
   };
-  const isCard = (a: Area) => !visibleSet.has(nestParent(a) ?? -1);
-  const countOf = (rows: Area[]) => (narrowed ? rows.length : rows.filter(isCard).length);
-  const salesOf = (a: Area, kids: Area[]) => (salesById ? [a, ...kids].reduce((n, x) => n + (salesById[x.id] ?? 0), 0) : null);
-  const shownCount = countOf(sections.flatMap(s => s.areas));
+  const shownCount = sections.reduce((n, s) => n + s.areas.length, 0);
   const shownSales = salesById ? visibleIds.reduce((n, id) => n + (salesById[id] ?? 0), 0) : 0;
   // غير المؤكدة في المحافظة المفتوحة — مخفية عن القائمة، ورابطها في رأسها
   const waiting = narrowed || selected === 'all' ? 0 : areas.filter(a => a.needsReview && (selected === 'none' ? a.provinceId == null : a.provinceId === selected)).length;
@@ -1750,22 +1720,14 @@ export default function AreasPage() {
     const from = merge?.from != null ? areaById.get(merge.from) : null, to = merge?.to != null ? areaById.get(merge.to) : null;
     if (from && to && await mergeInto(from.id, to.id, from.name, to.name, false)) { setMerge({ from: null, to: null }); setFlashId(to.id); }
   };
-  const renderChip = (a: Area, kids: Area[], open: boolean, nested: boolean) => (
-    <AreaChip key={a.id} a={a} mergeRole={merge?.from === a.id ? 'from' : merge?.to === a.id ? 'to' : null} label={flag ? a.name : labels.get(a.id) ?? a.name} sales={salesOf(a, kids)} main={mainIds.has(a.id)} checked={checked.has(a.id)} flash={flashId === a.id} under={nested || !nestParent(a) ? null : tree.parentName(a)}
-      kids={kids.length} showOwner={flag === 'legacy'} open={open}
-      onActivate={activateChip} onToggle={toggleChecked} onExpand={expandChip} onDragStart={chipDragStart} onDragEnd={chipDragEnd} />
+  // كل المناطق بمستوى واحد (طلب 2026-12-27): التبعية (parentId) تظهر في تفاصيل المنطقة فقط
+  const renderArea = (a: Area) => (
+    <div key={a.id} className="ar-chip">
+      <AreaChip a={a} mergeRole={merge?.from === a.id ? 'from' : merge?.to === a.id ? 'to' : null} label={flag ? a.name : labels.get(a.id) ?? a.name} sales={salesById ? salesById[a.id] ?? 0 : null}
+        main={mainIds.has(a.id)} checked={checked.has(a.id)} flash={flashId === a.id} showOwner={flag === 'legacy'}
+        onActivate={activateChip} onToggle={toggleChecked} onDragStart={chipDragStart} onDragEnd={chipDragEnd} />
+    </div>
   );
-  const renderArea = (a: Area) => {
-    if (!isCard(a)) return null;
-    const kids = tree.kidIds(a.id).map(id => areaById.get(id)!).filter(k => narrowed || !k.needsReview).sort((x, y) => compareAreaNames(x.name, y.name));
-    const open = kids.length > 0 && (narrowed && kids.some(k => visibleSet.has(k.id))) !== flipped.has(a.id);
-    return (
-      <div key={a.id} className={`ar-chip${open ? ' is-open' : ''}`}>
-        {renderChip(a, kids, open, false)}
-        {open && <div className="ar-kidlist">{kids.map(k => renderChip(k, [], false, true))}</div>}
-      </div>
-    );
-  };
   const freshIds = flag === 'review' ? sections.find(s => s.key === 'fresh')?.areas.map(a => a.id) ?? [] : [];
 
   return (
@@ -1920,12 +1882,12 @@ export default function AreasPage() {
             </div>
           )}
 
-          {sections.filter(sec => asList || sec.areas.some(isCard)).map(sec => (
+          {sections.map(sec => (
             <div key={sec.key} className="ar-group">
               {sec.title && (
                 <div className="ar-sec">
                   {sec.onOpen ? <button onClick={sec.onOpen}>{sec.title}</button> : <span>{sec.title}</span>}
-                  <small>{countOf(sec.areas)}</small>
+                  <small>{sec.areas.length}</small>
                   <i />
                   {sec.key === 'fresh' && freshIds.length > 1 && <button className="ar-link" disabled={anyBusy} onClick={() => confirmManyReview(freshIds)}>تأكيد الكل</button>}
                 </div>
