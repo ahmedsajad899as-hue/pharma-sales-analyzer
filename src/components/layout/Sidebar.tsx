@@ -4,7 +4,7 @@ import type { PageId } from '../../App';
 import { useAuth, isMarketerUser, MARKETER_HIDDEN_PAGES } from '../../context/AuthContext';
 import type { SavedAccount } from '../../context/AuthContext';
 import { useLanguage } from '../../context/LanguageContext';
-import { NAV_ITEMS, FEATURE_PAGE_MAP, COMM_REP_ORDER } from '../../config/featureConfig';
+import { NAV_ITEMS, FEATURE_PAGE_MAP, COMM_REP_ORDER, NOTIFICATION_BELL_ON } from '../../config/featureConfig';
 import { Icon, NAV_ICON_BY_ID } from '../../config/icons';
 import type { IconName } from '../../config/icons';
 import NotificationBell from '../NotificationBell';
@@ -253,7 +253,7 @@ export default function Sidebar({ activePage, onNavigate, isOpen, onToggle, acti
                 }}
               ><Icon name="transfer" size={15} /></button>
             )}
-            <button
+            {onAIToggle && <button
               onClick={onAIToggle}
               title={showAI ? 'إخفاء المساعد الذكي' : 'إظهار المساعد الذكي'}
               style={{
@@ -263,7 +263,7 @@ export default function Sidebar({ activePage, onNavigate, isOpen, onToggle, acti
                 color: showAI ? '#a8c4f4' : '#8fa0be',
                 cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center',
               }}
-            ><Icon name="aiBot" size={16} /></button>
+            ><Icon name="aiBot" size={16} /></button>}
             <LangToggleBtn />
             {!REP_ANALYSIS_ROLES.has(role) && (
               <button
@@ -330,7 +330,7 @@ export default function Sidebar({ activePage, onNavigate, isOpen, onToggle, acti
           <button className="mobile-menu-btn" onClick={doRefresh} title="تحديث التطبيق" aria-label="تحديث التطبيق" style={{ marginRight: 0, minHeight: 34, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
             <span className={refreshing ? 'app-refresh-spin' : undefined} style={{ display: 'flex' }}><Icon name="refresh" size={16} /></span>
           </button>
-          <NotificationBell compact />
+          {NOTIFICATION_BELL_ON && <NotificationBell compact />}
           <button className="mobile-menu-btn" onClick={() => setMobileMenuOpen(true)} title="menu" style={{ marginRight: 0, fontSize: 16 }}>
             ☰
           </button>
@@ -405,8 +405,8 @@ export default function Sidebar({ activePage, onNavigate, isOpen, onToggle, acti
                   }}
                 ><Icon name="transfer" size={14} /> تبديل الحساب</button>
               )}
-              <button
-                onClick={() => { onAIToggle?.(); setMobileMenuOpen(false); }}
+              {onAIToggle && <button
+                onClick={() => { onAIToggle(); setMobileMenuOpen(false); }}
                 style={{
                   background: showAI ? 'rgba(26,86,219,0.15)' : 'rgba(255,255,255,0.07)',
                   border: `1px solid ${showAI ? 'rgba(26,86,219,0.35)' : 'rgba(255,255,255,0.12)'}`,
@@ -417,7 +417,7 @@ export default function Sidebar({ activePage, onNavigate, isOpen, onToggle, acti
                 }}
               >
                 <Icon name="aiBot" size={15} /> {showAI ? 'إخفاء المساعد الذكي' : 'إظهار المساعد الذكي'}
-              </button>
+              </button>}
               <button
                 onClick={() => { toggleLang(); setMobileMenuOpen(false); }}
                 style={{
@@ -535,7 +535,7 @@ export default function Sidebar({ activePage, onNavigate, isOpen, onToggle, acti
                   </div>
                   <div style={{ fontSize: 12, color: 'var(--c-accent)' }}>{ROLE_LABELS[user?.role ?? ''] ?? user?.role}</div>
                 </div>
-                <NotificationBell />
+                {NOTIFICATION_BELL_ON && <NotificationBell />}
               </div>
             </div>
 

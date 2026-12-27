@@ -11,7 +11,7 @@ import SalesFolderWatcher from './components/SalesFolderWatcher';
 import type { FolderUploadResult } from './lib/salesFolder';
 import { Icon } from './config/icons';
 import { getPageHeader, getPageHeaderIcon } from './config/pageHeaders';
-import { NAV_ITEMS, FEATURE_PAGE_MAP } from './config/featureConfig';
+import { AI_ASSISTANT_ON, NAV_ITEMS, FEATURE_PAGE_MAP } from './config/featureConfig';
 import { sendEngagementPing, pingAppOpenIfNewDay } from './lib/engagementPing';
 import { useEngagementHeartbeat } from './hooks/useEngagementHeartbeat';
 import { useTimeOfDay } from './lib/timeTheme';
@@ -803,7 +803,7 @@ function AppInner() {
         onToggle={() => setSidebarOpen(!sidebarOpen)}
         activeFileIds={activeFileIds}
         showAI={showAI}
-        onAIToggle={() => setShowAI(v => { const n = !v; localStorage.setItem('showAIAssistant', String(n)); return n; })}
+        onAIToggle={!AI_ASSISTANT_ON ? undefined : () => setShowAI(v => { const n = !v; localStorage.setItem('showAIAssistant', String(n)); return n; })}
       />
       {sidebarOpen && <div className="sidebar-tablet-backdrop" onClick={() => setSidebarOpen(false)} />}
       <main className={`app-main ${sidebarOpen ? 'sidebar-open' : 'sidebar-closed'}`}
@@ -841,7 +841,7 @@ function AppInner() {
           );
         })}
       </main>
-      {hasFeature('ai_assistant') && showAI && (
+      {AI_ASSISTANT_ON && hasFeature('ai_assistant') && showAI && (
         <Suspense fallback={null}>
           <AIAssistant activePage={activePage} navigateTo={navigateTo} />
         </Suspense>

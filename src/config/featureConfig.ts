@@ -290,6 +290,12 @@ export const PAGE_CHILDREN: Record<string, FeatureNode[]> = {
   ],
 };
 
+// المساعد الذكي الصوتي (الزر العائم + زر إخفائه/إظهاره في القائمة) مطفأ عند الكل حالياً
+// بطلب المستخدم 2026-12-27. true يعيده كما كان، حسب ميزة ai_assistant لكل حساب.
+export const AI_ASSISTANT_ON: boolean = false;
+// جرس الإشعارات أعلى التطبيق مخفي عند الكل حالياً (طلب المستخدم 2026-12-27)؛ الإشعارات ما زالت تُحفظ.
+export const NOTIFICATION_BELL_ON: boolean = false;
+
 // ميزات عامة غير مرتبطة بصفحة واحدة محددة (زر عائم، زر في تذييل الشريط الجانبي...)
 export const STANDALONE_FEATURES: FeatureNode[] = [
   { key: 'ai_assistant',    label: 'مساعد الذكاء الاصطناعي',        icon: '🤖', desc: 'الزر العائم للأوامر الصوتية والنصية الذكية — متاح في كل الصفحات' },
