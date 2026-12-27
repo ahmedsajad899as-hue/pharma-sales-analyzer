@@ -33,6 +33,8 @@ const SOURCE_LABEL = {
   'warehouse-gap-template': 'إكسل اللكوديشن', 'manual-invoice': 'فاتورة يدوية',
 };
 
+const EXCEL_SOURCE = SOURCE_LABEL['warehouse-gap-template'];
+
 /** رقم فاتورة حقيقي مطبَّع، أو '' للرقم التركيبي/الفارغ. */
 function realInvoice(v) {
   const s = String(v ?? '').trim();
@@ -385,6 +387,10 @@ export async function checkManualDuplicates({ rows, target = {}, userId, receive
  * «العناية الطبية» ومرة كما كُتب «العناية المتميزة» — فلم ينبّه شيء). اختلاف اسم المذخر
  * لا يُسقط الاشتباه هنا (يخفّضه لـ«ربما») لأن الاسم نفسه قد يُكتب بأكثر من شكل.
  * تنبيه فقط على الطرفين (row.selfDup) — لا يُحذف شيء.
+ *
+ * صفّان من إكسل اللكوديشن برقمي قائمة مختلفين = طلبيتان مختلفتان دائماً (قرار صاحب المشروع
+ * 2026-12-27: ملفات المسوقين) ولو تطابق كل شيء آخر؛ تاريخ الملف قد يكون تاريخ الرفع فتتقارب
+ * القوائم كلها. لا يشمل الصورة أو البوت: رقمهما قد يُقرأ خطأً أو يكون من ترقيم آخر.
  */
 export function flagConditionSelfDups(sheets) {
   const byId = new Map();
@@ -396,7 +402,8 @@ export function flagConditionSelfDups(sheets) {
   const prep = [...byId.values()].map(copies => {
     const r = copies[0];
     return { r, copies, itemId: r.itemId ?? null, itemKey: normalizeItemKey(String(r.item ?? '')), qty: Math.abs(Number(r.quantity) || 0),
-      pharm: pharmKey(r.pharmacy), wh: whKey(r.warehouse), day: dayOf(r.date || null) };
+      pharm: pharmKey(r.pharmacy), wh: whKey(r.warehouse), day: dayOf(r.date || null),
+      excelInv: r.source === EXCEL_SOURCE ? realInvoice(r.invoice) : '' };
   }).filter(x => x.pharm);
   // مجموعات بالكمية والصيدلية أولاً (تقليل المقارنات)
   const groups = new Map();
@@ -423,6 +430,7 @@ export function flagConditionSelfDups(sheets) {
       const sameItem = (a.itemId && b.itemId && a.itemId === b.itemId)
         || (a.itemKey && a.itemKey === b.itemKey) || (a.itemKey && b.itemKey && areSimilar(a.itemKey, b.itemKey));
       if (!sameItem) continue;
+      if (a.excelInv && b.excelInv && a.excelInv !== b.excelInv) continue;
       if (isKept(a.r.dupKeep, 'self', b.r.id) || isKept(b.r.dupKeep, 'self', a.r.id)) continue;
       const gap = a.day != null && b.day != null ? Math.abs(b.day - a.day) / DAY : null;
       if (gap != null && gap > 3) continue;

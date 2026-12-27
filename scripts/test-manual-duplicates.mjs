@@ -236,5 +236,14 @@ check('له نظيرة باقية في اللكوديشن ⇒ محسوب بها'
   check('السجل ← الأصل، والأحدث يفوز', String([m.size, m.get(7).chat, m.get(7).messageId]), '1,y,Z');
 }
 
+// ── رقم القائمة المختلف في إكسل المسوقين = طلبيتان (صيدلية المنزل 2026-12-27) ──
+{
+  const flagged = (a, b) => flagConditionSelfDups([{ rows: [mk({ id: 901, source: 'إكسل اللكوديشن', ...a }), mk({ id: 902, source: 'إكسل اللكوديشن', ...b })] }]);
+  check('إكسل برقمين مختلفين ⇒ ليست مكررة', flagged({ invoice: '5341818' }, { invoice: '5300560' }), 0);
+  check('إكسل بنفس الرقم ⇒ مكررة', flagged({ invoice: '5341818' }, { invoice: '5341818' }), 1);
+  check('إكسل وأحدهما بلا رقم ⇒ مشتبه بها', flagged({ invoice: '5341818' }, { invoice: '' }), 1);
+  check('إكسل مقابل فاتورة مصوّرة برقم مختلف ⇒ مشتبه بها', flagged({ invoice: '5341818' }, { invoice: '99', source: 'فاتورة يدوية' }), 1);
+}
+
 if (fail) { console.error(`\n${fail} اختبار فشل`); process.exit(1); }
 console.log('\nكل الاختبارات نجحت');
