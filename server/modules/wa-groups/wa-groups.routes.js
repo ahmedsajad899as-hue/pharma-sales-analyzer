@@ -57,7 +57,7 @@ internalRouter.post('/inbound', checkSecret, async (req, res) => {
     const link = m.pollVote ? null : await listenLinkFor(m.jid);
     if (link) await handleListenGroupMessage(m, link);
     // تعديل رسالة في كروب مذخر لا يُقرأ ردّاً ثانياً («تم 12» معدّلة لا تُسجَّل مرتين)
-    else if (!m.editOf) await handleGroupInbound(m);
+    else if (!m.editOf && !m.revokeOf) await handleGroupInbound(m);
   } catch (e) {
     console.error('[wa-groups] فشل معالجة رسالة الكروب:', e);
   }

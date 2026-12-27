@@ -19,7 +19,7 @@ import { fileURLToPath } from 'url';
 import prisma from '../../lib/prisma.js';
 import { normalizeWaId } from '../../lib/waId.js';
 import { handleIncomingOrderMessage } from '../orders/bot-order-flow.js';
-import { countPendingOrders, MAX_PENDING_SILENT_PER_USER, findPendingByMessage } from '../orders/orders.service.js';
+import { countPendingOrders, MAX_PENDING_SILENT_PER_USER, findPendingByMessage, dropSupersededPending } from '../orders/orders.service.js';
 import { retryable, shouldDeferForFullQueue, QUEUE_FULL_CODE } from './listen-retry.js';
 import { effectiveImageMode } from '../orders/order-extract.js';
 import { senderAliasFor } from './sender-names.js';
@@ -170,6 +170,53 @@ function markQueued(msgId) {
 }
 const wasQueued = (msgId) => Boolean(msgId && loadQueued()[msgId]);
 
+// ─── رسائل حذفها المندوب «للجميع» ────────────────────────────────────────────
+// (طلب 2026-12-27: زمزم، كربلاء) الطلبية غير المؤكدة تُحذف كأنها لم تكن؛ المؤكدة لا تُمسّ.
+// على القرص: الحذف قد يسبق قراءة الرسالة (صورة تنتظر الإعادة)، أو يصل والمراجِع يحفظها الآن
+// (open) فيُعاد مع المؤقّت: إن فشل الحفظ حُذفت، وإن نجح فلم تعد معلَّقة أصلاً.
+const REVOKED_FILE = path.join(INBOX_DIR, '..', 'wa-group-revoked.json');
+let revokedIds = null; // { msgId: { at, jid, open } }
+function loadRevoked() {
+  if (revokedIds) return revokedIds;
+  try { revokedIds = JSON.parse(fs.readFileSync(REVOKED_FILE, 'utf8')) || {}; } catch { revokedIds = {}; }
+  return revokedIds;
+}
+function saveRevoked() {
+  const ids = loadRevoked();
+  for (const [k, v] of Object.entries(ids)) if (Date.now() - v.at > QUEUED_TTL_MS) delete ids[k];
+  try {
+    fs.mkdirSync(path.dirname(REVOKED_FILE), { recursive: true });
+    fs.writeFileSync(REVOKED_FILE, JSON.stringify(ids));
+  } catch (e) { console.error('[wa-groups] حفظ سجلّ الرسائل المحذوفة:', e?.message); }
+}
+const wasRevoked = (msgId) => Boolean(msgId && loadRevoked()[msgId]);
+
+/** يحذف طلبيات الرسالة غير المؤكدة (كل أجزائها عند المدراء). */
+async function dropRevoked(jid, msgId, name = null) {
+  const list = await findPendingByMessage(jid, msgId);
+  const n = await dropSupersededPending(list);
+  if (n) console.log(`[orders] المندوب حذف رسالته في ${name || jid}: أُلغيت ${n} طلبية غير مؤكدة (${list.map(p => `#${p.id}`).join('، ')})`);
+  const entry = loadRevoked()[msgId];
+  const open = n < list.length;
+  if (entry && entry.open !== open) { entry.open = open; saveRevoked(); }
+}
+
+async function handleRevoked(m, link) {
+  loadRevoked()[m.revokeOf] = { at: Date.now(), jid: link.jid, open: true };
+  saveRevoked();
+  // قراءة فشلت وتنتظر الإعادة (أو تعديلها) لا تعود طلبيةً لاحقاً
+  for (const { key, entry } of readJournal()) {
+    if (entry.m?.jid === link.jid && (entry.m.editOf || entry.m.msgId) === m.revokeOf) await journalDone(key);
+  }
+  await dropRevoked(link.jid, m.revokeOf, link.name);
+}
+
+export async function sweepRevoked() {
+  for (const [id, v] of Object.entries(loadRevoked())) {
+    if (v.open) await dropRevoked(v.jid, id).catch(e => console.error('[wa-groups] طلبية رسالة محذوفة:', e?.message));
+  }
+}
+
 // ─── العدّادات (تشخيص فقط — فشلها لا يمسّ المعالجة) ─────────────────────────
 
 const bumpCounters = (jid, data) =>
@@ -182,6 +229,8 @@ async function processMessage(m, link) {
   const outcome = { failed: null };
   const user = await prisma.user.findUnique({ where: { id: link.userId } });
   if (!user?.isActive) return outcome;
+  const sourceId = m.editOf || m.msgId;
+  if (wasRevoked(sourceId)) return outcome; // حذفها المندوب قبل أن تُقرأ
   // تعديل رسالة صارت طلبية ولم تعد معلَّقة (حُفظت أو أُلغيت) ⇒ لا قراءة ثانية
   if (m.editOf && wasQueued(m.editOf) && !(await findPendingByMessage(link.jid, m.editOf)).length) return outcome;
   // والرسالة الأصلية نفسها إن أُعيد تسليمها بعد حفظ طلبيتها أو إلغائها: كانت تعود طلبية ثانية
@@ -228,6 +277,8 @@ async function processMessage(m, link) {
     quoted: m.quotedId || m.quotedText ? { id: m.quotedId || null, text: m.quotedText || null } : null,
     editOf: m.editOf || null,
   });
+  // حُذفت أثناء قراءتها (مؤقّت الإعادة لا يمرّ بـinFlight)
+  if (wasRevoked(sourceId)) await dropRevoked(link.jid, sourceId, link.name);
   return outcome;
 }
 
@@ -260,9 +311,9 @@ async function runEntry(key, entry, link) {
 // وإلا لا يجد طلبية يستبدلها فتدخل الطابور طلبيتان لرسالة واحدة.
 const inFlight = new Map(); // معرّف الرسالة الأصلية ← آخر معالجة لها
 
-/** @param {{ jid, msgId, editOf, sender, senderName, text, imageBase64 }} m */
+/** @param {{ jid, msgId, editOf, revokeOf, sender, senderName, text, imageBase64 }} m */
 export async function handleListenGroupMessage(m, link) {
-  const id = m.editOf || m.msgId;
+  const id = m.revokeOf || m.editOf || m.msgId;
   if (!id) return processListenMessage(m, link);
   const run = (inFlight.get(id) || Promise.resolve()).catch(() => {}).then(() => processListenMessage(m, link));
   inFlight.set(id, run);
@@ -270,6 +321,7 @@ export async function handleListenGroupMessage(m, link) {
 }
 
 async function processListenMessage(m, link) {
+  if (m.revokeOf) return handleRevoked(m, link);
   const sKey = senderKey(m.sender);
   // اسم سمّاه المراجِع يدوياً (مندوب بمعرّف بلا رقم) يتقدّم على جهات الاتصال وpushName
   const alias = await senderAliasFor(sKey).catch(() => null);
@@ -325,6 +377,7 @@ export async function retryFailedListenMessages() {
  * إعادة الفاشلة.
  */
 export async function resumeListenInbox() {
+  setInterval(() => { sweepRevoked().catch(e => console.error('[wa-groups] مؤقّت المحذوفة:', e?.message)); }, RETRY_TICK_MS).unref();
   setInterval(() => { retryFailedListenMessages().catch(e => console.error('[wa-groups] مؤقّت الإعادة:', e?.message)); }, RETRY_TICK_MS).unref();
   let n = 0;
   for (const { key, entry } of readJournal()) {

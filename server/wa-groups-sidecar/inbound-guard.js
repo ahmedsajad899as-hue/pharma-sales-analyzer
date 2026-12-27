@@ -36,6 +36,13 @@ export function shouldHandleUpsert(type, msg, now = Date.now()) {
   return at !== null && now - at <= MAX_OFFLINE_AGE_MS;
 }
 
+/** «حذف للجميع»: معرّف الرسالة المحذوفة من بروتوكول REVOKE (النوع 0، وقد يُحذف الصفر من الترميز)، أو null. */
+export function revokedIdOf(m) {
+  const pm = m?.protocolMessage;
+  if (!pm?.key?.id || pm.editedMessage) return null;
+  return pm.type === 0 || pm.type === 'REVOKE' || pm.type === undefined || pm.type === null ? pm.key.id : null;
+}
+
 /** سجلّ على القرص بمعرّفات الرسائل التي مُرّرت للتطبيق — يبقى بعد إعادة تشغيل الخدمة. */
 export function createSeenStore(file, { ttlMs = SEEN_TTL_MS, now = () => Date.now() } = {}) {
   let ids = {};

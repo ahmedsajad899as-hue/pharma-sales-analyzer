@@ -8,7 +8,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import {
-  shouldHandleUpsert, messageTimeMs, createSeenStore, forwardWithRetry, MAX_OFFLINE_AGE_MS,
+  shouldHandleUpsert, messageTimeMs, createSeenStore, forwardWithRetry, MAX_OFFLINE_AGE_MS, revokedIdOf,
 } from '../server/wa-groups-sidecar/inbound-guard.js';
 import { createSecretStore, decryptEdit, editKey } from '../server/wa-groups-sidecar/edit-crypto.js';
 import crypto from 'crypto';
@@ -33,6 +33,13 @@ check('رسالة انقطاع بلا طابع وقت لا تُقرأ', shouldHa
 check('نوع غير معروف لا يُقرأ', shouldHandleUpsert('other', at(1000), NOW), false);
 check('الطابع بصيغة Long', messageTimeMs({ messageTimestamp: { toNumber: () => 1700 } }), 1_700_000);
 check('الطابع بصيغة كائن low', messageTimeMs({ messageTimestamp: { low: 1700, high: 0 } }), 1_700_000);
+
+// ── 1ب) «حذف للجميع» يُميَّز عن التعديل وباقي البروتوكولات ───────────────────
+check('حذف للجميع', revokedIdOf({ protocolMessage: { key: { id: 'X1' }, type: 0 } }), 'X1');
+check('حذف بلا نوع (الصفر محذوف من الترميز)', revokedIdOf({ protocolMessage: { key: { id: 'X1' } } }), 'X1');
+check('التعديل ليس حذفاً', revokedIdOf({ protocolMessage: { key: { id: 'X1' }, type: 14, editedMessage: {} } }), null);
+check('بروتوكول آخر ليس حذفاً', revokedIdOf({ protocolMessage: { key: { id: 'X1' }, type: 3 } }), null);
+check('رسالة عادية', revokedIdOf({ conversation: 'طلبية' }), null);
 
 // ── 2) سجلّ المعالَج: لا قراءة مرتين، ويبقى بعد إعادة التشغيل ──────────────
 {

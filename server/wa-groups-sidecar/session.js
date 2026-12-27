@@ -11,7 +11,7 @@ import pino from 'pino';
 import makeWASocket, {
   useMultiFileAuthState, DisconnectReason, Browsers, downloadMediaMessage, decryptPollVote, jidNormalizedUser, fetchLatestWaWebVersion, proto,
 } from '@whiskeysockets/baileys';
-import { shouldHandleUpsert, createSeenStore } from './inbound-guard.js';
+import { shouldHandleUpsert, createSeenStore, revokedIdOf } from './inbound-guard.js';
 import { createSecretStore, decryptEdit, SECRET_ENC_MESSAGE_EDIT } from './edit-crypto.js';
 
 const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
@@ -306,6 +306,12 @@ export function createSession({ number, authDir, isKnown, ensureKnown, refreshKn
     sock.ev.on('messages.update', async (updates) => {
       for (const { key, update } of updates || []) {
         try {
+          // حذف للجميع: يصل هنا أيضاً (REVOKE = 1) بمعرّف الرسالة المحذوفة
+          if (update?.messageStubType === 1 && update.message === null && key?.remoteJid?.endsWith('@g.us')) {
+            await ensureKnown();
+            await onRevoke(key, key.id);
+            continue;
+          }
           const em = update?.message?.editedMessage?.message;
           if (!em || !key?.remoteJid?.endsWith('@g.us')) continue;
           await ensureKnown();
@@ -357,6 +363,9 @@ export function createSession({ number, authDir, isKnown, ensureKnown, refreshKn
   async function onMessage(msg, type = 'notify') {
     const jid = msg.key?.remoteJid;
     if (!jid?.endsWith('@g.us')) return;
+    // قبل فلتر المرسل: مشرف الكروب (وقد يكون رقمنا) يحذف رسالة المندوب أيضاً
+    const revoked = revokedIdOf(unwrap(msg.message));
+    if (revoked) { await onRevoke(msg.key, revoked); return; }
     remember(msg);
     if (msg.key.fromMe || isOwnSender(msg.key) || !isKnown(jid)) return;
 
@@ -407,6 +416,22 @@ export function createSession({ number, authDir, isKnown, ensureKnown, refreshKn
     } finally {
       // لم تصل التطبيق ⇒ لا تُعلَّم معالَجة، فإعادة التسليم تبقى ممكنة
       if (!delivered && msgId) seen.delete(msgId);
+    }
+  }
+
+  /** المندوب حذف رسالته «للجميع»: التطبيق يحذف طلبيتها إن لم تُؤكَّد بعد. */
+  async function onRevoke(key, originalId) {
+    const jid = key?.remoteJid;
+    if (!jid?.endsWith('@g.us') || !isKnown(jid)) return;
+    const seenKey = `revoke_${originalId}`;
+    if (seen.has(seenKey) || seenElsewhere(seenKey)) return;
+    seen.add(seenKey);
+    let delivered = false;
+    try {
+      delivered = await forward({ jid, msgId: seenKey, revokeOf: originalId, sender: key.participantAlt || key.participant || null });
+      console.log(TAG + ' رسالة حُذفت للجميع:', originalId);
+    } finally {
+      if (!delivered) seen.delete(seenKey);
     }
   }
 
