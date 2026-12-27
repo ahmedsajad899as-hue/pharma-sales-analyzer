@@ -48,7 +48,7 @@ function mutateSavedAccounts(fn: (list: SavedAccount[]) => SavedAccount[]): Save
 interface AuthContextType {
   user: AuthUser | null;
   token: string | null;
-  login: (username: string, password: string) => Promise<void>;
+  login: (username: string, password: string, phone?: string) => Promise<void>;
   /** يبدأ جلسة من توكن جاهز (الدخول السريع للمندوب — LoginPage/QuickRepLogin) */
   startSession: (token: string, user: AuthUser) => void;
   logout: () => void;
@@ -169,14 +169,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       [{ token: tok, user: u }, ...list.filter(a => a.user.id !== u.id)]));
   };
 
-  const login = async (username: string, password: string) => {
+  const login = async (username: string, password: string, phone = '') => {
     const res  = await fetch('/api/auth/login', {
       method:  'POST',
       headers: { 'Content-Type': 'application/json' },
-      body:    JSON.stringify({ username, password }),
+      body:    JSON.stringify({ username, password, phone }),
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'فشل تسجيل الدخول');
+    if (!res.ok) throw Object.assign(new Error(data.error || 'فشل تسجيل الدخول'), { needPhone: !!data.needPhone });
     setActiveSession(data.token, JSON.stringify(data.user));
     setToken(data.token);
     setUser(data.user);

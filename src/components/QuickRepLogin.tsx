@@ -2,6 +2,7 @@
 // الخادم (server/modules/auth/quickLogin.js) يحجز الحساب لهذا الجهاز 24 ساعة بعد الدخول.
 import { useEffect, useRef, useState } from 'react';
 import { useAuth, AuthUser } from '../context/AuthContext';
+import PhoneField, { phoneOk } from './PhoneField';
 
 interface RepHit {
   id: number; name: string; kind: string; office: string | null;
@@ -29,10 +30,6 @@ const chip = (bg: string, fg: string): React.CSSProperties => ({
   display: 'inline-block', background: bg, color: fg, borderRadius: 999, padding: '3px 10px',
   fontSize: 12, fontWeight: 700, margin: '2px 3px',
 });
-
-/** نفس فحص الخادم (normalizeMobile): موبايل عراقي بأي كتابة. */
-const latin = (v: string) => v.replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660)).replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x6f0));
-const phoneOk = (v: string) => /^7\d{9}$/.test(latin(v).replace(/\D/g, '').replace(/^(00)?964/, '').replace(/^0/, ''));
 
 export default function QuickRepLogin({ onBack }: { onBack: () => void }) {
   const { startSession } = useAuth();
@@ -162,20 +159,13 @@ export default function QuickRepLogin({ onBack }: { onBack: () => void }) {
         )}
 
         {picked.needPhone && !picked.locked && (
-          <div className="form-group" style={{ marginTop: 12 }}>
-            <label className="form-label" htmlFor="quick-phone">رقم الهاتف <span style={{ color: '#dc2626' }}>* إجباري</span></label>
-            <input id="quick-phone" className="form-input" type="tel" inputMode="tel" autoComplete="tel" dir="ltr" maxLength={20} value={phone}
-              onChange={e => setPhone(latin(e.target.value).replace(/[^\d+\s-]/g, ''))} placeholder="07xxxxxxxxx" style={{ textAlign: 'center', fontSize: 17 }} />
-            {phone.replace(/\D/g, '').length >= 11 && !phoneOk(phone)
-              ? <div style={{ fontSize: 12, color: '#dc2626', marginTop: 4 }}>الرقم غير صحيح — اكتبه هكذا: 07xxxxxxxxx</div>
-              : <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>يُحفظ في بيانات حسابك، ولن يُطلب مرة أخرى.</div>}
-          </div>
+          <PhoneField value={phone} onChange={setPhone} />
         )}
 
         {picked.needPassword && (
           <div className="form-group" style={{ marginTop: 12 }}>
             <label className="form-label" htmlFor="quick-password">كلمة المرور</label>
-            <input id="quick-password" className="form-input" type="password" autoComplete="current-password" autoFocus value={password}
+            <input id="quick-password" className="form-input" type="text" dir="ltr" autoCapitalize="none" autoCorrect="off" spellCheck={false} style={{ textAlign: 'right' }} autoComplete="current-password" autoFocus value={password}
               onChange={e => setPassword(e.target.value)}
               onKeyDown={e => { if (e.key === 'Enter' && password && !busy && (!picked.needPhone || phoneOk(phone))) doLogin(); }} />
           </div>
@@ -184,7 +174,7 @@ export default function QuickRepLogin({ onBack }: { onBack: () => void }) {
         {picked.hasPin && !picked.locked && (
           <div className="form-group" style={{ marginTop: 12 }}>
             <label className="form-label">رمزك السري</label>
-            <input className="form-input" type="password" inputMode="numeric" maxLength={6} autoFocus value={pin}
+            <input className="form-input" type="text" autoComplete="off" inputMode="numeric" maxLength={6} autoFocus value={pin}
               onChange={e => setPin(e.target.value.replace(/\D/g, ''))}
               onKeyDown={e => { if (e.key === 'Enter' && !busy && (!picked.needPhone || phoneOk(phone))) doLogin(); }}
               style={{ textAlign: 'center', letterSpacing: 8, fontSize: 20 }} />

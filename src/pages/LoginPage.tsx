@@ -2,6 +2,7 @@ import { useState, useEffect, FormEvent } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import OrdineLogo from '../components/OrdineLogo';
+import PhoneField, { phoneOk } from '../components/PhoneField';
 import QuickRepLogin from '../components/QuickRepLogin';
 
 export default function LoginPage() {
@@ -9,7 +10,8 @@ export default function LoginPage() {
   const { t, toggleLang, lang } = useLanguage();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
-  const [showPwd,  setShowPwd]  = useState(false);
+  const [phone, setPhone]       = useState('');
+  const [needPhone, setNeedPhone] = useState(false); // الحساب بلا رقم هاتف محفوظ
   const [error, setError]       = useState('');
   const [loading, setLoading]   = useState(false);
   const [quick, setQuick]       = useState(false);
@@ -28,8 +30,10 @@ export default function LoginPage() {
     setLoading(true);
     setError('');
     try {
-      await login(username.trim(), password);
+      await login(username.trim(), password, needPhone ? phone : '');
     } catch (err: any) {
+      // أول طلب للرقم ليس خطأً: يظهر الحقل فقط
+      if (err.needPhone && !needPhone) { setNeedPhone(true); return; }
       setError(err.message || t.login.errorFailed);
     } finally {
       setLoading(false);
@@ -79,7 +83,7 @@ export default function LoginPage() {
               className="form-input"
               type="text"
               value={username}
-              onChange={e => setUsername(e.target.value)}
+              onChange={e => { setUsername(e.target.value); setNeedPhone(false); setPhone(''); }}
               placeholder={t.login.usernamePlaceholder}
               autoFocus
               autoComplete="username"
@@ -88,28 +92,24 @@ export default function LoginPage() {
 
           <div className="form-group">
             <label className="form-label">{t.login.password}</label>
-            <div style={{ position: 'relative' }}>
-              <input
-                className="form-input"
-                type={showPwd ? 'text' : 'password'}
-                value={password}
-                onChange={e => setPassword(e.target.value)}
-                placeholder={t.login.passwordPlaceholder}
-                autoComplete="current-password"
-                style={{ paddingLeft: 44 }}
-              />
-              <button type="button" onClick={() => setShowPwd(v => !v)}
-                style={{ position: 'absolute', left: 12, top: '50%', transform: 'translateY(-50%)', background: 'none', border: 'none', cursor: 'pointer', fontSize: 18, lineHeight: 1, color: '#94a3b8', padding: 0 }}>
-                {showPwd ? '🙈' : '👁️'}
-              </button>
-            </div>
+            <input
+              className="form-input"
+              type="text" dir="ltr" autoCapitalize="none" autoCorrect="off" spellCheck={false}
+              value={password}
+              onChange={e => setPassword(e.target.value)}
+              placeholder={t.login.passwordPlaceholder}
+              autoComplete="current-password"
+              style={{ textAlign: 'right' }}
+            />
           </div>
+
+          {needPhone && <PhoneField value={phone} onChange={setPhone} autoFocus />}
 
           <button
             type="submit"
             className="btn btn--primary"
             style={{ width: '100%', marginTop: 8, justifyContent: 'center' }}
-            disabled={loading}
+            disabled={loading || (needPhone && !phoneOk(phone))}
           >
             {loading ? t.login.loading : t.login.submit}
           </button>

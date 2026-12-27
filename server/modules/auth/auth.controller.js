@@ -2,6 +2,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import prisma from '../../lib/prisma.js';
 import { logActivity } from '../../lib/activityLogger.js';
+import { hasPhone, normalizeMobile, invalidateQuickLoginCache } from './quickLogin.js';
 
 const JWT_SECRET  = process.env.JWT_SECRET  || 'pharma-sales-secret-key-2026';
 const JWT_EXPIRES = process.env.JWT_EXPIRES || '365d';
@@ -22,6 +23,21 @@ export async function login(req, res) {
     const valid = await bcrypt.compare(password, user.passwordHash);
     if (!valid) {
       return res.status(401).json({ error: 'اسم المستخدم أو كلمة المرور غير صحيحة.' });
+    }
+
+    // رقم الهاتف إجباري لمن لا رقم محفوظ له — بعد التحقق من كلمة المرور
+    if (!hasPhone(user.phone)) {
+      const phone = normalizeMobile(req.body.phone);
+      if (!phone) {
+        return res.status(400).json({
+          needPhone: true,
+          error: req.body.phone ? 'رقم الهاتف غير صحيح — اكتبه هكذا: 07xxxxxxxxx'
+            // صفحة دخول مفتوحة من قبل التحديث لا تعرف الحقل
+            : req.body.phone === undefined ? 'رقم الهاتف مطلوب للدخول. حدّث الصفحة ليظهر حقل الهاتف.' : 'أدخل رقم هاتفك للدخول.',
+        });
+      }
+      await prisma.user.update({ where: { id: user.id }, data: { phone } });
+      invalidateQuickLoginCache();
     }
 
     const token = jwt.sign(

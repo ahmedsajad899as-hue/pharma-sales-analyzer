@@ -23,7 +23,7 @@ const ROLE_LABELS = {
   office_employee: 'موظف مكتب', commercial_supervisor: 'مشرف تجاري', commercial_team_leader: 'تيم ليدر تجاري',
   manager: 'مدير', admin: 'مدير النظام',
 };
-// رقم الهاتف إجباري للدخول باختيار الاسم: من لا رقم محفوظ له يكتبه مرة واحدة فيُحفظ في User.phone.
+// رقم الهاتف إجباري للدخول (باختيار الاسم، وبكلمة المرور في auth.controller.js): من لا رقم محفوظ له يكتبه مرة واحدة فيُحفظ في User.phone.
 const phoneDigits = (v) => String(v ?? '')
   .replace(/[٠-٩]/g, d => d.charCodeAt(0) - 0x660).replace(/[۰-۹]/g, d => d.charCodeAt(0) - 0x6f0)
   .replace(/\D/g, '');
@@ -33,7 +33,7 @@ export function normalizeMobile(v) {
   return /^7\d{9}$/.test(local) ? `0${local}` : null;
 }
 /** الرقم المحفوظ سابقاً (قد يكون غير عراقي) يكفي إن كان كاملاً — لا نستبدله. */
-const hasPhone = (v) => phoneDigits(v).length >= 10;
+export const hasPhone = (v) => phoneDigits(v).length >= 10;
 
 export const LOCK_MS = 24 * 60 * 60 * 1000;
 
