@@ -1,5 +1,6 @@
 // الدخول باختيار الاسم (كل المستخدمين؛ الإدارة تكتب كلمة المرور بعد اختيار الاسم): يكتب اسمه ← يختاره من الاقتراحات ← يتأكد من المحافظة والشركة ← يدخل.
 // الخادم (server/modules/auth/quickLogin.js) يحجز الحساب لهذا الجهاز 24 ساعة بعد الدخول.
+import { deviceId } from '../lib/deviceId';
 import { useEffect, useRef, useState } from 'react';
 import { useAuth, AuthUser } from '../context/AuthContext';
 import { authFetch } from '../lib/authFetch';
@@ -10,16 +11,6 @@ interface RepHit {
   id: number; name: string; kind: string; office: string | null;
   provinces: string[]; companies: string[];
   needPassword?: boolean; needPhone?: boolean; hasPin: boolean; locked: boolean; lockedUntil: string | null; mine: boolean;
-}
-
-const DEVICE_KEY = 'quick_login_device';
-function deviceId(): string {
-  let id = localStorage.getItem(DEVICE_KEY);
-  if (!id) {
-    id = (crypto as any).randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
-    localStorage.setItem(DEVICE_KEY, id!);
-  }
-  return id!;
 }
 
 const fmtUntil = (iso: string | null) => {

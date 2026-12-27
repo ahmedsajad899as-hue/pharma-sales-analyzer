@@ -217,7 +217,7 @@ export async function impersonateUser(req, res) {
     if (!user.isActive)  return res.status(403).json({ error: 'المستخدم غير نشط' });
 
     const token = jwt.sign(
-      { id: user.id, username: user.username, role: user.role },
+      { id: user.id, username: user.username, role: user.role, imp: true },
       USER_JWT_SECRET,
       { expiresIn: '3h' }
     );

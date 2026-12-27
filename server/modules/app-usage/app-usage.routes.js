@@ -1,0 +1,130 @@
+// ════════════════════════════════════════════════════════════════════════════
+// «سجل الدخول والاستخدام» — من دخل، متى، ماذا استخدم، ومن صاحب الحساب.
+//   /api/sa/app-usage : الماستر أدمن، كل الحسابات.
+//   /api/app-usage    : موظف مكتب فُعّلت له ميزة app_usage (اشتراك)، حسابات مكتبه فقط.
+// ════════════════════════════════════════════════════════════════════════════
+import { Router } from 'express';
+import prisma from '../../lib/prisma.js';
+import { userFeatureOn } from '../../lib/userFeatures.js';
+import { requireMasterAdmin } from '../../middleware/superAdminMiddleware.js';
+import { buildSessions, summarizeSessions, deviceLabel, parseRange } from './app-usage.logic.js';
+
+export const FEATURE_KEY = 'app_usage';
+const LOG = { userId: true, action: true, module: true, details: true, ipAddress: true, userAgent: true, deviceId: true, createdAt: true };
+const OWNER = {
+  id: true, username: true, displayName: true, role: true, phone: true, isActive: true, createdAt: true,
+  linkedRep: { select: { repKind: true } },
+  office: { select: { name: true } },
+  companyAssignments: { select: { isPrimary: true, company: { select: { name: true } } } },
+};
+const nameOf = (u) => u.displayName || u.username;
+const ownerOf = (u) => ({
+  id: u.id, name: nameOf(u), username: u.username, role: u.role, repKind: u.linkedRep?.repKind ?? null,
+  phone: u.phone, isActive: u.isActive, createdAt: u.createdAt, office: u.office?.name ?? null,
+  companies: [...u.companyAssignments].sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary)).map(c => c.company.name),
+});
+
+async function overview(req, res) {
+  const range = parseRange(req.query.from, req.query.to);
+  const users = await prisma.user.findMany({ where: req.usageScope, select: OWNER });
+  const [logs, last] = await Promise.all([
+    prisma.activityLog.findMany({
+      where: { user: { is: req.usageScope }, createdAt: { gte: range.start, lt: range.end } }, select: LOG,
+    }),
+    // آخر ظهور على الإطلاق، بلا قيد الفترة — لنعرف منذ متى لم يدخل الغائب
+    prisma.activityLog.groupBy({
+      by: ['userId'], _max: { createdAt: true },
+      where: { user: { is: req.usageScope }, NOT: [{ action: { startsWith: 'SA ' } }, { action: 'quick_login_blocked' }] },
+    }),
+  ]);
+  const byUser = new Map();
+  for (const r of logs) { if (!byUser.has(r.userId)) byUser.set(r.userId, []); byUser.get(r.userId).push(r); }
+  const lastBy = new Map(last.map(l => [l.userId, l._max.createdAt]));
+  const rows = users.map(u => ({
+    ...ownerOf(u), lastSeenAt: lastBy.get(u.id) ?? null, ...summarizeSessions(buildSessions(byUser.get(u.id) ?? [])),
+  })).sort((a, b) => new Date(b.lastSeenAt ?? 0) - new Date(a.lastSeenAt ?? 0));
+  res.json({ success: true, data: { from: range.from, to: range.to, users: rows } });
+}
+
+async function detail(req, res) {
+  const id = parseInt(req.params.userId, 10);
+  if (!Number.isInteger(id)) return res.status(400).json({ error: 'حساب غير صالح' });
+  const user = await prisma.user.findFirst({
+    where: { AND: [{ id }, req.usageScope] },
+    select: { ...OWNER, managersOfUser: { select: { manager: { select: { displayName: true, username: true } } } } },
+  });
+  if (!user) return res.status(404).json({ error: 'الحساب غير موجود' });
+
+  const range = parseRange(req.query.from, req.query.to);
+  const [logs, devices] = await Promise.all([
+    prisma.activityLog.findMany({ where: { userId: id, createdAt: { gte: range.start, lt: range.end } }, select: LOG }),
+    prisma.activityLog.groupBy({
+      by: ['deviceId'], where: { userId: id, deviceId: { not: null }, action: { not: 'quick_login_blocked' } },
+      _min: { createdAt: true }, _max: { createdAt: true }, orderBy: { _max: { createdAt: 'desc' } }, take: 20,
+    }),
+  ]);
+  const ids = devices.map(d => d.deviceId);
+  // نفس الجهاز بحسابات أخرى: يكشف من يستخدم أكثر من حساب
+  const [shared, agents] = ids.length ? await Promise.all([
+    prisma.activityLog.findMany({
+      where: { deviceId: { in: ids }, userId: { not: id }, action: { not: 'quick_login_blocked' }, user: { is: req.usageScope } },
+      distinct: ['deviceId', 'userId'], select: { deviceId: true, user: { select: { id: true, displayName: true, username: true } } },
+    }),
+    prisma.activityLog.findMany({
+      where: { deviceId: { in: ids }, userId: id, userAgent: { not: null } },
+      distinct: ['deviceId'], orderBy: { createdAt: 'desc' }, select: { deviceId: true, userAgent: true, ipAddress: true },
+    }),
+  ]) : [[], []];
+
+  res.json({
+    success: true,
+    data: {
+      from: range.from, to: range.to,
+      owner: { ...ownerOf(user), managers: user.managersOfUser.map(m => nameOf(m.manager)) },
+      sessions: buildSessions(logs),
+      blocked: logs.filter(r => r.action === 'quick_login_blocked')
+        .map(r => ({ at: r.createdAt, device: deviceLabel(r.userAgent), ip: r.ipAddress })).sort((a, b) => b.at - a.at),
+      devices: devices.map(d => {
+        const a = agents.find(x => x.deviceId === d.deviceId);
+        return {
+          id: d.deviceId, label: deviceLabel(a?.userAgent) ?? 'جهاز غير معروف', ip: a?.ipAddress ?? null,
+          firstAt: d._min.createdAt, lastAt: d._max.createdAt,
+          alsoUsedBy: shared.filter(s => s.deviceId === d.deviceId).map(s => ({ id: s.user.id, name: nameOf(s.user) })),
+        };
+      }),
+    },
+  });
+}
+
+const safe = (fn) => async (req, res) => {
+  try { await fn(req, res); } catch (e) {
+    console.error('[app-usage]', e);
+    res.status(500).json({ error: 'تعذّر جلب سجل الاستخدام' });
+  }
+};
+
+function build(gate) {
+  const r = Router();
+  r.use(gate);
+  r.get('/', safe(overview));
+  r.get('/:userId', safe(detail));
+  return r;
+}
+
+export const appUsageSaRoutes = build((req, res, next) => requireMasterAdmin(req, res, () => { req.usageScope = {}; next(); }));
+
+export const appUsageRoutes = build(async (req, res, next) => {
+  try {
+    const u = req.user?.id ? await prisma.user.findUnique({
+      where: { id: req.user.id }, select: { isActive: true, role: true, officeId: true, permissions: true },
+    }) : null;
+    if (!u?.isActive || u.role !== 'office_employee' || !u.officeId || !userFeatureOn(u, FEATURE_KEY, { optIn: true })) {
+      return res.status(403).json({ error: 'صفحة «سجل الدخول» غير مفعّلة لحسابك.' });
+    }
+    req.usageScope = { officeId: u.officeId };
+    next();
+  } catch (e) {
+    console.error('[app-usage]', e);
+    res.status(500).json({ error: 'تعذّر جلب سجل الاستخدام' });
+  }
+});

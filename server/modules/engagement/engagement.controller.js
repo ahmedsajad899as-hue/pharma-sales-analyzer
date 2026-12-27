@@ -1,4 +1,5 @@
 import prisma from '../../lib/prisma.js';
+import { requestMeta } from '../../lib/activityLogger.js';
 
 const PING_TYPES = new Set(['app_open', 'page_view', 'heartbeat', 'search', 'calculate']);
 // سقف دفاعي على الخادم لثواني كل نبضة (كل نبضة تمثّل دقيقة كاملة = 60 من
@@ -35,7 +36,7 @@ export async function pingActivity(req, res) {
   // يمنع تشخيص مشكلة "الأرقام لا تتحرك". هنا نسجّل الخطأ صراحة عند فشله.
   try {
     await prisma.activityLog.create({
-      data: { userId: req.user.id, action: type, module: page || 'app', details },
+      data: { userId: req.user.id, action: type, module: page || 'app', details, ...requestMeta(req) },
     });
   } catch (err) {
     console.error('[engagement/ping] write failed:', err?.message || err);

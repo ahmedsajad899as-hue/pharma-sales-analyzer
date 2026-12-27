@@ -53,6 +53,7 @@ const _importFMS             = () => import('./pages/FMSPage');
 const _importSalesData       = () => import('./pages/SalesDataPage');
 const _importStockLedger     = () => import('./pages/StockLedgerPage');
 const _importStockFlow       = () => import('./pages/StockFlowPage');
+const _importAppUsage        = () => import('./pages/AppUsagePage');
 const _importAiCosts         = () => import('./pages/AiCostsPage');
 const _importSmartAsk        = () => import('./pages/SmartAskPage');
 const _importOfficeStock     = () => import('./pages/OfficeStockPage');
@@ -99,6 +100,7 @@ const FMSPage             = lazyWithRetry(_importFMS);
 const SalesDataPage           = lazyWithRetry(_importSalesData);
 const StockLedgerPage         = lazyWithRetry(_importStockLedger);
 const StockFlowPage           = lazyWithRetry(_importStockFlow);
+const AppUsagePage            = lazyWithRetry(_importAppUsage);
 const AiCostsPage             = lazyWithRetry(_importAiCosts);
 const SmartAskPage            = lazyWithRetry(_importSmartAsk);
 const OfficeStockPage         = lazyWithRetry(_importOfficeStock);
@@ -169,6 +171,7 @@ export type PageId =
   | 'stock-flow'
   | 'smart-ask'
   | 'ai-costs'
+  | 'app-usage'
   | 'office-stock'
   | 'warehouse-registry'
   | 'client-registry'
@@ -787,6 +790,7 @@ function AppInner() {
     { id: 'sales-data',      node: <SalesDataPage /> },
     { id: 'stock-ledger',    node: <StockLedgerPage /> },
     { id: 'stock-flow',      node: <StockFlowPage /> },
+    { id: 'app-usage',       node: <AppUsagePage /> },
     { id: 'ai-costs',        node: <AiCostsPage /> },
     { id: 'smart-ask',       node: <SmartAskPage /> },
     { id: 'office-stock',    node: <OfficeStockPage /> },

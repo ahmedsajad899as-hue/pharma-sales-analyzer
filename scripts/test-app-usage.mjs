@@ -1,0 +1,48 @@
+// سجل الدخول والاستخدام — npm run test:app-usage
+import assert from 'node:assert/strict';
+import { buildSessions, summarizeSessions, parseRange, deviceLabel } from '../server/modules/app-usage/app-usage.logic.js';
+import { requestMeta } from '../server/lib/activityLogger.js';
+
+const row = (hm, action, o = {}) => ({ action, module: 'app', details: null, deviceId: null, userAgent: null, ipAddress: null, createdAt: new Date(`2026-12-27T${hm}:00Z`), ...o });
+const A = { deviceId: 'A', userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5) AppleWebKit/605.1 Version/18.5 Mobile Safari/604.1', ipAddress: '1.1.1.1' };
+const beat = (hm, page, o = A) => row(hm, 'heartbeat', { module: page, details: '60', ...o });
+
+// جلستان يفصلهما أكثر من 30 دقيقة، والترتيب الداخل عشوائي
+let s = buildSessions([beat('09:00', 'reports'), beat('08:01', 'home'), row('08:00', 'login', { details: 'دخول سريع باختيار الاسم — x' }), beat('08:20', 'reports'), row('08:10', 'page_view', { module: 'reports', ...A })]);
+assert.equal(s.length, 2);
+assert.equal(s[0].start, '2026-12-27T09:00:00.000Z');
+assert.equal(s[1].login, 'quick');           // صف الدخول بلا جهاز انضم لجلسة الجهاز نفسه
+assert.equal(s[1].deviceId, 'A');
+assert.equal(s[1].minutes, 2);
+assert.equal(s[1].device, 'آيفون · سفاري');
+assert.deepEqual(s[1].pages.find(p => p.page === 'reports'), { page: 'reports', minutes: 1, views: 1 });
+
+// جهازان في الوقت نفسه = جلستان
+s = buildSessions([beat('08:00', 'home'), beat('08:01', 'home', { deviceId: 'B' }), beat('08:02', 'home')]);
+assert.equal(s.length, 2);
+assert.equal(summarizeSessions(s).devices, 2);
+assert.equal(summarizeSessions(s).minutes, 3);
+
+// السوبر أدمن داخل الحساب، والمحاولة المرفوضة: ليسا دخولاً
+assert.equal(buildSessions([row('08:00', 'SA POST /api/x'), row('08:01', 'quick_login_blocked')]).length, 0);
+
+// العمليات: الحفظ يُعد، والتفاصيل JSON لا تُعرض خاماً
+s = buildSessions([row('08:00', 'PUT /api/items/3', { module: 'items', details: '#3' }), row('08:01', 'member_create', { details: '{"repName":"علي"}' }), row('08:02', 'x', { details: '{bad' })]);
+assert.deepEqual(s[0].ops.map(o => [o.action, o.details]), [['PUT', '#3'], ['member_create', 'علي'], ['x', null]]);
+
+// أيام بغداد
+const r = parseRange('2026-12-27', '2026-12-27');
+assert.equal(r.start.toISOString(), '2026-12-26T21:00:00.000Z');
+assert.equal(r.end.toISOString(), '2026-12-27T21:00:00.000Z');
+assert.equal(parseRange('x', "2026-13-45", new Date('2026-12-27T22:00:00Z')).to, '2026-12-28');
+assert.equal((d => (d.end - d.start) / 864e5)(parseRange('2020-01-01', '2026-12-27')), 92);
+
+assert.equal(deviceLabel('Mozilla/5.0 (Linux; Android 14; SM-S918B Build/UP1A) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36'), 'أندرويد SM-S918B · كروم');
+assert.equal(deviceLabel('Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/131.0 Mobile Safari/537.36'), 'أندرويد · كروم');
+assert.equal(deviceLabel('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/131 Safari/537 Edg/131'), 'كمبيوتر ويندوز · إيدج');
+assert.equal(deviceLabel(null), null);
+
+const m = requestMeta({ headers: { 'x-forwarded-for': '5.5.5.5, 10.0.0.1', 'user-agent': 'u'.repeat(999) }, body: { deviceId: { $ne: 1 } } });
+assert.deepEqual([m.ipAddress, m.userAgent.length, m.deviceId], ['5.5.5.5', 300, null]);
+console.log('app-usage: OK');
+process.exit(0);

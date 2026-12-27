@@ -1,3 +1,4 @@
+import { deviceId } from '../lib/deviceId';
 import { createContext, useContext, useState, useRef, ReactNode, useEffect } from 'react';
 import { authFetch } from '../lib/authFetch';
 import { ALL_FEATURE_KEYS, isFeatureEnabled } from '../config/featureConfig';
@@ -174,7 +175,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const { ok, data } = await authFetch('/api/auth/login', {
       method:  'POST',
       headers: { 'Content-Type': 'application/json' },
-      body:    JSON.stringify({ username, password, phone }),
+      body:    JSON.stringify({ username, password, phone, deviceId: deviceId() }),
     });
     if (!ok) throw Object.assign(new Error(data.error || 'فشل تسجيل الدخول'), { needPhone: !!data.needPhone });
     setActiveSession(data.token, JSON.stringify(data.user));

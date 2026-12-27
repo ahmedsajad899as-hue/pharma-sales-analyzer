@@ -1,4 +1,5 @@
 import { getAuthToken } from './authStorage';
+import { deviceId } from './deviceId';
 // إشارات خفيفة "فتح تطبيق"/"زيارة صفحة"/"نبضة وقت استخدام فعلي" — راجع server/modules/engagement.
 // fire-and-forget بالكامل: لا تنتظر النتيجة ولا تُفشل أي شيء عند تعذّرها.
 type PingType = 'app_open' | 'page_view' | 'heartbeat' | 'search' | 'calculate';
@@ -37,7 +38,7 @@ export function sendEngagementPing(type: PingType, page?: string, seconds?: numb
       method: 'POST',
       keepalive: true,
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ type, page, seconds }),
+      body: JSON.stringify({ type, page, seconds, deviceId: deviceId() }),
     })
       .then(r => { if (!r.ok) console.warn('[engagement] ping rejected', type, r.status); })
       .catch(() => {});

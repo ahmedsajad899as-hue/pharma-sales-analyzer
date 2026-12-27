@@ -145,6 +145,7 @@ export const NAV_ICON_BY_ID: Record<string, IconName> = {
   'office-stock': 'navOfficeStock',
   'smart-ask': 'navSmartAsk',
   'ai-costs': 'navCommercial',
+  'app-usage': 'navTeamEngagement',
   'warehouse-registry': 'navOfficeStock',
   'client-registry': 'navPharmacyAnalysis',
   'distributor-sales': 'navDistributorSales',

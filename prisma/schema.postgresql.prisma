@@ -2097,6 +2097,9 @@ model ActivityLog {
   module    String?
   details   String?
   ipAddress String?
+  // سجل الدخول والاستخدام (modules/app-usage): جهاز ومتصفح صاحب الإشارة
+  userAgent String?
+  deviceId  String?
   createdAt DateTime @default(now())
 
   user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
@@ -2104,6 +2107,7 @@ model ActivityLog {
   @@index([userId])
   @@index([createdAt])
   @@index([action])
+  @@index([deviceId])
   @@map("activity_logs")
 }
 

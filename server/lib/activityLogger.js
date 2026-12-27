@@ -37,22 +37,30 @@ export async function setGlobalLogging(enabled) {
   }
 }
 
+/** من أين جاء الطلب: IP، المتصفح، ومعرّف الجهاز الذي ترسله الواجهة (src/lib/deviceId.ts). */
+export function requestMeta(req) {
+  if (!req) return {};
+  const deviceId = req.body?.deviceId;
+  return {
+    ipAddress: req.headers['x-forwarded-for']?.toString().split(',')[0].trim() || req.socket?.remoteAddress || null,
+    userAgent: req.headers['user-agent']?.slice(0, 300) || null,
+    deviceId:  typeof deviceId === 'string' && deviceId ? deviceId.slice(0, 64) : null,
+  };
+}
+
 /**
  * Log a user action.
  * @param {{ userId?: number|null, action: string, module?: string, details?: string, req?: import('express').Request }} opts
  */
 export async function logActivity({ userId = null, action, module = null, details = null, req = null }) {
   try {
-    const ipAddress = req
-      ? (req.headers['x-forwarded-for']?.toString().split(',')[0].trim() ?? req.socket?.remoteAddress ?? null)
-      : null;
     await prisma.activityLog.create({
       data: {
         userId:    userId ?? null,
         action,
         module:    module ?? null,
         details:   details ? String(details).slice(0, 1000) : null,
-        ipAddress: ipAddress ?? null,
+        ...requestMeta(req),
       },
     });
   } catch (_) {
@@ -108,7 +116,8 @@ export function activityMiddleware(req, res, next) {
 
     logActivity({
       userId:  req.user.id,
-      action:  `${req.method} ${fullPath}`,
+      // «SA» = السوبر أدمن داخل «الدخول كحساب»، فلا يُنسب العمل لصاحب الحساب
+      action:  `${req.user.imp ? 'SA ' : ''}${req.method} ${fullPath}`,
       module,
       details,
       req,

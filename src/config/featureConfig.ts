@@ -67,6 +67,7 @@ export const NAV_ITEMS: NavItemDef[] = [
   { id: 'wa-campaigns',      labelAr: 'حملات واتساب',               icon: '📣', roles: ['office_employee','office_manager','office_hr','admin'] },
   { id: 'items-catalog',     labelAr: 'الايتمات والأسعار',         icon: '💊', roles: ['company_manager','office_manager','office_hr','office_employee','product_manager','admin','manager'] },
   { id: 'roleplay',          labelAr: 'محاكاة الزيارة',            icon: '🎭', roles: ['scientific_rep','team_leader','supervisor','company_manager','product_manager','office_manager','office_hr','office_employee','admin','manager'] },
+  { id: 'app-usage',         labelAr: 'سجل الدخول',                icon: '🕓', roles: ['office_employee'] },
   { id: 'ai-costs',          labelAr: 'مصاريف الذكاء',             icon: '🧾', roles: [] },
   { id: 'motivation',       labelAr: 'التحفيز',                    icon: '🏆', roles: ['admin','manager','company_manager','team_leader','supervisor','office_manager','product_manager','commercial_supervisor','commercial_team_leader','office_employee','office_hr','scientific_rep'] },
 ];
@@ -114,6 +115,7 @@ export const FEATURE_PAGE_MAP: Record<string, string> = {
   items_catalog:      'items-catalog',
   roleplay:           'roleplay',
   ai_costs:           'ai-costs',
+  app_usage:          'app-usage',
 };
 
 // وصف كل صفحة يظهر للأدمن في شاشة المميزات
@@ -157,6 +159,7 @@ export const PAGE_DESCRIPTIONS: Record<string, string> = {
   'wa-campaigns':      'صفحة حملات واتساب — موظف المكتب يرفع ملف إكسل (أسماء وأرقام) ويرسل عرضاً على ايتم بقالب تسويقي معتمد من Meta عبر رقم البوت الرسمي، ويتابع من وصلته وقرأها ومن ضغط «اطلب الآن» أو «إيقاف العروض». كل رسالة مدفوعة من Meta',
   'items-catalog':     'صفحة الايتمات والأسعار — مدير الشركة أو إدارة المكتب يعدّل ايتمات شركاته (الاسم، الاسم العلمي، الجرعة، الشكل، سعر المكتب، سعر المذخر، المسج العلمي) ويضيف ايتمات جديدة وينقل الايتم بين شركاته. التعديل يُكتب على كتالوج السوبر أدمن نفسه فيُعتمد عند الجميع فوراً، ويظهر في «تغييرات المناطق» عند السوبر أدمن',
   'roleplay':          'محاكاة الزيارة — المندوب العلمي يزور طبيباً افتراضياً يتكلم معه بالصوت عن ايتم معيّن، ثم يأخذ تقييماً لكلامه ومعلوماته. المدير يكتب البطاقات العلمية ويرسل اختبارات ويرى نتائج فريقه. فعّلها للمندوبين ولمدرائهم معاً',
+  'app-usage':         'سجل الدخول — من دخل للتطبيق ومتى وماذا استخدم ومن أي جهاز، مع بيانات صاحب الحساب. يعرض حسابات مكتبه فقط',
   'ai-costs':          'مصاريف الذكاء — كم عملية نفّذها الذكاء الاصطناعي لكل البرنامج شهرياً وكلفتها، مع مصاريف التشغيل والاشتراك. التسعيرة تُضبط من «استهلاك الذكاء» ← «التسعير والاشتراك»',
   'team-engagement':   'صفحة نشاط الفريق — متابعة مدى استخدام مدير الشركة ومدير المنتج والموارد البشرية وموظفي المكتب للتطبيق (مدير المكتب فقط)',
 };
@@ -371,6 +374,8 @@ export const OPT_IN_FEATURES: ReadonlySet<string> = new Set([
   'roleplay',
   // مصاريف الذكاء (2026-12-26)
   'ai_costs',
+  // سجل الدخول والاستخدام (2026-12-27)
+  'app_usage',
   // قاعدة المذاخر (2026-12-12)
   'warehouse_registry',
   // قاعدة الزبائن (2026-12-17)

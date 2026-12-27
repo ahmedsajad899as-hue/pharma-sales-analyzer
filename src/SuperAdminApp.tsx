@@ -59,6 +59,7 @@ import DoctorChangesPage from './pages/super-admin/DoctorChangesPage';
 import AreaChangesPage from './pages/super-admin/AreaChangesPage';
 import TelegramLinksPage from './pages/super-admin/TelegramLinksPage';
 import AiUsagePage from './pages/super-admin/AiUsagePage';
+import AppUsageSaPage from './pages/super-admin/AppUsageSaPage';
 import ViberLinksPage from './pages/super-admin/ViberLinksPage';
 import WhatsAppLinksPage from './pages/super-admin/WhatsAppLinksPage';
 import WaChats from './components/WaChats';
@@ -72,7 +73,7 @@ import RepExternalLinksPage from './pages/super-admin/RepExternalLinksPage';
 import OrderLearningPage from './pages/super-admin/OrderLearningPage';
 import MotionsGalleryPage from './pages/super-admin/MotionsGalleryPage';
 
-type Page = 'offices' | 'companies' | 'items' | 'areas' | 'users' | 'super-admins' | 'visits' | 'surveys' | 'doctor-changes' | 'area-changes' | 'telegram-links' | 'viber-links' | 'whatsapp-links' | 'wa-chats' | 'wa-campaigns' | 'wa-groups' | 'warehouses-bot' | 'warehouse-registry' | 'client-registry' | 'dofied' | 'rep-external-links' | 'ai-usage' | 'order-learning' | 'motions';
+type Page = 'app-usage' | 'offices' | 'companies' | 'items' | 'areas' | 'users' | 'super-admins' | 'visits' | 'surveys' | 'doctor-changes' | 'area-changes' | 'telegram-links' | 'viber-links' | 'whatsapp-links' | 'wa-chats' | 'wa-campaigns' | 'wa-groups' | 'warehouses-bot' | 'warehouse-registry' | 'client-registry' | 'dofied' | 'rep-external-links' | 'ai-usage' | 'order-learning' | 'motions';
 
 // لون تمييز واحد فقط للحالة النشطة (بدل لون مختلف لكل عنصر) — يهدّئ الشريط الجانبي
 // ويجعل العين تتبع "أين أنا" بدل التوهان بين تدرّجات ملوّنة متعددة.
@@ -82,6 +83,7 @@ const NAV: { id: Page; label: string; icon: string; masterOnly?: boolean }[] = [
   { id: 'items',        label: 'الايتمات',     icon: '💊' },
   { id: 'areas',        label: 'المناطق',      icon: '🗺️' },
   { id: 'users',        label: 'المستخدمون',   icon: '👥' },
+  { id: 'app-usage',    label: 'سجل الدخول',   icon: '🕓', masterOnly: true },
   { id: 'super-admins', label: 'المشرفون',     icon: '🛡️', masterOnly: true },
   { id: 'visits',       label: 'الزيارات',      icon: '📋', masterOnly: true },
   { id: 'surveys',      label: 'السيرفيات',     icon: '🗂️', masterOnly: true },
@@ -397,6 +399,7 @@ function SuperAdminShell() {
             {page === 'items'        && <ItemsCatalogPage defaultAll={itemsDefaultAll} />}
             {page === 'areas'        && <AreasPage />}
             {page === 'users'        && <UsersPage jumpUserId={jumpUserId} onJumpClear={() => setJumpUserId(null)} />}
+            {page === 'app-usage'    && <AppUsageSaPage />}
             {page === 'super-admins' && <SuperAdminsPage />}
             {page === 'visits'       && <VisitsPage />}
             {page === 'surveys'      && <MasterSurveyPage />}
