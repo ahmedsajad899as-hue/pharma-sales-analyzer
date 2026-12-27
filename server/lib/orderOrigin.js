@@ -1,0 +1,65 @@
+// ════════════════════════════════════════════════════════════════════════════
+// orderOrigin.js — من أين جاءت طلبية الكروب المحفوظة؟ (الكروب، المرسل، وقت الوصول، نصّ الرسالة)
+// لبطاقات «الطلبيات المكررة»: طلبيتان متطابقتان (زمزم، كربلاء 2026-12-16) لا يُعرف أهما رسالتان
+// أم رسالة قُرئت مرتين إلا بهذا. الطلبية المعلَّقة تُحذف بعد حفظها، فالمصدر سجل القراءات
+// (InvoiceReadLog.routedTo) عبر رقم الصف التركيبي BOT-<رقم الطلبية>.
+// ════════════════════════════════════════════════════════════════════════════
+
+import prisma from './prisma.js';
+
+const DAY = 86400_000;
+
+/** رقم طلبية البوت من BOT-2127، أو null (فاتورة حقيقية أو BOT-VB… من لصق المحادثة). */
+export const botOrderIdOf = (invoice) => { const m = /^BOT-(\d+)$/i.exec(String(invoice ?? '').trim()); return m ? Number(m[1]) : null; };
+
+const textKey = (s) => String(s ?? '').replace(/\s+/g, ' ').trim().toLowerCase();
+
+/** نقيّ: ماذا يقول أصل الطلبيتين؟ null حين لا يُعرف أصل إحداهما. */
+export function compareOrigins(a, b) {
+  if (!a || !b) return null;
+  if (a.orderId === b.orderId) return 'same_order';
+  if (a.messageId != null && b.messageId != null && String(a.messageId) === String(b.messageId)) return 'same_message';
+  if (a.chat && b.chat && textKey(a.chat) !== textKey(b.chat)) return 'other_chat';
+  if (a.messageId != null && b.messageId != null) return 'two_messages';
+  return textKey(a.text) && textKey(a.text) === textKey(b.text) ? 'same_text' : 'other_text';
+}
+
+/** نقيّ: سجلات القراءة ← أصل كل طلبية. القراءة الأحدث لنفس الطلبية تفوز. */
+export function originsFromLogs(logs, wanted) {
+  const out = new Map();
+  for (const l of logs) for (const r of Array.isArray(l.routedTo) ? l.routedTo : []) {
+    if (!wanted.has(r?.orderId)) continue;
+    out.set(r.orderId, {
+      orderId: r.orderId, chat: l.chatTitle || '', sender: l.senderName || '',
+      at: l.createdAt, text: String(l.sourceText || '').slice(0, 1500), photo: l.kind === 'photo',
+      ...(r.messageId != null ? { messageId: r.messageId } : {}),
+    });
+  }
+  return out;
+}
+
+/** يضيف a.origin / b.origin / originNote لبطاقات «داخل اللكوديشن» و«الترانزيت» و«ميركاتو». */
+export async function attachOrigins(cases) {
+  const wanted = new Set();
+  const days = [];
+  for (const c of cases) for (const o of [c.a, c.b]) {
+    if (!o.orderId) continue;
+    wanted.add(o.orderId);
+    const t = Date.parse(o.date);
+    if (Number.isFinite(t)) days.push(t);
+  }
+  if (!wanted.size) return cases;
+  // تاريخ الطلبية = يوم وصولها غالباً؛ فاتورة بتاريخ أقدم أو أحدث تبقى ضمن الهامش.
+  const logs = await prisma.invoiceReadLog.findMany({
+    where: { ...(days.length ? { createdAt: { gte: new Date(Math.min(...days) - 5 * DAY) } } : {}) },
+    orderBy: { id: 'asc' },
+    select: { createdAt: true, kind: true, chatTitle: true, senderName: true, sourceText: true, routedTo: true },
+  });
+  const by = originsFromLogs(logs, wanted);
+  return cases.map(c => {
+    const a = by.get(c.a.orderId), b = by.get(c.b.orderId);
+    if (!a && !b) return c;
+    const note = compareOrigins(a, b);
+    return { ...c, a: a ? { ...c.a, origin: a } : c.a, b: b ? { ...c.b, origin: b } : c.b, ...(note ? { originNote: note } : {}) };
+  });
+}

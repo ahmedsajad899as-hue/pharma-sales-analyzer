@@ -1736,8 +1736,8 @@ export async function ingestBotOrder({
   if (Array.isArray(idsOut)) idsOut.push(...pendingIds);
   // سجلّ الصور المحلَّلة (لوحة الماستر): لمن ذهبت الطلبية ومن حُوِّلت له.
   linkInvoiceReadLogs([
-    ...(keep.length ? [{ orderId: pendingIds[0], userId: user.id, name: displayNameOf(user), forwarded: false, rows: keep }] : []),
-    ...forwards.map((f, i) => ({ orderId: pendingIds[(keep.length ? 1 : 0) + i], userId: f.managerId, name: f.managerName, forwarded: true, rows: f.rows })),
+    ...(keep.length ? [{ orderId: pendingIds[0], userId: user.id, name: displayNameOf(user), forwarded: false, rows: keep, messageId: storedMessageId(sourceMessageId) }] : []),
+    ...forwards.map((f, i) => ({ orderId: pendingIds[(keep.length ? 1 : 0) + i], userId: f.managerId, name: f.managerName, forwarded: true, rows: f.rows, messageId: storedMessageId(sourceMessageId) })),
   ]);
   // الإرسال للمذخر يأخذ الطلبية كاملة (لا مقسّمة على مدراء الأصناف) ولا يؤخّر ردّ البوت.
   // فاتورة مذخر مطبوعة (صورة قُرئ منها رقم فاتورة أو مذخر الترويسة) = بيعٌ جهّزه

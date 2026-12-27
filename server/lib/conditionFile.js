@@ -39,6 +39,7 @@ const SOURCE_LABEL = {
   'telegram-order':         'بوت تلكرام',
   'viber-order':            'بوت فايبر',
   'whatsapp-order':         'بوت واتساب',
+  'wa_group-order':         'كروب واتساب',
   'warehouse-gap-template': 'إكسل اللكوديشن',
   'manual-invoice':         'فاتورة يدوية',
 };

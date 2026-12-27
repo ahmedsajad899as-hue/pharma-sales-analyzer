@@ -10,6 +10,7 @@ import { refreshCumulativeFile } from './cumulativeFile.js';
 import { repCoreName } from './repNameMatch.js';
 import { DUP_KINDS, addKeep, removeKeep, isKept } from './dupKeep.js';
 import { deleteAndRecord } from './duplicateDeletions.js';
+import { botOrderIdOf } from './orderOrigin.js';
 
 const NO_REP = 'بلا مندوب';
 const bad = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -29,7 +30,7 @@ const orderView = (r, deletable, kinds) => ({
   source: r.transit ? 'ترانزيت (ملف المكتب)' : (r.source || 'اللكوديشن'),
   date: r.date || '', invoice: /^BOT-/i.test(r.invoice || '') ? '' : (r.invoice || ''),
   pharmacy: r.pharmacy || '', area: r.area || '', province: r.province || '', warehouse: r.warehouse || '',
-  rep: r.rep || '', reps: repViews(r.rep, kinds), deletable, currency: r.currency || null,
+  rep: r.rep || '', reps: repViews(r.rep, kinds), deletable, currency: r.currency || null, orderId: botOrderIdOf(r.invoice),
   ...(r.noRepReason ? { noRepReason: r.noRepReason } : {}),
 });
 

@@ -184,6 +184,11 @@ async function processMessage(m, link) {
   if (!user?.isActive) return outcome;
   // تعديل رسالة صارت طلبية ولم تعد معلَّقة (حُفظت أو أُلغيت) ⇒ لا قراءة ثانية
   if (m.editOf && wasQueued(m.editOf) && !(await findPendingByMessage(link.jid, m.editOf)).length) return outcome;
+  // والرسالة الأصلية نفسها إن أُعيد تسليمها بعد حفظ طلبيتها أو إلغائها: كانت تعود طلبية ثانية
+  if (!m.editOf && wasQueued(m.msgId) && !(await findPendingByMessage(link.jid, m.msgId)).length) {
+    console.log(`[wa-groups] رسالة صارت طلبية سابقاً، لا تُقرأ ثانية: ${m.msgId}`);
+    return outcome;
+  }
   // صورة أو ملف PDF (فاتورة من نظام المذخر) — extractInvoiceRows يميّز النوع من البايتات
   const media = m.imageBase64 || m.docBase64 || null;
   const buffer = media ? Buffer.from(media, 'base64') : null;

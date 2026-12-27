@@ -1,6 +1,7 @@
 // اختبار منطق «هل الفاتورة محفوظة سابقاً؟» (server/lib/manualDuplicateCheck.js) بلا قاعدة بيانات.
 // npm run test:manual-duplicates
 import { __test, flagConditionTransitDups, flagConditionSelfDups } from '../server/lib/manualDuplicateCheck.js';
+import { botOrderIdOf, compareOrigins, originsFromLogs } from '../server/lib/orderOrigin.js';
 import { buildDuplicateReview, pruneReview } from '../server/lib/duplicateReview.js';
 import { parseDeleteLogLine, pickLostToTransit } from '../server/lib/duplicateDeletions.js';
 import { repKindOf, repKindsByName, transitNoRepReason } from '../server/lib/conditionFile.js';
@@ -220,6 +221,20 @@ check('ممسوح مقابل ترانزيت فارمسي ⇒ محسوب للمس
 check('ممسوح قديم يطابق ترانزيتاً ⇒ غير محسوب، حتى لو صفّان', lostOf([{ kind: '', row: lr() }, { kind: '', row: lr({ id: 2 }) }], [tw]), '1,2');
 check('ممسوح قديم بلا ترانزيت مطابق ⇒ لا يُعلَّم', lostOf([{ kind: '', row: lr({ quantity: 5 }) }], [tw]), '');
 check('له نظيرة باقية في اللكوديشن ⇒ محسوب بها', lostOf([{ kind: 'transit', sciTwin: true, row: lr() }], [], [lr({ id: 3, date: '2026-12-21' })]), '');
+
+// ── أصل الطلبيتين: رسالة قُرئت مرتين أم رسالتان؟ (زمزم، كربلاء 2026-12-16) ──
+{
+  const og = (o) => ({ orderId: 1, chat: 'كربلاء شركات النسق', text: 'زمزم 2', ...o });
+  check('رقم الطلبية من BOT-', String([botOrderIdOf('BOT-1799'), botOrderIdOf('BOT-VB12'), botOrderIdOf('5521'), botOrderIdOf(null)]), '1799,,,');
+  check('أصل مجهول ⇒ لا حكم', compareOrigins(og(), undefined), null);
+  check('نفس معرّف الرسالة ⇒ قُرئت مرتين', compareOrigins(og({ messageId: 'A' }), og({ orderId: 2, messageId: 'A' })), 'same_message');
+  check('معرّفان ⇒ رسالتان', compareOrigins(og({ messageId: 'A' }), og({ orderId: 2, messageId: 'B' })), 'two_messages');
+  check('كروبان', compareOrigins(og(), og({ orderId: 2, chat: 'امزون' })), 'other_chat');
+  check('قديمة بلا معرّف ونفس النص ⇒ بلا جزم', compareOrigins(og(), og({ orderId: 2, text: 'زمزم  2' })), 'same_text');
+  check('نص مختلف', compareOrigins(og(), og({ orderId: 2, text: 'زمزم 3' })), 'other_text');
+  const m = originsFromLogs([{ chatTitle: 'x', routedTo: [{ orderId: 7 }] }, { chatTitle: 'y', sourceText: 't', routedTo: [{ orderId: 7, messageId: 'Z' }, { orderId: 9 }] }, { routedTo: null }], new Set([7]));
+  check('السجل ← الأصل، والأحدث يفوز', String([m.size, m.get(7).chat, m.get(7).messageId]), '1,y,Z');
+}
 
 if (fail) { console.error(`\n${fail} اختبار فشل`); process.exit(1); }
 console.log('\nكل الاختبارات نجحت');

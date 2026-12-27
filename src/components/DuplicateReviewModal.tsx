@@ -14,9 +14,10 @@ type Kind = 'transit' | 'mercato' | 'self';
 export type DupPair = { saleId: number; kind: Kind; otherId: number; sig?: string; readOnly?: boolean };
 type RepKind = 'sci' | 'marketer' | 'commercial' | 'leader' | 'marketer_leader' | 'none';
 type Line = { id: number; item: string; company: string; quantity: number; bonus: number; unitPrice: number; total: number };
-type Order = { source: string; date: string; invoice: string; pharmacy: string; area: string; province: string; warehouse: string; rep: string; reps?: { name: string; kind: RepKind | null }[]; deletable: boolean; currency: string | null; noRepReason?: string };
+type Origin = { orderId: number; chat: string; sender: string; at: string; text: string; photo: boolean };
+type Order = { orderId?: number | null; origin?: Origin; source: string; date: string; invoice: string; pharmacy: string; area: string; province: string; warehouse: string; rep: string; reps?: { name: string; kind: RepKind | null }[]; deletable: boolean; currency: string | null; noRepReason?: string };
 type CaseLine = { a: Line; b: Line; level: string; reasons: string[]; keep: DupPair };
-type DupCase = { key: string; kind: Kind; level: 'duplicate' | 'possible'; reasons: string[]; a: Order; b: Order; lines: CaseLine[]; aRest: Line[]; bRest: Line[]; total: number; aPrior?: Deleted[]; bPrior?: Deleted[] };
+type DupCase = { key: string; kind: Kind; level: 'duplicate' | 'possible'; reasons: string[]; a: Order; b: Order; lines: CaseLine[]; aRest: Line[]; bRest: Line[]; originNote?: string; total: number; aPrior?: Deleted[]; bPrior?: Deleted[] };
 type Kept = { saleId: number; kind: Kind; otherId: number; at: string; by: string; shared?: boolean; date: string; pharmacy: string; item: string; quantity: number; source: string };
 type Brief = { pharmacy: string; item: string; rep: string; warehouse: string; invoice: string; date: string; quantity: number };
 /** lost: مُسح لأن الترانزيت كان يحسبه، وترانزيت العلميين لم يعد يُحسب. صف مُسح — kind فارغ وother غائبة لما نُقل من سجل الخادم القديم. */
@@ -102,6 +103,30 @@ function deleteWarnings(c: DupCase, side: 'a' | 'b'): string[] {
 }
 const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(a, b) * 0.005;
 
+// أصل الطلبيتين (server/lib/orderOrigin.js): رسالتان أم رسالة واحدة قُرئت مرتين؟
+const ORIGIN_NOTE: Record<string, string> = {
+  same_order: 'سطران من نفس الرسالة: الايتم مكتوب فيها مرتين أو قُرئ مرتين.',
+  same_message: 'رسالة واحدة قُرئت مرتين. امسح إحدى الطلبيتين.',
+  other_chat: 'وصلت من كروبين مختلفين.',
+  two_messages: 'رسالتان منفصلتان في الكروب.',
+  same_text: 'قراءتان لنفس النص في نفس الكروب. قارن وقت الوصول.',
+  other_text: 'قراءتان بنصين مختلفين في نفس الكروب. قارن النصين.',
+};
+const originTime = (at: string) => new Date(at).toLocaleString('en-GB', { timeZone: 'Asia/Baghdad', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
+function OriginCell({ o }: { o: Order }) {
+  const g = o.origin;
+  if (!g) return <span style={MUTED}>غير معروف</span>;
+  return (
+    <span style={{ fontSize: 12, lineHeight: 1.7 }}>
+      {g.chat && <span style={{ display: 'block', fontWeight: 700 }}>{g.chat}</span>}
+      {g.sender && <span style={{ display: 'block' }}>{g.sender}</span>}
+      <span style={{ display: 'block' }} dir="ltr">{originTime(g.at)}</span>
+      <span style={{ ...MUTED, display: 'block' }}>طلبية رقم {g.orderId}{g.photo ? '، من صورة' : ''}</span>
+      {g.text && <details><summary style={{ cursor: 'pointer', padding: '4px 0', color: '#475569' }}>نص الرسالة</summary><span style={{ display: 'block', whiteSpace: 'pre-wrap', textAlign: 'start' }} dir="auto">{g.text}</span></details>}
+    </span>
+  );
+}
+
 /** الطلبيتان في جدول واحد: المتشابه يُكتب مرة واحدة بالوسط، والمختلف يُظلَّل. */
 function CompareTable({ c, canEdit, busy, onDelete }: { c: DupCase; canEdit: boolean; busy: boolean; onDelete: (side: 'a' | 'b') => void }) {
   const line = LINE;
@@ -148,6 +173,11 @@ function CompareTable({ c, canEdit, busy, onDelete }: { c: DupCase; canEdit: boo
         {row('المنطقة', place(c.a), place(c.b))}
         {row('المذخر', c.a.warehouse, c.b.warehouse)}
         {row('رقم الفاتورة', c.a.invoice, c.b.invoice)}
+        {(c.a.origin || c.b.origin) && <tr>
+          <th scope="row" style={label}>وصلت من</th>
+          {[c.a, c.b].map((o, i) => <td key={i} style={{ ...cell, verticalAlign: 'top' }}>{o.orderId ? <OriginCell o={o} /> : <span style={MUTED}>{o.source}</span>}</td>)}
+        </tr>}
+        {c.originNote && ORIGIN_NOTE[c.originNote] && <tr><td colSpan={3} style={{ padding: '7px 8px', borderTop: line, fontSize: 12, color: '#92400e', textAlign: 'center' }}>{ORIGIN_NOTE[c.originNote]}</td></tr>}
         {section(n === 1 ? 'الايتم المكرر' : `الايتمات المكررة (${n})`)}
         {c.lines.map((l, i) => (
           <tr key={`${l.a.id}-${l.b.id}-${i}`}>

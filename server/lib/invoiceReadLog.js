@@ -102,7 +102,7 @@ export function linkInvoiceReadLogs(orders) {
     for (const r of o.rows || []) {
       if (!r?._readKey) continue;
       if (!byKey.has(r._readKey)) byKey.set(r._readKey, new Map());
-      byKey.get(r._readKey).set(o.orderId, { orderId: o.orderId, userId: o.userId ?? null, name: o.name || null, forwarded: Boolean(o.forwarded) });
+      byKey.get(r._readKey).set(o.orderId, { orderId: o.orderId, userId: o.userId ?? null, name: o.name || null, forwarded: Boolean(o.forwarded), ...(o.messageId != null ? { messageId: o.messageId } : {}) });
     }
   }
   if (!byKey.size) return;
