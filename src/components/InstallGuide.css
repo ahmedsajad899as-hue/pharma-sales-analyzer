@@ -23,6 +23,13 @@
 .ig-bar{height:44px;background:#e2e8f0;display:flex;align-items:center;gap:8px;padding:0 9px;color:#1d4ed8}
 .ig-bar i{flex:1;height:20px;border-radius:10px;background:#fff}
 .ig-bar.is-mid{justify-content:center}.ig-bar.is-mid i{display:none}
+.ig-s27{display:flex;align-items:center;gap:5px;padding:7px 7px 9px;color:#0f172a;background:#f1f5f9}
+.ig-s27>span,.ig-s27>div{height:34px;display:flex;align-items:center;background:#fff;border-radius:17px;box-shadow:0 0 0 1px #e2e8f0}
+.ig-s27>span{width:34px;flex:none;justify-content:center}
+.ig-s27>div{flex:1;min-width:0;justify-content:space-between;padding:0 5px}
+.ig-s27 b{font-size:9px;font-weight:600}.ig-s27 svg{flex:none}.ig-s27>div svg{width:14px;height:14px}
+.ig-s27 .ig-hit{flex:none;width:22px;height:22px;display:flex;align-items:center;justify-content:center;border-radius:50%;color:#1d4ed8}
+.ig-list>div{white-space:pre-line}
 .ig-bar .ig-hit{width:32px;height:32px;display:flex;align-items:center;justify-content:center;border-radius:50%;background:#fff}
 .ig-v{transform:rotate(90deg)}
 .ig-hit{outline:3px solid #dc2626;outline-offset:1px;border-radius:8px}

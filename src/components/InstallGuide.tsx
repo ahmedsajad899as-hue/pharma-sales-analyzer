@@ -12,10 +12,13 @@ const SHOWN_KEY = 'install_guide_shown';   // مرة لكل فتح (sessionStora
 const DONE_KEY = 'install_guide_done_at';  // قال «أضفته» ⇒ لا نلحّ أسبوعاً
 const WEEK = 7 * 86_400_000;
 
-interface Pic { bar?: 'top' | 'bottom'; at?: 'start' | 'mid' | 'end'; glyph?: 'share' | 'dots' | 'vdots' | 'menu'; list?: string[]; hit?: number; add?: boolean; home?: boolean }
+interface Pic { bar?: 'top' | 'bottom'; at?: 'start' | 'mid' | 'end'; glyph?: 'share' | 'dots' | 'vdots' | 'menu'; safari27?: boolean; list?: string[]; hit?: number; add?: boolean; home?: boolean }
 interface Step { title: string; text: string; pic?: Pic; copy?: boolean }
 
 const ADD_HOME = 'إضافة إلى الشاشة الرئيسية';
+const ADD_HOME_EN = 'Add to Home Screen';
+/** سفاري يعكس شريطه مع لغة الهاتف: الخطوط يمين خانة العنوان بالعربي، ويسارها بالإنجليزي. */
+const rtlPhone = () => /^(ar|fa|he|ur|ckb)/i.test(navigator.language || '');
 
 function stepsFor(d: Device): Step[] {
   const finish: Step = {
@@ -34,16 +37,22 @@ function stepsFor(d: Device): Step[] {
       ? [{ title: 'اضغط زر المشاركة', text: 'المربع الذي يخرج منه سهم للأعلى، بجانب عنوان الموقع في أعلى الشاشة.', pic: { bar: 'top', at: 'end', glyph: 'share' } }]
       : d.ipad
         ? [{ title: 'اضغط زر المشاركة', text: 'المربع الذي يخرج منه سهم للأعلى، في الشريط العلوي.', pic: { bar: 'top', at: 'end', glyph: 'share' } }]
+        : d.safariVersion >= 27 // سفاري 27: لا نقاط — المشاركة داخل زر الخطوط في خانة العنوان
+          ? [
+            { title: 'اضغط الخطوط الثلاثة', text: `داخل خانة العنوان أسفل الشاشة، على ${rtlPhone() ? 'يمين' : 'يسار'} اسم الموقع ordinesales.xyz. إذا رأيت مربعاً يخرج منه سهم فاضغطه مباشرة، فهو زر المشاركة.`, pic: { safari27: true } },
+            { title: 'اضغط «مشاركة» أو Share', text: 'من القائمة التي ظهرت. بجانبها مربع يخرج منه سهم للأعلى.', pic: { list: ['مشاركة · Share  ⬆'], hit: 0 } },
+            { title: 'اضغط «عرض المزيد» أو View More', text: `إذا رأيت «${ADD_HOME}» أمامك مباشرة فتجاوز هذه الخطوة.`, pic: { list: ['نسخ · Copy', 'عرض المزيد · View More'], hit: 1 } },
+          ]
         : d.safariVersion >= 26
           ? [
-            { title: 'اضغط النقاط الثلاث •••', text: 'بجانب عنوان الموقع في أسفل الشاشة. إذا كان زر المشاركة (مربع يخرج منه سهم) ظاهراً أمامك فاضغطه مباشرة.', pic: { bar: 'bottom', at: 'end', glyph: 'dots' } },
-            { title: 'اختر «مشاركة»', text: 'من القائمة التي ظهرت. بالإنجليزي: Share.', pic: { list: ['مشاركة  ⬆', 'إضافة إشارة مرجعية', 'علامة تبويب جديدة'], hit: 0 } },
+            { title: 'اضغط النقاط الثلاث •••', text: 'بجانب عنوان الموقع في أسفل الشاشة. إذا رأيت مربعاً يخرج منه سهم فاضغطه مباشرة. وإذا لم تجد النقاط فاضغط الخطوط الثلاثة داخل خانة العنوان.', pic: { bar: 'bottom', at: 'end', glyph: 'dots' } },
+            { title: 'اضغط «مشاركة» أو Share', text: 'من القائمة التي ظهرت.', pic: { list: ['مشاركة · Share  ⬆', 'إضافة إشارة مرجعية', 'علامة تبويب جديدة'], hit: 0 } },
           ]
           : [{ title: 'اضغط زر المشاركة', text: 'المربع الذي يخرج منه سهم للأعلى، في وسط الشريط أسفل الشاشة. إذا لم يظهر الشريط، اسحب الصفحة قليلاً للأسفل.', pic: { bar: 'bottom', at: 'mid', glyph: 'share' } }];
     return [
       ...share,
-      { title: `انزل واختر «${ADD_HOME}»`, text: 'اسحب القائمة للأعلى حتى تجدها. بالإنجليزي: Add to Home Screen. إذا ظهر «عرض المزيد» فاضغطه أولاً.', pic: { list: ['نسخ', 'إضافة إلى المفضلة', `${ADD_HOME}  ⊞`, 'البحث في الصفحة'], hit: 2 } },
-      { title: 'اضغط «إضافة»', text: 'في أعلى الشاشة. بالإنجليزي: Add. إذا ظهر خيار «فتح كتطبيق ويب» فاتركه مفعّلاً.', pic: { add: true } },
+      { title: `اضغط «${ADD_HOME}» أو ${ADD_HOME_EN}`, text: 'اسحب القائمة للأعلى حتى تجدها. إذا ظهر «عرض المزيد» أو View More فاضغطه أولاً.', pic: { list: ['إضافة إلى المفضلة', `${ADD_HOME}\n${ADD_HOME_EN}  ⊞`, 'البحث في الصفحة'], hit: 1 } },
+      { title: 'اضغط «إضافة» أو Add', text: 'في أعلى الشاشة. إذا ظهر خيار «فتح كتطبيق ويب» أو Open as Web App فاتركه مفعّلاً.', pic: { add: true } },
       finish,
     ];
   }
@@ -56,14 +65,14 @@ function stepsFor(d: Device): Step[] {
   if (d.browser === 'samsung') {
     return [
       { title: 'اضغط الخطوط الثلاثة ☰', text: 'في أسفل الشاشة.', pic: { bar: 'bottom', at: 'end', glyph: 'menu' } },
-      { title: 'اختر «إضافة الصفحة إلى»', text: 'ثم «الشاشة الرئيسية»، ثم «إضافة».', pic: { list: ['التنزيلات', 'إضافة الصفحة إلى  ＋', 'مشاركة'], hit: 1 } },
+      { title: 'اختر «إضافة الصفحة إلى» أو Add page to', text: 'ثم «الشاشة الرئيسية» أو Home screen، ثم «إضافة» أو Add.', pic: { list: ['التنزيلات', 'إضافة الصفحة إلى  ＋', 'مشاركة'], hit: 1 } },
       finish,
     ];
   }
   return [
     { title: 'اضغط النقاط الثلاث ⋮', text: 'في أعلى الشاشة بجانب عنوان الموقع.', pic: { bar: 'top', at: 'end', glyph: 'vdots' } },
-    { title: `اختر «${ADD_HOME}»`, text: 'قد يكون اسمها «تثبيت التطبيق». بالإنجليزي: Add to Home screen أو Install app.', pic: { list: ['علامة تبويب جديدة', 'السجلّ', `${ADD_HOME}  ⊞`, 'الإعدادات'], hit: 2 } },
-    { title: 'اضغط «تثبيت» أو «إضافة»', text: 'ثم انتظر ثواني حتى تظهر الأيقونة.' },
+    { title: `اختر «${ADD_HOME}»`, text: 'أو Add to Home screen. قد يكون اسمها «تثبيت التطبيق» أو Install app.', pic: { list: ['علامة تبويب جديدة', 'السجلّ', `${ADD_HOME}  ⊞`, 'الإعدادات'], hit: 2 } },
+    { title: 'اضغط «تثبيت» أو Install', text: 'أو «إضافة» Add. ثم انتظر ثواني حتى تظهر الأيقونة.' },
     finish,
   ];
 }
@@ -74,8 +83,8 @@ function fixesFor(d: Device): [string, string][] {
     'هذا طبيعي أول مرة فقط: الأيقونة تعمل منفصلة عن المتصفح. ادخل باختيار اسمك أو بكلمة المرور، ولن يطلبه مرة أخرى.'];
   if (d.os === 'ios') {
     return [
-      ['لا أجد زر المشاركة', 'اسحب الصفحة قليلاً للأسفل حتى يظهر شريط سفاري. الزر مربع يخرج منه سهم للأعلى. في الآيفون المحدّث (iOS 26) اضغط النقاط الثلاث ••• بجانب العنوان ثم «مشاركة».'],
-      [`لا أجد «${ADD_HOME}»`, 'بعد زر المشاركة اسحب القائمة للأعلى حتى آخرها. إن لم تجدها اضغط «تحرير الإجراءات» في آخر القائمة ثم علامة + بجانبها. وتأكد أنك في سفاري وليس داخل فيسبوك أو تلغرام.'],
+      ['لا أجد زر المشاركة', 'اسحب الصفحة قليلاً للأسفل حتى يظهر شريط سفاري. الزر مربع يخرج منه سهم للأعلى. في الآيفون المحدّث الزر داخل قائمة: اضغط الخطوط الثلاثة داخل خانة العنوان، أو النقاط الثلاث ••• بجانبها، ثم «مشاركة» أو Share. وإن لم تجدها فاضغط مطولاً على اسم الموقع في الأسفل ثم «مشاركة».'],
+      [`لا أجد «${ADD_HOME}»`, 'بعد زر المشاركة اضغط «عرض المزيد» أو View More إن ظهر، ثم اسحب القائمة للأعلى حتى آخرها. اسمها بالإنجليزي Add to Home Screen. إن لم تجدها اضغط «تحرير الإجراءات» في آخر القائمة ثم علامة + بجانبها. وتأكد أنك في سفاري وليس داخل فيسبوك أو تلغرام.'],
       ['أضفتها ولا أجد الأيقونة', 'اسحب شاشات الهاتف إلى آخر شاشة. أو اسحب للأسفل من وسط الشاشة واكتب Ordine في البحث.'],
       ['الأيقونة تفتح صفحة سفاري عادية', 'احذف الأيقونة (ضغطة طويلة ثم حذف)، وأعد الإضافة، وتأكد أن خيار «فتح كتطبيق ويب» مفعّل قبل أن تضغط «إضافة».'],
       login,
@@ -94,6 +103,21 @@ const Glyph = ({ g }: { g: NonNullable<Pic['glyph']> }) => {
   return <b className={g === 'vdots' ? 'ig-v' : undefined}>{g === 'menu' ? '☰' : '•••'}</b>;
 };
 
+/** شريط سفاري 27 كما يظهر على الهاتف: رجوع، خانة العنوان وفيها الخطوط، ثم زر النوافذ. */
+const Safari27Bar = () => {
+  const I = (d: string) => <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><path d={d} /></svg>;
+  const lines = <span className="ig-hit">{I('M4 7h16M4 12h16M4 17h10')}</span>;
+  const reload = I('M19 12a7 7 0 1 1-2.5-5.4M17 2.5v4.3h-4.3');
+  const rtl = rtlPhone();
+  return (
+    <div className="ig-s27" dir="ltr">
+      <span>{I('M14.5 5 8 12l6.5 7')}</span>
+      <div>{rtl ? reload : lines}<b>ordinesales.xyz</b>{rtl ? lines : reload}</div>
+      <span>{I('M4 4h11v11H4zM9 18.5V20h11V9h-1.5')}</span>
+    </div>
+  );
+};
+
 function Picture({ p }: { p: Pic }) {
   const bar = p.bar && <div className={`ig-bar is-${p.at}`}><i /><span className="ig-hit"><Glyph g={p.glyph!} /></span></div>;
   return (
@@ -103,9 +127,10 @@ function Picture({ p }: { p: Pic }) {
         {p.list && <div className="ig-list">{p.list.map((x, i) => <div key={x} className={i === p.hit ? 'ig-hit' : undefined}>{x}</div>)}</div>}
         {p.add && <div className="ig-add"><div><span>إلغاء</span><span className="ig-hit">إضافة</span></div><div className="ig-app"><img src="/icon-192.png" alt="" /> Ordine</div></div>}
         {p.home && <div className="ig-home">{Array.from({ length: 7 }, (_, i) => <i key={i} />)}<span className="ig-hit"><img src="/icon-192.png" alt="" /></span></div>}
-        {p.bar && <><u /><u /><u /></>}
+        {(p.bar || p.safari27) && <><u /><u /><u /></>}
       </div>
       {p.bar === 'bottom' && bar}
+      {p.safari27 && <Safari27Bar />}
     </div>
   );
 }
