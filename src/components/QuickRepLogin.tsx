@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAuth, AuthUser } from '../context/AuthContext';
 import PhoneField, { phoneOk } from './PhoneField';
+import type { RingLevels } from './BrandRings';
 
 interface RepHit {
   id: number; name: string; kind: string; office: string | null;
@@ -26,12 +27,8 @@ const fmtUntil = (iso: string | null) => {
   return `يُفتح بعد ~${h} ساعة`;
 };
 
-const chip = (bg: string, fg: string): React.CSSProperties => ({
-  display: 'inline-block', background: bg, color: fg, borderRadius: 999, padding: '3px 10px',
-  fontSize: 12, fontWeight: 700, margin: '2px 3px',
-});
-
-export default function QuickRepLogin({ onBack }: { onBack: () => void }) {
+/** onRings: تقدّم الخطوات يظهر على أقواس الشعار (LoginPage) */
+export default function QuickRepLogin({ onRings }: { onRings: (levels: RingLevels, busy: boolean, failed: boolean) => void }) {
   const { startSession } = useAuth();
   const [step, setStep] = useState<'search' | 'confirm' | 'pin-setup'>('search');
   const [q, setQ] = useState('');
@@ -103,123 +100,87 @@ export default function QuickRepLogin({ onBack }: { onBack: () => void }) {
     startSession(p.token, p.user);
   };
 
-  const errBox = error && (
-    <div className="alert alert--error" onClick={() => setError('')} style={{ marginBottom: 10 }}>{error} ✕</div>
-  );
+  // القوس الأول: الاسم، الثاني: الهاتف، الثالث: الرمز أو كلمة المرور
+  const phoneDone = !picked?.needPhone || phoneOk(phone);
+  const secretDone = step === 'pin-setup' ? newPin.length >= 4
+    : picked?.needPassword ? !!password : picked?.hasPin ? pin.length >= 4 : true;
+  const canGo = !!picked && !picked.locked && phoneDone && secretDone && !busy;
+  const nameLevel = picked ? 1 : Math.min(q.trim().length / 8, 0.7);
+  useEffect(() => {
+    onRings([nameLevel, picked && phoneDone ? 1 : 0, picked && !picked.locked && phoneDone && secretDone ? 1 : 0], busy, !!error);
+  }, [onRings, nameLevel, picked, phoneDone, secretDone, busy, error]);
+
+  const errBox = error && <div className="lg-error" role="alert">{error}</div>;
+  const digits = (v: string) => v.replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660)).replace(/\D/g, '');
 
   if (step === 'pin-setup') {
     return (
-      <div className="login-form">
+      <form className="login-form" onSubmit={e => { e.preventDefault(); finishPin(true); }}>
         {errBox}
-        <div style={{ textAlign: 'center', fontSize: 34 }}>🔐</div>
-        <h3 style={{ textAlign: 'center', margin: '4px 0 6px', fontSize: 17 }}>احمِ حسابك برمز سري (اختياري)</h3>
-        <p style={{ textAlign: 'center', fontSize: 13, color: '#64748b', margin: '0 0 12px' }}>
-          حسابك محجوز الآن لهذا الجهاز 24 ساعة. ضع رمزاً من 4–6 أرقام حتى لا يدخل أحد غيرك حتى بعد انتهاء الحجز. تستطيع الإدارة الاطلاع عليه إن نسيته.
-        </p>
-        <input className="form-input" inputMode="numeric" maxLength={6} autoFocus value={newPin}
-          onChange={e => setNewPin(e.target.value.replace(/\D/g, ''))}
-          placeholder="مثلاً 4821" style={{ textAlign: 'center', letterSpacing: 8, fontSize: 20 }} />
-        <button className="btn btn--primary" disabled={busy || newPin.length < 4} onClick={() => finishPin(true)}
-          style={{ width: '100%', marginTop: 12, justifyContent: 'center' }}>
-          {busy ? '…' : 'حفظ الرمز والدخول'}
-        </button>
-        <button type="button" onClick={() => finishPin(false)}
-          style={{ width: '100%', marginTop: 8, background: 'none', border: 'none', color: '#64748b', fontSize: 13, cursor: 'pointer' }}>
-          تخطَّ — ادخل بدون رمز
-        </button>
-      </div>
+        <div className="lg-who"><h2>ضع رمزاً لحسابك</h2></div>
+        <p className="lg-note">من 4 إلى 6 أرقام، حتى لا يدخل أحد غيرك باسمك. هذا اختياري، وتستطيع الإدارة الاطلاع عليه إن نسيته.</p>
+        <input className="form-input lg-code" aria-label="الرمز الجديد" inputMode="numeric" autoComplete="off" maxLength={6} autoFocus value={newPin} onChange={e => setNewPin(digits(e.target.value))} />
+        <button type="submit" className="lg-go" disabled={busy || newPin.length < 4}>{busy ? 'جارٍ الحفظ' : 'حفظ الرمز والدخول'}</button>
+        <button type="button" className="lg-link" onClick={() => finishPin(false)}>الدخول بدون رمز</button>
+      </form>
     );
   }
 
   if (step === 'confirm' && picked) {
     return (
-      <div className="login-form">
+      <form className="login-form" onSubmit={e => { e.preventDefault(); if (canGo) doLogin(); }}>
         {errBox}
-        <h3 style={{ textAlign: 'center', margin: '0 0 4px', fontSize: 17 }}>هل هذه معلوماتك؟</h3>
-        <p style={{ textAlign: 'center', fontSize: 12, color: '#64748b', margin: '0 0 12px' }}>تأكد من اسمك ومحافظتك وشركتك قبل الدخول</p>
-        <div style={{ background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 12, padding: 14 }}>
-          <div style={{ fontSize: 18, fontWeight: 800, color: '#0f172a' }}>👤 {picked.name}</div>
-          <div style={{ fontSize: 12, color: '#64748b', margin: '2px 0 10px' }}>{picked.kind}{picked.office ? ` · ${picked.office}` : ''}</div>
-          <div style={{ fontSize: 12, color: '#475569', fontWeight: 700 }}>📍 المحافظة</div>
-          <div style={{ marginBottom: 8 }}>
-            {picked.provinces.length ? picked.provinces.map(p => <span key={p} style={chip('#e0f2fe', '#0369a1')}>{p}</span>)
-              : <span style={{ fontSize: 12, color: '#94a3b8' }}>غير محددة</span>}
-          </div>
-          <div style={{ fontSize: 12, color: '#475569', fontWeight: 700 }}>🏢 الشركة</div>
-          <div>
-            {picked.companies.length ? picked.companies.map(c => <span key={c} style={chip('#ede9fe', '#6d28d9')}>{c}</span>)
-              : <span style={{ fontSize: 12, color: '#94a3b8' }}>غير محددة</span>}
-          </div>
+        <div className="lg-who">
+          <h2>{picked.name}</h2>
+          <p className="lg-note">{[picked.kind, picked.office].filter(Boolean).join('، ')}</p>
+          <dl>
+            {picked.provinces.length > 0 && <><dt>المحافظة</dt><dd>{picked.provinces.join('، ')}</dd></>}
+            {picked.companies.length > 0 && <><dt>الشركة</dt><dd>{picked.companies.join('، ')}</dd></>}
+          </dl>
         </div>
 
         {picked.locked && (
-          <div style={{ marginTop: 10, background: '#fef2f2', border: '1px solid #fecaca', color: '#b91c1c', borderRadius: 10, padding: 10, fontSize: 13 }}>
-            🔒 هذا الحساب مستخدم على جهاز آخر — {fmtUntil(picked.lockedUntil)}. إن كان هذا حسابك فاطلب من الإدارة فكّ القفل.
-          </div>
+          <div className="lg-error">هذا الحساب مستخدم على جهاز آخر، {fmtUntil(picked.lockedUntil)}. إن كان حسابك فاطلب من الإدارة فكّ القفل.</div>
         )}
-
-        {picked.needPhone && !picked.locked && (
-          <PhoneField value={phone} onChange={setPhone} />
-        )}
-
+        {picked.needPhone && !picked.locked && <PhoneField value={phone} onChange={setPhone} />}
         {picked.needPassword && (
-          <div className="form-group" style={{ marginTop: 12 }}>
+          <div className="form-group">
             <label className="form-label" htmlFor="quick-password">كلمة المرور</label>
-            <input id="quick-password" className="form-input" type="text" dir="ltr" autoCapitalize="none" autoCorrect="off" spellCheck={false} style={{ textAlign: 'right' }} autoComplete="current-password" autoFocus value={password}
-              onChange={e => setPassword(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter' && password && !busy && (!picked.needPhone || phoneOk(phone))) doLogin(); }} />
+            <input id="quick-password" className="form-input" type="text" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="current-password"
+              value={password} onChange={e => setPassword(e.target.value)} />
           </div>
         )}
-
         {picked.hasPin && !picked.locked && (
-          <div className="form-group" style={{ marginTop: 12 }}>
-            <label className="form-label">رمزك السري</label>
-            <input className="form-input" type="text" autoComplete="off" inputMode="numeric" maxLength={6} autoFocus value={pin}
-              onChange={e => setPin(e.target.value.replace(/\D/g, ''))}
-              onKeyDown={e => { if (e.key === 'Enter' && !busy && (!picked.needPhone || phoneOk(phone))) doLogin(); }}
-              style={{ textAlign: 'center', letterSpacing: 8, fontSize: 20 }} />
+          <div className="form-group">
+            <label className="form-label" htmlFor="quick-pin">رمزك السري</label>
+            <input id="quick-pin" className="form-input lg-code" type="text" autoComplete="off" inputMode="numeric" maxLength={6}
+              value={pin} onChange={e => setPin(digits(e.target.value))} />
           </div>
         )}
 
-        <button className="btn btn--primary" disabled={busy || picked.locked || (picked.hasPin && pin.length < 4) || (picked.needPassword && !password) || (!!picked.needPhone && !phoneOk(phone))} onClick={doLogin}
-          style={{ width: '100%', marginTop: 12, justifyContent: 'center' }}>
-          {busy ? '…' : '✅ نعم، هذا أنا — دخول'}
-        </button>
-        <button type="button" onClick={() => { setStep('search'); setPicked(null); setPin(''); setPhone(''); setPassword(''); setError(''); }}
-          style={{ width: '100%', marginTop: 8, background: 'none', border: 'none', color: '#64748b', fontSize: 13, cursor: 'pointer' }}>
-          ↩ ليس أنا — رجوع للبحث
-        </button>
-      </div>
+        <button type="submit" className="lg-go" disabled={!canGo}>{busy ? 'جارٍ الدخول' : 'نعم، هذا أنا'}</button>
+        <button type="button" className="lg-link" onClick={() => { setStep('search'); setPicked(null); setPin(''); setPhone(''); setPassword(''); setError(''); }}>ليس أنا، رجوع للبحث</button>
+      </form>
     );
   }
 
   return (
     <div className="login-form">
       {errBox}
-      <h3 style={{ textAlign: 'center', margin: '0 0 4px', fontSize: 17 }}>الدخول باختيار الاسم</h3>
-      <p style={{ textAlign: 'center', fontSize: 12, color: '#64748b', margin: '0 0 12px' }}>اكتب أول حرفين من اسمك ثم اختره من القائمة</p>
-      <input className="form-input" autoFocus value={q} onChange={e => setQ(e.target.value)} placeholder="🔎 اسمك…" />
-      <div style={{ marginTop: 8, maxHeight: 320, overflowY: 'auto' }}>
-        {searching && hits.length === 0 && <div style={{ fontSize: 13, color: '#94a3b8', padding: 8 }}>جارٍ البحث…</div>}
-        {!searching && q.trim().length >= 2 && hits.length === 0 && (
-          <div style={{ fontSize: 13, color: '#94a3b8', padding: 8 }}>لا يوجد مستخدم بهذا الاسم — جرّب جزءاً آخر من اسمك أو ادخل بكلمة المرور.</div>
-        )}
+      <div className="form-group">
+        <label className="form-label" htmlFor="quick-name">اكتب اسمك ثم اختره</label>
+        <input id="quick-name" className="form-input" autoComplete="off" value={q} onChange={e => setQ(e.target.value)} />
+      </div>
+      <div className="lg-hits">
+        {searching && hits.length === 0 && <p className="lg-note">جارٍ البحث</p>}
+        {!searching && q.trim().length >= 2 && hits.length === 0 && <p className="lg-note">لا يوجد مستخدم بهذا الاسم. جرّب جزءاً آخر من اسمك أو ادخل بكلمة المرور.</p>}
         {hits.map(h => (
-          <button key={h.id} type="button" onClick={() => { setPicked(h); setStep('confirm'); setPin(''); setPhone(''); setPassword(''); setError(''); }}
-            style={{ display: 'block', width: '100%', textAlign: 'right', background: '#fff', border: '1px solid #e2e8f0', borderRadius: 10, padding: '9px 12px', marginBottom: 6, cursor: 'pointer', opacity: h.locked ? 0.6 : 1 }}>
-            <div style={{ fontWeight: 800, color: '#0f172a', fontSize: 14 }}>
-              {h.name} {h.locked ? '🔒' : h.mine ? '📱' : ''}
-            </div>
-            <div style={{ fontSize: 12, color: '#64748b' }}>
-              {[h.kind, h.provinces.join('، '), h.companies.join('، ')].filter(Boolean).join(' · ')}
-            </div>
+          <button key={h.id} type="button" className="lg-hit" onClick={() => { setPicked(h); setStep('confirm'); setPin(''); setPhone(''); setPassword(''); setError(''); }}>
+            <b>{h.name}</b>
+            <span>{[h.kind, h.provinces.join('، '), h.companies.join('، '), h.locked && 'مستخدم على جهاز آخر'].filter(Boolean).join(' · ')}</span>
           </button>
         ))}
       </div>
-      <button type="button" onClick={onBack}
-        style={{ width: '100%', marginTop: 8, background: 'none', border: 'none', color: '#1a56db', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>
-        ↩ الدخول باسم المستخدم وكلمة المرور
-      </button>
     </div>
   );
 }

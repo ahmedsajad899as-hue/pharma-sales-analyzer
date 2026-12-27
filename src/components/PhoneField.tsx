@@ -8,7 +8,7 @@ export default function PhoneField({ value, onChange, autoFocus }: { value: stri
     <div className="form-group" style={{ marginTop: 12 }}>
       <label className="form-label" htmlFor="login-phone">رقم الهاتف <span style={{ color: '#dc2626' }}>* إجباري</span></label>
       <input id="login-phone" className="form-input" type="tel" inputMode="tel" autoComplete="tel" dir="ltr" maxLength={20} value={value} autoFocus={autoFocus}
-        onChange={e => onChange(latin(e.target.value).replace(/[^\d+\s-]/g, ''))} placeholder="07xxxxxxxxx" style={{ textAlign: 'center', fontSize: 17 }} />
+        onChange={e => onChange(latin(e.target.value).replace(/[^\d+\s-]/g, ''))} />
       {value.replace(/\D/g, '').length >= 11 && !phoneOk(value)
         ? <div style={{ fontSize: 12, color: '#dc2626', marginTop: 4 }}>الرقم غير صحيح — اكتبه هكذا: 07xxxxxxxxx</div>
         : <div style={{ fontSize: 12, color: '#64748b', marginTop: 4 }}>يُحفظ في بيانات حسابك، ولن يُطلب مرة أخرى.</div>}

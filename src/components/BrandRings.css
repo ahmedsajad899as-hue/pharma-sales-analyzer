@@ -1,0 +1,13 @@
+.br{display:block;overflow:visible;stroke-width:2.2;stroke-linecap:round}
+.br-track{stroke:#2b4570;stroke-dasharray:1;animation:brDraw 1s cubic-bezier(.3,.7,.2,1) calc(var(--i)*.12s) both}
+.br-fill{stroke:#6f9bff;stroke-dasharray:1;transition:stroke-dashoffset .5s cubic-bezier(.3,.7,.2,1),opacity .2s,stroke .3s}
+.br-plus{stroke:#6f9bff;transition:stroke .4s,opacity .3s}
+.br.is-full .br-plus{stroke:#fff}
+.br.is-failed .br-fill,.br.is-failed .br-plus{stroke:#ff8f8f}
+.br-ring{transform-origin:14px 14px}
+.br.is-busy .br-ring{animation:brTurn calc(1.5s + var(--i)*.45s) linear infinite}
+.br.is-busy .br-ring:nth-child(2){animation-direction:reverse}
+.br.is-busy .br-plus{opacity:.15}
+@keyframes brDraw{from{stroke-dashoffset:1}to{stroke-dashoffset:0}}
+@keyframes brTurn{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.br-track{animation:none}.br-fill{transition:none}.br.is-busy .br-ring{animation-duration:6s}}

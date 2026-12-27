@@ -5,6 +5,7 @@ import { DoctorOrb } from '../../components/roleplay/VisitStage';
 import LectureDemo from '../../components/roleplay/lecture/LectureDemo';
 import '../RoleplayPage.css';
 import { SalesCoverageView } from '../../components/SalesCoverageStrip';
+import BrandRings, { type RingLevels } from '../../components/BrandRings';
 import LoadingTrack, { type LoadStep } from '../../components/LoadingTrack';
 import { UI } from './OfficesPage';
 import { Toggle, ghost } from './saKit';
@@ -111,11 +112,26 @@ const MOTIONS: Motion[] = [
     file: 'src/components/roleplay/lecture/DotField.tsx', render: () => <LectureDemo kind="dots" />, loops: true,
   },
   {
+    id: 'login-rings', title: 'أقواس شاشة الدخول',
+    where: 'شاشة الدخول — أقواس الشعار تمتلئ مع تعبئة الحقول، وتدور أثناء التحقق، وتحمرّ عند الخطأ',
+    file: 'src/components/BrandRings.tsx', render: () => <RingsDemo />, loops: true,
+  },
+  {
     id: 'splash', title: 'شاشة الافتتاح ثلاثية الأبعاد',
     where: 'أول فتح للتطبيق (قبل تحميل الجافاسكربت) — تُقرأ من index.html المنشور نفسه',
     file: 'index.html (#splash)', render: () => <SplashPreview />, loops: false, autoMs: 6000,
   },
 ];
+
+const RING_STEPS: { levels: RingLevels; busy?: boolean; failed?: boolean }[] = [
+  { levels: [0, 0, 0] }, { levels: [.5, 0, 0] }, { levels: [1, 0, 0] }, { levels: [1, .5, 0] }, { levels: [1, 1, 1] },
+  { levels: [1, 1, 1], busy: true }, { levels: [1, 1, 1], busy: true }, { levels: [1, 1, 1], failed: true },
+];
+function RingsDemo() {
+  const [i, setI] = useState(0);
+  useEffect(() => { const t = setInterval(() => setI(v => (v + 1) % RING_STEPS.length), 1100); return () => clearInterval(t); }, []);
+  return <div style={{ display: 'grid', placeItems: 'center', padding: 40, background: '#0f1e35', borderRadius: 12 }}><div style={{ width: 150 }}><BrandRings {...RING_STEPS[i]} /></div></div>;
+}
 
 export default function MotionsGalleryPage() {
   const [auto, setAuto] = useState(true);

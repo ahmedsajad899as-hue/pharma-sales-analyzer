@@ -1307,58 +1307,6 @@ tr:hover {
 }
 
 /* ── Login Page ────────────────────────────────────────────── */
-.login-page {
-  min-height: 100vh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: linear-gradient(145deg, #0a1628 0%, #0f2744 50%, #162e56 100%);
-  padding: 16px;
-  position: relative;
-  overflow: hidden;
-}
-
-.login-page::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(circle at 20% 80%, rgba(26,86,219,0.18) 0%, transparent 50%),
-    radial-gradient(circle at 80% 20%, rgba(26,86,219,0.10) 0%, transparent 40%);
-  pointer-events: none;
-}
-
-.login-card {
-  background: rgba(255,255,255,0.97);
-  border-radius: var(--radius-lg);
-  padding: 40px 38px;
-  width: 100%;
-  max-width: 410px;
-  box-shadow: 0 24px 64px rgba(0,0,0,0.35);
-  position: relative;
-  z-index: 1;
-  border: 1px solid rgba(255,255,255,0.8);
-}
-
-.login-logo {
-  text-align: center;
-  margin-bottom: 28px;
-}
-
-.login-title {
-  font-size: 24px;
-  font-weight: 800;
-  color: var(--c-text-primary);
-  margin-top: 10px;
-  letter-spacing: -0.01em;
-}
-
-.login-subtitle {
-  font-size: 13.5px;
-  color: var(--c-text-secondary);
-  margin-top: 5px;
-}
-
 .login-form {
   display: flex;
   flex-direction: column;
@@ -3224,8 +3172,6 @@ select.comm-input { cursor: pointer; }
   .loading-spinner { padding: 32px; font-size: 14px; }
 
   /* ── Login card ── */
-  .login-card { padding: 28px 20px; border-radius: 16px; }
-  .login-title { font-size: 22px; }
 
   /* ── btn-icon--orange (for password change) ── */
   .btn-icon--orange { background: #fff7ed; }

@@ -600,7 +600,7 @@ export default function RepFieldSurveyPage() {
     return (
       <div className="rfs-area-field">
         <SearchPicker label="المنطقة" options={repAreaOptions} value={value} valueLabel={has ? shownName : `${value} (ليست من مناطقك)`}
-          allLabel="اختر المنطقة" placeholder="اكتب للبحث" onChange={onChange} />
+          blank allLabel="" placeholder="اكتب للبحث" onChange={onChange} />
         {isRep && !provinceRep && <button type="button" className="btn btn--secondary btn--sm" title="اختيار منطقة ليست معيّنة لك — للسيرفي فقط" onClick={() => setOtherAreaOpen(true)}>🗺️</button>}
       </div>
     );
@@ -767,7 +767,7 @@ export default function RepFieldSurveyPage() {
   const specialtySelect = (value: string, onChange: (v: string) => void, opts: { className?: string; placeholder?: string; disabled?: boolean } = {}) => (
     <SearchPicker label="الاختصاص" className={opts.className} disabled={opts.disabled} options={specialtyOptions} value={value}
       valueLabel={value && !specialtySet.has(value) ? `${value} (قديم)` : value}
-      allLabel={opts.placeholder ?? 'اختر الاختصاص'} placeholder="اكتب للبحث" onChange={onChange} />
+      blank={!opts.placeholder} allLabel={opts.placeholder ?? ''} placeholder="اكتب للبحث" onChange={onChange} />
   );
 
   // ── توحيد الاختصاصات تلقائياً: معاينة (من ← إلى) ثم تطبيق على كل الأطباء ──
@@ -841,7 +841,7 @@ export default function RepFieldSurveyPage() {
     renaming?.field === field && renaming.from === value ? (
       <span style={{ display: 'inline-flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
         {field === 'specialty' ? (
-          specialtySelect(renaming.to, v => setRenaming({ field, from: value, to: v }), { className: 'rfs-spec-cell', disabled: renameBusy })
+          specialtySelect(renaming.to, v => setRenaming({ field, from: value, to: v }), { className: 'rfs-spec-cell', disabled: renameBusy, placeholder: 'اختر الاختصاص' })
         ) : (
           <input
             className="form-input"
@@ -1865,7 +1865,7 @@ export default function RepFieldSurveyPage() {
             <div className="form-group rfs-m-full">
               <label className="form-label">{nameLabel} *</label>
               <input className="form-input" list={suggestOn ? undefined : (kind === 'doctor' ? 'rfs-doctor-names' : 'rfs-pharmacy-names')} value={form.name}
-                onChange={e => setField('name', e.target.value)} placeholder={kind === 'doctor' ? 'مثال: أحمد علي' : 'مثال: الأمل'} />
+                onChange={e => setField('name', e.target.value)} />
               <div className="rfs-muted rfs-m-hide">{kind === 'doctor' ? 'اكتب الاسم مباشرة بدون «د.» أو «دكتور».' : 'اكتب الاسم مباشرة بدون كلمة «صيدلية».'} {suggestOn ? 'إن ظهر لك الاسم مسجَّلاً سابقاً فأكّده بدل إدخاله من جديد.' : 'إن ظهر الاسم ضمن الاقتراحات فاختره لتفادي تكرار نفس الاسم بصياغة مختلفة.'}</div>
               {showSuggest && (
                 <div className="rfs-suggest">
@@ -1902,7 +1902,7 @@ export default function RepFieldSurveyPage() {
               <label className="form-label">المنطقة *</label>
               {areaPickOnly && repAreaList
                 ? repAreaSelect(form.areaName, v => { setField('areaName', v); if (v) rememberArea(v); })
-                : <input className="form-input" list="rfs-area-options" value={form.areaName} onChange={e => { setField('areaName', e.target.value); if (areaOptions.includes(e.target.value)) rememberArea(e.target.value); }} placeholder="اختر أو اكتب اسم المنطقة" />}
+                : <input className="form-input" list="rfs-area-options" value={form.areaName} onChange={e => { setField('areaName', e.target.value); if (areaOptions.includes(e.target.value)) rememberArea(e.target.value); }} />}
             </div>
             {kind === 'doctor' && (
               <>
@@ -1913,7 +1913,7 @@ export default function RepFieldSurveyPage() {
                 <div className="form-group">
                   <label className="form-label">الكلاس <span className="rfs-muted">(اختياري)</span></label>
                   <select className="form-input" value={form.className} onChange={e => setField('className', e.target.value)}>
-                    <option value="">بدون كلاس</option>
+                    <option value="" aria-label="بدون كلاس"></option>
                     {CLASS_OPTIONS.map(c => <option key={c} value={c}>{c}</option>)}
                   </select>
                 </div>
@@ -2606,7 +2606,7 @@ export default function RepFieldSurveyPage() {
                     <div className="form-group">
                       <label className="form-label">الكلاس <span className="rfs-muted">(اختياري)</span></label>
                       <select className="form-input" value={editForm.className} onChange={e => setEditForm({ ...editForm, className: e.target.value })}>
-                        <option value="">بدون كلاس</option>
+                        <option value="" aria-label="بدون كلاس"></option>
                         {CLASS_OPTIONS.map(c => <option key={c} value={c}>{c}</option>)}
                       </select>
                     </div>
