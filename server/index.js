@@ -2803,7 +2803,8 @@ app.get('/api/files/:id/duplicates', requireAuth, async (req, res) => {
     const stale = tag === 'stale';
     const built = buildDuplicateReview(data);
     const review = stale ? await refreshReview(built) : built;
-    const [cases, deleted] = data.canEdit ? await Promise.all([attachPriorDeletions(review.cases), listDeletions(id, data.month)]) : [review.cases, []];
+    const [cases, deleted] = data.canEdit ? await Promise.all([attachPriorDeletions(review.cases), listDeletions(id, data.month)])
+      .catch(e => { console.error('[dup-review] deletions:', e?.message); return [review.cases, []]; }) : [review.cases, []];
     res.json({ success: true, data: { ...review, cases, deleted, stale, month: data.month, months: data.months?.months ?? [], canEdit: data.canEdit } });
   } catch (err) { res.status(err.status || 500).json({ error: err.message }); }
 });
