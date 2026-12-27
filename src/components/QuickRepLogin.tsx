@@ -119,7 +119,7 @@ export default function QuickRepLogin({ onRings }: { onRings: (levels: RingLevel
       <form className="login-form" onSubmit={e => { e.preventDefault(); finishPin(true); }}>
         {errBox}
         <div className="lg-who"><h2>ضع رمزاً لحسابك</h2></div>
-        <p className="lg-note">من 6 إلى 10 أرقام، حتى لا يدخل أحد غيرك باسمك. هذا اختياري، وتستطيع الإدارة الاطلاع عليه إن نسيته.</p>
+        <p className="lg-note">من 6 إلى 10 أرقام، حتى لا يدخل أحد غيرك باسمك. هذا اختياري.</p>
         <input className="form-input lg-code" aria-label="الرمز الجديد" inputMode="numeric" autoComplete="off" maxLength={10} autoFocus value={newPin} onChange={e => setNewPin(digits(e.target.value))} />
         <button type="submit" className="lg-go" disabled={busy || newPin.length < 6}>{busy ? 'جارٍ الحفظ' : 'حفظ الرمز والدخول'}</button>
         <button type="button" className="lg-link" onClick={() => finishPin(false)}>الدخول بدون رمز</button>
