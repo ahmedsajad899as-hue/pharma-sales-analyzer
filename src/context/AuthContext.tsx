@@ -1,4 +1,5 @@
 import { createContext, useContext, useState, useRef, ReactNode, useEffect } from 'react';
+import { authFetch } from '../lib/authFetch';
 import { ALL_FEATURE_KEYS, isFeatureEnabled } from '../config/featureConfig';
 import { getAuthToken, getAuthUserRaw, setActiveSession, updateActiveUser, clearActiveSession } from '../lib/authStorage';
 
@@ -170,13 +171,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   const login = async (username: string, password: string, phone = '') => {
-    const res  = await fetch('/api/auth/login', {
+    const { ok, data } = await authFetch('/api/auth/login', {
       method:  'POST',
       headers: { 'Content-Type': 'application/json' },
       body:    JSON.stringify({ username, password, phone }),
     });
-    const data = await res.json();
-    if (!res.ok) throw Object.assign(new Error(data.error || 'فشل تسجيل الدخول'), { needPhone: !!data.needPhone });
+    if (!ok) throw Object.assign(new Error(data.error || 'فشل تسجيل الدخول'), { needPhone: !!data.needPhone });
     setActiveSession(data.token, JSON.stringify(data.user));
     setToken(data.token);
     setUser(data.user);

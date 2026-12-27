@@ -2,6 +2,7 @@
 // الخادم (server/modules/auth/quickLogin.js) يحجز الحساب لهذا الجهاز 24 ساعة بعد الدخول.
 import { useEffect, useRef, useState } from 'react';
 import { useAuth, AuthUser } from '../context/AuthContext';
+import { authFetch } from '../lib/authFetch';
 import PhoneField, { phoneOk } from './PhoneField';
 import type { RingLevels } from './BrandRings';
 
@@ -51,8 +52,7 @@ export default function QuickRepLogin({ onRings }: { onRings: (levels: RingLevel
     const t = setTimeout(async () => {
       setSearching(true);
       try {
-        const r = await fetch(`/api/auth/quick/search?q=${encodeURIComponent(term)}`, { headers: { 'x-device-id': deviceId() } });
-        const d = await r.json();
+        const { data: d } = await authFetch(`/api/auth/quick/search?q=${encodeURIComponent(term)}`, { headers: { 'x-device-id': deviceId() } });
         if (my === seq.current) setHits(d.data || []);
       } catch { /* شبكة */ }
       finally { if (my === seq.current) setSearching(false); }
@@ -64,12 +64,11 @@ export default function QuickRepLogin({ onRings }: { onRings: (levels: RingLevel
     if (!picked) return;
     setBusy(true); setError('');
     try {
-      const r = await fetch('/api/auth/quick/login', {
+      const { ok, data: d } = await authFetch('/api/auth/quick/login', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ userId: picked.id, deviceId: deviceId(), pin: pin || undefined, password: picked.needPassword ? password : undefined, phone: picked.needPhone ? phone : undefined }),
       });
-      const d = await r.json();
-      if (!r.ok) {
+      if (!ok) {
         if (d.needPin) setPicked({ ...picked, hasPin: true });
         if (d.needPhone) setPicked({ ...picked, needPhone: true });
         throw new Error(d.error || 'تعذّر الدخول');
@@ -89,11 +88,11 @@ export default function QuickRepLogin({ onRings }: { onRings: (levels: RingLevel
       if (!/^\d{6,10}$/.test(newPin)) { setError('الرمز من 6 إلى 10 أرقام.'); return; }
       setBusy(true); setError('');
       try {
-        const r = await fetch('/api/auth/quick/pin', {
+        const { ok, data: d } = await authFetch('/api/auth/quick/pin', {
           method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${p.token}` },
           body: JSON.stringify({ pin: newPin }),
         });
-        if (!r.ok) throw new Error((await r.json()).error || 'تعذّر حفظ الرمز');
+        if (!ok) throw new Error(d.error || 'تعذّر حفظ الرمز');
       } catch (e: any) { setError(e.message); setBusy(false); return; }
       setBusy(false);
     }
