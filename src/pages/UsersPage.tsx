@@ -82,6 +82,9 @@ interface CompanyMember {
   teamCompany?: string | null;
   /** مدير الشركة: مندوب جديد في شركته بلا تيم ليدر بعد */
   unassigned?: boolean;
+  /** يصلان للتيم ليدر فقط (تفاصيل مندوبيه) */
+  phone?: string | null;
+  itemNames?: string[];
   /** التيم ليدر الحالي (تيم ليدر الشركة أو المحافظة) */
   teamLeader?: { id: number; name: string } | null;
 }
@@ -271,7 +274,9 @@ export default function UsersPage() {
   // مدير المكتب / موظف المكتب / HR: نفس القائمة لكن مصفوفة حسب الشركة ← التيم ليدر ← المندوبين
   const isMobile = useIsMobile();
   const isOfficeView = currentUser?.role === 'office_manager' || currentUser?.role === 'office_employee' || currentUser?.role === 'office_hr';
-  const isCompanyManager = currentUser?.role === 'company_manager' || isOfficeView;
+  // التيم ليدر: مندوبوه فقط بتفاصيلهم، بلا تعديل
+  const isTeamLeadView = currentUser?.role === 'team_leader';
+  const isCompanyManager = currentUser?.role === 'company_manager' || isOfficeView || isTeamLeadView;
   // رقم/اسما دوفايد وميركاتو: موظفو المكتب، ومدير الشركة لمندوبيه (الخادم يفرض النطاق — canLinkRepIdentity)
   const canEditExternal = isOfficeView || currentUser?.role === 'company_manager' || currentUser?.role === 'team_leader';
   // إنشاء مندوب/مسوّق من إدارة المكتب — ميزة اشتراك يفعّلها السوبر أدمن (users_create)
@@ -839,7 +844,7 @@ export default function UsersPage() {
                             </select>
                           );
                         })()}
-                        {!isMobile && member.areas.length > 0 && (
+                        {!isMobile && (member.areas.length > 0 || isTeamLeadView) && (
                           <button onClick={toggle} style={{
                             padding: isMobile ? '3px 8px' : '1px 6px', fontSize: isMobile ? 11 : 9.5, fontWeight: 600, background: '#f8fafc', color: '#475569',
                             border: '1px solid #e2e8f0', borderRadius: 5, cursor: 'pointer', whiteSpace: 'nowrap',
@@ -882,6 +887,16 @@ export default function UsersPage() {
                       </div>
                 );
 
+                const details = isTeamLeadView && (
+                  <div className="tl-info">
+                    <span><small>الهاتف</small>{member.phone ? <a href={`tel:${member.phone}`} dir="ltr">{member.phone}</a> : <i>غير مسجّل</i>}</span>
+                    <span><small>اسم الدخول</small><b dir="auto">{member.username}</b></span>
+                    {!!member.provinces?.length && <span><small>المحافظة</small><b>{member.provinces.join('، ')}</b></span>}
+                    <span className="is-wide"><small>الشركات</small><b>{member.companies.map(c => c.name).join('، ') || 'بلا شركات'}</b></span>
+                    <span className="is-wide"><small>الايتمات</small><b dir="auto">{member.itemNames?.length ? member.itemNames.join(' · ') : itemsLabel(member)}</b></span>
+                  </div>
+                );
+
                 // الهاتف: سطر واحد لكل موظف، والضغط عليه يفتح المناطق وأزرار التعديل
                 if (isMobile) return (
                   <div key={member.id} style={{ borderTop: idx ? '1px solid #f1f5f9' : 'none', background: expanded ? '#f8fafc' : isLead ? '#f5f6ff' : undefined }}>
@@ -900,11 +915,11 @@ export default function UsersPage() {
                     </button>
                     {expanded && (
                       <div className="m-user-more">
-                        {actions}
-                        <div className="m-user-cos" aria-label="الشركات والايتمات">
+                        {!isTeamLeadView && actions}
+                        {details || <div className="m-user-cos" aria-label="الشركات والايتمات">
                           {member.companies.map(c => <span key={c.id} className={c.isPrimary && !isMarketerMember(member) ? 'is-primary' : undefined}>{c.name}</span>)}
                           <b>{itemsLabel(member)}</b>
-                        </div>
+                        </div>}
                         {summary}
                         {member.areas.length > 0 && regions}
                       </div>
@@ -937,6 +952,7 @@ export default function UsersPage() {
                       {actions}
                     </div>
 
+                    {expanded && details && <div style={{ padding: '0 16px 10px' }}>{details}</div>}
                     {expanded && regions}
                   </div>
                 );
@@ -1011,6 +1027,23 @@ export default function UsersPage() {
                     </div>
                   );
                 });
+              }
+
+              // ── عرض التيم ليدر: قائمة واحدة بمندوبيه، وغير النشطين في آخرها ──
+              if (isTeamLeadView) {
+                if (!filtered.length) return <div style={{ textAlign: 'center', padding: '30px 20px', color: '#64748b', fontSize: 13 }}>لا توجد نتائج مطابقة للبحث</div>;
+                const byName = (a: CompanyMember, b: CompanyMember) => (a.displayName || a.username).localeCompare(b.displayName || b.username, 'ar');
+                return [
+                  { key: 'on', label: 'مندوبي فريقي', list: filtered.filter(m => m.isActive).sort(byName) },
+                  { key: 'off', label: 'حسابات غير نشطة', list: filtered.filter(m => !m.isActive).sort(byName) },
+                ].filter(s => s.list.length).map(s => (
+                  <div key={s.key} style={{ marginBottom: isMobile ? 12 : 18 }}>
+                    {sectionHeader('', s.label, s.list.length)}
+                    <div style={{ background: '#fff', borderRadius: 14, border: '1px solid #e2e8f0', overflow: 'hidden' }}>
+                      {s.list.map((member, idx) => renderMember(member, idx))}
+                    </div>
+                  </div>
+                ));
               }
 
               // ── عرض مدير الشركة: حسب منطقة العمل (المندوب بلا تيم ليدر في مكانه مع قائمة «تعيين تيم ليدر») ──

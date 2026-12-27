@@ -149,6 +149,28 @@ export async function canLinkRepIdentity(user, targetUserId) {
   return !!(sub || province);
 }
 
+/**
+ * مندوبو التيم ليدر في صفحة «المستخدمين» (عرض فقط): تابعوه المباشرون + مندوبو فريق محافظته.
+ * المسوقون عند قائد المسوقين وحده، والعلميون عند التيم ليدر العلمي وحده.
+ */
+export async function teamLeaderMemberIds(userId) {
+  const [me, subs, province] = await Promise.all([
+    prisma.user.findUnique({ where: { id: userId }, select: { linkedRep: { select: { repKind: true } } } }),
+    prisma.userManagerAssignment.findMany({ where: { managerId: userId }, select: { userId: true } }),
+    prisma.provinceRepAssignment.findMany({
+      where: { isActive: true, team: { isActive: true, leaderUserId: userId } }, select: { repUserId: true },
+    }),
+  ]);
+  const ids = [...new Set([...subs.map(r => r.userId), ...province.map(r => r.repUserId)])].filter(id => id !== userId);
+  if (!ids.length) return [];
+  const rows = await prisma.user.findMany({
+    where: { id: { in: ids }, role: { in: ['scientific_rep', 'commercial_rep'] } },
+    select: { id: true, linkedRep: { select: { repKind: true } } },
+  });
+  const marketers = me?.linkedRep?.repKind === PHARMACY_KIND;
+  return rows.filter(u => (u.linkedRep?.repKind === PHARMACY_KIND) === marketers).map(u => u.id);
+}
+
 export async function canManage(manager, targetUserId) {
   if (!targetUserId || targetUserId === manager.id) return false;
   if (READ_ONLY_ROLES.has(manager.role)) return false;
@@ -479,6 +501,7 @@ export async function listCompanyMembers(req, res, next) {
   try {
     const managerId = req.user.id;
     const officeWide = isOfficeWide(req.user.role);
+    const isTeamLeader = req.user.role === 'team_leader';
 
     let where;
     let unassignedIds = new Set();
@@ -492,6 +515,10 @@ export async function listCompanyMembers(req, res, next) {
       const subIds = [...visible.ids];
       if (subIds.length === 0) return res.json({ success: true, data: [], canManageMarketers, self: await selfScope(managerId) });
       where = { id: { in: subIds } };
+    } else if (isTeamLeader) {
+      const ids = await teamLeaderMemberIds(managerId);
+      if (!ids.length) return res.json({ success: true, data: [], canEdit: false });
+      where = { id: { in: ids } };
     } else {
       const companyIds = await getManagerCompanyIds(managerId, req.user.role);
       if (companyIds.length === 0) {
@@ -523,6 +550,8 @@ export async function listCompanyMembers(req, res, next) {
           select: { isPrimary: true, company: { select: { id: true, name: true } } },
         },
         _count: { select: { itemAssignments: true } },
+        // تفاصيل المندوب عند التيم ليدر: هاتفه وأسماء ايتماته
+        ...(isTeamLeader ? { phone: true, itemAssignments: { select: { item: { select: { name: true } } } } } : {}),
         managersOfUser: { select: { managerId: true, manager: { select: { role: true, isActive: true, username: true, displayName: true } } } },
       },
       orderBy: { username: 'asc' },
@@ -548,6 +577,10 @@ export async function listCompanyMembers(req, res, next) {
       companies: m.companyAssignments.map(a => ({ ...a.company, isPrimary: a.isPrimary })),
       // 0 = بلا تحديد (كل ايتمات شركاته / ايتمات مديره)
       itemCount: m._count.itemAssignments,
+      ...(isTeamLeader ? {
+        phone: m.phone,
+        itemNames: m.itemAssignments.map(a => a.item.name).sort((a, b) => a.localeCompare(b, 'ar')),
+      } : {}),
       managerIds: m.managersOfUser.map(a => a.managerId),
       isProvinceMember: provinceMembers.has(m.id),
       // تيم ليدر المحافظة لا يُحسب لشركة: يُصنَّف بمحافظته، ومندوبوه من شركات مختلفة تحته.
@@ -569,7 +602,7 @@ export async function listCompanyMembers(req, res, next) {
           .map(m => ({ id: m.id, name: m.displayName || m.username, role: m.role }))
       : [];
 
-    res.json({ success: true, data, teamLeaders, canEdit: !READ_ONLY_ROLES.has(req.user.role), canManageMarketers,
+    res.json({ success: true, data, teamLeaders, canEdit: !isTeamLeader && !READ_ONLY_ROLES.has(req.user.role), canManageMarketers,
       ...(req.user.role === 'company_manager' ? { self: await selfScope(managerId) } : {}) });
   } catch (err) { next(err); }
 }
