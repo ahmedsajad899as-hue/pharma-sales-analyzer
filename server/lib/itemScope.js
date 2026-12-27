@@ -12,7 +12,8 @@
 import prisma from './prisma.js';
 import { normalizeItemKey } from './itemResolver.js';
 import { ensureLinkedRepId, REP_ROLES } from './areaScope.js';
-import { versionMemo } from './versionMemo.js';
+import { versionMemo, primeMemo } from './versionMemo.js';
+import { getDataVersion } from './dataVersion.js';
 
 /**
  * معرّفات الايتمات التي يُسمح للمستخدم برؤيتها في المبيعات/الإرجاع.
@@ -44,6 +45,28 @@ export async function expandItemIdsByName(ids) {
   const catalog = await normalizedCatalog();
   const keys = new Set(catalog.filter(i => idSet.has(i.id)).map(i => i.key).filter(Boolean));
   return [...new Set([...idSet, ...catalog.filter(i => keys.has(i.key)).map(i => i.id)])];
+}
+
+/** يجهّز resolveEffectiveItemIds لعدة حسابات باستعلام واحد (خريطة المحافظات). */
+export async function primeEffectiveItemIds(userIds) {
+  const ids = [...new Set(userIds)];
+  if (!ids.length) return;
+  const ver = getDataVersion();
+  const [rows, catalog] = await Promise.all([
+    prisma.userItemAssignment.findMany({ where: { userId: { in: ids } }, select: { userId: true, itemId: true } }),
+    normalizedCatalog(),
+  ]);
+  const keyOf = new Map(catalog.map(i => [i.id, i.key]));
+  const idsOfKey = new Map();
+  for (const i of catalog) { const l = idsOfKey.get(i.key); if (l) l.push(i.id); else idsOfKey.set(i.key, [i.id]); }
+  const direct = new Map(ids.map(id => [id, []]));
+  for (const r of rows) direct.get(r.userId).push(r.itemId);
+  primeMemo(ver, ids.map(id => {
+    const own = direct.get(id);
+    if (!own.length) return [`effItems|${id}`, null];
+    const keys = new Set(own.map(i => keyOf.get(i)).filter(Boolean));
+    return [`effItems|${id}`, [...new Set([...own, ...[...keys].flatMap(k => idsOfKey.get(k))])]];
+  }));
 }
 
 async function resolveEffectiveItemIdsRaw(userId) {

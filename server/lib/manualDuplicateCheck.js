@@ -56,6 +56,8 @@ function namesMatch(a, b, minSim = 0.8) {
   if (a === b) return true;
   const [s, l] = a.length <= b.length ? [a, b] : [b, a];
   if (s.length >= 4 && l.includes(s)) return true;
+  // فرق الطول وحده يحدّ التشابه الممكن: لا حاجة لمقارنة الحروف.
+  if (1 - (l.length - s.length) / l.length < minSim) return false;
   return similarity(a, b) >= minSim;
 }
 

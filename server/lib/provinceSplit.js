@@ -7,6 +7,7 @@
 // ════════════════════════════════════════════════════════════════════════════
 
 import prisma from './prisma.js';
+import { versionMemo } from './versionMemo.js';
 import { loadItemOwnerManagers } from './itemOwnerManager.js';
 import { loadSeatManagers } from './provinceSeats.js';
 import { normalizeAreaName } from './itemResolver.js';
@@ -110,7 +111,16 @@ async function loadPlans(teamWhere) {
 /** خطط فرق هذه الحسابات، بمفتاح اسم المحافظة كما يحسبه تقرير اللكوديشن. */
 export async function loadSplitPlansForReps(repUserIds) {
   if (!repUserIds?.length) return new Map();
-  const plans = await loadPlans({ assignments: { some: { repUserId: { in: repUserIds }, isActive: true } } });
+  // يُطلب لكل مندوب: أيّ الفرق فيها مقعد مقسَّم يُقرأ مرة، والخطة مرة لكل مجموعة فرق ونسخة بيانات.
+  const teams = await versionMemo('ref:splitTeams', () => prisma.provinceTeam.findMany({
+    where: { isActive: true, seatSplits: { some: { mode: { not: DEFAULT_SPLIT_MODE } } } },
+    select: { id: true, assignments: { where: { isActive: true }, select: { repUserId: true } } },
+    orderBy: { id: 'asc' },
+  }));
+  const wanted = new Set(repUserIds);
+  const teamIds = teams.filter(t => t.assignments.some(a => wanted.has(a.repUserId))).map(t => t.id);
+  if (!teamIds.length) return new Map();
+  const plans = await versionMemo(`splitPlans|${teamIds.join(',')}`, () => loadPlans({ id: { in: teamIds } }));
   return new Map(plans.map(p => [p.provinceName, p]));
 }
 

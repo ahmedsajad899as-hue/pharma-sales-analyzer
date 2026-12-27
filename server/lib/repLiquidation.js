@@ -83,20 +83,25 @@ const sameQuantity = (line, qty) => {
   return Math.abs(qty - q) < 0.001 || Math.abs(qty - (q + (Number(line.bonusQty) || 0))) < 0.001;
 };
 
-/** فرق الأيام إن كان سطر ميركاتو طلبية المندوب نفسها، وإلا null. */
-function matchGap(s, l, m, windowDays) {
+/**
+ * فرق الأيام إن كان سطر ميركاتو طلبية المندوب نفسها، وإلا null. التاريخ يُفحص أولاً: مقارنة
+ * الأسماء حرفاً بحرف أثقل ما في التقرير، ومعظم الأزواج يستبعدها التاريخ وحده.
+ * @param {number} below المطلوب فرق أصغر من هذا (أفضل ما وُجد)، وغيره لا يفيد
+ */
+function matchGap(s, l, m, windowDays, below = Infinity) {
+  const invoiceSame = Boolean(s.invoice && s.invoice === m.invoice);
+  // صف ميركاتو بلا تاريخ لا يُطابَق إلا برقم الفاتورة: الصيدلية والايتم وحدهما لا يكفيان.
+  const undated = s.day == null || m.day == null;
+  if (undated && !invoiceSame) return null;
+  const gap = undated ? 0 : Math.abs(s.day - m.day) / DAY;
+  if ((!undated && gap > windowDays) || gap >= below) return null;
   // المراجِع أكّد أنهما طلبيتان («ليست مكررة») ⇒ تُحسبان معاً.
   if (l.line.dupKeep?.length && isKept(l.line.dupKeep, 'mercato', m.row.id, sigOfPrepared(m))) return null;
-  const invoiceSame = Boolean(s.invoice && s.invoice === m.invoice);
   if (!invoiceSame && matchHelpers.namesMatch(s.pharmacy, m.pharmacy) !== true) return null;
   // مذخر مختلف أو منطقة مختلفة = طلبية أو صيدلية أخرى بالاسم نفسه. الطرف الفارغ لا يمنع.
   if (matchHelpers.namesMatch(s.warehouse, m.warehouse, 0.85) === false) return null;
   if (!invoiceSame && matchHelpers.namesMatch(s.area, m.area, 0.85) === false) return null;
-  if (!sameItem(l, m)) return null;
-  // صف ميركاتو بلا تاريخ لا يُطابَق إلا برقم الفاتورة: الصيدلية والايتم وحدهما لا يكفيان.
-  if (s.day == null || m.day == null) return invoiceSame ? 0 : null;
-  const gap = Math.abs(s.day - m.day) / DAY;
-  return gap <= windowDays ? gap : null;
+  return sameItem(l, m) ? gap : null;
 }
 
 /**
@@ -121,8 +126,8 @@ export function matchLinesToMercato(sales, mercatoRows, used = new Set()) {
         let best = null;
         for (const m of pool) {
           if (used.has(m.row) || !accepts(l.line, m.qty)) continue;
-          const gap = matchGap(s, l, m, windowDays);
-          if (gap != null && (!best || gap < best.gap)) best = { m, gap };
+          const gap = matchGap(s, l, m, windowDays, best?.gap);
+          if (gap != null) best = { m, gap };
         }
         if (best) { used.add(best.m.row); matched.set(l.line, best.m.row); }
       }

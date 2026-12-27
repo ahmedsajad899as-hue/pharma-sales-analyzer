@@ -25,14 +25,12 @@ export default function LoadingTrack({ steps, width = 220 }: { steps: LoadStep[]
   const stepsRef = useRef(steps); stepsRef.current = steps;
 
   const sig = steps.map(s => `${s.key}:${s.loading ? 1 : 0}`).join('|');
-  const total = Math.max(1, seen.current.size);
-  const doneCount = [...seen.current].filter(k => !steps.find(s => s.key === k)?.loading).length;
 
   const go = (p: typeof phase) => { phaseRef.current = p; setPhase(p); };
 
   useEffect(() => {
     if (anyLoading) {
-      if (phaseRef.current !== 'run') { seen.current = new Set(); setPct(3); go('run'); }
+      if (phaseRef.current !== 'run') { seen.current = new Set(); setPct(0); go('run'); }
       for (const s of steps) if (s.loading) seen.current.add(s.key);
       return;
     }
@@ -103,7 +101,7 @@ export default function LoadingTrack({ steps, width = 220 }: { steps: LoadStep[]
         }}>{done ? '✓' : ''}</span>
       </div>
       <span style={{ fontSize: 11, fontWeight: 700, color: done ? teal : '#64748b', whiteSpace: 'nowrap', minWidth: 70 }}>
-        {done ? 'اكتمل التحميل' : <>{current?.label ?? 'جاري التحميل'}… <span style={{ color: '#94a3b8', fontWeight: 600, direction: 'ltr', unicodeBidi: 'isolate' }}>{Math.min(doneCount, total)}/{total}</span></>}
+        {done ? 'اكتمل التحميل' : `${current?.label ?? 'جاري التحميل'}…`} <span style={{ color: done ? teal : '#0f766e', fontWeight: 800, direction: 'ltr', unicodeBidi: 'isolate', display: 'inline-block', minWidth: 32, fontVariantNumeric: 'tabular-nums' }}>{Math.round(shown)}%</span>
       </span>
     </div>
   );

@@ -67,7 +67,8 @@
     "test:marketer-names": "node scripts/test-marketer-names.mjs",
     "test:smart-query": "node scripts/test-smart-query.mjs",
     "test:office-stock": "node scripts/test-office-stock.mjs",
-    "test:condition-area-guard": "node scripts/test-condition-area-guard.mjs"
+    "test:condition-area-guard": "node scripts/test-condition-area-guard.mjs",
+    "test:where-match": "node scripts/test-where-match.mjs"
   },
   "keywords": [
     "pharmaceutical",

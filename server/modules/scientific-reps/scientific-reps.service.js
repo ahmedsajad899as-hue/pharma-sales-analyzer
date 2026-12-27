@@ -4,7 +4,7 @@ import { findOrCreateArea, findOrCreateItem, aggregateSalesWithReps, getSalesFor
 import { AppError } from '../../middleware/errorHandler.js';
 import prisma from '../../lib/prisma.js';
 import { areaIdsOfProvinces, ensureLinkedRepId } from '../../lib/areaScope.js';
-import { resolveEffectiveItemIds } from '../../lib/itemScope.js';
+import { resolveEffectiveItemIds, primeEffectiveItemIds } from '../../lib/itemScope.js';
 import { provinceMemberUserIds, hasNonProvinceSubordinates, PROVINCE_MARKETER_WHERE, PROVINCE_MARKETERS_MANAGER_WHERE, PROVINCE_MARKETER_PROVINCES_SELECT, marketerProvinceIdsOf } from '../../lib/provinceScope.js';
 import { buildRepNamePickerTree } from '../../lib/repNamePickerTree.js';
 import { loadManagerSeat, repIdsInManagerTeam, managerItemsForProvinceRep, sharedRepItemsForViewer, loadSeatManagers } from '../../lib/provinceSeats.js';
@@ -25,23 +25,81 @@ import { dateRangeWhere, dropConditionRowsFoundInMercato, assignProvince, isInDa
 import { loadMarketersManagerScope } from '../../lib/marketersManagerScope.js';
 import { loadTransitInYazen } from '../../lib/yazenTransit.js';
 import { ensureYazenMatches, matchedOfficeSaleIds } from '../../lib/yazenOfficeMatch.js';
-import { loadRepPeriod, clampQueryStart, historyNameWindows, nameForRange, periodJson } from '../../lib/repPeriods.js';
-import { versionMemo, idsKey } from '../../lib/versionMemo.js';
+import { loadRepPeriod, loadRepPeriods, clampQueryStart, historyNameWindows, nameForRange, periodJson } from '../../lib/repPeriods.js';
+import { versionMemo, primeMemo, idsKey } from '../../lib/versionMemo.js';
+import { getDataVersion } from '../../lib/dataVersion.js';
+import { refUsers, usersOfRep, refNameLinks, refRepNames } from '../../lib/repRefs.js';
+import { loadMercatoRows } from '../../lib/mercatoRows.js';
+import { compileWhere } from '../../lib/whereMatch.js';
 
 // ── قراءات مرجعية مشتركة (lib/versionMemo.js) ────────────────────────────────
 // خريطة المحافظات تبني تقريراً لكل مندوب (~95)، وكل تقرير كان يقرأ هذه الجداول كاملةً
 // ويطبّعها من جديد. تُقرأ الآن مرة لكل نسخة بيانات. القيم مشتركة — لا تُعدَّل.
 // key/core/norm مطبَّعة مسبقاً: التطبيع العربي لآلاف الأسماء كان يتكرر لكل مندوب.
 const refMedReps = () => versionMemo('ref:medReps', async () => (await prisma.medicalRepresentative.findMany({ select: { id: true, name: true } }))
-  .map(r => ({ ...r, key: normalizeRepName(r.name), core: repCoreKey(r.name) })));
+  .map(r => ({ ...r, key: normalizeRepName(r.name), core: repCoreKey(r.name), norm: normalizeArabic(r.name) })));
 const refAreas = () => versionMemo('ref:areas', async () => (await prisma.area.findMany({ select: { id: true, name: true, provinceId: true } }))
   .map(a => ({ ...a, norm: normalizeArabic(a.name) })));
-const refItems = () => versionMemo('ref:items', () => prisma.item.findMany({ select: { id: true, name: true } }));
+const refItems = () => versionMemo('ref:items', async () => (await prisma.item.findMany({ select: { id: true, name: true } }))
+  .map(i => ({ ...i, norm: normalizeArabic(i.name) })));
+const refAreaById = () => versionMemo('ref:areaById', async () => new Map((await refAreas()).map(a => [a.id, a])));
+const refItemById = () => versionMemo('ref:itemById', async () => new Map((await refItems()).map(i => [i.id, i])));
+
+// ── بيانات المندوب الواحد: تُقرأ له وحده، أو لدفعة كاملة مسبقاً (primeReps) بنفس المفاتيح ──
+const loadRepHeads = async (ids) => new Map((await prisma.scientificRepresentative.findMany({
+  where: { id: { in: ids } }, include: { companies: { select: { company: { select: { id: true, name: true } } } } },
+})).map(r => [r.id, r]));
+/** سجل المندوب بشركاته، بلا قوائم مناطقه وايتماته وتجارييه (assertExists تجلبها كلها). */
+const repHead = (id) => versionMemo(`repHead|${id}`, async () => (await loadRepHeads([id])).get(id) ?? null);
+async function requireRepHead(id) {
+  const r = await repHead(id);
+  if (!r) throw new AppError(`Scientific rep ${id} not found.`, 404, 'NOT_FOUND');
+  return r;
+}
+const groupLinks = (ids, rows, toLink) => {
+  const m = new Map(ids.map(id => [id, []]));
+  for (const r of rows) m.get(r.scientificRepId).push(toLink(r));
+  return m;
+};
+async function loadAreaLinks(ids) {
+  const [rows, byId] = await Promise.all([
+    prisma.scientificRepArea.findMany({ where: { scientificRepId: { in: ids } }, select: { scientificRepId: true, areaId: true }, orderBy: { areaId: 'asc' } }),
+    refAreaById(),
+  ]);
+  return groupLinks(ids, rows.filter(r => byId.has(r.areaId)), r => ({ areaId: r.areaId, area: { id: r.areaId, name: byId.get(r.areaId).name } }));
+}
+async function loadItemLinks(ids) {
+  const [rows, byId] = await Promise.all([
+    prisma.scientificRepItem.findMany({ where: { scientificRepId: { in: ids } }, select: { scientificRepId: true, itemId: true }, orderBy: { itemId: 'asc' } }),
+    refItemById(),
+  ]);
+  return groupLinks(ids, rows.filter(r => byId.has(r.itemId)), r => ({ itemId: r.itemId, item: { id: r.itemId, name: byId.get(r.itemId).name } }));
+}
+const repAreaLinks = (id) => versionMemo(`repAreaLinks|${id}`, async () => (await loadAreaLinks([id])).get(id));
+const repItemLinks = (id) => versionMemo(`repItemLinks|${id}`, async () => (await loadItemLinks([id])).get(id));
+
+/** يقرأ لكل هؤلاء المندوبين دفعة واحدة ما كان كل تقرير يقرؤه لنفسه. تسريع فقط: ما لم يُجهَّز يُقرأ منفرداً. */
+async function primeReps(repIds) {
+  const ids = [...new Set(repIds)];
+  const ver = getDataVersion();
+  const [heads, areas, items, periods, users] = await Promise.all([loadRepHeads(ids), loadAreaLinks(ids), loadItemLinks(ids), loadRepPeriods(ids), refUsers()]);
+  const each = (prefix, map, empty) => primeMemo(ver, ids.map(id => [`${prefix}|${id}`, map.get(id) ?? empty]));
+  each('repHead', heads, null);
+  each('repAreaLinks', areas, []);
+  each('repItemLinks', items, []);
+  each('repPeriod', periods, { start: null, source: null, activeFrom: null, history: [] });
+  await Promise.all([
+    primeEffectiveItemIds(ids.flatMap(id => (users.byRep.get(id) ?? []).map(u => u.id))),
+    repUserCompanyKeysMap(ids),
+  ]);
+}
 /** معرّفات صفوف Customer بأسماء مطبَّعة محجوبة — جدول الصيدليات كبير، يُطبَّع مرة. */
 const refBlockedCustomerIds = (norms) => versionMemo(`ref:blockedCustomers|${[...norms].sort().join('|')}`, async () => {
   const all = await prisma.customer.findMany({ select: { id: true, name: true } });
   return all.filter(c => norms.has(normalizeArabic(c.name))).map(c => c.id);
 });
+/** أشهر اليزن في ملفات ميركاتو (مسح rawData) — نفسها لكل مسوّق. */
+const refYazenMonths = (fileIds) => versionMemo(`ref:yazenMonths|${idsKey(fileIds)}`, () => officeWarehouseMonths(prisma, fileIds));
 /** نوع/مجموعة الملفات المفعّلة — نفسها لكل مندوب في الطلب. */
 const refFileRows = (fileIds) => versionMemo(`ref:fileRows|${idsKey(fileIds)}`, () => prisma.uploadedFile.findMany({
   where: { id: { in: fileIds } }, select: { id: true, sourceSystem: true, mergeGroup: true },
@@ -1103,14 +1161,9 @@ export async function setBlockedCustomerInfoItemEnabled(userId, blockId, enabled
  * @returns {Promise<{ itemIds: number[]|null, itemLinks: Array }>} itemIds=null → بلا تقييد
  */
 export async function resolveSciRepItemIds(id, repUsersArg = null) {
-  const repUsers = repUsersArg ?? await prisma.user.findMany({
-    where: { linkedRepId: id }, select: { id: true },
-  });
+  const repUsers = repUsersArg ?? await usersOfRep(id);
 
-  const itemLinks = await prisma.scientificRepItem.findMany({
-    where: { scientificRepId: id },
-    select: { itemId: true, item: { select: { id: true, name: true } } },
-  });
+  const itemLinks = await repItemLinks(id);
   let itemIds = null;
   if (itemLinks.length) {
     // Always keep the directly-linked item IDs; also expand by name.
@@ -1139,8 +1192,7 @@ export async function resolveSciRepItemIds(id, repUsersArg = null) {
   return { itemIds, itemLinks };
 }
 
-const isPharmacyRepId = (repId) => versionMemo(`repKind|${repId}`, async () =>
-  (await prisma.scientificRepresentative.findUnique({ where: { id: repId }, select: { repKind: true } }))?.repKind === PHARMACY_KIND);
+const isPharmacyRepId = async (repId) => (await repHead(repId))?.repKind === PHARMACY_KIND;
 
 /**
  * ايتمات «مدير الشركة» لحسابات مندوب (null = لا مدير أو مديره بلا ايتمات → بلا قيد كما كان).
@@ -1149,32 +1201,24 @@ const isPharmacyRepId = (repId) => versionMemo(`repKind|${repId}`, async () =>
  */
 function companyManagerItemIds(userIds) {
   return versionMemo(`repMgrItems|${idsKey(userIds)}`, async () => {
-    const isCompanyMgr = { role: 'company_manager', isActive: true, NOT: { linkedRep: { is: { repKind: PHARMACY_KIND } } } };
+    const { byId } = await refUsers();
+    const isCompanyMgr = (u) => !!u && u.role === 'company_manager' && u.isActive && u.linkedRep?.repKind !== PHARMACY_KIND;
     let managerIds = [];
     const seen = new Set(userIds);
     let frontier = [...userIds];
     for (let depth = 0; depth < 5 && frontier.length && !managerIds.length; depth++) {
-      const ups = [...new Set((await prisma.userManagerAssignment.findMany({
-        where: { userId: { in: frontier } }, select: { managerId: true },
-      })).map(r => r.managerId))].filter(mid => !seen.has(mid));
+      const ups = [...new Set(frontier.flatMap(uid => byId.get(uid)?.managerIds ?? []))].filter(mid => !seen.has(mid));
       ups.forEach(mid => seen.add(mid));
       if (!ups.length) break;
-      managerIds = (await prisma.user.findMany({ where: { id: { in: ups }, ...isCompanyMgr }, select: { id: true } })).map(u => u.id);
+      managerIds = ups.filter(mid => isCompanyMgr(byId.get(mid)));
       frontier = ups;
     }
     if (!managerIds.length) {
-      const users = await prisma.user.findMany({
-        where: { id: { in: userIds } },
-        select: { officeId: true, companyAssignments: { where: { isPrimary: true }, select: { companyId: true } } },
-      });
-      const officeIds = [...new Set(users.map(u => u.officeId).filter(o => o != null))];
-      const companyIds = [...new Set(users.flatMap(u => u.companyAssignments.map(a => a.companyId)))];
-      if (officeIds.length && companyIds.length) {
-        managerIds = (await prisma.user.findMany({
-          where: { ...isCompanyMgr, officeId: { in: officeIds }, companyAssignments: { some: { isPrimary: true, companyId: { in: companyIds } } } },
-          select: { id: true },
-        })).map(u => u.id);
-      }
+      const primaryOf = (u) => u.companyAssignments.filter(a => a.isPrimary).map(a => a.companyId);
+      const users = userIds.map(uid => byId.get(uid)).filter(Boolean);
+      const officeIds = new Set(users.map(u => u.officeId).filter(o => o != null));
+      const companyIds = new Set(users.flatMap(primaryOf));
+      managerIds = [...byId.values()].filter(u => isCompanyMgr(u) && officeIds.has(u.officeId) && primaryOf(u).some(c => companyIds.has(c))).map(u => u.id);
     }
     if (!managerIds.length) return null;
     const lists = (await Promise.all(managerIds.map(mid => resolveEffectiveItemIds(mid)))).filter(Boolean);
@@ -1885,17 +1929,9 @@ async function resolveRepAreaIdsByName(repId, allAreas) {
   return ids ? [...ids] : null;
 }
 async function resolveRepAreaIdsByNameRaw(repId, allAreas) {
-  const [links, users] = await Promise.all([
-    prisma.scientificRepArea.findMany({ where: { scientificRepId: repId }, select: { areaId: true } }),
-    prisma.user.findMany({ where: { linkedRepId: repId }, select: { id: true } }),
-  ]);
-  let provinceAreaIds = [];
-  if (users.length) {
-    const provRows = await prisma.userProvinceAssignment.findMany({
-      where: { userId: { in: users.map(u => u.id) } }, select: { provinceId: true },
-    });
-    provinceAreaIds = await refAreaIdsOfProvinces([...new Set(provRows.map(r => r.provinceId))]);
-  }
+  const [links, users] = await Promise.all([repAreaLinks(repId), usersOfRep(repId)]);
+  const provinceIds = [...new Set(users.flatMap(u => u.provinceIds))];
+  const provinceAreaIds = provinceIds.length ? await refAreaIdsOfProvinces(provinceIds) : [];
   const direct = new Set([...links.map(l => l.areaId), ...provinceAreaIds]);
   if (direct.size === 0) return null;
   const normOf = (a) => a.norm ?? normalizeArabic(a.name);
@@ -1911,36 +1947,32 @@ async function resolveRepAreaIdsByNameRaw(repId, allAreas) {
  */
 async function resolvePharmacyMembers(rep) {
   const repIds = [rep.id];
-  const leader = await prisma.user.findFirst({ where: { linkedRepId: rep.id }, select: { id: true, role: true } });
+  const leader = (await usersOfRep(rep.id))[0];
   if (leader?.role === 'team_leader') {
-    const subRows = await prisma.userManagerAssignment.findMany({ where: { managerId: leader.id }, select: { userId: true } });
-    if (subRows.length) {
-      const subs = await prisma.user.findMany({
-        where: { id: { in: subRows.map(r => r.userId) }, linkedRepId: { not: null } },
-        select: { linkedRepId: true },
-      });
-      for (const u of subs) if (!repIds.includes(u.linkedRepId)) repIds.push(u.linkedRepId);
+    for (const u of (await refUsers()).subsOf.get(leader.id) ?? []) {
+      if (u.linkedRepId && !repIds.includes(u.linkedRepId)) repIds.push(u.linkedRepId);
     }
   }
-  const [repRows, allAreas] = await Promise.all([
-    prisma.scientificRepresentative.findMany({ where: { id: { in: repIds } }, select: { id: true, name: true, customerInfoLabels: true, officeSource: true } }),
-    refAreas(),
-  ]);
-  const nameOf = new Map(allAreas.map(a => [a.id, a.name]));
-  return Promise.all(repRows.map(async r => {
-    const areaIds = await resolveRepAreaIdsByName(r.id, allAreas);
-    return {
-      repId:   r.id,
-      name:    r.name,
-      // 'warehouse' = Office من ميركاتو المرسَل لمذخر اليزن، لا من ملف المكتب (lib/pharmacyRep.js).
-      officeSource: normalizeOfficeSource(r.officeSource),
-      labels:  parseCustomerInfoLabels(r.customerInfoLabels),
-      areaIds,
-      // أسماء المناطق مطبَّعة — منطقة صيدلية الترانزيت تُطابَق بالاسم (transit.areaNorm).
-      areaNorms: new Set((areaIds ?? []).map(id => nameOf.get(id)).filter(Boolean).map(n => normalizeArabic(n))),
-      itemIds: (await resolveSciRepItemIds(r.id)).itemIds,
-    };
-  }));
+  // العضو يُطلب لنفسه ولتيم ليدره — مرة لكل نسخة بيانات. نسخة لكل مستدعٍ (يُوسَم أدناه).
+  const rows = await Promise.all(repIds.sort((a, b) => a - b).map(id => versionMemo(`pharmacyMember|${id}`, () => loadPharmacyMember(id))));
+  return rows.filter(Boolean).map(m => ({ ...m }));
+}
+async function loadPharmacyMember(id) {
+  const [r, allAreas] = await Promise.all([repHead(id), refAreas()]);
+  if (!r) return null;
+  const areaIds = await resolveRepAreaIdsByName(id, allAreas);
+  const mine = new Set(areaIds ?? []);
+  return {
+    repId:   id,
+    name:    r.name,
+    // 'warehouse' = Office من ميركاتو المرسَل لمذخر اليزن، لا من ملف المكتب (lib/pharmacyRep.js).
+    officeSource: normalizeOfficeSource(r.officeSource),
+    labels:  parseCustomerInfoLabels(r.customerInfoLabels),
+    areaIds,
+    // أسماء المناطق مطبَّعة — منطقة صيدلية الترانزيت تُطابَق بالاسم (transit.areaNorm).
+    areaNorms: new Set(allAreas.filter(a => mine.has(a.id)).map(a => a.norm)),
+    itemIds: (await resolveSciRepItemIds(id)).itemIds,
+  };
 }
 
 /**
@@ -1962,7 +1994,7 @@ async function loadProvinceMarketerIndex() {
       loadNoTransitRepIds(),
       prisma.scientificRepresentative.findMany({ where: { id: { in: repIds } }, select: { id: true, name: true, customerInfoLabels: true } }),
       prisma.sciRepNameLink.findMany({ where: { scientificRepId: { in: repIds } }, select: { fromKey: true, scientificRepId: true } }),
-      prisma.area.findMany({ select: { id: true, name: true } }),
+      refAreas(),
     ]);
     const nameOf = new Map(allAreas.map(a => [a.id, a.name]));
     const list = await Promise.all(reps.map(async r => {
@@ -2046,7 +2078,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   const sciProf = query._prof;
   let sciT = Date.now();
   const sciLap = (k) => { if (sciProf) { const n = Date.now(); sciProf[k] = (sciProf[k] || 0) + n - sciT; sciT = n; } };
-  const rep = await assertExists(id);
+  const rep = await requireRepHead(id);
   // بداية احتساب المندوب (حساب جديد) + أسماء أصحاب الحساب السابقين — lib/repPeriods.js.
   // ignoreRepStart: مسارات الاستبعاد (صفوف تُطرح من غيره) واللكوديشن الذي يقصّ المدى بنفسه.
   const repPeriod = await loadRepPeriod(id);
@@ -2070,27 +2102,6 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   // ── Arabic normalizer (unify alef variants, teh marbuta, remove diacritics) ──
   const _normalizeAr = normalizeRepName;
 
-  // ── 1. Load explicit commercial-rep assignments ───────────────────────────
-  let commercialLinks = await prisma.scientificRepCommercial.findMany({
-    where: { scientificRepId: id },
-    select: { commercialRepId: true, commercialRep: { select: { id: true, name: true } } },
-  });
-  const explicitCommRepIds = commercialLinks.map(l => l.commercialRepId);
-
-  // Expand commercial rep IDs by name to catch the same rep appearing in multiple
-  // uploaded files (each upload can create a separate MedicalRepresentative record
-  // for the same real person, but with a different DB id).
-  let expandedCommRepIds = [...explicitCommRepIds];
-  if (explicitCommRepIds.length > 0) {
-    const commRepNames = commercialLinks.map(l => _normalizeAr(l.commercialRep.name));
-    const allMedRepsForExpand = await refMedReps();
-    const extraIds = allMedRepsForExpand
-      .filter(r => commRepNames.includes(r.key))
-      .map(r => r.id);
-    expandedCommRepIds = [...new Set([...explicitCommRepIds, ...extraIds])];
-  }
-
-  sciLap('sci:commExpand');
   // ── 2. Find MedicalRepresentative records whose name matches the sci rep ──
   // IMPORTANT: scope to only reps that actually have sales in the active files.
   // This prevents data leakage from old/unrelated uploads that share the same rep name.
@@ -2120,11 +2131,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
 
   // أسماء بديلة أكّدها المستخدم لهذا المندوب («محمد باقر» ← «محمد باقر مرتضى»).
   // بدونها تُسقط المطابقةُ الحرفية مبيعاتِه كلها حين يُكتب اسمه مختصراً في الملف.
-  const nameLinkRows = await prisma.sciRepNameLink.findMany({
-    where:  { scientificRepId: id },
-    select: { fromKey: true },
-  });
-  const acceptedNameKeys = new Set([normalizedSciRepName, ...nameLinkRows.map(l => l.fromKey)]);
+  const acceptedNameKeys = new Set([normalizedSciRepName, ...((await refNameLinks()).byRep.get(id) ?? [])]);
 
   // ── تيم ليدر: مبيعات ميركاتو المندوبين العلميين التابعين له تُضاف لمبيعاته هو
   // عند عرض تقريره (طلب صريح — مبيعاته + مبيعات مندوبيه، لملفات ميركاتو فقط؛
@@ -2133,26 +2140,12 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   // التيم نفسه، لا rep.userId — ذاك مالك السجل/المدير، لا حساب دخول قائد التيم).
   const teamNameKeys = new Set();
   if (mercatoFileIds.length > 0) {
-    const linkedUserRow = await prisma.user.findFirst({ where: { linkedRepId: id }, select: { id: true, role: true } });
+    const linkedUserRow = (await usersOfRep(id))[0];
     if (linkedUserRow?.role === 'team_leader') {
-      const subRows = await prisma.userManagerAssignment.findMany({
-        where: { managerId: linkedUserRow.id }, select: { userId: true },
-      });
-      const subUserIds = subRows.map(r => r.userId);
-      if (subUserIds.length > 0) {
-        const subUsers = await prisma.user.findMany({
-          where: { id: { in: subUserIds }, linkedRepId: { not: null } },
-          select: { linkedRepId: true },
-        });
-        const subRepIds = [...new Set(subUsers.map(u => u.linkedRepId))];
-        if (subRepIds.length > 0) {
-          const [subReps, subNameLinks] = await Promise.all([
-            prisma.scientificRepresentative.findMany({ where: { id: { in: subRepIds } }, select: { name: true } }),
-            prisma.sciRepNameLink.findMany({ where: { scientificRepId: { in: subRepIds } }, select: { fromKey: true } }),
-          ]);
-          for (const r of subReps) teamNameKeys.add(_normalizeAr(r.name));
-          for (const l of subNameLinks) teamNameKeys.add(l.fromKey);
-        }
+      const [{ subsOf }, repNames, nameLinks] = await Promise.all([refUsers(), refRepNames(), refNameLinks()]);
+      for (const subRepId of new Set((subsOf.get(linkedUserRow.id) ?? []).map(u => u.linkedRepId).filter(Boolean))) {
+        if (repNames.has(subRepId)) teamNameKeys.add(_normalizeAr(repNames.get(subRepId)));
+        for (const key of nameLinks.byRep.get(subRepId) ?? []) teamNameKeys.add(key);
       }
     }
   }
@@ -2168,9 +2161,8 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   if (coreKeys) {
     const coreHits = allMedReps.filter(r => coreKeys.has(r.core)).map(r => r.key);
     if (coreHits.length) {
-      linkedElsewhere = new Set((await prisma.sciRepNameLink.findMany({
-        where: { fromKey: { in: coreHits }, scientificRepId: { not: null, notIn: [id] } }, select: { fromKey: true },
-      })).map(l => l.fromKey));
+      const { byKey } = await refNameLinks();
+      linkedElsewhere = new Set(coreHits.filter(k => (byKey.get(k) ?? []).some(repId => repId !== id)));
     }
   }
   const coreMatch = (r) => !!coreKeys && coreKeys.has(r.core) && !linkedElsewhere.has(r.key);
@@ -2207,6 +2199,38 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
     }
   }
 
+  const ownMercatoRepIds = new Set([...mercatoNameMatchIds, ...historyMercatoConds.flatMap(c => c.representativeId.in)]);
+  // ملف لكوديشن غير مصنَّف ميركاتو يُعامل كملف مكتب ⇒ لا اختصار.
+  const liqOnly = !!query._liqOnly && !pharmacyMode && !officeFileIds.some(fid => conditionFileIdSet.has(fid));
+  let officeTwins = null; // null = بلا اختصار
+  if (liqOnly) {
+    const names = new Set(allMedReps.filter(r => ownMercatoRepIds.has(r.id)).map(r => r.norm));
+    const present = officeFileIds.length ? await refRepsInFiles(officeFileIds) : new Set();
+    officeTwins = new Set(allMedReps.filter(r => names.has(r.norm) && present.has(r.id)).map(r => r.id));
+  }
+  const needOffice = !officeTwins || officeTwins.size > 0;
+
+  // ── 1. Load explicit commercial-rep assignments ───────────────────────────
+  // liqOnly (خريطة المحافظات): التقرير يحسب صفوف ميركاتو واللكوديشن وحدها، فكانت كل مبيعات
+  // المكتب تُجلب ثم تُرمى. يبقى من المكتب ما يحمل اسم المندوب نفسه (officeTwins): منع التكرار بين
+  // الملفات أدناه قد يقابله بصف ميركاتو.
+  let commercialLinks = [];
+  let explicitCommRepIds = [];
+  let expandedCommRepIds = [];
+  if (needOffice) {
+    commercialLinks = await prisma.scientificRepCommercial.findMany({
+      where: { scientificRepId: id },
+      select: { commercialRepId: true, commercialRep: { select: { id: true, name: true } } },
+    });
+    explicitCommRepIds = commercialLinks.map(l => l.commercialRepId);
+    // Expand commercial rep IDs by name to catch the same rep appearing in multiple
+    // uploaded files (each upload can create a separate MedicalRepresentative record
+    // for the same real person, but with a different DB id).
+    const commRepNames = new Set(commercialLinks.map(l => _normalizeAr(l.commercialRep.name)));
+    expandedCommRepIds = [...new Set([...explicitCommRepIds, ...allMedReps.filter(r => commRepNames.has(r.key)).map(r => r.id)])];
+  }
+
+  sciLap('sci:commExpand');
   // ── Globally-blocked commercial reps / areas / items / customer-info names ──
   // A company manager can globally block commercial reps, areas, items, or
   // substrings of the free-text «معلومات الزبون» column (from ScientificRepsPage).
@@ -2231,8 +2255,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   // يمثّل مندوباً تجارياً محجوباً في مجموعة مناطق محددة له فقط، لا كل المناطق.
   let blockedRepAreaConds = [];
   if (fileIds && fileIds.length > 0) {
-    const fileOwners = await refFileOwners(fileIds);
-    const ownerIds = await blockOwnerIds(fileOwners, viewerId);
+    const ownerIds = await versionMemo(`blockOwners|${idsKey(fileIds)}|${viewerId ?? ''}`, async () => blockOwnerIds(await refFileOwners(fileIds), viewerId));
     if (ownerIds.length > 0) {
       // Only apply block lists of owners who have blocking ENABLED (master switch)
       // AND the block row itself isn't temporarily paused (enabled=false).
@@ -2240,10 +2263,8 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
 
       const blockedNorms = new Set(blockedRepRows.map(b => _normalizeAr(b.name)).filter(Boolean));
       if (blockedNorms.size > 0) {
-        const isBlocked = repId => {
-          const rep = allMedReps.find(r => r.id === repId);
-          return rep ? blockedNorms.has(_normalizeAr(rep.name)) : false;
-        };
+        const blockedIds = new Set(allMedReps.filter(r => blockedNorms.has(r.key)).map(r => r.id));
+        const isBlocked = repId => blockedIds.has(repId);
         expandedCommRepIds  = expandedCommRepIds.filter(rid => !isBlocked(rid));
         nameMatchIds        = nameMatchIds.filter(rid => !isBlocked(rid));
         // ملاحظة: mercatoNameMatchIds لا تُفلتر هنا عمداً. «حجب مندوب تجاري»
@@ -2266,7 +2287,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
       const blockedItemNorms = new Set(blockedItemRows.map(b => normalizeArabic(b.name)).filter(Boolean));
       if (blockedItemNorms.size > 0) {
         const allItemsForBlock = await refItems();
-        blockedItemIds = allItemsForBlock.filter(i => blockedItemNorms.has(normalizeArabic(i.name))).map(i => i.id);
+        blockedItemIds = allItemsForBlock.filter(i => blockedItemNorms.has(i.norm)).map(i => i.id);
       }
 
       // الصيدلية = Customer على صف المبيعة. نطابق بالاسم المطبَّع لأن نفس
@@ -2308,7 +2329,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
           itemsByCustomerInfoNorm.get(ck).add(normalizeArabic(row.itemName));
         }
         for (const [customerInfoNorm, itemNormsSet] of itemsByCustomerInfoNorm) {
-          const itemIdsForBlock = allItemsForCustomerInfoBlock.filter(i => itemNormsSet.has(normalizeArabic(i.name))).map(i => i.id);
+          const itemIdsForBlock = allItemsForCustomerInfoBlock.filter(i => itemNormsSet.has(i.norm)).map(i => i.id);
           if (customerInfoNorm && itemIdsForBlock.length > 0) {
             blockedCustomerInfoItemConds.push({ customerInfoNorm: { contains: customerInfoNorm, mode: 'insensitive' }, itemId: { in: itemIdsForBlock } });
           }
@@ -2319,34 +2340,19 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
 
   sciLap('sci:blocks');
   // ── 3. Load area/item assignments ─────────────────────────────────────────
-  const areaLinks = await prisma.scientificRepArea.findMany({
-    where: { scientificRepId: id },
-    select: { areaId: true, area: { select: { id: true, name: true } } },
-  });
+  const areaLinks = await repAreaLinks(id);
   // مناطق المحافظات المعيّنة لحسابات هذا المندوب — التوسيع الديناميكي.
   // ScientificRepArea لقطة تُبنى عند الحفظ، فلا تعرف المناطق التي دخلت المحافظة
   // لاحقاً. نضمّها هنا قبل التوسيع بالاسم كي تشملها مطابقة التهجئة أيضاً.
   // حسابات الدخول المرتبطة بهذا المندوب فقط (User.linkedRepId). ننتبه ألّا
   // نستعمل rep.userId — هو مالك السجل (المدير) بحكم @@unique([name, userId])،
   // وضمّه كان سيمنح المندوب نطاق محافظات مديره كاملاً.
-  const repUsers = await prisma.user.findMany({
-    where:  { linkedRepId: id },
-    select: { id: true },
-  });
-  let provinceAreaIds = [];
-  // محافظات مُسنَدة كاملةً — لترانزيت بغداد بلا منطقة (provinceStrict).
-  const wholeProvinceIdSet = new Set();
-  if (repUsers.length) {
-    const provRows = await prisma.userProvinceAssignment.findMany({
-      where:  { userId: { in: repUsers.map(u => u.id) } },
-      select: { provinceId: true },
-    });
-    for (const r of provRows) wholeProvinceIdSet.add(r.provinceId);
-    provinceAreaIds = await refAreaIdsOfProvinces([...wholeProvinceIdSet]);
-  }
+  const repUsers = await usersOfRep(id);
+  const provinceIds = [...new Set(repUsers.flatMap(u => u.provinceIds))];
+  const provinceAreaIds = needOffice && provinceIds.length ? await refAreaIdsOfProvinces(provinceIds) : [];
 
   let areaIds = null;
-  if (areaLinks.length || provinceAreaIds.length) {
+  if (needOffice && (areaLinks.length || provinceAreaIds.length)) {
     // Always keep the directly-linked area IDs; also expand by NORMALISED name to
     // catch duplicate area records that spell the same place differently
     // (الشعب/شعب, الحسينية/حسينيه, شارع المغرب/شارع مغرب…). Without this, sales
@@ -2361,7 +2367,8 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
     areaIds = [...new Set([...directAreaIds, ...matchingIds])];
   }
 
-  const { itemIds, itemLinks } = await resolveSciRepItemIds(id, repUsers);
+  // مندوب فريق المحافظة بلا صفوف مكتب: ايتماته لا تقيّد شيئاً (ignoreRepItems).
+  const { itemIds, itemLinks } = needOffice || !query.ignoreRepItems ? await resolveSciRepItemIds(id, repUsers) : { itemIds: null, itemLinks: [] };
   sciLap('sci:areas+items');
 
   const hasAreas = areaIds && areaIds.length > 0;
@@ -2372,7 +2379,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   // بلا أي صف يزن في ميركاتو النشط ← كل الأشهر على الطريقة القديمة.
   // officeByLabels: «بدون الفارمسي» بطريقة «معلومات الزبون» — كل الأشهر بالتسميات.
   const yazenMonths = pharmacyMode && !query.officeByLabels && pharmacyMembers.some(m => m.officeSource === OFFICE_SOURCE_WAREHOUSE)
-    ? await officeWarehouseMonths(prisma, mercatoFileIds.filter(fid => !conditionFileIdSet.has(fid)))
+    ? await refYazenMonths(mercatoFileIds.filter(fid => !conditionFileIdSet.has(fid)))
     : new Set();
   const yazenRanges = monthRangesWhere(yazenMonths);
 
@@ -2382,12 +2389,11 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   // Areas and items both narrow the scope — never expand it with OR.
   // This ensures a commercial rep's sales in areas NOT assigned to the
   // scientific rep are never included, even if the item matches.
+  let usesOffice = false;
   const buildSalesWhere = () => {
-    const repFilter = hasCommReps
-      ? { representativeId: { in: expandedCommRepIds } }
-      : nameMatchIds.length > 0
-        ? { representativeId: { in: nameMatchIds } }
-        : null;
+    let officeRepIds = hasCommReps ? expandedCommRepIds : nameMatchIds;
+    if (officeTwins) officeRepIds = officeRepIds.filter(rid => officeTwins.has(rid));
+    const repFilter = officeRepIds.length > 0 ? { representativeId: { in: officeRepIds } } : null;
 
     // مصدر النسب: فرعان يُجمعان بـ OR حسب نوع الملف.
     const sourceConds = [];
@@ -2408,6 +2414,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
         ];
         if (m.itemIds && m.itemIds.length) office.push({ itemId: { in: m.itemIds } });
         sourceConds.push({ AND: office });
+        usesOffice = true;
       }
     }
 
@@ -2426,6 +2433,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
       // ignoreRepItems يخص ميركاتو: صفوف المكتب تبقى بايتماته.
       if (query.ignoreRepItems && hasItems) office.push({ itemId: { in: itemIds } });
       sourceConds.push(office.length === 1 ? office[0] : { AND: office });
+      usesOffice = true;
     }
 
     // (ب) ملفات ميركاتو — مطابقة اسم المندوب العلمي وحده، أو + مندوبي فريقه إن
@@ -2494,10 +2502,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   // in that file belongs to the rep by definition — no name/area filtering needed.
   // This matches the logic used by /api/reports/overall for the rep's own view.
   let sharedFileIds = [];
-  const linkedUser = await prisma.user.findFirst({
-    where: { linkedRepId: rep.id },
-    select: { id: true },
-  });
+  const linkedUser = repUsers[0] ?? null;
   if (linkedUser) {
     // خريطة المشاركات للملفات المفعّلة تُقرأ مرة لكل مجموعة ملفات (refFileSharesByUser).
     sharedFileIds = [...((await refFileSharesByUser(fileIds)).get(linkedUser.id) ?? [])];
@@ -2522,37 +2527,21 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   sciLap('sci:sharedCheck');
   if (salesWhere) {
 
-    // ── A. Shared files ────────────────────────────────────────────────────
-    if (sharedFileIds.length > 0) {
-      const sharedSales = await prisma.sale.findMany({
-        where: {
-          isHidden: false,
-          ...(sharedFileIds.length === 1 ? { uploadedFileId: sharedFileIds[0] } : { uploadedFileId: { in: sharedFileIds } }),
-          ...dateFilter,
-          ...(recordType ? { recordType } : {}),
-          ...salesWhere,
-        },
-        // rawData يُجلب دائماً هنا (بصرف النظر عن select الأصلي) لأجل فلتر
-        // isWarehouseSaleRow أدناه — يُستبعد من الناتج النهائي إن لم يطلبه المستدعي.
-        select: fetchSelect,
-      });
-      rawSales = rawSales.concat(sharedSales);
-    }
-
-    // ── B. Non-shared files: name-match + explicit-rep + area/item filter ──
-    if (nonSharedFileIds.length > 0) {
-      const nonSharedSales = await prisma.sale.findMany({
-        where: {
-          isHidden: false,
-          ...(nonSharedFileIds.length === 1 ? { uploadedFileId: nonSharedFileIds[0] } : { uploadedFileId: { in: nonSharedFileIds } }),
-          ...dateFilter,
-          ...(recordType ? { recordType } : {}),
-          ...salesWhere,
-        },
-        select: fetchSelect,
-      });
-      rawSales = rawSales.concat(nonSharedSales);
-    }
+    // الملفات المشارَكة مع المندوب مباشرة ثم بقيتها، بنفس الشرط. AND صريح: شرط ميركاتو يحمل
+    // uploadedFileId أيضاً، ونشره بجانب شرط الملف كان يستبدله فتُجلب الصفوف نفسها مرتين.
+    const fetchRows = async (ids) => {
+      const where = { AND: [{ uploadedFileId: { in: ids } }, dateFilter, ...(recordType ? [{ recordType }] : []), salesWhere] };
+      if (query._mercato && !usesOffice) {
+        try {
+          const match = compileWhere(where);
+          const at = [...ownMercatoRepIds].flatMap(rid => query._mercato.byRep.get(rid) ?? []).sort((a, b) => a - b);
+          return at.map(i => query._mercato.rows[i]).filter(match);
+        } catch (e) { console.warn('[sci-sales] in-memory filter skipped:', e.message); }
+      }
+      return prisma.sale.findMany({ where: { AND: [{ isHidden: false }, where] }, select: fetchSelect, orderBy: { id: 'asc' } });
+    };
+    if (sharedFileIds.length > 0) rawSales = rawSales.concat(await fetchRows(sharedFileIds));
+    if (nonSharedFileIds.length > 0) rawSales = rawSales.concat(await fetchRows(nonSharedFileIds));
   }
 
   sciLap('sci:saleQuery');
@@ -2612,7 +2601,8 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
     const isYazenRow = s => mercatoSet.has(s.uploadedFileId) && !conditionFileIdSet.has(s.uploadedFileId) && isOfficeWarehouseRow(s.rawData);
     if (rawSales.some(isYazenRow)) {
       const memberById = new Map(pharmacyMembers.map(m => [m.repId, m]));
-      const links = await prisma.sciRepNameLink.findMany({ where: { scientificRepId: { in: pharmacyMembers.map(m => m.repId) } }, select: { fromKey: true, scientificRepId: true } });
+      const nameLinks = (await refNameLinks()).byRep;
+      const links = pharmacyMembers.flatMap(m => (nameLinks.get(m.repId) ?? []).map(fromKey => ({ fromKey, scientificRepId: m.repId })));
       const modeByName = new Map();
       for (const m of pharmacyMembers) modeByName.set(_normalizeAr(m.name ?? ''), m.officeSource);
       for (const l of links) if (!modeByName.has(l.fromKey)) modeByName.set(l.fromKey, memberById.get(l.scientificRepId)?.officeSource ?? null);
@@ -2802,19 +2792,17 @@ export async function getReport(id, query = {}, viewerId = null) {
 
 /** query.liquidation: تقرير تبويب المحافظات للعلمي. المسوق يبقى على قواعده الخاصة. */
 async function resolveReportSales(id, query, select, viewerId) {
-  if (query.liquidation && !isPharmacyRep(await assertExists(id))) return resolveLiquidationSales(id, query, select, viewerId);
+  if (query.liquidation && !isPharmacyRep(await requireRepHead(id))) return resolveLiquidationSales(id, query, select, viewerId);
   return resolveSciRepSales(id, query, select, viewerId);
 }
 
 /** حسابات المندوب + مندوبوه إن كان تيم ليدر، كما يضمّهم resolveSciRepSales في ميركاتو. */
 async function liquidationUserIds(repId) {
-  const own = await prisma.user.findMany({ where: { linkedRepId: repId }, select: { id: true, role: true } });
-  const leaderIds = own.filter(u => u.role === 'team_leader').map(u => u.id);
-  if (!leaderIds.length) return own.map(u => u.id);
-  const subs = await prisma.userManagerAssignment.findMany({
-    where: { managerId: { in: leaderIds }, user: { linkedRepId: { not: null } } }, select: { userId: true },
-  });
-  return [...new Set([...own.map(u => u.id), ...subs.map(s => s.userId)])];
+  const own = await usersOfRep(repId);
+  const leaders = own.filter(u => u.role === 'team_leader');
+  if (!leaders.length) return own.map(u => u.id);
+  const { subsOf } = await refUsers();
+  return [...new Set([...own, ...leaders.flatMap(l => (subsOf.get(l.id) ?? []).filter(u => u.linkedRepId))].map(u => u.id))];
 }
 
 /** قوائم الحجب التي تخصّ هذا المصدر: المنطقة والايتم والصيدلية، بالاسم المطبَّع. */
@@ -2921,7 +2909,11 @@ async function applySeatSplits(rows, userIds, query, select, viewerId) {
     for (const peerId of plan.repUserIds) {
       const peerRepId = plan.linkedRepOf.get(peerId);
       if (mine.has(peerId) || !peerRepId) continue;
-      const peer = await resolveLiquidationSales(peerRepId, { ...query, withoutSplit: true, _prof: null }, select, viewerId).catch(() => null);
+      const load = () => resolveLiquidationSales(peerRepId, { ...query, withoutSplit: true, _prof: null }, select, viewerId).catch(() => null);
+      // زملاء المقعد المقسَّم يحتاج كل منهم صفوف الآخرين — مرة لكل زميل في الخريطة لا مرة لكل زوج.
+      const peerKey = `${peerRepId}|${query.startDate ?? ''}|${query.endDate ?? ''}`;
+      if (query._peers && !query._peers.has(peerKey)) query._peers.set(peerKey, load());
+      const peer = await (query._peers?.get(peerKey) ?? load());
       for (const row of peer?.rawSales ?? []) {
         if (row.liqProvince === plan.provinceName && mine.has(attributeLine(lineOf(row, peerId), plan))) out.push(row);
       }
@@ -2938,28 +2930,27 @@ async function applySeatSplits(rows, userIds, query, select, viewerId) {
  */
 async function provinceSenderRepIds(repIds) {
   if (!repIds.length) return new Set();
-  const inTeam = await prisma.user.findMany({
-    where: { linkedRepId: { in: repIds }, provinceRepAssignments: { some: { isActive: true, team: { isActive: true } } } },
-    select: { linkedRepId: true },
-  });
+  const { byRep } = await refUsers();
+  const inTeam = repIds.filter(id => byRep.get(id)?.some(u => u.inProvinceTeam));
   if (!inTeam.length) return new Set();
-  // سجل مندوب بلا حساب نشط (حساب محذوف يبقى سجله) لا يرسل طلبيات، فلا يُعدّ شبيهاً بالاسم.
-  // نفس القائمتين لكل مندوب في خريطة المحافظات — تُقرآن مرة لكل نسخة بيانات.
-  const [reps, links] = await versionMemo('ref:senderTwins', () => Promise.all([
-    prisma.scientificRepresentative.findMany({
-      where: { isActive: true, repKind: { not: PHARMACY_KIND }, linkedUsers: { some: { isActive: true } } },
-      select: { id: true, name: true },
-    }),
-    prisma.sciRepNameLink.findMany({ select: { fromKey: true, scientificRepId: true } }),
-  ]));
-  const withAccount = new Set(reps.map(r => r.id));
-  const holders = new Map();
-  const hold = (key, id) => { if (key) { if (!holders.has(key)) holders.set(key, new Set()); holders.get(key).add(id); } };
-  for (const r of reps) hold(normalizeRepName(r.name), r.id);
-  for (const l of links) if (withAccount.has(l.scientificRepId)) hold(l.fromKey, l.scientificRepId);
-  const twins = new Set();
-  for (const ids of holders.values()) if (ids.size > 1) for (const id of ids) twins.add(id);
-  return new Set(inTeam.map(u => u.linkedRepId).filter(id => !twins.has(id)));
+  const twins = await versionMemo('ref:senderTwins', async () => {
+    // سجل مندوب بلا حساب نشط (حساب محذوف يبقى سجله) لا يرسل طلبيات، فلا يُعدّ شبيهاً بالاسم.
+    const [reps, nameLinks] = await Promise.all([
+      prisma.scientificRepresentative.findMany({
+        where: { isActive: true, repKind: { not: PHARMACY_KIND }, linkedUsers: { some: { isActive: true } } },
+        select: { id: true, name: true },
+      }),
+      refNameLinks(),
+    ]);
+    const holders = new Map();
+    const hold = (key, id) => { if (key) { if (!holders.has(key)) holders.set(key, new Set()); holders.get(key).add(id); } };
+    for (const r of reps) {
+      hold(normalizeRepName(r.name), r.id);
+      for (const key of nameLinks.byRep.get(r.id) ?? []) hold(key, r.id);
+    }
+    return new Set([...holders.values()].filter(ids => ids.size > 1).flatMap(ids => [...ids]));
+  });
+  return new Set(inTeam.filter(id => !twins.has(id)));
 }
 
 /**
@@ -3004,17 +2995,7 @@ async function loadLiquidationMercatoRows({ fileIds, range, userWhere, viewerId 
   for (const u of users) addName(normalizeRepName(u.linkedRep.name), u.linkedRepId);
   for (const l of links) addName(l.fromKey, l.scientificRepId);
 
-  const sales = await prisma.sale.findMany({
-    where: { uploadedFileId: { in: files.map(f => f.id) }, isHidden: false, ...dateRangeWhere(range, 'saleDate') },
-    select: {
-      quantity: true, totalValue: true, recordType: true, saleDate: true, rawData: true, itemId: true, areaId: true, uploadedFileId: true,
-      area: { select: { id: true, name: true, province: { select: { name: true } } } },
-      item: { select: { id: true, name: true } },
-      representative: { select: { name: true } },
-      customer: { select: { name: true } },
-      uploadedFile: { select: { detectedCurrency: true, exchangeRate: true, sourceSystem: true, mergeGroup: true } },
-    },
-  });
+  const { rows: sales } = await loadMercatoRows(files.map(f => f.id), range);
   // استبعاد المذاخر لكل مندوب حسب نطاق الشركات المختار (فارغ = الكل).
   const whCfg = viewerId ? await getExcludeWarehouseConfig(viewerId) : { enabled: true, companies: [] };
   let whRepIds = null; // null = كل المندوبين
@@ -3052,6 +3033,7 @@ async function loadLiquidationMercatoRows({ fileIds, range, userWhere, viewerId 
   const repsInRows = new Set(unique.flatMap(s => [...repsByName.get(normalizeRepName(s.representative?.name ?? ''))]));
   const senders = await provinceSenderRepIds([...repsInRows]);
   const itemsByRep = new Map();
+  await primeReps([...repsInRows]);
   for (const repId of repsInRows) {
     if (senders.has(repId)) { itemsByRep.set(repId, null); continue; }
     const repUsers = users.filter(u => u.linkedRepId === repId).map(u => ({ id: u.id }));
@@ -3636,6 +3618,26 @@ async function attachItemTargets(results, period, viewerId) {
  *
  * «مدير المسوقين»: مسوقون فقط وفي المحافظات المسنَدة له فقط (marketersManagerScope.js).
  */
+/** ما تحتاجه خريطة المحافظات من تقرير المندوب — نفس صفوف getReport بلا بقية جداوله. */
+async function getMapReport(id, query, viewerId) {
+  const onlyItems = await managerItemsForProvinceRep(id, viewerId);
+  const { rep, areaLinks, rawSales, fileIds } = await resolveReportSales(id, query, REPORT_SALES_SELECT, viewerId);
+  const rows = rawSales
+    .filter(s => (!onlyItems || onlyItems.has(s.itemId)) && !s.tierUncounted)
+    .map(s => (String(s.recordType ?? '').trim().toLowerCase() === 'return' ? { ...s, quantity: -s.quantity, totalValue: -s.totalValue } : s));
+  const account = rep.userId ? (await refUsers()).byId.get(rep.userId) : null;
+  const name = account ? account.displayName || account.username : rep.name;
+  const { history } = await loadRepPeriod(id);
+  const hasFiles = fileIds?.length > 0;
+  return {
+    scientificRep: { id: rep.id, name: nameForRange(name, history, query.startDate, query.endDate).name },
+    assignedAreas: areaLinks.map(l => l.area),
+    byArea: aggregateSalesWithReps(rows).byArea,
+    byLiqProvince: query.liquidation && hasFiles ? liquidationByProvince(rows) : null,
+    byRowProvince: query.rowProvinces && hasFiles && isPharmacyRep(rep) ? await rowProvinceTotals(rows) : null,
+  };
+}
+
 export async function getProvinceMapForReps(requestedRepIds, query = {}, viewerId = null) {
   const tStart = Date.now();
   // مدير الشركة يرى مندوبي فريقه فقط: قائمته تضم أيضاً مندوبي شركاته الثانوية في الفرق.
@@ -3649,18 +3651,24 @@ export async function getProvinceMapForReps(requestedRepIds, query = {}, viewerI
   }
   // مواقع كل الحسابات دفعة واحدة: قراءتها لكل مندوب تعيد مسح جدول المناطق عشرات المرات.
   // rowProvinces: مبيع المسوّق لكل محافظة يشمل صفوف ملف المسوقين بلا منطقة (rowProvinceTotals)
-  const repQuery = { ...query, rowProvinces: !query.liquidation, _prof: {} };
+  const repQuery = { ...query, rowProvinces: !query.liquidation, _prof: {}, _liqOnly: !!query.liquidation, _peers: new Map() };
+  await primeReps(repIds);
+  // صفوف ميركاتو واللكوديشن للكل دفعة واحدة بنافذة المطابقة الموسَّعة؛ كل مندوب يأخذ صفوفه منها.
+  const mercatoIds = query.fileIds?.length ? (await refFileRows(query.fileIds)).filter(f => f.sourceSystem === 'mercato').map(f => f.id) : [];
+  if (mercatoIds.length) repQuery._mercato = await loadMercatoRows(mercatoIds, { ...query, ...widenDateRange(query) });
   if (query.liquidation) {
     const accounts = await prisma.user.findMany({ where: { linkedRepId: { in: repIds } }, select: { id: true } });
     repQuery.repLocations = await loadRepLocations(accounts.map(u => u.id));
   }
+  const tShared = Date.now();
   // دفعات صغيرة: عشرات المندوبين بالتوازي كانت تُحمِّل ذاكرة السيرفر (951MB) دفعة واحدة.
   const reports = [];
   for (let i = 0; i < repIds.length; i += 4) {
     const batch = await Promise.all(repIds.slice(i, i + 4).map(async (id) => {
-      try { return await getReport(id, repQuery, viewerId); } catch (err) { console.error(`[province-map] rep ${id} report failed:`, err?.message?.slice(0, 400)); return null; }
+      try { return await getMapReport(id, repQuery, viewerId); } catch (err) { console.error(`[province-map] rep ${id} report failed:`, err?.message?.slice(0, 400)); return null; }
     }));
     reports.push(...batch);
+    await new Promise(r => setImmediate(r)); // معظم الحساب صار في الذاكرة: نترك بقية الطلبات تمرّ
   }
   const ok = reports.filter(Boolean);
   const tReports = Date.now();
@@ -3827,7 +3835,7 @@ export async function getProvinceMapForReps(requestedRepIds, query = {}, viewerI
   for (const prov of unowned.keys()) if (!byProvince.has(prov)) byProvince.set(prov, new Map());
   // قياس: أين يذهب وقت الخريطة (تقارير المندوبين مقابل التجميع).
   const prof = Object.entries(repQuery._prof).map(([k, v]) => `${k}=${v}`).join(' ');
-  console.log(`[province-map] ${repIds.length} reps${query.liquidation ? ' liq' : ''} ${Date.now() - tStart}ms (reports ${tReports - tStart}ms, rest ${Date.now() - tReports}ms)${prof ? ` stages(sum over reps, 4 parallel): ${prof}` : ''}`);
+  console.log(`[province-map] ${repIds.length} reps${query.liquidation ? ' liq' : ''} ${Date.now() - tStart}ms (shared ${tShared - tStart}ms, reports ${tReports - tShared}ms, rest ${Date.now() - tReports}ms)${prof ? ` stages(sum over reps, 4 parallel): ${prof}` : ''}`);
   return [...byProvince.entries()].map(([provinceName, m]) => {
     const reps = [...m.values()]
       .map(x => ({ ...x, netValue: +x.netValue.toFixed(2), ...(x.netCond != null ? { netCond: +x.netCond.toFixed(2) } : {}) }))

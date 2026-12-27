@@ -8,6 +8,8 @@
 import prisma from './prisma.js';
 import { PHARMACY_KIND, managesProvinceMarketers } from './pharmacyRep.js';
 import { resolveEffectiveItemIds } from './itemScope.js';
+import { versionMemo } from './versionMemo.js';
+import { refUsers, usersOfRep } from './repRefs.js';
 import { ownerSeatOfItem, repBelongsToSeat, repSeatIds, repUserIdsInSeat } from '../modules/province-teams/province-teams.rules.js';
 
 /**
@@ -212,14 +214,11 @@ export async function loadSharedRepScopes(viewerId) {
  */
 export async function sharedRepItemsForViewer(repId, viewerId) {
   if (!viewerId) return null;
-  const accounts = await prisma.user.findMany({
-    where: { linkedRepId: repId },
-    select: { id: true, managersOfUser: { select: { managerId: true, manager: { select: { role: true } } } } },
-  });
-  const account = accounts.find(u => u.managersOfUser.some(m => m.managerId === viewerId)
-    && u.managersOfUser.filter(m => m.manager.role === 'company_manager').length >= 2);
+  const { byId } = await refUsers();
+  const account = (await usersOfRep(repId)).find(u => u.managerIds.includes(viewerId)
+    && u.managerIds.filter(id => byId.get(id)?.role === 'company_manager').length >= 2);
   if (!account) return null;
-  return (await loadSharedRepScopes(viewerId)).byUser.get(account.id) ?? null;
+  return (await versionMemo(`sharedRepScopes|${viewerId}`, () => loadSharedRepScopes(viewerId))).byUser.get(account.id) ?? null;
 }
 
 /**
@@ -236,12 +235,10 @@ export const visibleSharedLines = (lines, allowed) => lines.filter(l => l.itemId
 export async function managerItemsForProvinceRep(repId, viewerId) {
   const shared = await sharedRepItemsForViewer(repId, viewerId);
   if (shared) return shared;
-  const seat = await loadManagerSeat(viewerId);
+  const seat = viewerId ? await versionMemo(`managerSeat|${viewerId}`, () => loadManagerSeat(viewerId)) : null;
   if (!seat?.items.length) return null;
-  const rep = await prisma.scientificRepresentative.findUnique({ where: { id: repId }, select: { repKind: true } });
-  if (!rep || rep.repKind === PHARMACY_KIND) return null;
-  const users = await prisma.user.findMany({ where: { linkedRepId: repId }, select: { id: true } });
-  if (!(await activeAssignmentsOf(users.map(u => u.id))).length) return null;
+  const users = await usersOfRep(repId);
+  if (!users.some(u => u.inProvinceTeam) || users[0].linkedRep?.repKind === PHARMACY_KIND) return null;
   return new Set(await resolveEffectiveItemIds(seat.userId));
 }
 
