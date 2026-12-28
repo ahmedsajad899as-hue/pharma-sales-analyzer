@@ -1,5 +1,5 @@
 import { sendEngagementPing } from '../lib/engagementPing';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import * as XLSX from 'xlsx';
 import { useAuth, isMarketerUser } from '../context/AuthContext';
@@ -31,6 +31,8 @@ import {
 // أرشيف توثيقي معزول: لا يرتبط بالمبيعات أو الزيارات، ولا يقرأ من السيرفي
 // الرئيسي ولا يكتب فيه.
 // ════════════════════════════════════════════════════════════════════════════
+
+const RepSurveyTrack = lazy(() => import('../components/RepSurveyTrack'));
 
 type Kind = 'doctor' | 'pharmacy';
 
@@ -477,6 +479,7 @@ export default function RepFieldSurveyPage() {
   const { user, token, hasFeature } = useAuth();
   // «قائمة منطقتي» مخفية حتى يفعّلها السوبر أدمن (المميزات ← سيرفي المندوب)
   const checklistOn = hasFeature('rep_field_survey_checklist');
+  const trackOn = user?.role === 'office_employee' && hasFeature('rep_survey_track');
   const isRep = user?.role === 'scientific_rep';
   const rememberArea = (area: string) => rememberAreaFor(user?.id, area);
   // المسوّق: سيرفي الصيدليات فقط — سجلات الأطباء لا تصل للشاشة أصلاً (تصفية عند التحميل)
@@ -501,7 +504,7 @@ export default function RepFieldSurveyPage() {
   // منطقة مختارة من الخانة نفسها (في «حسب المحافظة والمنطقة»)
   const [areaFilter, setAreaFilter] = useState<{ key: string; name: string } | null>(null);
   const [kindFilter, setKindFilter] = useState<'all' | Kind>('all');
-  const [viewMode, setViewMode] = useState<'list' | 'map'>('list');
+  const [viewMode, setViewMode] = useState<'list' | 'map' | 'track'>('list');
   const [search, setSearch]       = useState('');
   // وضع السيرفي للمندوب (من الخادم): مشترك = يرى الزملاء + اقتراحات، مستقل = من الصفر
   const [mode, setMode]           = useState<'shared' | 'independent'>('shared');
@@ -2359,7 +2362,9 @@ export default function RepFieldSurveyPage() {
             <div className="tabs">
               <button className={`tab ${viewMode === 'list' ? 'tab--active' : ''}`} onClick={() => setViewMode('list')}>📋 قائمة</button>
               <button className={`tab ${viewMode === 'map' ? 'tab--active' : ''}`} onClick={() => setViewMode('map')}>🗺️ خريطة</button>
+              {trackOn && <button className={`tab ${viewMode === 'track' ? 'tab--active' : ''}`} onClick={() => setViewMode('track')}>🛣️ مسار المندوب</button>}
             </div>
+            {viewMode !== 'track' && <>
             {reps.length > 1 && hasGroups && (
               <>
                 <div className="tabs">
@@ -2412,11 +2417,16 @@ export default function RepFieldSurveyPage() {
             {isRep && !provinceRep && (
               <button type="button" className="btn btn--secondary btn--sm" title="اختيار منطقة ليست معيّنة لك لتسجيل السيرفي فيها فقط — لا تُعيَّن لك ولا تُحسب مبيعاً" onClick={() => setOtherAreaOpen(true)}>🗺️ منطقة أخرى</button>
             )}
+            </>}
           </div>
         </div>
         {canMerge && viewMode === 'list' && <div className="rfs-muted rfs-list-hint">اضغط الاسم لتعديله، أو حدد اسمين أو أكثر لدمجها. التحديد يبقى إن غيّرت البحث.</div>}
 
-        {loading ? (
+        {viewMode === 'track' && trackOn ? (
+          <Suspense fallback={<div className="empty-row">جارٍ التحميل…</div>}>
+            <RepSurveyTrack token={token} initialRep={repFilter || null} />
+          </Suspense>
+        ) : loading ? (
           <div className="empty-row">جارٍ التحميل…</div>
         ) : visible.length === 0 ? (
           <div className="empty-row">{shown.length ? 'لا توجد نتائج مطابقة.' : 'لم يتم تسجيل أي اسم بعد.'}</div>

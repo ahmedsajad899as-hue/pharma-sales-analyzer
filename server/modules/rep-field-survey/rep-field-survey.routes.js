@@ -8,6 +8,7 @@ import * as ctrl from './rep-field-survey.controller.js';
 import * as svc from './rep-field-survey.service.js';
 import * as dup from './rep-field-survey.duplicates.js';
 import * as smart from './rep-field-survey.smart.js';
+import { repTrack, trackReps } from './survey-track.js';
 
 // صور الواجهة: تُضغط في المتصفح (~150KB)، والحدّ هنا حارس فقط — القرص ضيّق.
 // الاسم عشوائي لأن /uploads يُخدم بلا مصادقة.
@@ -53,6 +54,10 @@ router.post('/smart/notes', send(smart.tidyNotes));
 router.post('/smart/apply', send(smart.applyMerge));
 router.get('/smart/runs',   send(smart.listRuns));
 router.post('/smart/undo',  send(smart.undoRun));
+// «مسار المندوب» على الشوارع — موظف المكتب المفعّلة له rep_survey_track
+const read = (fn) => async (req, res, next) => { try { res.json({ success: true, data: await fn(req.user, req.query) }); } catch (err) { next(err); } };
+router.get('/track/reps', read(trackReps));
+router.get('/track',      read(repTrack));
 router.get('/compare',        ctrl.compare);
 router.post('/compare/merge', ctrl.compareMerge);
 

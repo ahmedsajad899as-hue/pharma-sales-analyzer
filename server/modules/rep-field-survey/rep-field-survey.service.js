@@ -292,7 +292,11 @@ const OFFICE_WIDE_ROLES = new Set(['office_employee']);
 
 async function officeSurveyOwnerIds(user) {
   const owners = await prisma.repFieldSurveyEntry.findMany({ distinct: ['userId'], select: { userId: true } });
-  const ids = owners.map(o => o.userId);
+  return officeUsersAmong(user, owners.map(o => o.userId));
+}
+
+/** من بين المعرّفات: من ينتمي لمكتب هذا الحساب (بلا مكتب = الكل). */
+export async function officeUsersAmong(user, ids) {
   const officeIds = await officeIdsOf(user.id);
   if (!officeIds.length || !ids.length) return ids;
   const inOffice = await prisma.user.findMany({

@@ -10,6 +10,7 @@
     "client": "vite",
     "build": "node scripts/build-frontend.mjs",
     "start": "node server/index.js",
+    "test:survey-track": "node scripts/test-survey-track.mjs",
     "test:app-usage": "node scripts/test-app-usage.mjs",
     "test:ai-billing": "node scripts/test-ai-billing.mjs",
     "test:area-levels": "node scripts/test-area-levels.mjs",
