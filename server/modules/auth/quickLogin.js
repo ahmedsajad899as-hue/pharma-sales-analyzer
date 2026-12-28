@@ -3,7 +3,8 @@
 //
 // الحماية: أول جهاز يدخل يحجز الحساب 24 ساعة (quickLoginDeviceId + quickLoginLockedUntil).
 // خلالها لا يستطيع جهاز آخر الدخول السريع لهذا الحساب، والجهاز نفسه يدخل متى شاء ويجدّد
-// الحجز. الإدارة والمكتب (كل دور خارج QUICK_ROLES) يختارون اسمهم ثم يكتبون كلمة
+// الحجز. الحجز لا يمنع صاحب الحساب: رمزه أو كلمة مروره تفتحه من أي جهاز وتنقل الحجز إليه،
+// والخروج من الجهاز الحاجز يفكّه (releaseQuickLock). الإدارة والمكتب (كل دور خارج QUICK_ROLES) يختارون اسمهم ثم يكتبون كلمة
 // المرور — الصفحة عامة، فلا يُفتح حساب إداري بالاسم وحده — وبلا حجز جهاز.
 // الدخول العادي بكلمة المرور لا يتأثر. السوبر أدمن يفك الحجز أو يعطّل الميزة لحساب.
 import bcrypt from 'bcryptjs';
@@ -171,6 +172,46 @@ function countFail(id) {
   pinFails.set(id, { count: (f && Date.now() < f.until ? f.count : 0) + 1, until: Date.now() + 15 * 60_000 });
 }
 
+const publicUser = (user) => ({
+  id: user.id, username: user.username, role: user.role, linkedRepId: user.linkedRepId ?? null,
+  displayName: user.displayName ?? null, permissions: user.permissions ?? null, repKind: user.linkedRep?.repKind ?? null,
+});
+
+/** POST /api/auth/quick/resume  { deviceId }  (توكن الحساب المحفوظ على هذا الهاتف)
+ *  دخول بضغطة من «الحسابات المحفوظة» بعد الخروج، بلا رمز. الإدارة تكتب كلمة المرور دائماً. */
+export async function quickResume(req, res) {
+  try {
+    const deviceId = String(req.body?.deviceId || '').slice(0, 80);
+    if (!(await isQuickLoginEnabled())) return res.status(403).json({ error: OFF_MSG });
+    if (deviceId.length < 8) return res.status(400).json({ error: 'طلب غير صالح.' });
+    const user = await prisma.user.findUnique({ where: { id: req.user.id }, include: { linkedRep: { select: { repKind: true } } } });
+    if (!user || !user.isActive || user.quickLoginDisabled || !QUICK_ROLES.includes(user.role)) {
+      return res.status(403).json({ error: 'ادخل باسم المستخدم وكلمة المرور.' });
+    }
+    if (!hasPhone(user.phone)) return res.status(400).json({ error: 'رقم هاتفك غير محفوظ. ادخل مرة واحدة باختيار اسمك أو بكلمة المرور لإضافته.' });
+    await prisma.user.update({
+      where: { id: user.id },
+      data: { quickLoginDeviceId: deviceId, quickLoginLockedUntil: new Date(Date.now() + LOCK_MS) },
+    });
+    invalidateQuickLoginCache();
+    const token = jwt.sign({ id: user.id, username: user.username, role: user.role }, JWT_SECRET, { expiresIn: JWT_EXPIRES });
+    res.json({ success: true, token, user: publicUser(user) });
+    logActivity({ userId: user.id, action: 'login', module: 'auth', details: `دخول سريع من حساب محفوظ — ${user.username}`, req });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+}
+
+/** عند الخروج: الجهاز الذي يحجز الحساب يفكّه، فلا يبقى مغلقاً على صاحبه من جهاز آخر. */
+export async function releaseQuickLock(userId, deviceId) {
+  if (typeof deviceId !== 'string' || !deviceId) return;
+  await prisma.user.updateMany({
+    where: { id: userId, quickLoginDeviceId: deviceId.slice(0, 80) },
+    data: { quickLoginLockedUntil: null },
+  });
+  invalidateQuickLoginCache();
+}
+
 /** POST /api/auth/quick/login  { userId, deviceId, pin?, password?, phone? } */
 export async function quickLogin(req, res) {
   try {
@@ -201,16 +242,28 @@ export async function quickLogin(req, res) {
     }
 
     const newDevice = !byPassword && lockedForOther(user.quickLoginLockedUntil, user.quickLoginDeviceId, deviceId);
-    if (newDevice && !handoffOpen(user.id)) {
+    let ownerProven = false; // أثبت أنه صاحب الحساب المحجوز برمزه أو كلمة مروره
+    if (newDevice && !handoffOpen(user.id) && pin) {
+      if (tooManyFails(user.id)) return res.status(429).json({ error: 'محاولات كثيرة خاطئة — انتظر 15 دقيقة.' });
+      ownerProven = (!!user.quickLoginPinHash && await bcrypt.compare(pin, user.quickLoginPinHash))
+        || await bcrypt.compare(pin, user.passwordHash);
+      if (!ownerProven) {
+        countFail(user.id);
+        return res.status(401).json({ error: 'الرمز أو كلمة المرور غير صحيحة.', locked: true });
+      }
+      pinFails.delete(user.id);
+    }
+    if (newDevice && !handoffOpen(user.id) && !ownerProven) {
       const hrs = Math.ceil((new Date(user.quickLoginLockedUntil).getTime() - Date.now()) / 3_600_000);
       logActivity({ userId: user.id, action: 'quick_login_blocked', module: 'auth', details: `محاولة دخول سريع من جهاز آخر وهو محجوز`, req });
       return res.status(423).json({
-        error: `هذا الحساب مستخدم على جهاز آخر. يُفتح بعد حوالي ${hrs} ساعة، أو اطلب من الإدارة فكّ القفل.`,
+        error: `هذا الحساب مستخدم على جهاز آخر. اكتب رمزك السري أو كلمة مرورك للدخول، أو انتظر حوالي ${hrs} ساعة.`,
+        locked: true,
         lockedUntil: user.quickLoginLockedUntil,
       });
     }
 
-    if (!byPassword && user.quickLoginPinHash) {
+    if (!byPassword && !ownerProven && user.quickLoginPinHash) {
       if (tooManyFails(user.id)) {
         return res.status(429).json({ error: 'محاولات كثيرة خاطئة — انتظر 15 دقيقة.' });
       }
@@ -238,7 +291,7 @@ export async function quickLogin(req, res) {
       data.quickLoginDeviceId = deviceId;
       data.quickLoginLockedUntil = new Date(Date.now() + LOCK_MS);
       // رمز وُضع قبل حفظ النسخة المقروءة: نحفظها الآن ليراه السوبر أدمن
-      if (user.quickLoginPinHash && !user.quickLoginPinEncrypted) data.quickLoginPinEncrypted = encryptPassword(pin);
+      if (!ownerProven && user.quickLoginPinHash && !user.quickLoginPinEncrypted) data.quickLoginPinEncrypted = encryptPassword(pin);
     }
     if (Object.keys(data).length) {
       await prisma.user.update({ where: { id: user.id }, data });
@@ -251,7 +304,7 @@ export async function quickLogin(req, res) {
       success: true,
       token,
       hasPin: byPassword || !!user.quickLoginPinHash, // true = لا يُعرض اقتراح وضع رمز
-      user: { id: user.id, username: user.username, role: user.role, linkedRepId: user.linkedRepId ?? null, displayName: user.displayName ?? null, permissions: user.permissions ?? null, repKind: user.linkedRep?.repKind ?? null },
+      user: publicUser(user),
     });
     logActivity({ userId: user.id, action: 'login', module: 'auth', details: `دخول سريع باختيار الاسم — ${user.username}`, req });
   } catch (err) {

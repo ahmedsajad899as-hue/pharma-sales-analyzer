@@ -36,6 +36,12 @@ const translations = {
       loading: 'جارٍ الدخول',
       errorEmpty: 'يرجى إدخال اسم المستخدم وكلمة المرور.',
       errorFailed: 'فشل تسجيل الدخول.',
+      savedTitle: 'حساباتك على هذا الهاتف',
+      savedOther: 'الدخول بحساب آخر',
+      savedBack: 'رجوع للحسابات المحفوظة',
+      savedRemove: 'إزالة من هذا الهاتف',
+      savedOneTap: 'اضغط للدخول مباشرة',
+      savedNeedsPassword: 'يحتاج كلمة المرور',
     },
 
     // Dashboard
@@ -567,6 +573,12 @@ const translations = {
       loading: 'Signing in',
       errorEmpty: 'Please enter username and password.',
       errorFailed: 'Login failed.',
+      savedTitle: 'Your accounts on this device',
+      savedOther: 'Sign in with another account',
+      savedBack: 'Back to saved accounts',
+      savedRemove: 'Remove from this device',
+      savedOneTap: 'Tap to sign in',
+      savedNeedsPassword: 'Password required',
     },
 
     // Dashboard

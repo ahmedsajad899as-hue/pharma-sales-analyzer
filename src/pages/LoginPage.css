@@ -44,6 +44,14 @@
 .lg-hit b{display:block;font-size:15.5px;color:#0f172a}
 .lg-hit span,.lg-note{font-size:13px;color:#52627f;line-height:1.6}
 .lg-note{margin:0}
+/* الحسابات المحفوظة على هذا الهاتف */
+.lg-saved-title{margin:0;font-size:18px;font-weight:800;color:#0f172a}
+.lg-saved{display:flex;align-items:center;border-bottom:1px solid #e6ebf4}
+.lg-saved:last-child{border-bottom:0}
+.lg-saved .lg-hit{flex:1;min-width:0;min-height:60px;border-bottom:0}
+.lg-saved-x{flex:none;width:44px;height:44px;border:0;border-radius:10px;background:none;color:#52627f;font-size:22px;line-height:1;cursor:pointer}
+.lg-saved-x:hover{background:#f3f6fc;transform:none;box-shadow:none}
+.lg-back{margin-top:10px}
 .lg-who h2{margin:0;font-size:20px;font-weight:800;color:#0f172a}
 .lg-who dl{display:grid;grid-template-columns:auto 1fr;gap:4px 14px;margin:10px 0 0;font-size:14.5px}
 .lg-who dt{color:#52627f}.lg-who dd{margin:0;font-weight:600;color:#1f2d47}

@@ -2,7 +2,7 @@ import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
 import prisma from '../../lib/prisma.js';
 import { logActivity } from '../../lib/activityLogger.js';
-import { hasPhone, normalizeMobile, invalidateQuickLoginCache } from './quickLogin.js';
+import { hasPhone, normalizeMobile, invalidateQuickLoginCache, releaseQuickLock } from './quickLogin.js';
 
 const JWT_SECRET  = process.env.JWT_SECRET  || 'pharma-sales-secret-key-2026';
 const JWT_EXPIRES = process.env.JWT_EXPIRES || '365d';
@@ -63,6 +63,7 @@ export async function login(req, res) {
 /** POST /api/auth/logout  (requires auth) */
 export async function logout(req, res) {
   try {
+    await releaseQuickLock(req.user.id, req.body?.deviceId);
     logActivity({ userId: req.user.id, action: 'logout', module: 'auth', details: `تسجيل خروج — ${req.user.username}`, req });
     res.json({ success: true, message: 'تم تسجيل الخروج.' });
   } catch (err) {

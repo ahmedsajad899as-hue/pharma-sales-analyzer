@@ -1,5 +1,7 @@
 import { useState, useEffect, useCallback, FormEvent } from 'react';
-import { useAuth } from '../context/AuthContext';
+import { useAuth, type SavedAccount } from '../context/AuthContext';
+import { authFetch } from '../lib/authFetch';
+import { deviceId } from '../lib/deviceId';
 import { useLanguage } from '../context/LanguageContext';
 import BrandRings, { type RingLevels } from '../components/BrandRings';
 import PhoneField, { phoneOk } from '../components/PhoneField';
@@ -8,12 +10,15 @@ import './LoginPage.css';
 
 type Mode = 'password' | 'name';
 const MODE_KEY = 'login_mode'; // آخر طريقة دخل بها هذا الجهاز
+// يطابق QUICK_ROLES في server/modules/auth/quickLogin.js: هؤلاء يدخلون من الحساب المحفوظ بضغطة، وغيرهم بكلمة المرور
+const ONE_TAP_ROLES = ['scientific_rep', 'commercial_rep', 'team_leader'];
 const EMPTY: RingLevels = [0, 0, 0];
 // على الهاتف لا نفتح لوحة المفاتيح تلقائياً فتغطّي نصف الشاشة
 const finePointer = () => !!window.matchMedia?.('(pointer: fine)').matches;
 
 export default function LoginPage() {
-  const { login }        = useAuth();
+  const { login, startSession, savedAccounts, removeSavedAccount } = useAuth();
+  const [showSaved, setShowSaved] = useState(true);
   const { t, toggleLang, lang } = useLanguage();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -28,13 +33,37 @@ export default function LoginPage() {
   useEffect(() => {
     fetch('/api/auth/quick/enabled').then(r => r.json()).then(d => setQuickOn(!!d.enabled)).catch(() => {});
   }, []);
+  const saved = showSaved && savedAccounts.length > 0; // الحسابات التي دخلت من هذا الهاتف تبقى بعد الخروج
   const byName = quickOn && mode === 'name';
   const choose = (m: Mode) => { setMode(m); setError(''); setQuickRings({ levels: EMPTY, busy: false, failed: false }); localStorage.setItem(MODE_KEY, m); };
   const onQuick = useCallback((levels: RingLevels, busy: boolean, failed: boolean) => setQuickRings({ levels, busy, failed }), []);
 
   const ready = !!username.trim() && !!password.trim() && (!needPhone || phoneOk(phone));
-  const rings = byName ? quickRings : {
+  const rings = saved ? { levels: EMPTY, busy: loading, failed: !!error } : byName ? quickRings : {
     levels: [username.trim().length / 4, password.trim().length / 4, ready ? 1 : 0] as RingLevels, busy: loading, failed: !!error,
+  };
+
+  const oneTap = (a: SavedAccount) => quickOn && ONE_TAP_ROLES.includes(a.user.role);
+  const openSaved = async (a: SavedAccount) => {
+    const withPassword = (msg = '') => {
+      choose('password'); setUsername(a.user.username); setPassword(''); setNeedPhone(false); setPhone('');
+      setError(msg); setShowSaved(false);
+    };
+    if (!oneTap(a)) { withPassword(); return; }
+    setLoading(true); setError('');
+    try {
+      const { ok, status, data } = await authFetch('/api/auth/quick/resume', {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${a.token}` },
+        body: JSON.stringify({ deviceId: deviceId() }),
+      });
+      if (ok) startSession(data.token, data.user);
+      else if (status < 500) withPassword(data.error);
+      else setError(data.error || t.login.errorFailed);
+    } catch (err: any) {
+      setError(err.message || t.login.errorFailed);
+    } finally {
+      setLoading(false);
+    }
   };
 
   const handleSubmit = async (e: FormEvent) => {
@@ -70,14 +99,33 @@ export default function LoginPage() {
 
       <main className="lg-sheet">
         <div className="lg-body">
-          {quickOn && (
+          {saved && (
+            <div className="login-form">
+              {error && <div className="lg-error" role="alert">{error}</div>}
+              <h2 className="lg-saved-title">{t.login.savedTitle}</h2>
+              <div className="lg-hits">
+                {savedAccounts.map(a => (
+                  <div key={a.user.id} className="lg-saved">
+                    <button type="button" className="lg-hit" disabled={loading} onClick={() => openSaved(a)}>
+                      <b>{a.user.displayName || a.user.username}</b>
+                      <span>{oneTap(a) ? t.login.savedOneTap : t.login.savedNeedsPassword}</span>
+                    </button>
+                    <button type="button" className="lg-saved-x" disabled={loading} title={t.login.savedRemove}
+                      aria-label={`${t.login.savedRemove}: ${a.user.displayName || a.user.username}`} onClick={() => removeSavedAccount(a.user.id)}>×</button>
+                  </div>
+                ))}
+              </div>
+              <button type="button" className="lg-link" disabled={loading} onClick={() => { setShowSaved(false); setError(''); }}>{t.login.savedOther}</button>
+            </div>
+          )}
+          {!saved && quickOn && (
             <div className={`lg-tabs${byName ? ' is-name' : ''}`} role="group" aria-label={t.login.submit}>
               <button type="button" aria-pressed={!byName} onClick={() => choose('password')}>{t.login.byPassword}</button>
               <button type="button" aria-pressed={byName} onClick={() => choose('name')}>{t.login.byName}</button>
             </div>
           )}
 
-          {byName ? <QuickRepLogin onRings={onQuick} /> : (
+          {saved ? null : byName ? <QuickRepLogin onRings={onQuick} /> : (
             <form onSubmit={handleSubmit} className="login-form">
               {error && <div className="lg-error" role="alert">{error}</div>}
               <div className="form-group">
@@ -97,6 +145,9 @@ export default function LoginPage() {
                 {loading ? t.login.loading : t.login.submit}
               </button>
             </form>
+          )}
+          {!saved && savedAccounts.length > 0 && (
+            <button type="button" className="lg-link lg-back" onClick={() => { setShowSaved(true); setError(''); }}>{t.login.savedBack}</button>
           )}
         </div>
       </main>

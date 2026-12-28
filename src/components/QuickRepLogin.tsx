@@ -13,6 +13,8 @@ interface RepHit {
   needPassword?: boolean; needPhone?: boolean; hasPin: boolean; locked: boolean; lockedUntil: string | null; mine: boolean;
 }
 
+const latin = (v: string) => v.replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660));
+
 const fmtUntil = (iso: string | null) => {
   if (!iso) return '';
   const h = Math.max(1, Math.ceil((new Date(iso).getTime() - Date.now()) / 3_600_000));
@@ -60,6 +62,7 @@ export default function QuickRepLogin({ onRings }: { onRings: (levels: RingLevel
         body: JSON.stringify({ userId: picked.id, deviceId: deviceId(), pin: pin || undefined, password: picked.needPassword ? password : undefined, phone: picked.needPhone ? phone : undefined }),
       });
       if (!ok) {
+        if (d.locked) setPicked({ ...picked, locked: true, lockedUntil: d.lockedUntil ?? picked.lockedUntil });
         if (d.needPin) setPicked({ ...picked, hasPin: true });
         if (d.needPhone) setPicked({ ...picked, needPhone: true });
         throw new Error(d.error || 'تعذّر الدخول');
@@ -94,15 +97,15 @@ export default function QuickRepLogin({ onRings }: { onRings: (levels: RingLevel
   // الرمز الجديد 6–10 أرقام؛ عند الدخول نقبل من 4 لأن رموزاً قديمة أقصر
   const phoneDone = !picked?.needPhone || phoneOk(phone);
   const secretDone = step === 'pin-setup' ? newPin.length >= 6
-    : picked?.needPassword ? !!password : picked?.hasPin ? pin.length >= 4 : true;
-  const canGo = !!picked && !picked.locked && phoneDone && secretDone && !busy;
+    : picked?.needPassword ? !!password : picked?.locked ? pin.length >= 4 : picked?.hasPin ? pin.length >= 4 : true;
+  const canGo = !!picked && phoneDone && secretDone && !busy;
   const nameLevel = picked ? 1 : Math.min(q.trim().length / 8, 0.7);
   useEffect(() => {
-    onRings([nameLevel, picked && phoneDone ? 1 : 0, picked && !picked.locked && phoneDone && secretDone ? 1 : 0], busy, !!error);
+    onRings([nameLevel, picked && phoneDone ? 1 : 0, picked && phoneDone && secretDone ? 1 : 0], busy, !!error);
   }, [onRings, nameLevel, picked, phoneDone, secretDone, busy, error]);
 
   const errBox = error && <div className="lg-error" role="alert">{error}</div>;
-  const digits = (v: string) => v.replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660)).replace(/\D/g, '');
+  const digits = (v: string) => latin(v).replace(/\D/g, '');
 
   if (step === 'pin-setup') {
     return (
@@ -131,9 +134,16 @@ export default function QuickRepLogin({ onRings }: { onRings: (levels: RingLevel
         </div>
 
         {picked.locked && (
-          <div className="lg-error">هذا الحساب مستخدم على جهاز آخر، {fmtUntil(picked.lockedUntil)}. إن كان حسابك فاطلب من الإدارة فكّ القفل.</div>
+          <>
+            <p className="lg-note">هذا الحساب مفتوح على جهاز آخر. إن كان حسابك فاكتب رمزك وادخل{picked.lockedUntil ? `، أو انتظر: ${fmtUntil(picked.lockedUntil)}` : ''}.</p>
+            <div className="form-group">
+              <label className="form-label" htmlFor="quick-secret">رمزك السري أو كلمة المرور</label>
+              <input id="quick-secret" className="form-input" type="text" autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="current-password"
+                value={pin} onChange={e => setPin(latin(e.target.value))} />
+            </div>
+          </>
         )}
-        {picked.needPhone && !picked.locked && <PhoneField value={phone} onChange={setPhone} />}
+        {picked.needPhone && <PhoneField value={phone} onChange={setPhone} />}
         {picked.needPassword && (
           <div className="form-group">
             <label className="form-label" htmlFor="quick-password">كلمة المرور</label>

@@ -193,6 +193,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       window.close();
       return;
     }
+    // يفكّ حجز الحساب لهذا الجهاز (الدخول بالاسم) ويسجّل الخروج — لا ننتظر الردّ
+    const tok = getAuthToken();
+    if (tok) {
+      fetch('/api/auth/logout', {
+        method: 'POST', keepalive: true,
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tok}` },
+        body: JSON.stringify({ deviceId: deviceId() }),
+      }).catch(() => {});
+    }
     clearActiveSession();
     setToken(null);
     setUser(null);
