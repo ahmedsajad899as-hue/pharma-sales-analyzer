@@ -106,6 +106,12 @@ export function geoTried({ role, surveyOn, geo, okAt, hasEntry }) {
   if (geo) return 'tried';
   return surveyOn && GEO_ROLES.has(role) ? 'never' : null;
 }
+/** حالة الموقع المختصرة عند التيم ليدر: يعمل / لا يعمل / لم يجرّب، ووقتها وسببها. */
+export function memberGeo(g, tried, okAt) {
+  if (g?.failing) return { geo: 'failing', geoAt: g.lastAt, geoReason: g.reason };
+  if (g) return { geo: 'ok', geoAt: okAt && okAt > g.fixedAt ? okAt : g.fixedAt, geoReason: null };
+  return { geo: tried, geoAt: okAt ?? null, geoReason: null };
+}
 /** إصلاح يستحق التبليغ: إذن مرفوض عاد، أو تعطّل دام 10 دقائق — لا إشارة GPS ضعفت لحظة. */
 export const geoFixNotable = (g) => !g.failing && (g.reason === 'denied' || new Date(g.fixedAt) - new Date(g.since) >= GEO_NOTABLE_MS);
 

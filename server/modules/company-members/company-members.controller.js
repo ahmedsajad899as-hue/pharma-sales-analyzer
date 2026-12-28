@@ -12,6 +12,7 @@ import { loadSeatManagers } from '../../lib/provinceSeats.js';
 import { PHARMACY_KIND } from '../../lib/pharmacyRep.js';
 import { managesProvinceMarketersPosition } from '../../lib/marketersManagerScope.js';
 import { pickExternalIdentity, applyExternalIdentity, dofiedIdConflict } from '../../lib/externalRepIdentity.js';
+import { membersUsage } from '../app-usage/app-usage.service.js';
 import { repTeamCompany } from '../province-teams/province-teams.rules.js';
 
 /** أدوار تشرف على شركات مكتبها كلها (رئيسية وثانوية بالتساوي)، لا على شركتها الرئيسية فقط. */
@@ -605,6 +606,13 @@ export async function listCompanyMembers(req, res, next) {
 
     res.json({ success: true, data, teamLeaders, canEdit: !isTeamLeader && !READ_ONLY_ROLES.has(req.user.role), canManageMarketers,
       ...(req.user.role === 'company_manager' ? { self: await selfScope(managerId) } : {}) });
+  } catch (err) { next(err); }
+}
+
+/** GET /api/company-members/usage — التيم ليدر: هل دخل كل مندوب التطبيق، وهل يعمل عنده الموقع */
+export async function listMembersUsage(req, res, next) {
+  try {
+    res.json({ success: true, data: await membersUsage(await teamLeaderMemberIds(req.user.id)) });
   } catch (err) { next(err); }
 }
 

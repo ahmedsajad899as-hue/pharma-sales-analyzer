@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { ProvinceScopeSwitch, useProvinceRepScope } from '../components/ProvinceRepsToggle';
 import { RenameModeDialog, SalesStartField, type RenameChoice } from '../components/RepPeriods';
+import { GeoDetail, UsageFilterBar, UsageLine, matchUsage, useTeamUsage, type UsageFilter } from '../components/TeamUsage';
 import ExternalIdentityFields, { externalIdentityDiff, type ExternalIdentity } from '../components/ExternalIdentityFields';
 
 // «إضافة مستخدم» لإدارة المكتب — تُحمَّل عند الفتح فقط (تسحب مكوّنات نموذج السوبر أدمن)
@@ -319,6 +320,8 @@ export default function UsersPage() {
   const isOfficeView = currentUser?.role === 'office_manager' || currentUser?.role === 'office_employee' || currentUser?.role === 'office_hr';
   // التيم ليدر: مندوبوه فقط بتفاصيلهم، بلا تعديل
   const isTeamLeadView = currentUser?.role === 'team_leader';
+  const { usage: teamUsage, failed: teamUsageFailed } = useTeamUsage(token, isTeamLeadView);
+  const [usageFilter, setUsageFilter] = useState<UsageFilter | null>(null);
   const isCompanyManager = currentUser?.role === 'company_manager' || isOfficeView || isTeamLeadView;
   // رقم/اسما دوفايد وميركاتو: موظفو المكتب، ومدير الشركة لمندوبيه (الخادم يفرض النطاق — canLinkRepIdentity)
   const canEditExternal = isOfficeView || currentUser?.role === 'company_manager' || currentUser?.role === 'team_leader';
@@ -797,6 +800,8 @@ export default function UsersPage() {
               {isOfficeView && <ProvinceScopeSwitch compact reps={officeFieldMembers} value={onlyProvince} onChange={setOnlyProvince} />}
               {!(isMobile && isOfficeView) && <span style={{ fontSize: 12, color: '#64748b' }}>{visibleMembers.length} موظف</span>}
             </div>
+            {isTeamLeadView && teamUsage && <UsageFilterBar usage={teamUsage} ids={companyMembers.filter(m => m.isActive).map(m => m.id)} value={usageFilter} onChange={setUsageFilter} />}
+            {teamUsageFailed && <p className="tu-note">تعذّر جلب حالة الدخول والموقع، تُعاد المحاولة تلقائياً.</p>}
             {(() => {
               const q = memberSearch.trim();
               const filtered = visibleMembers.filter(m =>
@@ -935,6 +940,7 @@ export default function UsersPage() {
                     <span><small>الهاتف</small>{member.phone ? <a href={`tel:${member.phone}`} dir="ltr">{member.phone}</a> : <i>غير مسجّل</i>}</span>
                     <span><small>اسم الدخول</small><b dir="auto">{member.username}</b></span>
                     {!!member.provinces?.length && <span><small>المحافظة</small><b>{member.provinces.join('، ')}</b></span>}
+                    <GeoDetail u={teamUsage?.get(member.id)} />
                     <MemberCompanies member={member} />
                   </div>
                 );
@@ -952,6 +958,7 @@ export default function UsersPage() {
                           {!member.isActive && <b style={{ color: '#dc2626' }}> · غير نشط</b>}
                           {canAssignTL(member) && !member.teamLeader && !teamLeaders.some(t => member.managerIds?.includes(t.id)) && <b style={{ color: '#b91c1c' }}> · بلا تيم ليدر</b>}
                         </span>
+                        {isTeamLeadView && <UsageLine u={teamUsage?.get(member.id)} />}
                       </span>
                       <span className="m-user-n">{member.areas.length ? `${member.areas.length} منطقة` : 'بلا مناطق'}</span>
                       <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="#94a3b8" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, transform: expanded ? 'rotate(180deg)' : undefined }}><path d="M2 3.5 5 6.5 8 3.5" /></svg>
@@ -990,6 +997,7 @@ export default function UsersPage() {
                           {isTeamLeadView && primaryCompanies(member).length > 0 && <> · <bdi>{primaryCompanies(member).map(c => c.name).join(' + ')}</bdi></>}
                           {!member.isActive && <span style={{ color: '#ef4444', marginRight: 6 }}>● غير نشط</span>}
                         </div>
+                        {isTeamLeadView && <UsageLine u={teamUsage?.get(member.id)} />}
                       </div>
 
                       {summary}
@@ -1075,11 +1083,12 @@ export default function UsersPage() {
 
               // ── عرض التيم ليدر: قائمة واحدة بمندوبيه، وغير النشطين في آخرها ──
               if (isTeamLeadView) {
-                if (!filtered.length) return <div style={{ textAlign: 'center', padding: '30px 20px', color: '#64748b', fontSize: 13 }}>لا توجد نتائج مطابقة للبحث</div>;
+                const byUsage = filtered.filter(m => matchUsage(teamUsage?.get(m.id), usageFilter) && (!usageFilter || m.isActive));
+                if (!byUsage.length) return <div style={{ textAlign: 'center', padding: '30px 20px', color: '#64748b', fontSize: 13 }}>{usageFilter && filtered.length ? 'لا أحد بهذه الحالة' : 'لا توجد نتائج مطابقة للبحث'}</div>;
                 const byName = (a: CompanyMember, b: CompanyMember) => (a.displayName || a.username).localeCompare(b.displayName || b.username, 'ar');
                 return [
-                  { key: 'on', label: 'مندوبي فريقي', list: filtered.filter(m => m.isActive).sort(byName) },
-                  { key: 'off', label: 'حسابات غير نشطة', list: filtered.filter(m => !m.isActive).sort(byName) },
+                  { key: 'on', label: 'مندوبي فريقي', list: byUsage.filter(m => m.isActive).sort(byName) },
+                  { key: 'off', label: 'حسابات غير نشطة', list: byUsage.filter(m => !m.isActive).sort(byName) },
                 ].filter(s => s.list.length).map(s => (
                   <div key={s.key} style={{ marginBottom: isMobile ? 12 : 18 }}>
                     {sectionHeader('', s.label, s.list.length)}

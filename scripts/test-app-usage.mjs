@@ -1,6 +1,6 @@
 // سجل الدخول والاستخدام — npm run test:app-usage
 import assert from 'node:assert/strict';
-import { buildSessions, summarizeSessions, parseRange, deviceLabel, provincesOf, surveyByUser, geoStates, geoFixNotable, geoOkWorthSaving, geoTried, mainCompanyOf } from '../server/modules/app-usage/app-usage.logic.js';
+import { buildSessions, summarizeSessions, parseRange, deviceLabel, provincesOf, surveyByUser, geoStates, geoFixNotable, geoOkWorthSaving, geoTried, memberGeo, mainCompanyOf } from '../server/modules/app-usage/app-usage.logic.js';
 import { IRAQ_PROVINCES } from '../server/lib/provinces.js';
 import { searchUsers } from '../src/lib/appUsageSearch.ts';
 import { requestMeta } from '../server/lib/activityLogger.js';
@@ -77,6 +77,11 @@ assert.equal(geoTried({ ...rep, okAt: at }), 'ok');
 assert.equal(geoTried({ ...rep, hasEntry: true }), 'ok');
 assert.equal(geoTried({ ...rep, surveyOn: false }), null);
 assert.equal(geoTried({ role: 'company_manager', surveyOn: true }), null);
+
+assert.equal(memberGeo({ failing: true, lastAt: at, reason: 'denied' }, 'ok', at).geo, 'failing', 'نجح سابقاً وتعطل الآن');
+assert.equal(memberGeo({ failing: false, fixedAt: at }, 'tried', undefined).geo, 'ok');
+assert.deepEqual(memberGeo(undefined, 'never', undefined), { geo: 'never', geoAt: null, geoReason: null });
+assert.equal(memberGeo(undefined, null, undefined).geo, null);
 
 const m = requestMeta({ headers: { 'x-forwarded-for': '5.5.5.5, 10.0.0.1', 'user-agent': 'u'.repeat(999) }, body: { deviceId: { $ne: 1 } } });
 assert.deepEqual([m.ipAddress, m.userAgent.length, m.deviceId], ['5.5.5.5', 300, null]);

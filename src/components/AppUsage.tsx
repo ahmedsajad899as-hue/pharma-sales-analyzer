@@ -4,6 +4,7 @@ import { useBackHandler } from '../hooks/useBackHandler';
 import { usePageActive } from '../context/PageActiveContext';
 import { NAV_ITEMS } from '../config/featureConfig';
 import { searchUsers, type ProvinceNames } from '../lib/appUsageSearch';
+import { GEO_REASONS, ago } from '../lib/usageFormat';
 import './AppUsage.css';
 
 // «سجل الدخول» — مشترك بين السوبر أدمن (/api/sa/app-usage) وموظف المكتب (/api/app-usage).
@@ -19,9 +20,6 @@ interface Survey { doctors: number; pharmacies: number; newDoctors: number; newP
 interface Geo { failing: boolean; reason: string; since: string; lastAt: string; tries: number; fixedAt: string | null }
 /** ok = نجح، tried = جرّب ولم ينجح، never = لم يجرّب، null = لا يُدخل في السيرفي */
 interface GeoUse { geo: Geo | null; geoOkAt: string | null; geoTried: 'ok' | 'tried' | 'never' | null }
-export const GEO_REASONS: Record<string, string> = {
-  denied: 'إذن الموقع مرفوض', accuracy: 'دقة الموقع ضعيفة', timeout: 'لم تصل إشارة الموقع', unsupported: 'المتصفح لا يدعم الموقع',
-};
 interface UserRow extends Owner, GeoUse {
   survey: Survey | null;
   lastSeenAt: string | null; sessions: number; minutes: number; ops: number; devices: number; device: string | null; pages: PageUse[];
@@ -71,15 +69,6 @@ const dateTime = (iso: string) => new Date(iso).toLocaleString(LOC, { timeZone: 
 // في القائمة: السنة تظهر فقط إن لم تكن الحالية
 const shortTime = (iso: string) => (iso.slice(0, 4) !== day().slice(0, 4) ? dateTime(iso) : new Date(iso).toLocaleString(LOC, { timeZone: TZ, day: 'numeric', month: 'numeric', hour: 'numeric', minute: '2-digit' }));
 const dur = (m: number) => (m < 1 ? '< 1 د' : m < 60 ? `${m} د` : `${Math.floor(m / 60)} س${m % 60 ? ` ${m % 60} د` : ''}`);
-const count = (n: number, one: string, two: string, few: string, many: string) => (n === 1 ? one : n === 2 ? two : n <= 10 ? `${n} ${few}` : `${n} ${many}`);
-export function ago(iso: string) {
-  const m = Math.floor((Date.now() - new Date(iso).getTime()) / 60_000);
-  if (m < 1) return 'الآن';
-  if (m < 60) return `قبل ${count(m, 'دقيقة', 'دقيقتين', 'دقائق', 'دقيقة')}`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `قبل ${count(h, 'ساعة', 'ساعتين', 'ساعات', 'ساعة')}`;
-  return `قبل ${count(Math.floor(h / 24), 'يوم', 'يومين', 'أيام', 'يوماً')}`;
-}
 const provinceText = (p: string[]) => (!p.length ? '—' : p.length > 3 ? `${p.length} محافظات` : p.join('، '));
 const newText = (s: Survey) => [s.newDoctors && `${s.newDoctors} طبيب`, s.newPharmacies && `${s.newPharmacies} صيدلية`].filter(Boolean).join('، ');
 const isNow = (iso: string | null) => !!iso && Date.now() - new Date(iso).getTime() < 5 * 60_000;

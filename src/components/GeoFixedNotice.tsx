@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
-import { GEO_REASONS, ago } from './AppUsage';
+import { GEO_REASONS, ago } from '../lib/usageFormat';
+import './AppUsage.css';
 
 // «تصلّح تحديد الموقع عند فلان» — يظهر فوق أي صفحة لمن يملك «سجل الدخول»، حتى يضغط «تم».
 interface Fixed { id: number; name: string; fixedAt: string; reason: string }

@@ -8,7 +8,8 @@ import prisma from '../../lib/prisma.js';
 import { userFeatureOn } from '../../lib/userFeatures.js';
 import { IRAQ_PROVINCES } from '../../lib/provinces.js';
 import { requireMasterAdmin } from '../../middleware/superAdminMiddleware.js';
-import { buildSessions, summarizeSessions, deviceLabel, parseRange, provincesOf, surveyByUser, geoStates, geoFixNotable, geoTried, mainCompanyOf, GEO_ACTIONS, DAY_MS } from './app-usage.logic.js';
+import { buildSessions, summarizeSessions, deviceLabel, parseRange, provincesOf, surveyByUser, geoFixNotable, geoTried, mainCompanyOf } from './app-usage.logic.js';
+import { geoByUser, geoOkByUser, lastSeenByUser } from './app-usage.service.js';
 
 export const FEATURE_KEY = 'app_usage';
 const LOG = { userId: true, action: true, module: true, details: true, ipAddress: true, userAgent: true, deviceId: true, createdAt: true };
@@ -38,28 +39,6 @@ async function surveyStats(userIds, range) {
   return surveyByUser(...await Promise.all([q({}), q({ createdAt: { gte: range.start, lt: range.end } })]));
 }
 
-/** حالة الموقع لكل مستخدم: فشل قائم خلال 90 يوماً، أو إصلاح خلال 7 أيام. */
-async function geoByUser(where) {
-  const rows = await prisma.activityLog.findMany({
-    where: { ...where, action: { in: GEO_ACTIONS }, createdAt: { gte: new Date(Date.now() - 90 * DAY_MS) } },
-    select: { userId: true, action: true, details: true, createdAt: true },
-  });
-  const states = geoStates(rows);
-  for (const [id, g] of states) if (!g.failing && Date.now() - g.fixedAt.getTime() > 7 * DAY_MS) states.delete(id);
-  return states;
-}
-
-/** آخر نجاح معروف لتحديد الموقع لكل مستخدم: إشارة geo_ok أو تأكيد اسم مع موقعه. */
-async function geoOkByUser(userIds) {
-  const by = { by: ['userId'], _max: { createdAt: true } };
-  const [pings, confirms] = await Promise.all([
-    prisma.activityLog.groupBy({ ...by, where: { userId: { in: userIds }, action: 'geo_ok' } }),
-    prisma.repFieldSurveyConfirmation.groupBy({ ...by, where: { userId: { in: userIds }, latitude: { not: null } } }),
-  ]);
-  const out = new Map();
-  for (const { userId, _max } of [...pings, ...confirms]) if (!out.has(userId) || _max.createdAt > out.get(userId)) out.set(userId, _max.createdAt);
-  return out;
-}
 const geoOf = (u, geo, okAt, survey) => ({
   geo: geo.get(u.id) ?? null, geoOkAt: okAt.get(u.id) ?? null,
   geoTried: geoTried({
@@ -83,22 +62,17 @@ async function geoFixed(req, res) {
 async function overview(req, res) {
   const range = parseRange(req.query.from, req.query.to);
   const users = await prisma.user.findMany({ where: req.usageScope, select: OWNER });
-  const [logs, last, survey, geo, okAt] = await Promise.all([
+  const [logs, lastBy, survey, geo, okAt] = await Promise.all([
     prisma.activityLog.findMany({
       where: { user: { is: req.usageScope }, createdAt: { gte: range.start, lt: range.end } }, select: LOG,
     }),
-    // آخر ظهور على الإطلاق، بلا قيد الفترة — لنعرف منذ متى لم يدخل الغائب
-    prisma.activityLog.groupBy({
-      by: ['userId'], _max: { createdAt: true },
-      where: { user: { is: req.usageScope }, NOT: [{ action: { startsWith: 'SA ' } }, { action: 'quick_login_blocked' }] },
-    }),
+    lastSeenByUser({ user: { is: req.usageScope } }), // بلا قيد الفترة — لنعرف منذ متى لم يدخل الغائب
     surveyStats(users.map(u => u.id), range),
     geoByUser({ user: { is: req.usageScope } }),
     geoOkByUser(users.map(u => u.id)),
   ]);
   const byUser = new Map();
   for (const r of logs) { if (!byUser.has(r.userId)) byUser.set(r.userId, []); byUser.get(r.userId).push(r); }
-  const lastBy = new Map(last.map(l => [l.userId, l._max.createdAt]));
   const rows = users.map(u => ({
     ...ownerOf(u), lastSeenAt: lastBy.get(u.id) ?? null, survey: survey.get(u.id) ?? null, ...geoOf(u, geo, okAt, survey), ...summarizeSessions(buildSessions(byUser.get(u.id) ?? [])),
   })).sort((a, b) => new Date(b.lastSeenAt ?? 0) - new Date(a.lastSeenAt ?? 0));

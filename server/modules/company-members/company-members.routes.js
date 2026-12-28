@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { listCompanyMembers, getMemberAreas, setMemberAreas, getRepAreas, setRepAreas, updateMember, setMemberTeamLeader } from './company-members.controller.js';
+import { listCompanyMembers, getMemberAreas, setMemberAreas, getRepAreas, setRepAreas, updateMember, setMemberTeamLeader, listMembersUsage } from './company-members.controller.js';
 import { newUserOptions, newUserCompanyItems, createMemberUser, getMemberWork, setMemberWork } from './company-members.create.js';
 import { getMemberScope, setMemberScope, previewBroadcast, runBroadcast } from './company-members.scope.js';
 import { requireAuth } from '../../middleware/authMiddleware.js';
@@ -18,6 +18,7 @@ function requireCompanyManagerOrAdmin(req, res, next) {
 // التيم ليدر: عرض مندوبيه فقط (النطاق في teamLeaderMemberIds) — كل ما بعده من تعديل مغلق عليه
 const onlyTeamLeader = (req, res, next) => (req.user?.role === 'team_leader' ? next() : next('route'));
 router.get('/', requireAuth, onlyTeamLeader, listCompanyMembers);
+router.get('/usage', requireAuth, onlyTeamLeader, listMembersUsage);
 
 router.use(requireAuth, requireCompanyManagerOrAdmin);
 
