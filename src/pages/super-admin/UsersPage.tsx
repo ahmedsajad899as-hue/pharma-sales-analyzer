@@ -627,6 +627,11 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
       showToast('❌ ' + errMsg, '#dc2626');
       return false;
     }
+    // الفريق يتبع التيم ليدر لا المحافظة: نقل المندوب يحتاج تغيير مديره
+    const kept: { provinceName: string; leaderName: string }[] = (await res.json().catch(() => null))?.keptTeams ?? [];
+    if (kept.length) {
+      alert(`تم حفظ المحافظات. المندوب باقٍ في فريق ${kept.map(k => `${k.leaderName} (${k.provinceName})`).join('، ')} لأنه تيم ليدره.\nلنقله إلى فريق آخر غيّر التيم ليدر من تبويب «المدراء».`);
+    }
     return true;
   };
 

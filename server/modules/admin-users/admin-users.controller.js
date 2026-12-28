@@ -708,8 +708,9 @@ export async function setUserProvinces(req, res) {
     })] : []),
   ]);
 
+  let keptTeams = [];
   try {
-    await provinceTeamsService.leaveProvinceTeams(userId, removedProvinceIds(previous.map(p => p.provinceId), validIds));
+    keptTeams = await provinceTeamsService.leaveProvinceTeams(userId, removedProvinceIds(previous.map(p => p.provinceId), validIds));
   } catch (e) {
     console.warn('[setUserProvinces] leaveProvinceTeams failed (non-fatal):', e.message);
   }
@@ -726,7 +727,7 @@ export async function setUserProvinces(req, res) {
   let enrollment = null;
   try { enrollment = await provinceTeamsService.autoEnrollRep(userId); }
   catch (e) { console.warn('[setUserProvinces] autoEnrollRep failed (non-fatal):', e.message); }
-  res.json({ success: true, provinceIds: validIds, effectiveAreaCount: effectiveAreaIds.length, enrollment });
+  res.json({ success: true, provinceIds: validIds, effectiveAreaCount: effectiveAreaIds.length, enrollment, keptTeams });
 }
 
 // ── Set user sub-provinces (أقسام المحافظة: الكرخ/الرصافة) ────────────────
@@ -1018,6 +1019,9 @@ export async function setUserManagers(req, res) {
     try { await linkPrimaryCompanyManager(userId); }
     catch (e) { console.warn('[setUserManagers] company manager link failed (non-fatal):', e.message); }
   }
+  // تعيين تيم ليدر محافظة مديراً = دخول فريقه، أياً كانت مناطق المندوب
+  try { await provinceTeamsService.syncTeamsWithManagers(userId, [...known].filter(id => !ids.includes(id))); }
+  catch (e) { console.warn('[setUserManagers] team sync failed (non-fatal):', e.message); }
   res.json({ success: true });
 }
 
@@ -1046,6 +1050,12 @@ export async function setUserSubordinates(req, res) {
       skipDuplicates: true,
     })] : []),
   ]);
+  try {
+    if (await isProvinceLeader(managerId)) {
+      for (const id of ids.filter(x => !known.has(x))) await provinceTeamsService.syncTeamsWithManagers(id);
+      for (const id of [...known].filter(x => !ids.includes(x))) await provinceTeamsService.syncTeamsWithManagers(id, [managerId]);
+    }
+  } catch (e) { console.warn('[setUserSubordinates] team sync failed (non-fatal):', e.message); }
   res.json({ success: true });
 }
 

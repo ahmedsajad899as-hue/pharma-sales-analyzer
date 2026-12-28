@@ -14,6 +14,7 @@ import { managesProvinceMarketersPosition } from '../../lib/marketersManagerScop
 import { pickExternalIdentity, applyExternalIdentity, dofiedIdConflict } from '../../lib/externalRepIdentity.js';
 import { membersUsage } from '../app-usage/app-usage.service.js';
 import { repTeamCompany } from '../province-teams/province-teams.rules.js';
+import { syncTeamsWithManagers } from '../province-teams/province-teams.service.js';
 
 /** أدوار تشرف على شركات مكتبها كلها (رئيسية وثانوية بالتساوي)، لا على شركتها الرئيسية فقط. */
 const OFFICE_WIDE_ROLES = new Set(['office_manager', 'office_hr', 'office_employee']);
@@ -856,6 +857,8 @@ export async function setMemberTeamLeader(req, res, next) {
       prisma.userManagerAssignment.deleteMany({ where: { userId: targetUserId, managerId: { in: replaceIds } } }),
       prisma.userManagerAssignment.createMany({ data: [{ userId: targetUserId, managerId: teamLeaderId }], skipDuplicates: true }),
     ]);
+    try { await syncTeamsWithManagers(targetUserId, replaceIds); }
+    catch (e) { console.warn('[setMemberTeamLeader] team sync failed (non-fatal):', e.message); }
 
     try {
       await prisma.activityLog.create({

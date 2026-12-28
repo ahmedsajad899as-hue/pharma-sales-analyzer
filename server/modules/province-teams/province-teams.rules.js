@@ -144,6 +144,21 @@ export function removedProvinceIds(before, after) {
 }
 
 /**
+ * فرق المندوب التي يحددها مديره (قرار صاحب المشروع 2026-12-28): من عُيِّن تحت تيم ليدر محافظة فهو من
+ * فريقه ولو كانت مناطقه ومحافظته خارجها. بين عدة فرق للقائد نفسه: ما يوافق محافظات المندوب، ثم ما هو
+ * عضو فيه، ثم أولها — فريق واحد كي لا يتكرر.
+ * @param {{id:number, provinceId:number}[]} ledTeams فرق يقودها مدراء المندوب
+ * @param {number[]} provinceIds محافظات المندوب المسنَدة
+ * @param {number[]} memberTeamIds فرق هو عضو فعّال فيها
+ */
+export function teamsFromLeaders(ledTeams, provinceIds, memberTeamIds) {
+  const byProvince = ledTeams.filter(t => provinceIds.includes(t.provinceId));
+  if (byProvince.length) return byProvince;
+  const current = ledTeams.filter(t => memberTeamIds.includes(t.id));
+  return current.length ? current : ledTeams.slice(0, 1);
+}
+
+/**
  * روابط التبعية التي أنشأها فريق المحافظة بين مسوق وعلمي، وتُحذف مع خروج المسوق منه.
  * مسوق تحت قائد مسوق يبقى: تلك تبعية فريق المسوقين نفسه.
  * @param {{repUserId:number, repIsMarketer:boolean, leaderUserId:number|null, leaderIsMarketer:boolean}[]} rows

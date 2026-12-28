@@ -11,9 +11,9 @@ import {
   teamScopeWhere, canSeeAssignment, canReviewTeam, assertStructureEditor,
   REP_CANDIDATE_ROLES, LEADER_CANDIDATE_ROLES,
 } from './province-teams.access.js';
-import { findItemConflicts, foreignManagerLinks, resolveAssignmentItemIds, marketerTeamLinksToDrop } from './province-teams.rules.js';
+import { findItemConflicts, foreignManagerLinks, resolveAssignmentItemIds, marketerTeamLinksToDrop, teamsFromLeaders } from './province-teams.rules.js';
 import { syncProvinceLeaderCompanies } from '../../lib/provinceScope.js';
-import { PHARMACY_KIND, isPharmacyRep } from '../../lib/pharmacyRep.js';
+import { PHARMACY_KIND, BAGHDAD_PROVINCE, isPharmacyRep } from '../../lib/pharmacyRep.js';
 
 const userName = (u) => (u ? (u.displayName || u.username) : null);
 const IS_MARKETER = { linkedRep: { is: { repKind: PHARMACY_KIND } } };
@@ -219,8 +219,39 @@ export async function cleanForeignManagerLinks() {
   return { dropped: drop.length, review: review.length };
 }
 
+/** فرق المحافظات (بلا بغداد) التي يقودها أحد مدراء هذا الحساب في مكتبه. */
+async function teamsLedByManagersOf(userId) {
+  const u = await prisma.user.findUnique({ where: { id: userId }, select: { officeId: true, managersOfUser: { select: { managerId: true } } } });
+  if (!u?.officeId || !u.managersOfUser.length) return [];
+  return prisma.provinceTeam.findMany({
+    where: {
+      officeId: u.officeId, isActive: true, province: { name: { not: BAGHDAD_PROVINCE } },
+      leaderUserId: { in: u.managersOfUser.map(m => m.managerId) },
+    },
+    select: { id: true, provinceId: true, leaderUserId: true, province: { select: { name: true } }, leader: { select: { displayName: true, username: true } } },
+    orderBy: { id: 'asc' },
+  });
+}
+
 /**
- * تسجيل مندوب علمي تلقائياً في فرق المحافظات المعيَّنة له (UserProvinceAssignment).
+ * بعد تغيّر مدراء مندوب: يدخل فريق التيم ليدر الجديد، ويخرج من فرق من أُزيلوا. إزالة القائد بلا بديل
+ * لا تُخرجه: عضويته تبقى كما كانت حتى يُحسم مكانه.
+ */
+export async function syncTeamsWithManagers(userId, removedManagerIds = []) {
+  const led = await teamsLedByManagersOf(userId);
+  if (!led.length) return null;
+  if (removedManagerIds.length) {
+    await prisma.provinceRepAssignment.updateMany({
+      where: { repUserId: userId, isActive: true, teamId: { notIn: led.map(t => t.id) }, team: { leaderUserId: { in: removedManagerIds } } },
+      data: { isActive: false },
+    });
+  }
+  return autoEnrollRep(userId);
+}
+
+/**
+ * تسجيل مندوب علمي تلقائياً في فريقه: فريق التيم ليدر المعيَّن مديراً له (teamsFromLeaders)، وإن لم يكن
+ * له تيم ليدر محافظة ففرق المحافظات المعيَّنة له (UserProvinceAssignment).
  * تعيين المحافظة للمندوب في «المستخدمين» = إدخاله فريق تلك المحافظة، فلا يُكرَّر
  * العمل في «الهيكلية». يُنشئ الفريق إن لم يوجد، ويُنشئ تعييناً لكل شركة من شركات
  * المندوب بايتماته المحددة له (أو «كل ايتمات الشركة» إن لم تُحدَّد ايتمات).
@@ -244,13 +275,24 @@ export async function autoEnrollRep(userId) {
   if (!u || u.role !== 'scientific_rep' || !u.officeId || !u.isActive) return { ...out, reason: 'not-eligible' };
   // المسوق: إسناد المحافظة يكفيه، والفرق للعلميين (provinceScope.js).
   if (isPharmacyRep(u.linkedRep)) return { ...out, reason: 'marketer' };
-  if (!u.provinceAssignments.length) return { ...out, reason: 'no-province' };
+  const ledTeams = await teamsLedByManagersOf(u.id);
+  if (!u.provinceAssignments.length && !ledTeams.length) return { ...out, reason: 'no-province' };
 
   const companies = u.companyAssignments.filter(c => c.company.officeId === u.officeId);
   if (!companies.length) return { ...out, reason: 'no-company' };
   const companyItems = await loadCompanyItems(companies.map(c => c.companyId));
 
-  for (const pa of u.provinceAssignments) {
+  const memberTeamIds = (await prisma.provinceRepAssignment.findMany({
+    where: { repUserId: u.id, isActive: true }, select: { teamId: true }, distinct: ['teamId'],
+  })).map(a => a.teamId);
+  const provinceIds = u.provinceAssignments.map(p => p.provinceId);
+  const targets = ledTeams.length ? teamsFromLeaders(ledTeams, provinceIds, memberTeamIds) : u.provinceAssignments;
+
+  for (const pa of targets) {
+    // عضو سلفاً بلا محافظة مسنَدة: مقاعده اختيرت يدوياً ولا تُوسَّع هنا.
+    if (memberTeamIds.includes(pa.id) && !provinceIds.includes(pa.provinceId)) continue;
+    // قائده عيّنه: يدخل الفريق ولو تقاطعت ايتماته مع زميل، والمبيع يبقى لمندوب واحد (buildItemAttribution).
+    const joinsByLeader = ledTeams.length > 0 && !memberTeamIds.includes(pa.id);
     let team = await prisma.provinceTeam.findUnique({ where: { officeId_provinceId: { officeId: u.officeId, provinceId: pa.provinceId } } });
     if (!team) team = await prisma.provinceTeam.create({ data: { officeId: u.officeId, provinceId: pa.provinceId } });
     else if (!team.isActive) team = await prisma.provinceTeam.update({ where: { id: team.id }, data: { isActive: true } });
@@ -274,7 +316,7 @@ export async function autoEnrollRep(userId) {
         { id: exists?.id ?? null, repUserId: u.id, companyId: c.companyId, allItems, itemIds: mine },
         siblings.map(s => ({ id: s.id, repUserId: s.repUserId, companyId: s.companyId, allItems: s.allItems, itemIds: s.items.map(i => i.itemId) })),
       );
-      if (conflicts.length) {
+      if (conflicts.length && !joinsByLeader) {
         out.skipped.push({ province: pa.province.name, company: c.company.name, reason: 'مندوب آخر لنفس الشركة معيَّن على ايتمات متقاطعة' });
         continue;
       }
@@ -292,10 +334,20 @@ export async function autoEnrollRep(userId) {
   return out;
 }
 
-/** تسجيل كل المندوبين الذين لهم محافظات (backfill عند إقلاع الخادم). */
+/** تسجيل كل المندوبين الذين لهم محافظات، أو تيم ليدر محافظة بلا عضوية (backfill عند إقلاع الخادم). */
 export async function autoEnrollAllReps() {
+  const leaders = await prisma.provinceTeam.findMany({ where: { isActive: true, leaderUserId: { not: null } }, select: { leaderUserId: true } });
   const reps = await prisma.user.findMany({
-    where: { role: 'scientific_rep', isActive: true, officeId: { not: null }, provinceAssignments: { some: {} } },
+    where: {
+      role: 'scientific_rep', isActive: true, officeId: { not: null },
+      OR: [
+        { provinceAssignments: { some: {} } },
+        {
+          managersOfUser: { some: { managerId: { in: leaders.map(t => t.leaderUserId) } } },
+          provinceRepAssignments: { none: { isActive: true, team: { isActive: true } } },
+        },
+      ],
+    },
     select: { id: true },
   });
   let n = 0;
@@ -336,26 +388,26 @@ export async function detachMarketersFromTeams() {
 /**
  * إزالة محافظة من الحساب تُخرجه من فريقها، مندوباً أو قائداً. autoEnrollRep يضيف فقط،
  * فبدون هذا يبقى المنقول إلى محافظة أخرى ظاهراً في القديمة وتُحسب له تغطيتها.
+ * إلا فريق تيم ليدره المعيَّن: لا يخرج منه إلا بتغيير التيم ليدر (syncTeamsWithManagers). كان الحفظ
+ * يحذف رابط القائد نفسه فيختفي المندوب من فريقه (مهدي فتاح/ديالى 2026-12-28).
+ * @returns {Promise<{provinceName:string, leaderName:string}[]>} الفرق التي بقي فيها رغم إزالة محافظتها
  */
 export async function leaveProvinceTeams(userId, provinceIds) {
-  if (!provinceIds.length) return;
+  if (!provinceIds.length) return [];
   const inProvinces = { provinceId: { in: provinceIds } };
-  const [teamsAsRep, teamsAsLeader] = await Promise.all([
-    prisma.provinceTeam.findMany({
-      where: { ...inProvinces, leaderUserId: { not: null }, assignments: { some: { repUserId: userId, isActive: true } } },
-      select: { leaderUserId: true },
-    }),
+  const [ledTeams, teamsAsLeader] = await Promise.all([
+    teamsLedByManagersOf(userId),
     prisma.provinceTeam.findMany({
       where: { leaderUserId: userId, ...inProvinces },
       select: { assignments: { where: { isActive: true }, select: { repUserId: true } } },
     }),
   ]);
   await prisma.$transaction([
-    prisma.provinceRepAssignment.updateMany({ where: { repUserId: userId, isActive: true, team: inProvinces }, data: { isActive: false } }),
+    prisma.provinceRepAssignment.updateMany({ where: { repUserId: userId, isActive: true, team: inProvinces, teamId: { notIn: ledTeams.map(t => t.id) } }, data: { isActive: false } }),
     prisma.provinceTeam.updateMany({ where: { leaderUserId: userId, ...inProvinces }, data: { leaderUserId: null } }),
   ]);
-  for (const t of teamsAsRep) await unlinkRepsFromLeader(t.leaderUserId, [userId]);
   await unlinkRepsFromLeader(userId, teamsAsLeader.flatMap(t => t.assignments.map(a => a.repUserId)));
+  return ledTeams.filter(t => provinceIds.includes(t.provinceId)).map(t => ({ provinceName: t.province.name, leaderName: userName(t.leader) }));
 }
 
 export async function createTeam(viewer, { provinceId, leaderUserId = null, notes = null }) {

@@ -4,7 +4,7 @@ import {
   resolveAssignmentItemIds, findItemConflicts, buildItemAttribution,
   classifyChannel, personalSaleValue, toUSD,
   assignmentFillsSeat, planSeatAssignments, repBelongsToSeat, repSeatIds, repTeamCompany, removedProvinceIds, marketerTeamLinksToDrop, foreignManagerLinks,
-  ownerSeatOfItem, planRepSeats, normalizeSplitConfig, attributeLine,
+  ownerSeatOfItem, planRepSeats, normalizeSplitConfig, attributeLine, teamsFromLeaders,
 } from '../server/modules/province-teams/province-teams.rules.js';
 import { hasPersonalSaleTrigger, stripPersonalSaleTrigger } from '../server/modules/province-teams/personal-sale-trigger.js';
 import { marketerHomeProvinces, pickMarketerLeaders, managesProvinceMarketers, marketersManagerCoverage } from '../server/lib/pharmacyRep.js';
@@ -145,6 +145,16 @@ t('تغيير محافظة الحساب: الخروج من القديمة فقط
   assert.deepEqual(removedProvinceIds([ANBAR], [ANBAR, BASRA]), []);
   assert.deepEqual(removedProvinceIds([], [ANBAR]), []);
   assert.deepEqual(removedProvinceIds([DIYALA, DIYALA], []), [DIYALA]);
+});
+
+t('الفريق يتبع التيم ليدر ولو كانت محافظة المندوب خارجه', () => {
+  const D = { id: 9, provinceId: 8 }, K = { id: 14, provinceId: 5 };
+  assert.deepEqual(teamsFromLeaders([D], [], []), [D]);
+  assert.deepEqual(teamsFromLeaders([D], [3], []), [D]);
+  assert.deepEqual(teamsFromLeaders([D, K], [5], []), [K]);
+  assert.deepEqual(teamsFromLeaders([D, K], [3], [14]), [K]);
+  assert.deepEqual(teamsFromLeaders([D, K], [3], []), [D]);
+  assert.deepEqual(teamsFromLeaders([], [3], []), []);
 });
 
 t('مسوق بغداد بمنطقة من محافظة يبقى على بغداد', () => {
