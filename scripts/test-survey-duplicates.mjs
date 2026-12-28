@@ -6,6 +6,20 @@ import { build } from 'esbuild';
 const { outputFiles } = await build({ entryPoints: ['src/lib/surveyDuplicates.ts'], bundle: true, write: false, format: 'esm', platform: 'node' });
 const { compareNames, findSurveyPairs, groupPairs } = await import(`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString('base64')}`);
 
+// التحديث التلقائي: يوم بغداد يبدأ 21:00 UTC، والسجل الذي لم يتغيّر يبقى الكائن نفسه
+{
+  const fmt = await build({ entryPoints: ['src/lib/surveyFormat.ts'], bundle: true, write: false, format: 'esm', platform: 'node' });
+  const { baghdadDay, reuseSame } = await import(`data:text/javascript;base64,${Buffer.from(fmt.outputFiles[0].contents).toString('base64')}`);
+  assert.equal(baghdadDay('2026-12-27T21:00:00Z') - baghdadDay('2026-12-27T20:59:00Z'), 1);
+  assert.equal(baghdadDay('2026-12-27T21:00:00Z'), baghdadDay('2026-12-28T20:59:00Z'));
+  const prev = [{ id: 1, name: 'ا' }, { id: 2, name: 'ب' }];
+  assert.equal(reuseSame(prev, structuredClone(prev)), prev);
+  const next = reuseSame(prev, [{ id: 3, name: 'ج' }, { id: 1, name: 'ا' }, { id: 2, name: 'بب' }]);
+  assert.equal(next[1], prev[0]);
+  assert.equal(next[2].name, 'بب');
+  assert.equal(reuseSame(prev, [{ id: 1, name: 'ا' }]).length, 1);
+}
+
 let seq = 0;
 const LINKS = {
   'الدورة': { id: 1, name: 'الدورة', province: 'بغداد', parent: null }, 'الطعمة': { id: 2, name: 'الطعمة', province: 'بغداد', parent: 'الدورة' },

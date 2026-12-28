@@ -1,11 +1,12 @@
 /**
  * «الأسماء المتشابهة» في سيرفي المندوب: بطاقة لكل مجموعة أسماء قد تكون لطبيب أو صيدلية واحدة،
+ * تبدأ بما سُجّل اليوم (الأحدث أولاً) وتتحدث وحدها ليُوجَّه المندوب وهو في الميدان.
  * يدمجها الموظف أو يعدّل أسماءها أو يتجاهلها، أو يدمج المكرر دفعة واحدة (SurveySmartMerge). لا شيء يُدمج بلا موافقته.
  */
 import { useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import type { Entry } from '../pages/RepFieldSurveyPage';
 import { areaKey, compareAreaNames } from '../lib/areaTree';
-import { fmtMeters, fmtShortDate, mapsUrl, normName } from '../lib/surveyFormat';
+import { baghdadDay, fmtMeters, fmtShortDate, fmtShortTime, mapsUrl, normName } from '../lib/surveyFormat';
 import { findSurveyPairs, groupPairs, pairId, type DupAreaLink, type DupGroup, type DupLevel, type DupPair, type DupScan } from '../lib/surveyDuplicates';
 import SurveyDistances from './SurveyDistances';
 import SurveySmartMerge from './SurveySmartMerge';
@@ -15,12 +16,15 @@ interface Ignored { a: number; b: number; by: string | null; at: string }
 export interface DupToast { text: string; bad?: boolean; undo?: () => void }
 interface Props {
   entries: Entry[]; links: Record<string, DupAreaLink>; loading: boolean; saving: boolean; headers: () => Record<string, string>; scan: MutableRefObject<DupScan | null>;
-  doctorsOf: (pharmacyId: number) => Entry[]; onSaved: () => void; onlyRep: string | null; onAllReps: () => void;
+  doctorsOf: (pharmacyId: number) => Entry[]; onSaved: () => void; onRefresh: () => Promise<void>; onlyRep: string | null; onAllReps: () => void;
   onMerge: (ids: number[]) => void; onRename: (e: Entry, name: string) => void; onView: (e: Entry) => void; onEdit: (e: Entry) => void; notify: (t: DupToast | null) => void;
 }
 
 const LEVELS: [DupLevel, string, string][] = [['sure', 'شبه مؤكد', 'badge--green'], ['likely', 'محتمل', 'badge--blue'], ['weak', 'ضعيف', 'badge--gray']];
 const levelOf = (l: DupLevel) => LEVELS.find(x => x[0] === l)!;
+type Period = 'today' | 'yesterday' | 'week' | 'all';
+const PERIODS: [Period, string][] = [['today', 'اليوم'], ['yesterday', 'أمس'], ['week', 'آخر 7 أيام'], ['all', 'كل الأيام']];
+const REFRESH_MS = 2 * 60 * 1000;
 const STEP = 40;
 const pause = () => new Promise<void>(r => window.setTimeout(r, 0));
 
@@ -41,7 +45,7 @@ function reasons(g: Pick<DupGroup, 'pairs' | 'core'>): { text: string; warn?: bo
   ];
 }
 
-export default function SurveyDuplicates({ entries, links, loading, saving, headers, scan, doctorsOf, onSaved, onlyRep, onAllReps, onMerge, onRename, onView, onEdit, notify }: Props) {
+export default function SurveyDuplicates({ entries, links, loading, saving, headers, scan, doctorsOf, onSaved, onRefresh, onlyRep, onAllReps, onMerge, onRename, onView, onEdit, notify }: Props) {
   const [pairs, setPairs] = useState<DupPair[] | null>(scan.current?.pairs ?? null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -115,12 +119,42 @@ export default function SurveyDuplicates({ entries, links, loading, saving, head
   const whyOf = (ids: number[]) => reasons({ core: ids, pairs: ids.flatMap((a, i) => ids.slice(i + 1).flatMap(b => pairOf.get(pairId(a, b)) ?? [])) });
   const [smart, setSmart] = useState(false);
 
+  // ── التحديث التلقائي: ما دامت الشاشة ظاهرة، وليس أثناء «إلغاء التكرار الذكي» كي لا تتبدل قائمته ──
+  const [checked, setChecked] = useState(() => Date.now());
+  const [stale, setStale] = useState(false);
+  useEffect(() => {
+    if (smart || loading || saving) return;
+    let last = Date.now(), running = false, alive = true;
+    const check = async () => {
+      if (running || document.hidden || Date.now() - last < REFRESH_MS) return;
+      running = true;
+      try {
+        await onRefresh();
+        if (alive) { setStale(false); setChecked(Date.now()); setAttempt(n => n + 1); }
+      } catch { if (alive) setStale(true); }
+      last = Date.now();
+      running = false;
+    };
+    const t = window.setInterval(check, 10000);
+    document.addEventListener('visibilitychange', check);
+    return () => { alive = false; window.clearInterval(t); document.removeEventListener('visibilitychange', check); };
+  }, [smart, loading, saving, onRefresh]);
+
+  // ── متى سُجّل: البطاقة تتبع اليوم الذي سُجّل فيه أحد أسمائها ──
+  const [period, setPeriod] = useState<Period>('today');
+  const today = baghdadDay(Date.now());
+  const inPeriod = (at: string, p: Period) => {
+    const ago = today - baghdadDay(at);
+    return p === 'all' || (p === 'today' ? ago <= 0 : p === 'yesterday' ? ago === 1 : ago < 7);
+  };
+  const newest = (g: DupGroup) => Math.max(...g.ids.map(id => Date.parse(byId.get(id)!.createdAt)));
+
   const [level, setLevel] = useState<DupLevel | 'all' | 'ignored'>('all');
   const [kind, setKind] = useState<'all' | Entry['kind']>('all');
   const [area, setArea] = useState('');
   const [search, setSearch] = useState('');
   const [limit, setLimit] = useState(STEP);
-  useEffect(() => { setLimit(STEP); }, [level, kind, area, search]);
+  useEffect(() => { setLimit(STEP); }, [level, kind, area, search, period]);
   const [choice, setChoice] = useState<Record<string, number[]>>({});
 
   const q = normName(search);
@@ -129,17 +163,19 @@ export default function SurveyDuplicates({ entries, links, loading, saving, head
     return list.length === ids.length && (kind === 'all' || list[0].kind === kind) && (!area || list.some(e => areaKey(e.areaName) === area))
       && (!q || list.some(e => [e.name, e.areaName, e.repName, e.specialty].some(v => v && normName(v).includes(q))));
   };
-  const inFilter = (groups ?? []).filter(g => fits(g.ids));
+  const fitting = (groups ?? []).filter(g => fits(g.ids));
+  const ofPeriod = (p: Period) => fitting.filter(g => g.ids.some(id => inPeriod(byId.get(id)!.createdAt, p)));
+  const inFilter = period === 'all' ? fitting : ofPeriod(period).map(g => ({ g, at: newest(g) })).sort((x, y) => y.at - x.at).map(x => x.g);
   const shown = inFilter.filter(g => level === 'all' || g.level === level);
   const ignoredShown = (ignored ?? []).filter(p => byId.has(p.a) && byId.has(p.b) && fits([p.a, p.b]));
   const areas = useMemo(() => {
     const m = new Map<string, { name: string; n: number }>();
-    for (const g of groups ?? []) for (const k of new Map(g.ids.map(id => [areaKey(byId.get(id)!.areaName), byId.get(id)!.areaName]))) {
+    for (const g of groups ?? []) if (smart || g.ids.some(id => inPeriod(byId.get(id)!.createdAt, period))) for (const k of new Map(g.ids.map(id => [areaKey(byId.get(id)!.areaName), byId.get(id)!.areaName]))) {
       const x = m.get(k[0]);
       if (x) x.n++; else m.set(k[0], { name: k[1], n: 1 });
     }
     return [...m.entries()].sort((a, b) => compareAreaNames(a[1].name, b[1].name));
-  }, [groups, byId]);
+  }, [groups, byId, period, today, smart]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const place = (e: Entry) => [e.areaName, links[e.areaName]?.province].filter(Boolean).join('، ');
   const toggle = (g: DupGroup, id: number) => setChoice(c => {
@@ -166,6 +202,7 @@ export default function SurveyDuplicates({ entries, links, loading, saving, head
               <input type="checkbox" className="rfs-pick" aria-label={`تحديد ${e.name}`} checked={picked.includes(id)} onChange={() => toggle(g, id)} />
               <div className="rfs-dupe-name">
                 <b>{e.canEdit ? <SurveyName e={e} onSave={n => onRename(e, n)} /> : e.name}</b>
+                {baghdadDay(e.createdAt) >= today && <span className="badge badge--amber rfs-dupe-new">سجّله {e.repName ?? 'مندوب'} اليوم <span dir="ltr">{fmtShortTime(e.createdAt)}</span></span>}
                 {weaker && <span className="rfs-dupe-why">تشابهه {weaker}</span>}
                 <small>{place(e)} · {e.kind === 'doctor' ? <SurveyDetail e={e} /> : `${doctorsOf(id).length} طبيب قريب`} · {e.repName ?? '—'} · <span dir="ltr">{fmtShortDate(e.createdAt)}</span>{e.phone && <> · <span dir="ltr">{e.phone}</span></>}{e.closedReason && ` · ${e.closedReason}`}</small>
               </div>
@@ -200,6 +237,15 @@ export default function SurveyDuplicates({ entries, links, loading, saving, head
         <button type="button" className={`tab ${smart ? '' : 'tab--active'}`} aria-pressed={!smart} onClick={() => setSmart(false)}>مراجعة يدوية</button>
         <button type="button" className={`tab ${smart ? 'tab--active' : ''}`} aria-pressed={smart} disabled={!!ignoredError} title={ignoredError ? 'يحتاج قائمة المتجاهَل أولاً' : undefined} onClick={() => setSmart(true)}>✨ إلغاء التكرار الذكي</button>
       </div>
+      {!smart && <div className="rfs-dupe-when">
+        <div className="tabs" role="group" aria-label="وقت التسجيل">
+          {PERIODS.map(([k, l]) => (
+            <button key={k} type="button" className={`tab ${period === k && level !== 'ignored' ? 'tab--active' : ''}`} aria-pressed={period === k && level !== 'ignored'}
+              onClick={() => { setPeriod(k); if (level === 'ignored') setLevel('all'); }}>{l}{groups ? ` (${ofPeriod(k).length})` : ''}</button>
+          ))}
+        </div>
+        <span className="rfs-muted" role="status">{stale ? '⚠ تعذّر التحديث التلقائي، ستُعاد المحاولة' : <>يتحدث تلقائياً كل دقيقتين · آخر تحديث <span dir="ltr">{fmtShortTime(new Date(checked).toISOString())}</span></>}</span>
+      </div>}
       <div className="rfs-filters rfs-dupe-filters">
         {!smart && <div className="tabs" role="group" aria-label="درجة التشابه">
           {([['all', 'الكل', inFilter.length], ...LEVELS.map(([k, l]) => [k, l, inFilter.filter(g => g.level === k).length]), ['ignored', 'المتجاهَلة', ignoredShown.length]] as [typeof level, string, number][]).map(([k, l, n]) => (
@@ -234,7 +280,7 @@ export default function SurveyDuplicates({ entries, links, loading, saving, head
             </div>
           ))
           : shown.slice(0, limit).map(card)}
-        {total === 0 && !busy && <div className="empty-row">{level === 'ignored' ? 'لا توجد أسماء متجاهَلة.' : groups.length ? 'لا توجد نتائج بهذا الفلتر.' : 'لا توجد أسماء متشابهة.'}</div>}
+        {total === 0 && !busy && <div className="empty-row">{level === 'ignored' ? 'لا توجد أسماء متجاهَلة.' : period === 'today' && !fitting.some(g => g.ids.some(id => inPeriod(byId.get(id)!.createdAt, 'today'))) ? 'لا توجد أسماء متشابهة سُجّلت اليوم. ما يُسجَّل الآن يظهر هنا وحده.' : groups.length ? 'لا توجد نتائج بهذا الفلتر.' : 'لا توجد أسماء متشابهة.'}</div>}
         {total > limit && <button type="button" className="btn btn--secondary rfs-dupe-more" onClick={() => setLimit(n => n + STEP)}>عرض المزيد (بقي {total - limit})</button>}
         </>}
       </>}

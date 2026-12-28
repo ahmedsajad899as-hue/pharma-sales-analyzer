@@ -3898,6 +3898,9 @@ tr.rfs-area-head td, div.rfs-area-head { padding: 8px 12px; background: var(--c-
 .rfs-dupe-filters .form-input { flex: 1 1 220px; width: auto; }
 .rfs-dupe a { font-size: 13.5px; }
 .rfs-dupe-ignored { margin-top: 8px; }
+.rfs-dupe-when { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 12px; }
+.rfs-dupe-when .tabs { flex-wrap: wrap; }
+.rfs-dupe-new { margin-inline-start: 8px; }
 .rfs-dupe-more { display: block; margin: 14px auto 0; }
 .rfs-smart-switch { margin-bottom: 12px; }
 .rfs-smart-bar { display: flex; flex-direction: column; gap: 10px; margin-top: 12px; }

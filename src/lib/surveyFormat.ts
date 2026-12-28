@@ -10,6 +10,16 @@ export const fmtShortTime = (iso: string) => {
   return `${d.getUTCHours() % 12 || 12}:${String(d.getUTCMinutes()).padStart(2, '0')}`;
 };
 
+/** رقم اليوم بتوقيت بغداد: يومان متتاليان يختلفان بواحد */
+export const baghdadDay = (t: string | number) => Math.floor((new Date(t).getTime() + 3 * 3600 * 1000) / 86400000);
+
+/** يُبقي الكائن القديم لكل سجل لم يتغيّر، والقائمة نفسها إن لم يتغيّر شيء، فلا يُعاد حساب ما حُسب */
+export function reuseSame<T extends { id: number }>(prev: T[], next: T[]): T[] {
+  const old = new Map(prev.map(x => [x.id, x]));
+  const out = next.map(x => { const o = old.get(x.id); return o && JSON.stringify(o) === JSON.stringify(x) ? o : x; });
+  return out.length === prev.length && out.every((x, i) => x === prev[i]) ? prev : out;
+}
+
 interface Place { latitude: number; longitude: number }
 const M_PER_DEG = 111195, RAD = Math.PI / 180;
 export const metersBetween = (a: Place, b: Place) =>

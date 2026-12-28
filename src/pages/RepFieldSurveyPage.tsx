@@ -18,7 +18,7 @@ import { useIsMobile } from '../hooks/useIsMobile';
 import SurveyAreaLinkModal, { type AreaCatalog, type AreaLink, type LinkBody } from '../components/SurveyAreaLinkModal';
 import SurveyLocationPreview from '../components/SurveyLocationPreview';
 import { areaKey, areaLevel, compareAreaNames, groupByLevel, LEVEL_MANY, LEVEL_ONE, type AreaLevel, type ProvinceGroup } from '../lib/areaTree';
-import { mapsUrl, newestPlace, normName } from '../lib/surveyFormat';
+import { mapsUrl, newestPlace, normName, reuseSame } from '../lib/surveyFormat';
 import {
   sendOrQueue, outboxList, outboxFlush, outboxRemove, outboxRetry, compressPhoto, uploadPhoto,
   type OutboxItem,
@@ -546,6 +546,20 @@ export default function RepFieldSurveyPage() {
   }, [H, repFilter, isMarketer]);
 
   useEffect(() => { load(true); }, [load]);
+
+  // «الأسماء المتشابهة» تجلب الجديد كل دقيقتين: ما لم يتغيّر يبقى كما هو، ولا يُمسّ ما عدّله المستخدم أثناء الجلب
+  const entriesNow = useRef(entries);
+  entriesNow.current = entries;
+  const refreshQuietly = useCallback(async () => {
+    await saveChain.current;
+    const before = entriesNow.current, chain = saveChain.current;
+    const r = await fetch(`/api/rep-field-survey/entries${repFilter ? `?repUserId=${repFilter}` : ''}`, { headers: H() });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.success) throw new Error(j.message || 'لم يصل رد من الخادم');
+    if (entriesNow.current !== before || saveChain.current !== chain) return;
+    setEntries(reuseSame(before, isMarketer ? j.data.entries.filter((e: Entry) => e.kind === 'pharmacy') : j.data.entries));
+    setAreaLinks(old => (JSON.stringify(old) === JSON.stringify(j.data.areaLinks ?? {}) ? old : j.data.areaLinks ?? {}));
+  }, [H, repFilter, isMarketer]);
 
   // ── حذف سجل — لمدير الشركة فقط (الخادم يتحقق أيضاً أن السجل لمندوب من فريقه) ──
   const canDelete = user?.role === 'company_manager';
@@ -1766,7 +1780,7 @@ export default function RepFieldSurveyPage() {
       </div>
 
       {pageTab === 'similar' && canMerge && (
-        <SurveyDuplicates entries={shown} links={areaLinks} loading={loading} saving={queued > 0} headers={H} scan={dupScan} doctorsOf={nearbyOf} onSaved={load}
+        <SurveyDuplicates entries={shown} links={areaLinks} loading={loading} saving={queued > 0} headers={H} scan={dupScan} doctorsOf={nearbyOf} onSaved={load} onRefresh={refreshQuietly}
           onlyRep={repFilter ? reps.find(r => r.userId === repFilter)?.name ?? 'مندوب واحد' : null} onAllReps={() => setRepFilter('')}
           onMerge={setMergeIds} onRename={saveName} onView={setViewing} onEdit={openEdit} notify={setToast} />
       )}
