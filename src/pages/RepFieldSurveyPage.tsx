@@ -17,7 +17,7 @@ import SurveyListRow, { SurveyDetail, type RowActions, type RowFlags } from '../
 import { useIsMobile } from '../hooks/useIsMobile';
 import SurveyAreaLinkModal, { type AreaCatalog, type AreaLink, type LinkBody } from '../components/SurveyAreaLinkModal';
 import SurveyLocationPreview from '../components/SurveyLocationPreview';
-import { areaKey, compareAreaNames } from '../lib/areaTree';
+import { areaKey, areaLevel, compareAreaNames, groupByLevel, LEVEL_MANY, LEVEL_ONE, type AreaLevel, type ProvinceGroup } from '../lib/areaTree';
 import { mapsUrl, newestPlace, normName } from '../lib/surveyFormat';
 import {
   sendOrQueue, outboxList, outboxFlush, outboxRemove, outboxRetry, compressPhoto, uploadPhoto,
@@ -377,6 +377,16 @@ function captureWatch(onLive: (acc: number) => void): Promise<Coords> {
 // لتثبيته. "+ إضافة" يفتح حقلاً إضافياً لصيدلية ثانية، لا يُستخدم لتأكيد الأولى.
 // listId: اقتراحات بأسماء الصيدليات المسجَّلة فعلاً — تمنع كتابة اسم قريب
 // (خطأ إملائي بسيط) يُنشئ سجلاً مكرراً بدل الربط بالصيدلية الموجودة.
+/** خيارات محافظة واحدة في خانة البحث: اسمها، مناطق المركز، ثم الأقضية، ثم النواحي. */
+function provinceOptions<T>(g: ProvinceGroup<T>, opt: (x: T) => PickOption): PickOption[] {
+  const rows = (level: AreaLevel) => g[level].map((x): PickOption => ({ ...opt(x), sub: true, hint: level === 'center' ? g.province : `${g.province}، ${LEVEL_ONE[level]}` }));
+  const titled = (level: AreaLevel): PickOption[] => (g[level].length ? [{ value: `heading:${g.province}:${level}`, label: LEVEL_MANY[level], heading: true }, ...rows(level)] : []);
+  return [
+    g.main ? { ...opt(g.main), main: true } : { value: `heading:${g.province}`, label: g.province, heading: true },
+    ...rows('center'), ...titled('qada'), ...titled('nahiya'),
+  ];
+}
+
 interface KnownPharmacy { name: string; area: string }
 
 /** حقل صيدلية قريبة: يقترح المسجَّل أثناء الكتابة (منطقة الطبيب أولاً) كي لا تتكرر الصيدلية بصيغة أخرى. */
@@ -562,7 +572,7 @@ export default function RepFieldSurveyPage() {
   );
   // المندوب العلمي: المنطقة اختيار لا كتابة (طلب المستخدم 2026-12-21) — مناطقه المعيّنة +
   // مناطق «للسيرفي فقط» أضافها بزر «🗺️ منطقة أخرى» (لا تعيين ولا مبيعات).
-  const [myAreas, setMyAreas] = useState<{ assigned: string[]; extra: string[]; parents?: Record<string, string>; all: { name: string; province: string | null; mine: boolean }[]; provinceRep?: boolean } | null>(null);
+  const [myAreas, setMyAreas] = useState<{ assigned: string[]; extra: string[]; parents?: Record<string, string>; places?: Record<string, { province: string; level: AreaLevel | null }>; all: { name: string; province: string | null; mine: boolean }[]; provinceRep?: boolean } | null>(null);
   // مندوب محافظة (غير بغداد): لا «منطقة أخرى» ولا «التأكيدات» حالياً (طلب المستخدم 2026-12-23)
   const provinceRep = isRep && !!myAreas?.provinceRep;
   // خانة المنطقة اختيار لا كتابة: المندوب العلمي، وتيم ليدر المحافظات (طلب المستخدم 2026-12-23)
@@ -585,13 +595,15 @@ export default function RepFieldSurveyPage() {
       ? { ...f, areaName: repAreaList.length === 1 ? repAreaList[0] : '' }
       : f));
   }, [repAreaList, areaPickOnly]);
-  // كل رئيسية وتحتها فرعياتها، ثم المناطق المفردة، ثم «للسيرفي فقط»
+  // المحافظات: اسمها ثم مناطق المركز ثم الأقضية ثم النواحي (طلب المستخدم 2026-12-28).
+  // بغداد: كل رئيسية وتحتها فرعياتها، ثم المناطق المفردة. ثم «للسيرفي فقط»
   const repAreaOptions = useMemo<PickOption[]>(() => {
     if (!myAreas) return [];
     const parents = myAreas.parents ?? {};
-    const byKey = new Map(myAreas.assigned.map(a => [areaKey(a), a]));
+    const { rest: assigned, provinces } = groupByLevel(myAreas.assigned, a => ({ name: a, ...myAreas.places?.[a] }));
+    const byKey = new Map(assigned.map(a => [areaKey(a), a]));
     const kids = new Map<string, { name: string; list: string[] }>();
-    for (const a of myAreas.assigned) {
+    for (const a of assigned) {
       const p = parents[a];
       if (!p || areaKey(p) === areaKey(a)) continue;
       const g = kids.get(areaKey(p)) ?? { name: byKey.get(areaKey(p)) ?? p, list: [] };
@@ -600,12 +612,13 @@ export default function RepFieldSurveyPage() {
     }
     const nested = new Set([...kids.values()].flatMap(g => g.list));
     return [
+      ...provinces.flatMap(g => provinceOptions(g, a => ({ value: a, label: a }))),
       ...[...kids.entries()].sort((a, b) => compareAreaNames(a[1].name, b[1].name)).flatMap(([k, g]): PickOption[] => [
         // رئيسية ليست من مناطقه: عنوان فقط
         byKey.has(k) ? { value: g.name, label: g.name, main: true } : { value: `heading:${k}`, label: g.name, heading: true },
         ...g.list.sort(compareAreaNames).map(a => ({ value: a, label: a, hint: g.name, sub: true })),
       ]),
-      ...myAreas.assigned.filter(a => !nested.has(a) && !kids.has(areaKey(a))).sort(compareAreaNames).map(a => ({ value: a, label: a })),
+      ...assigned.filter(a => !nested.has(a) && !kids.has(areaKey(a))).sort(compareAreaNames).map(a => ({ value: a, label: a })),
       ...myAreas.extra.map(a => ({ value: a, label: `${a} 🗺️`, group: 'للسيرفي فقط' })),
     ];
   }, [myAreas]);
@@ -940,13 +953,15 @@ export default function RepFieldSurveyPage() {
     ? new Set([areaFilter.key, ...(areaTree.find(n => n.key === areaFilter.key)?.kids.map(k => k.key) ?? [])]) : null), [areaFilter, areaTree]);
   const groupOptions = useMemo((): PickOption[] => {
     if (groupBy === 'company') return repGroups.map(([g, list]) => ({ value: `g:${g}`, label: g, count: list.length }));
-    const areas = areaTree.flatMap(n => [
-      { key: n.key, name: n.area, hint: n.province ?? '', count: n.doctors + n.pharmacies },
-      ...n.kids.map(k => ({ key: k.key, name: k.area, hint: [n.area, n.province].filter(Boolean).join('، '), count: k.doctors + k.pharmacies })),
-    ]).sort((a, b) => compareAreaNames(a.name, b.name));
+    const AREAS = 'المناطق (عدد الأسماء)';
+    const { rest, provinces } = groupByLevel(areaTree.flatMap(n => [
+      { key: n.key, name: n.area, province: n.province, level: n.own?.link?.level ?? (n.province ? areaLevel(n.area, n.province) : null), hint: n.province ?? '', count: n.doctors + n.pharmacies },
+      ...n.kids.map(k => ({ key: k.key, name: k.area, province: k.link?.province ?? n.province, level: k.link?.level ?? null, hint: [n.area, n.province].filter(Boolean).join('، '), count: k.doctors + k.pharmacies })),
+    ]), a => a);
     return [
       ...repGroups.map(([g, list]) => ({ value: `g:${g}`, label: g, group: 'المحافظات (عدد المندوبين)', hint: 'محافظة', count: list.length })),
-      ...areas.map(a => ({ value: `a:${a.key}`, label: a.name, group: 'المناطق (عدد الأسماء)', hint: a.hint, count: a.count })),
+      ...rest.map(a => ({ value: `a:${a.key}`, label: a.name, group: AREAS, hint: a.hint, count: a.count })),
+      ...provinces.flatMap(g => provinceOptions(g, a => ({ value: `a:${a.key}`, label: a.name, count: a.count }))).map(o => ({ ...o, group: AREAS })),
     ];
   }, [groupBy, repGroups, areaTree]);
   const pickGroup = (v: string) => {
@@ -1193,12 +1208,13 @@ export default function RepFieldSurveyPage() {
   };
   const confirmDist = confirming ? distanceTo(confirming) : null;
 
+  const areaOption = ([a, n]: [string, number]) => <option key={a} value={a}>{a} ({n})</option>;
   const listAreas = useMemo(() => {
     const m = new Map<string, number>();
     for (const e of entries) m.set(e.areaName, (m.get(e.areaName) ?? 0) + 1);
     for (const a of areaOptions) if (!m.has(a)) m.set(a, 0);
-    return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], 'ar'));
-  }, [entries, areaOptions]);
+    return groupByLevel([...m.entries()], ([name]) => ({ ...(areaLinks[name] ?? myAreas?.places?.[name]), name }));
+  }, [entries, areaOptions, areaLinks, myAreas]);
   const checklist = useMemo(() => {
     const area = normName(listArea);
     if (!area) return [];
@@ -1827,7 +1843,13 @@ export default function RepFieldSurveyPage() {
               <div className="rfs-checklist-controls">
                 <select className="form-input" value={listArea} onChange={e => { setListArea(e.target.value); if (e.target.value) rememberArea(e.target.value); }}>
                   <option value="">اختر المنطقة…</option>
-                  {listAreas.map(([a, n]) => <option key={a} value={a}>{a} ({n})</option>)}
+                  {listAreas.provinces.map(g => (
+                    <Fragment key={g.province}>
+                      {(g.main || g.center.length > 0) && <optgroup label={g.province}>{[...(g.main ? [g.main] : []), ...g.center].map(areaOption)}</optgroup>}
+                      {(['qada', 'nahiya'] as const).map(l => g[l].length > 0 && <optgroup key={l} label={`${g.province}: ${LEVEL_MANY[l]}`}>{g[l].map(areaOption)}</optgroup>)}
+                    </Fragment>
+                  ))}
+                  {listAreas.rest.map(areaOption)}
                 </select>
                 {!isMarketer && (
                   <select className="form-input" value={listKind} onChange={e => setListKind(e.target.value as 'all' | Kind)}>

@@ -20,6 +20,7 @@ import { linkArea, ownAreaRow, renameArea } from '../../lib/areaUnify.js';
 import { normAreaText, surveyAreaRenameMap, surveyAreaNames, rewriteSurveyNames, surveyLabelOf } from '../../lib/surveyAreaSync.js';
 import { AREA_HIERARCHY_SEEDS } from '../../lib/data/areaHierarchySeeds.js';
 import { normalizeAreaName } from '../../lib/itemResolver.js';
+import { areaLevel } from '../../lib/areaLevels.js';
 import { cleanDoctorName, doctorMatchScore } from '../../lib/surveyDoctors.js';
 import { normalizeRepName } from '../scientific-reps/scientific-reps.service.js';
 import { similarity } from '../../lib/fuzzyMatch.js';
@@ -466,7 +467,7 @@ async function assignedSurveyAreaNames(userId) {
     .map(n => String(n ?? '').trim()).filter(n => n && n !== 'غير محدد'))];
 }
 
-/** GET /areas/mine — { assigned, extra, parents: { فرعية: رئيسيتها }, all: [{ name, province }] } لحقل المنطقة وزر «منطقة أخرى». */
+/** GET /areas/mine — { assigned, extra, parents: { فرعية: رئيسيتها }, places: { اسم: { province, level } }, all: [{ name, province }] } لحقل المنطقة وزر «منطقة أخرى». */
 export async function mySurveyAreas(user) {
   const sort = (l) => [...new Set(l)].sort((a, b) => a.localeCompare(b, 'ar'));
   const [assigned, extra, all, provinceRep] = await Promise.all([
@@ -474,7 +475,7 @@ export async function mySurveyAreas(user) {
     extraSurveyAreaNames(user.id),
     prisma.area.findMany({
       where: { needsReview: false, NOT: { name: 'غير محدد' } },
-      select: { name: true, province: { select: { name: true } }, parent: { select: { name: true } } },
+      select: { name: true, adminLevel: true, province: { select: { name: true } }, parent: { select: { name: true } } },
       orderBy: { name: 'asc' },
     }),
     isProvinceSurveyRep(user.id),
@@ -492,7 +493,19 @@ export async function mySurveyAreas(user) {
   for (const a of all) if (a.parent) { const k = normalizeAreaName(a.name); if (!parentByKey.has(k)) parentByKey.set(k, a.parent.name.trim()); }
   const parents = {};
   for (const n of [...assigned, ...extra]) { const p = parentByKey.get(normalizeAreaName(n)); if (p) parents[n] = p; }
-  return { parents, assigned: sort(assigned), extra: sort(extra.filter(n => !own.has(normalizeAreaName(n)))), all: allList, provinceRep };
+  // محافظة كل منطقة وتقسيمها الإداري — لترتيب خانة المنطقة: المركز ثم الأقضية ثم النواحي
+  const rowOf = new Map();
+  for (const a of all) {
+    if (!rowOf.has(a.name.trim())) rowOf.set(a.name.trim(), a);
+    const k = `~${normalizeAreaName(a.name)}`;
+    if (!rowOf.has(k)) rowOf.set(k, a);
+  }
+  const places = {};
+  for (const n of [...assigned, ...extra]) {
+    const a = rowOf.get(n) ?? rowOf.get(`~${normalizeAreaName(n)}`);
+    if (a?.province) places[n] = { province: a.province.name, level: areaLevel(a.name, a.province.name, a.adminLevel) };
+  }
+  return { parents, places, assigned: sort(assigned), extra: sort(extra.filter(n => !own.has(normalizeAreaName(n)))), all: allList, provinceRep };
 }
 
 /**

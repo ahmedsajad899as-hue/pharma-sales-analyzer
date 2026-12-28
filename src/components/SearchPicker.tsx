@@ -8,7 +8,7 @@ export interface PickOption { value: string; label: string; hint?: string; group
   /** sub: فرعي تحت الخيار السابق (أصغر ومزاح). heading: عنوان ظاهر لا يُختار */
   sub?: boolean; heading?: boolean; main?: boolean }
 
-const MAX = 200;
+const MAX = 400;
 /** الاسم الذي يبدأ بالمكتوب أولاً، ثم ما يحتويه، ثم ما يطابقه سطره الثانوي */
 export function searchOptions(options: PickOption[], query: string): PickOption[] {
   const q = areaKey(query);

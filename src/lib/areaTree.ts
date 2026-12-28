@@ -2,6 +2,8 @@
 // مشتركة بين كل شاشات تحديد المناطق كي يكون معنى التأشير واحداً:
 //   • الرئيسية مؤشَّرة = كل فرعياتها، الحالية وما يُضاف لاحقاً.
 //   • إلغاء فرعية واحدة = تُلغى الرئيسية وتبقى بقية فرعياتها مؤشَّرة.
+import { areaLevel, type AreaLevel } from '../../server/lib/areaLevels.js';
+export { areaLevel, type AreaLevel };
 export interface TreeArea { id: number; name: string; parentId?: number | null }
 
 /** نفس normalizeAreaName في السيرفر (server/lib/itemResolver.js) — صيغ الاسم الواحد تتساوى. */
@@ -65,4 +67,23 @@ export function areaTreeInfo(areas: TreeArea[]) {
     parentName: (a: TreeArea) => (a.parentId ? byId.get(a.parentId) ?? null : null),
     kidIds: (id: number) => kidIds.get(id) ?? [],
   };
+}
+
+// ── التقسيم الإداري في المحافظات (server/lib/areaLevels.js) — بغداد خارجه ──
+export const LEVELS: AreaLevel[] = ['center', 'qada', 'nahiya'];
+export const LEVEL_ONE: Record<AreaLevel, string> = { center: 'مركز المحافظة', qada: 'قضاء', nahiya: 'ناحية' };
+export const LEVEL_MANY: Record<AreaLevel, string> = { center: 'مركز المحافظة', qada: 'الأقضية', nahiya: 'النواحي' };
+
+export interface ProvinceGroup<T> { province: string; /** المنطقة التي تحمل اسم المحافظة */ main: T | null; center: T[]; qada: T[]; nahiya: T[] }
+/** كل محافظة: منطقتها، ثم المركز، ثم الأقضية، ثم النواحي. rest = بغداد وما بلا محافظة. */
+export function groupByLevel<T>(list: T[], place: (x: T) => { name: string; province?: string | null; level?: AreaLevel | null }): { rest: T[]; provinces: ProvinceGroup<T>[] } {
+  const rest: T[] = [], by = new Map<string, ProvinceGroup<T>>();
+  for (const x of [...list].sort((a, b) => compareAreaNames(place(a).name, place(b).name))) {
+    const { name, province, level } = place(x);
+    if (!province || !level) { rest.push(x); continue; }
+    if (!by.has(province)) by.set(province, { province, main: null, center: [], qada: [], nahiya: [] });
+    const g = by.get(province)!;
+    if (!g.main && areaKey(name) === areaKey(province)) g.main = x; else g[level].push(x);
+  }
+  return { rest, provinces: [...by.values()].sort((a, b) => compareAreaNames(a.province, b.province)) };
 }

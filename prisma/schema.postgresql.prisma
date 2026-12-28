@@ -250,6 +250,8 @@ model Area {
   parentId         Int?
   parent           Area?             @relation("AreaParent", fields: [parentId], references: [id], onDelete: SetNull)
   children         Area[]            @relation("AreaParent")
+  // التقسيم الإداري في المحافظات كما حدده السوبر أدمن: center | qada | nahiya. null = من جدول areaLevels.js
+  adminLevel       String?
 
   // Relations
   representatives     RepresentativeArea[]

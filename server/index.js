@@ -70,6 +70,7 @@ import {
   normalizeArabic, findOrCreateArea,
 } from './modules/sales/sales.repository.js';
 import { COLUMN_ALIASES } from './modules/sales/sales.service.js';
+import { AREA_LEVELS } from './lib/areaLevels.js';
 import authRoutes              from './modules/auth/auth.routes.js';
 import usersRoutes             from './modules/users/users.routes.js';
 import salesRoutes              from './modules/sales/sales.routes.js';
@@ -352,7 +353,7 @@ async function countSurveyDoctorsByAreaName(areaId) {
 // التغيير) كصف "خاص" حساب معيّن، راجع lib/mergeAreas.js.
 const AREA_SA_SELECT = {
   id: true, name: true, provinceId: true, provinceConflict: true, subProvinceId: true,
-  userId: true, user: { select: { username: true } }, needsReview: true, parentId: true,
+  userId: true, user: { select: { username: true } }, needsReview: true, parentId: true, adminLevel: true,
 };
 
 // ════════════════════════════════════════════════════════════════════════════
@@ -597,6 +598,22 @@ app.delete('/api/sa/sub-provinces/:id', requireSuperAdmin, async (req, res) => {
     res.json({ success: true });
   } catch (err) {
     console.error('[sub-province-delete]', err);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// PUT /api/sa/areas/level-bulk — { areaIds, level: center|qada|nahiya } — تعريف فقط (lib/areaLevels.js)
+app.put('/api/sa/areas/level-bulk', requireSuperAdmin, async (req, res) => {
+  try {
+    const areaIds = (req.body?.areaIds ?? []).map(Number).filter(Number.isInteger);
+    const level = req.body?.level;
+    if (areaIds.length === 0) return res.status(400).json({ success: false, error: 'لم تُحدَّد أي منطقة' });
+    if (!AREA_LEVELS.includes(level)) return res.status(400).json({ success: false, error: 'تصنيف غير صالح' });
+    await prisma.area.updateMany({ where: { id: { in: areaIds } }, data: { adminLevel: level } });
+    const data = await prisma.area.findMany({ select: AREA_SA_SELECT, orderBy: { name: 'asc' } });
+    res.json({ success: true, data });
+  } catch (err) {
+    console.error('[area-level-bulk]', err);
     res.status(500).json({ success: false, error: err.message });
   }
 });
@@ -1380,6 +1397,7 @@ app.post('/api/sa/areas', requireSuperAdmin, async (req, res) => {
       areaId = (await prisma.area.create({ data: { name, addedManually: true } })).id;
       invalidateAreaSnapshot();
     }
+    if (AREA_LEVELS.includes(req.body?.level)) await prisma.area.update({ where: { id: areaId }, data: { adminLevel: req.body.level } });
     const finalAreas = await prisma.area.findMany({ select: AREA_SA_SELECT, orderBy: { name: 'asc' } });
     // زيارات كانت بهذا الاسم في «منطقة غير معلومة» تنتقل إليها
     try { const { settleGeneralArea } = await import('./lib/generalAreas.js'); await settleGeneralArea(areaId); }

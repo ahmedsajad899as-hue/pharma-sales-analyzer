@@ -292,7 +292,7 @@ export async function undoAreaMerge(prisma, logId) {
     // «دمج الرئيسية في فرعيتها»: الباقية تعود فرعية بعد إنشاء الرئيسية
     await tx.area.create({
       data: {
-        id: oldId, name: o.name, createdAt: o.createdAt, provinceConflict: o.provinceConflict, needsReview: o.needsReview, addedManually: o.addedManually,
+        id: oldId, name: o.name, createdAt: o.createdAt, provinceConflict: o.provinceConflict, needsReview: o.needsReview, addedManually: o.addedManually, adminLevel: o.adminLevel ?? null,
         userId: await exists('user', o.userId), officeId: await exists('scientificOffice', o.officeId),
         provinceId: await exists('province', o.provinceId), subProvinceId: await exists('subProvince', o.subProvinceId),
         parentId: parent && parent.parentId == null && parent.id !== canonicalId ? parent.id : null,

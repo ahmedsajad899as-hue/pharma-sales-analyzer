@@ -13,6 +13,7 @@
 
 import prisma from './prisma.js';
 import { normalizeAreaName } from './itemResolver.js';
+import { areaLevel } from './areaLevels.js';
 import { similarity } from './fuzzyMatch.js';
 import { buildKnownAreaLookup, invalidateAreaSnapshot, squashKey, compoundAreaKeys } from './areaResolver.js';
 import { syncUserAreaDerivedLinks, userIdsAssignedToProvinces, userIdsAssignedToSubProvinces } from './areaScope.js';
@@ -254,7 +255,7 @@ export async function areaLinksFor(rawNames) {
   const [lookup, rows] = await Promise.all([
     buildKnownAreaLookup(),
     prisma.area.findMany({
-      select: { id: true, name: true, parentId: true, province: { select: { name: true } }, subProvince: { select: { name: true } }, _count: { select: { children: true } } },
+      select: { id: true, name: true, parentId: true, adminLevel: true, province: { select: { name: true } }, subProvince: { select: { name: true } }, _count: { select: { children: true } } },
     }),
   ]);
   const byId = new Map(rows.map(a => [a.id, a]));
@@ -263,7 +264,7 @@ export async function areaLinksFor(rawNames) {
     if (!area) continue;
     const parent = byId.get(area.parentId)
       ?? (area._count.children > 0 && normalizeAreaName(raw) !== normalizeAreaName(area.name) ? area : null);
-    out[raw] = { id: area.id, name: area.name, province: area.province?.name ?? null, subProvince: area.subProvince?.name ?? null, parent: parent?.name ?? null, parentId: parent?.id ?? null };
+    out[raw] = { id: area.id, name: area.name, province: area.province?.name ?? null, subProvince: area.subProvince?.name ?? null, level: areaLevel(area.name, area.province?.name, area.adminLevel), parent: parent?.name ?? null, parentId: parent?.id ?? null };
   }
   return out;
 }

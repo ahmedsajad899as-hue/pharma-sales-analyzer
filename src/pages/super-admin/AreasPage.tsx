@@ -2,12 +2,12 @@ import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useSta
 import type { DragEvent, ReactNode } from 'react';
 import { useSuperAdmin } from '../../context/SuperAdminContext';
 import { Modal, Spinner, UI, btnStyle } from './OfficesPage';
-import { areaKey, areaTreeInfo, compareAreaNames, withoutProvince } from '../../lib/areaTree';
+import { areaKey, areaLevel, areaTreeInfo, compareAreaNames, LEVELS, LEVEL_MANY, LEVEL_ONE, withoutProvince, type AreaLevel } from '../../lib/areaTree';
 import GeneralAreasPanel from './GeneralAreasPanel';
 import PendingSaleAreasPanel from './PendingSaleAreasPanel';
 import { AreaMergeLogPanel, AreaScanPanel } from './AreaCleanupPanel';
 
-interface Area { id: number; name: string; parentId?: number | null; provinceId: number | null; provinceConflict?: string | null; subProvinceId: number | null; userId: number | null; user?: { username: string } | null; needsReview?: boolean; }
+interface Area { id: number; name: string; parentId?: number | null; provinceId: number | null; provinceConflict?: string | null; subProvinceId: number | null; userId: number | null; user?: { username: string } | null; needsReview?: boolean; adminLevel?: string | null; }
 interface Province { id: number; name: string; sortOrder?: number; }
 interface SubProvince { id: number; name: string; provinceId: number; sortOrder?: number; }
 interface MergeSuggestion { a: { id: number; name: string; sales: number }; b: { id: number; name: string; sales: number } }
@@ -349,17 +349,20 @@ const parseTarget = (val: string): { provinceId: number | null; subProvinceId: n
 type AddResult = { ok: boolean; existing?: { id: number; name: string; provinceId: number | null; parentId: number | null } };
 function AddAreaForm({ province, provinces, subs, defaultSub, busy, onAdd, onOpen, onClose }: {
   province: Province; provinces: Province[]; subs: SubProvince[]; defaultSub: number | ''; busy: boolean;
-  onAdd: (name: string, subProvinceId: number | null, adopt: boolean) => Promise<AddResult>; onOpen: (id: number) => void; onClose: () => void;
+  onAdd: (name: string, subProvinceId: number | null, adopt: boolean, level: AreaLevel | null) => Promise<AddResult>; onOpen: (id: number) => void; onClose: () => void;
 }) {
   const [name, setName] = useState('');
   const [sub, setSub] = useState<number | ''>(defaultSub);
   const [clash, setClash] = useState<AddResult['existing'] | null>(null);
+  // يُعرف من الاسم، ويمكن تغييره قبل الإضافة
+  const [picked, setPicked] = useState<AreaLevel | null>(null);
+  const guess = areaLevel(name, province.name);
   const inputRef = useRef<HTMLInputElement>(null);
   const submit = async (value: string, adopt = false) => {
     if (!value.trim() || busy) return;
-    const r = await onAdd(value.trim(), sub === '' ? null : sub, adopt);
+    const r = await onAdd(value.trim(), sub === '' ? null : sub, adopt, picked);
     setClash(r.existing ?? null);
-    if (r.ok) { setName(''); inputRef.current?.focus(); }
+    if (r.ok) { setName(''); setPicked(null); inputRef.current?.focus(); }
   };
   const clashHere = clash?.provinceId === province.id;
   const clashPlace = provinces.find(p => p.id === clash?.provinceId)?.name;
@@ -373,6 +376,11 @@ function AddAreaForm({ province, provinces, subs, defaultSub, busy, onAdd, onOpe
         <select className="ar-select" value={sub} disabled={busy} aria-label="القسم" onChange={e => setSub(e.target.value === '' ? '' : Number(e.target.value))}>
           <option value="">بلا قسم</option>
           {subs.map(s => <option key={s.id} value={s.id}>{s.name}</option>)}
+        </select>
+      )}
+      {guess && (
+        <select className="ar-select" value={picked ?? guess} disabled={busy} aria-label="التقسيم الإداري" onChange={e => setPicked(e.target.value as AreaLevel)}>
+          {LEVELS.map(l => <option key={l} value={l}>{LEVEL_ONE[l]}</option>)}
         </select>
       )}
       <button className="ar-btn is-primary" disabled={busy || !name.trim()} onClick={() => submit(name)}>إضافة</button>
@@ -428,14 +436,14 @@ const Caret = () => (
 
 // ── اسم منطقة: الضغط يفتح تفاصيلها، والسهم (للرئيسية) يعرض ما داخلها ─────────
 interface AreaChipProps {
-  a: Area; label: string; mergeRole: 'from' | 'to' | null; sales: number | null; main: boolean; checked: boolean; flash: boolean; under: string | null; kids: number; showOwner: boolean; open: boolean;
+  a: Area; label: string; level: AreaLevel | null; mergeRole: 'from' | 'to' | null; sales: number | null; main: boolean; checked: boolean; flash: boolean; under: string | null; kids: number; showOwner: boolean; open: boolean;
   onActivate: (id: number) => void;
   onToggle: (id: number) => void;
   onExpand: (id: number) => void;
   onDragStart: (e: DragEvent, id: number) => void;
   onDragEnd: () => void;
 }
-const AreaChip = memo(function AreaChip({ a, label, mergeRole, sales, main, checked, flash, under, kids, showOwner, open, onActivate, onToggle, onExpand, onDragStart, onDragEnd }: AreaChipProps) {
+const AreaChip = memo(function AreaChip({ a, label, level, mergeRole, sales, main, checked, flash, under, kids, showOwner, open, onActivate, onToggle, onExpand, onDragStart, onDragEnd }: AreaChipProps) {
   return (
     <div className={`ar-chip-row${main ? ' is-main' : ''}${checked ? ' is-checked' : ''}${flash ? ' is-flash' : ''}${mergeRole ? ` is-merge-${mergeRole}` : ''}`} data-area-id={a.id}
       draggable onDragStart={e => onDragStart(e, a.id)} onDragEnd={onDragEnd}>
@@ -446,6 +454,7 @@ const AreaChip = memo(function AreaChip({ a, label, mergeRole, sales, main, chec
         </span>
         {a.needsReview && <span className="ar-under">بانتظار المراجعة</span>}
         {under && <span className="ar-under">داخل {under}</span>}
+        {level && level !== 'center' && <span className="ar-under">{LEVEL_ONE[level]}</span>}
         {showOwner && a.userId != null && <span className="ar-under">{a.user?.username ?? `#${a.userId}`}</span>}
       </button>
       <button className={`ar-check${checked ? ' is-on' : ''}`} aria-pressed={checked} aria-label={`تحديد ${a.name}`} title="تحديد" onClick={() => onToggle(a.id)}>{checked ? '✓' : ''}</button>
@@ -574,6 +583,7 @@ interface AreaDrawerProps {
   onRename: (id: number, name: string) => Promise<boolean>;
   onMove: (ids: number[], provinceId: number | null, subProvinceId: number | null) => void;
   onSub: (id: number, subProvinceId: number | null) => void;
+  onLevel: (ids: number[], level: AreaLevel) => void;
   onPin: (a: Area) => void;
   onSplit: (a: Area, name: string) => Promise<boolean>;
   onSplitByProvince: (a: Area) => void;
@@ -583,7 +593,7 @@ interface AreaDrawerProps {
   onHierarchy: HierarchyFn;
   onOpen: (id: number) => void;
 }
-function AreaDrawer({ area: a, areas, provinces, subProvinces, busy, inQueue, token, origins, onClose, onRename, onMove, onSub, onPin, onSplit, onSplitByProvince, onMerge, onDelete, onConfirmReview, onHierarchy, onOpen }: AreaDrawerProps) {
+function AreaDrawer({ area: a, areas, provinces, subProvinces, busy, inQueue, token, origins, onClose, onRename, onMove, onSub, onLevel, onPin, onSplit, onSplitByProvince, onMerge, onDelete, onConfirmReview, onHierarchy, onOpen }: AreaDrawerProps) {
   const [editing, setEditing] = useState(false);
   const [editName, setEditName] = useState(a.name);
   const [splitName, setSplitName] = useState<string | null>(null);
@@ -599,6 +609,7 @@ function AreaDrawer({ area: a, areas, provinces, subProvinces, busy, inQueue, to
   const subs = a.provinceId != null ? subProvinces.filter(s => s.provinceId === a.provinceId) : [];
   const curSub = subs.find(s => s.id === a.subProvinceId) ?? null;
   const currentProvinceName = provinceName(a.provinceId) ?? '؟';
+  const level = areaLevel(a.name, provinceName(a.provinceId), a.adminLevel);
   const conflictProvince = provinces.find(p => p.name === a.provinceConflict);
 
   const mergeResults = useMemo(() => {
@@ -690,6 +701,18 @@ function AreaDrawer({ area: a, areas, provinces, subProvinces, busy, inQueue, to
                 <button onClick={() => setSplitName(null)} disabled={busy} style={btnStyle('#94a3b8', true)}>✕</button>
               </div>
             )}
+          </div>
+        )}
+
+        {level && (
+          <div className="ar-dr-sec">
+            <div className="ar-dr-title">التقسيم الإداري</div>
+            <div className="ar-grid-pick">
+              {LEVELS.map(l => (
+                <button key={l} className={`ar-pick${l === level ? ' is-on' : ''}`} aria-pressed={l === level} disabled={busy}
+                  onClick={() => { if (l !== level) onLevel([a.id], l); }}>{LEVEL_ONE[l]}</button>
+              ))}
+            </div>
           </div>
         )}
 
@@ -1186,10 +1209,10 @@ export default function AreasPage() {
     finally { setBusy(false); }
   };
 
-  const addToProvince = async (province: Province, name: string, subProvinceId: number | null, adopt: boolean): Promise<AddResult> => {
+  const addToProvince = async (province: Province, name: string, subProvinceId: number | null, adopt: boolean, level: AreaLevel | null): Promise<AddResult> => {
     setBusy(true);
     try {
-      const r = await fetch('/api/sa/areas', { method: 'POST', headers: H(), body: JSON.stringify({ name, provinceId: province.id, subProvinceId, adopt }) });
+      const r = await fetch('/api/sa/areas', { method: 'POST', headers: H(), body: JSON.stringify({ name, provinceId: province.id, subProvinceId, adopt, level }) });
       if (handleAuthError(r)) return { ok: false };
       const j = await r.json();
       if (!j.success) {
@@ -1284,6 +1307,21 @@ export default function AreasPage() {
       await moveAreas(ids, p ? Number(p) : null, s ? Number(s) : null, { quiet: true });
     }
     showToast('↩️ تم التراجع');
+  };
+
+  // التقسيم الإداري: تعريف وترتيب فقط، لا يغيّر التعيينات ولا المبيعات
+  const setLevel = async (ids: number[], level: AreaLevel): Promise<boolean> => {
+    setBusy(true);
+    try {
+      const r = await fetch('/api/sa/areas/level-bulk', { method: 'PUT', headers: H(), body: JSON.stringify({ areaIds: ids, level }) });
+      if (handleAuthError(r)) return false;
+      const j = await r.json();
+      if (!j.success) { showToast('❌ ' + (j.error || 'فشل الحفظ'), '#dc2626'); return false; }
+      setAreas(j.data);
+      showToast(ids.length === 1 ? `✅ «${areas.find(a => a.id === ids[0])?.name ?? ''}»: ${LEVEL_ONE[level]}` : `✅ ${ids.length} منطقة: ${LEVEL_MANY[level]}`);
+      return true;
+    } catch { showToast('❌ تعذّر الاتصال بالخادم', '#dc2626'); return false; }
+    finally { setBusy(false); }
   };
 
   const assignSubOnly = async (ids: number[], subProvinceId: number | null) => {
@@ -1537,6 +1575,9 @@ export default function AreasPage() {
     () => [...provinces].sort((x, y) => (x.sortOrder ?? 0) - (y.sortOrder ?? 0) || arCollator.compare(x.name, y.name)),
     [provinces],
   );
+  const levelOf = useCallback((a: Area) => areaLevel(a.name, provinces.find(p => p.id === a.provinceId)?.name, a.adminLevel), [provinces]);
+  // محافظة مفتوحة غير بغداد: تُعرض أقساماً (المركز، الأقضية، النواحي)
+  const byLevel = typeof selected === 'number' && flag !== 'review' && areaLevel('', provinces.find(p => p.id === selected)?.name) != null;
   const subById = useMemo(() => new Map(subProvinces.map(s => [s.id, s])), [subProvinces]);
   // الاسم المعروض بلا لاحقة المحافظة، إلا إن صار يطابق منطقة أخرى فيها؛ والتي تحمل اسم المحافظة أولاً
   const { labels, mainIds } = useMemo(() => {
@@ -1632,6 +1673,11 @@ export default function AreasPage() {
       }
       const direct = inScope.filter(a => effectiveSubId(a, subById) == null);
       if (direct.length > 0) out.push({ key: 'direct', title: 'بلا قسم', onOpen: () => setSubTab('direct'), areas: direct });
+    } else if (byLevel) {
+      for (const l of LEVELS) {
+        const rows = inScope.filter(a => (mainIds.has(a.id) ? 'center' : levelOf(a)) === l);
+        if (rows.length > 0) out.push({ key: `l-${l}`, title: LEVEL_MANY[l], areas: rows });
+      }
     } else {
       const rows = subTab === 'all' ? inScope
         : subTab === 'direct' ? inScope.filter(a => effectiveSubId(a, subById) == null)
@@ -1640,7 +1686,7 @@ export default function AreasPage() {
     }
     return { sections: out, subCounts: counts, visibleIds: out.flatMap(s => s.areas.map(a => a.id)), selectedTotal: q || flag ? inScope.length : inScope.filter(a => !scopeById.has(nestParent(a) ?? -1)).length };
     /* eslint-disable-next-line react-hooks/exhaustive-deps */
-  }, [matches, selected, subTab, panelSubs, provincesSorted, subById, flag, queueById, q, nestParent]);
+  }, [matches, selected, subTab, panelSubs, provincesSorted, subById, flag, queueById, q, nestParent, byLevel, levelOf, mainIds]);
 
   // الفرعية تظهر داخل رئيسيتها فقط؛ وإن غابت رئيسيتها عن العرض (بحث/فلتر) تظهر وحدها.
   const visibleSet = useMemo(() => new Set(visibleIds), [visibleIds]);
@@ -1752,7 +1798,7 @@ export default function AreasPage() {
     if (from && to && await mergeInto(from.id, to.id, from.name, to.name, false)) { setMerge({ from: null, to: null }); setFlashId(to.id); }
   };
   const renderChip = (a: Area, kids: Area[], open: boolean, nested: boolean) => (
-    <AreaChip key={a.id} a={a} mergeRole={merge?.from === a.id ? 'from' : merge?.to === a.id ? 'to' : null} label={flag ? a.name : labels.get(a.id) ?? a.name} sales={salesOf(a, kids)} main={mainIds.has(a.id)} checked={checked.has(a.id)} flash={flashId === a.id} under={nested || !nestParent(a) ? null : tree.parentName(a)}
+    <AreaChip key={a.id} a={a} level={byLevel ? null : levelOf(a)} mergeRole={merge?.from === a.id ? 'from' : merge?.to === a.id ? 'to' : null} label={flag ? a.name : labels.get(a.id) ?? a.name} sales={salesOf(a, kids)} main={mainIds.has(a.id)} checked={checked.has(a.id)} flash={flashId === a.id} under={nested || !nestParent(a) ? null : tree.parentName(a)}
       kids={kids.length} showOwner={flag === 'legacy'} open={open}
       onActivate={activateChip} onToggle={toggleChecked} onExpand={expandChip} onDragStart={chipDragStart} onDragEnd={chipDragEnd} />
   );
@@ -1883,7 +1929,7 @@ export default function AreasPage() {
 
           {selectedProvince && !narrowed && addOpen && (
             <AddAreaForm key={`${selectedProvince.id}:${subTab}`} province={selectedProvince} provinces={provinces} subs={panelSubs} defaultSub={typeof subTab === 'number' ? subTab : ''}
-              busy={anyBusy} onAdd={(name, s, adopt) => addToProvince(selectedProvince, name, s, adopt)} onOpen={setInspectId} onClose={() => setAddOpen(false)} />
+              busy={anyBusy} onAdd={(name, s, adopt, level) => addToProvince(selectedProvince, name, s, adopt, level)} onOpen={setInspectId} onClose={() => setAddOpen(false)} />
           )}
 
           {panelSubs.length > 0 && flag !== 'review' && (
@@ -1958,6 +2004,13 @@ export default function AreasPage() {
                 <option value="">داخل منطقة رئيسية…</option>
                 {dockParents.map(a => <option key={a.id} value={a.id}>{a.name}</option>)}
               </select>
+              {areas.some(a => checked.has(a.id) && levelOf(a)) && (
+                <select className="ar-select" value="" disabled={busy} aria-label="التقسيم الإداري للمحددة"
+                  onChange={async e => { if (e.target.value && await setLevel(areas.filter(a => checked.has(a.id) && levelOf(a)).map(a => a.id), e.target.value as AreaLevel)) setChecked(new Set()); }}>
+                  <option value="">التقسيم الإداري…</option>
+                  {LEVELS.map(l => <option key={l} value={l}>{LEVEL_ONE[l]}</option>)}
+                </select>
+              )}
               {checked.size === 2 && !asList && <button className="ar-dock-btn" disabled={anyBusy} onClick={openMerge}>دمج الاثنتين</button>}
               <button className="ar-dock-btn" onClick={() => setChecked(new Set())} style={{ marginInlineStart: 'auto' }}>إلغاء</button>
             </div>
@@ -1976,7 +2029,7 @@ export default function AreasPage() {
           inQueue={reviewQueue.some(x => x.id === inspected.id)} token={token} origins={origins}
           onClose={closeDrawer} onRename={renameArea}
           onMove={(ids, p, s) => moveAreas(ids, p, s)} onSub={(id, s) => (s == null ? assignSubOnly([id], null) : moveAreas([id], inspected.provinceId, s))}
-          onPin={pinConflict} onSplit={splitConflict} onSplitByProvince={splitByProvince} onMerge={(from, to, a, b) => mergeInto(from, to, a, b)} onDelete={openDelete} onConfirmReview={confirmReviewItem}
+          onLevel={setLevel} onPin={pinConflict} onSplit={splitConflict} onSplitByProvince={splitByProvince} onMerge={(from, to, a, b) => mergeInto(from, to, a, b)} onDelete={openDelete} onConfirmReview={confirmReviewItem}
           onHierarchy={applyHierarchy} onOpen={setInspectId} />
       )}
 

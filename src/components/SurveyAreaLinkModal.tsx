@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { areaKey, compareAreaNames } from '../lib/areaTree';
+import { areaKey, compareAreaNames, type AreaLevel } from '../lib/areaTree';
 
 export interface AreaCatalog {
   provinces: { id: number; name: string }[];
@@ -7,7 +7,7 @@ export interface AreaCatalog {
   areas: { id: number; name: string; provinceId: number | null; subProvinceId: number | null; parentId: number | null }[];
 }
 /** مكان اسم السيرفي في كتالوج مناطق التطبيق (areaLinksFor في السيرفر) */
-export interface AreaLink { id: number; name: string; province: string | null; subProvince: string | null; parent: string | null; parentId: number | null }
+export interface AreaLink { id: number; name: string; province: string | null; subProvince: string | null; level?: AreaLevel | null; parent: string | null; parentId: number | null }
 export interface LinkBody { name: string; sameAsId?: number; parentId?: number; provinceId?: number; subProvinceId?: number | null }
 
 type Mode = 'inside' | 'same';
