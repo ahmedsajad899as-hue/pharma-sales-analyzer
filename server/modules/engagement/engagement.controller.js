@@ -1,6 +1,6 @@
 import prisma from '../../lib/prisma.js';
 import { requestMeta } from '../../lib/activityLogger.js';
-import { GEO_ACTIONS, GEO_REASONS } from '../app-usage/app-usage.logic.js';
+import { GEO_ACTIONS, GEO_REASONS, geoOkWorthSaving } from '../app-usage/app-usage.logic.js';
 
 const PING_TYPES = new Set(['app_open', 'page_view', 'heartbeat', 'search', 'calculate', ...GEO_ACTIONS]);
 // سقف دفاعي على الخادم لثواني كل نبضة (كل نبضة تمثّل دقيقة كاملة = 60 من
@@ -38,12 +38,11 @@ export async function pingActivity(req, res) {
   // لسبب ما لن يظهر أي أثر لا عند العميل ولا في سجلات الخادم — وهذا بالذبط ما
   // يمنع تشخيص مشكلة "الأرقام لا تتحرك". هنا نسجّل الخطأ صراحة عند فشله.
   try {
-    // نجاح الموقع يُحفظ فقط إن كان آخر ما سُجّل فشلاً (= تصلّح)، لا مع كل التقاط
     if (type === 'geo_ok') {
       const last = await prisma.activityLog.findFirst({
-        where: { userId: req.user.id, action: { in: GEO_ACTIONS } }, orderBy: { createdAt: 'desc' }, select: { action: true },
+        where: { userId: req.user.id, action: { in: GEO_ACTIONS } }, orderBy: { createdAt: 'desc' }, select: { action: true, createdAt: true },
       });
-      if (last?.action !== 'geo_fail') return res.json({ success: true });
+      if (!geoOkWorthSaving(last)) return res.json({ success: true });
     }
     await prisma.activityLog.create({
       data: { userId: req.user.id, action: type, module: page || 'app', details, ...requestMeta(req) },

@@ -18,7 +18,7 @@ button.apu-row:hover, button.apu-row:focus-visible { background: var(--c-accent-
 .apu-head { font-size: 12px; font-weight: 700; color: var(--c-text-secondary, #5a6a8a); background: var(--c-bg, #f0f2f7); }
 .apu-row b { display: block; font-size: 13.5px; }
 .apu-row small, .apu-dt small { color: var(--c-text-secondary, #5a6a8a); font-size: 12px; }
-.apu-row small.apu-on, .apu-row small.apu-warn, .apu-row .apu-wide > small[title] { display: block; }
+.apu-row small.apu-on, .apu-row small.apu-warn, .apu-row small.apu-wait, .apu-row .apu-wide > small[title] { display: block; }
 .apu-row small.apu-on { color: var(--c-success, #0d9f6e); }
 .apu-on { color: var(--c-success, #0d9f6e); font-weight: 700; }
 .apu-k { display: none; }
@@ -34,6 +34,7 @@ button.apu-row:hover, button.apu-row:focus-visible { background: var(--c-accent-
 .apu-item ul { margin: 4px 0 0; padding-inline-start: 18px; }
 .apu-item summary { cursor: pointer; }
 .apu-warn, .apu-row small.apu-warn { color: var(--c-danger, #dc2626); font-weight: 700; }
+.apu-wait, .apu-row small.apu-wait { color: var(--c-warning-text, #92400e); font-weight: 700; }
 .apu-fixed { position: fixed; inset-inline-start: 16px; bottom: 16px; z-index: 900; width: min(340px, calc(100vw - 32px)); background: var(--c-surface, #fff); color: var(--c-text-primary, #1a2332); border: 1px solid var(--c-success, #0d9f6e); border-radius: 10px; padding: 12px 14px; font-size: 13.5px; line-height: 1.8; box-shadow: 0 6px 20px rgba(15, 23, 42, .18); }
 .apu-fixed small { color: var(--c-text-secondary, #5a6a8a); }
 .apu-fixed .apu-bar { margin-top: 8px; }

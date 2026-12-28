@@ -1,6 +1,6 @@
 // سجل الدخول والاستخدام — npm run test:app-usage
 import assert from 'node:assert/strict';
-import { buildSessions, summarizeSessions, parseRange, deviceLabel, provincesOf, surveyByUser, geoStates, geoFixNotable } from '../server/modules/app-usage/app-usage.logic.js';
+import { buildSessions, summarizeSessions, parseRange, deviceLabel, provincesOf, surveyByUser, geoStates, geoFixNotable, geoOkWorthSaving, geoTried } from '../server/modules/app-usage/app-usage.logic.js';
 import { requestMeta } from '../server/lib/activityLogger.js';
 
 const row = (hm, action, o = {}) => ({ action, module: 'app', details: null, deviceId: null, userAgent: null, ipAddress: null, createdAt: new Date(`2026-12-27T${hm}:00Z`), ...o });
@@ -61,6 +61,20 @@ assert.ok(geoFixNotable(geoStates([geo('08:00', 'geo_fail', 'timeout'), geo('08:
 assert.equal(geoStates([geo('08:00', 'geo_fail', 'denied'), geo('08:02', 'geo_ok'), geo('09:00', 'geo_fail', 'timeout')]).get(1).tries, 1);
 assert.equal(geoStates([geo('08:00', 'geo_ok')]).size, 0);
 assert.equal(buildSessions([geo('08:00', 'geo_fail', 'denied')])[0].opsCount, 0);
+
+// النجاح يُحفظ: الأول، وبعد فشل، ومرة لكل يوم بغداد
+const at = new Date('2026-12-27T20:00:00Z');
+assert.ok(geoOkWorthSaving(null, at) && geoOkWorthSaving(geo('19:00', 'geo_fail'), at));
+assert.ok(!geoOkWorthSaving(geo('19:00', 'geo_ok'), at));
+assert.ok(geoOkWorthSaving(geo('19:00', 'geo_ok'), new Date('2026-12-27T21:30:00Z')), 'بعد منتصف ليل بغداد');
+// من جرّب تحديد موقعه ومن لم يجرّب
+const rep = { role: 'scientific_rep', surveyOn: true };
+assert.equal(geoTried(rep), 'never');
+assert.equal(geoTried({ ...rep, geo: { failing: true } }), 'tried');
+assert.equal(geoTried({ ...rep, okAt: at }), 'ok');
+assert.equal(geoTried({ ...rep, hasEntry: true }), 'ok');
+assert.equal(geoTried({ ...rep, surveyOn: false }), null);
+assert.equal(geoTried({ role: 'company_manager', surveyOn: true }), null);
 
 const m = requestMeta({ headers: { 'x-forwarded-for': '5.5.5.5, 10.0.0.1', 'user-agent': 'u'.repeat(999) }, body: { deviceId: { $ne: 1 } } });
 assert.deepEqual([m.ipAddress, m.userAgent.length, m.deviceId], ['5.5.5.5', 300, null]);

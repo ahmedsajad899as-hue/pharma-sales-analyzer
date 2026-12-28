@@ -16,11 +16,13 @@ interface Owner {
 interface Survey { doctors: number; pharmacies: number; newDoctors: number; newPharmacies: number; lastAt: string | null }
 /** تحديد الموقع: failing = متعطل الآن، وإلا فقد تصلّح في fixedAt */
 interface Geo { failing: boolean; reason: string; since: string; lastAt: string; tries: number; fixedAt: string | null }
+/** ok = نجح، tried = جرّب ولم ينجح، never = لم يجرّب، null = لا يُدخل في السيرفي */
+interface GeoUse { geo: Geo | null; geoOkAt: string | null; geoTried: 'ok' | 'tried' | 'never' | null }
 export const GEO_REASONS: Record<string, string> = {
   denied: 'إذن الموقع مرفوض', accuracy: 'دقة الموقع ضعيفة', timeout: 'لم تصل إشارة الموقع', unsupported: 'المتصفح لا يدعم الموقع',
 };
-interface UserRow extends Owner {
-  survey: Survey | null; geo: Geo | null;
+interface UserRow extends Owner, GeoUse {
+  survey: Survey | null;
   lastSeenAt: string | null; sessions: number; minutes: number; ops: number; devices: number; device: string | null; pages: PageUse[];
 }
 interface Session {
@@ -28,9 +30,9 @@ interface Session {
   ops: { at: string; action: string; module: string | null; details: string | null }[];
   login: 'quick' | 'password' | null; loggedOut: boolean; device: string | null; ip: string | null;
 }
-interface Detail {
+interface Detail extends GeoUse {
   owner: Owner & { managers: string[] };
-  survey: Survey | null; confirmed: number; geo: Geo | null;
+  survey: Survey | null; confirmed: number;
   sessions: Session[];
   blocked: { at: string; device: string | null; ip: string | null }[];
   devices: { id: string; label: string; ip: string | null; firstAt: string; lastAt: string; alsoUsedBy: { id: number; name: string }[] }[];
@@ -79,6 +81,19 @@ const provinceText = (p: string[]) => (!p.length ? '—' : p.length > 3 ? `${p.l
 const newText = (s: Survey) => [s.newDoctors && `${s.newDoctors} طبيب`, s.newPharmacies && `${s.newPharmacies} صيدلية`].filter(Boolean).join('، ');
 const isNow = (iso: string | null) => !!iso && Date.now() - new Date(iso).getTime() < 5 * 60_000;
 
+const notTried = (u: UserRow) => u.isActive && u.geoTried === 'never';
+/** حالة الموقع تحت الاسم: متعطل، تصلّح، يعمل، أو لم يجرّب */
+function GeoLine({ u }: { u: UserRow }) {
+  const g = u.geo;
+  if (g?.failing) {
+    const back = u.lastSeenAt && new Date(u.lastSeenAt).getTime() - new Date(g.lastAt).getTime() > 5 * 60_000;
+    return <><small className="apu-warn">فشل تحديد الموقع · آخر محاولة {ago(g.lastAt)}</small>{back && <small className="apu-wait">استخدم التطبيق بعدها ولم يجرّب مجدداً</small>}</>;
+  }
+  if (g) return <small className="apu-on">تصلّح تحديد الموقع · {ago(g.fixedAt!)}</small>;
+  if (u.geoTried === 'ok') return <small className="apu-on">حدّد موقعه بنجاح{u.geoOkAt && ` · ${ago(u.geoOkAt)}`}</small>;
+  return u.geoTried === 'never' ? <small className="apu-wait">لم يجرّب تحديد الموقع بعد</small> : null;
+}
+
 function Seg<T extends string>({ value, options, onChange, label }: { value: T; options: readonly (readonly [T, string])[]; onChange: (v: T) => void; label: string }) {
   return (
     <div className="apu-seg" role="group" aria-label={label}>
@@ -87,6 +102,8 @@ function Seg<T extends string>({ value, options, onChange, label }: { value: T; 
   );
 }
 
+const LIVE_MS = 30_000;      // اليوم
+const LIVE_LONG_MS = 120_000; // فترة أطول = استعلام أثقل
 const PRESETS = [['0', 'اليوم'], ['1', 'أمس'], ['7', '7 أيام'], ['30', '30 يوم']] as const;
 type Preset = typeof PRESETS[number][0] | 'custom';
 const presetRange = (p: string) => (p === '1' ? { from: day(1), to: day(1) } : { from: day(Math.max(0, Number(p) - 1)), to: day() });
@@ -94,13 +111,14 @@ const presetRange = (p: string) => (p === '1' ? { from: day(1), to: day(1) } : {
 export default function AppUsage({ base, token, extra }: { base: string; token: string | null; extra?: ReactNode }) {
   const [preset, setPreset] = useState<Preset>('0');
   const [range, setRange] = useState(() => presetRange('0'));
-  const [show, setShow] = useState<'in' | 'out' | 'all' | 'geo'>('in');
+  const [show, setShow] = useState<'in' | 'out' | 'all' | 'geo' | 'untried'>('in');
   const [q, setQ] = useState('');
   const [rows, setRows] = useState<UserRow[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [openId, setOpenId] = useState<number | null>(null);
   const [tick, setTick] = useState(0);
+  const [loadedAt, setLoadedAt] = useState('');
   const active = usePageActive();
   const close = useCallback(() => setOpenId(null), []);
   useBackHandler([[active && openId !== null, close]]);
@@ -108,20 +126,38 @@ export default function AppUsage({ base, token, extra }: { base: string; token: 
   useEffect(() => {
     if (!active) return;
     const ctl = new AbortController();
-    setBusy(true); setError('');
-    fetch(`${base}?from=${range.from}&to=${range.to}`, { headers: { Authorization: `Bearer ${token}` }, signal: ctl.signal })
-      .then(r => r.json())
-      .then(j => { if (j.data) setRows(j.data.users); else setError(j.error || 'تعذّر جلب السجل'); setBusy(false); })
-      .catch(e => { if (e.name === 'AbortError') return; setError('تعذّر الاتصال بالسيرفر. حاول مجدداً.'); setBusy(false); });
-    return () => ctl.abort();
-  }, [base, token, range, tick, active]);
+    let loading = false;
+    // silent = التحديث التلقائي: لا يغيّر الزر، وفشله العابر لا يُظهر خطأً فوق قائمة سليمة
+    const load = (silent: boolean) => {
+      if (loading) return;
+      loading = true;
+      if (!silent) { setBusy(true); setError(''); }
+      fetch(`${base}?from=${range.from}&to=${range.to}`, { headers: { Authorization: `Bearer ${token}` }, signal: ctl.signal })
+        .then(r => r.json())
+        .then(j => {
+          if (j.data) { setRows(j.data.users); setLoadedAt(new Date().toISOString()); setError(''); }
+          else if (!silent) setError(j.error || 'تعذّر جلب السجل');
+        })
+        .catch(e => { if (e.name !== 'AbortError' && !silent) setError('تعذّر الاتصال بالسيرفر. حاول مجدداً.'); })
+        .finally(() => { loading = false; if (!ctl.signal.aborted) setBusy(false); });
+    };
+    load(false);
+    const live = () => {
+      if (document.visibilityState !== 'visible') return;
+      const now = preset === 'custom' ? range : presetRange(preset); // «اليوم» يتبدّل بعد منتصف الليل
+      if (now.from !== range.from || now.to !== range.to) setRange(now); else load(true);
+    };
+    const timer = window.setInterval(live, range.from === range.to ? LIVE_MS : LIVE_LONG_MS);
+    document.addEventListener('visibilitychange', live);
+    return () => { ctl.abort(); window.clearInterval(timer); document.removeEventListener('visibilitychange', live); };
+  }, [base, token, range, preset, tick, active]);
 
   const entered = rows?.filter(u => u.sessions > 0).length ?? 0;
   const list = useMemo(() => {
     const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
     return (rows ?? []).filter(u => {
       // الحساب المعطّل الذي لم يدخل لا يُعدّ غائباً
-      if (show === 'geo' ? !u.geo?.failing : show === 'in' ? !u.sessions : show === 'out' && (u.sessions > 0 || !u.isActive)) return false;
+      if (show === 'geo' ? !u.geo?.failing : show === 'untried' ? !notTried(u) : show === 'in' ? !u.sessions : show === 'out' && (u.sessions > 0 || !u.isActive)) return false;
       const hay = [u.name, u.username, u.phone, roleOf(u), ...u.provinces, ...u.companies].join(' ').toLowerCase();
       return words.every(w => hay.includes(w));
     });
@@ -136,11 +172,12 @@ export default function AppUsage({ base, token, extra }: { base: string; token: 
         <input type="date" aria-label="من تاريخ" value={range.from} max={day()} onChange={e => custom('from', e.target.value)} />
         <input type="date" aria-label="إلى تاريخ" value={range.to} max={day()} onChange={e => custom('to', e.target.value)} />
         <button type="button" className="apu-btn" disabled={busy} onClick={() => setTick(t => t + 1)}>{busy ? 'جارٍ التحديث…' : 'تحديث'}</button>
+        {loadedAt && <span className="apu-muted">تتحدث تلقائياً · آخر تحديث {time(loadedAt)}</span>}
         {extra}
       </div>
       <div className="apu-bar">
         <Seg label="العرض" value={show} onChange={setShow}
-          options={[['in', `دخلوا ${rows ? entered : ''}`], ['out', `لم يدخلوا ${rows ? rows.filter(u => !u.sessions && u.isActive).length : ''}`], ['all', 'الكل'], ['geo', `مشكلة موقع ${rows ? rows.filter(u => u.geo?.failing).length : ''}`]] as const} />
+          options={[['in', `دخلوا ${rows ? entered : ''}`], ['out', `لم يدخلوا ${rows ? rows.filter(u => !u.sessions && u.isActive).length : ''}`], ['all', 'الكل'], ['geo', `مشكلة موقع ${rows ? rows.filter(u => u.geo?.failing).length : ''}`], ['untried', `لم يجرّب الموقع ${rows ? rows.filter(notTried).length : ''}`]] as const} />
         <input type="search" aria-label="بحث" placeholder="الاسم أو المحافظة أو الهاتف أو الشركة" value={q} onChange={e => setQ(e.target.value)} />
       </div>
 
@@ -153,9 +190,7 @@ export default function AppUsage({ base, token, extra }: { base: string; token: 
           {list.map(u => (
             <button type="button" className="apu-row" key={u.id} onClick={() => setOpenId(u.id)}>
               <span><b>{u.name}</b><small>{roleOf(u)}{u.companies[0] ? ` · ${u.companies[0]}` : ''}{u.isActive ? '' : ' · معطّل'}</small>
-                {u.geo && (u.geo.failing
-                  ? <small className="apu-warn">فشل تحديد الموقع · {ago(u.geo.lastAt)}</small>
-                  : <small className="apu-on">تصلّح تحديد الموقع · {ago(u.geo.fixedAt!)}</small>)}</span>
+                <GeoLine u={u} /></span>
               <span title={u.provinces.join('، ')}>{provinceText(u.provinces)}</span>
               <span>{isNow(u.lastSeenAt) ? <span className="apu-on">متصل الآن</span> : u.lastSeenAt ? dateTime(u.lastSeenAt) : 'لم يدخل أبداً'}</span>
               <span><span className="apu-k">الجلسات: </span>{u.sessions}</span>
@@ -169,7 +204,7 @@ export default function AppUsage({ base, token, extra }: { base: string; token: 
               <span className="apu-wide">{u.device ?? '—'}{u.devices > 1 && <small> · {u.devices} أجهزة</small>}</span>
             </button>
           ))}
-          {!list.length && <div className="apu-row" style={{ display: 'block' }}>{q ? 'لا نتائج لهذا البحث.' : show === 'geo' ? 'لا أحد عنده مشكلة موقع الآن.' : show === 'in' ? 'لم يدخل أحد في هذه الفترة.' : 'لا توجد حسابات.'}</div>}
+          {!list.length && <div className="apu-row" style={{ display: 'block' }}>{q ? 'لا نتائج لهذا البحث.' : show === 'geo' ? 'لا أحد عنده مشكلة موقع الآن.' : show === 'untried' ? 'كل من عنده سيرفي المندوب جرّب تحديد موقعه.' : show === 'in' ? 'لم يدخل أحد في هذه الفترة.' : 'لا توجد حسابات.'}</div>}
         </div>
       )}
       {active && openId !== null && <UserDetail key={openId} url={`${base}/${openId}?from=${range.from}&to=${range.to}`} token={token} onClose={close} onOpen={setOpenId} />}
@@ -221,6 +256,13 @@ function UserDetail({ url, token, onClose, onOpen }: { url: string; token: strin
                 {d.geo.failing ? <b className="apu-warn">متعطل: {GEO_REASONS[d.geo.reason] ?? d.geo.reason}</b> : <b className="apu-on">تصلّح {ago(d.geo.fixedAt!)} ({dateTime(d.geo.fixedAt!)})</b>}
                 <div className="apu-muted">{!d.geo.failing && <>كانت المشكلة: {GEO_REASONS[d.geo.reason] ?? d.geo.reason} · </>}بدأت {dateTime(d.geo.since)} · المحاولات الفاشلة: {d.geo.tries} · آخرها {dateTime(d.geo.lastAt)}</div>
               </div>
+            </>}
+
+            {!d.geo && d.geoTried && <>
+              <h3>تحديد الموقع</h3>
+              <div className="apu-item">{d.geoTried === 'never'
+                ? <b className="apu-wait">لم يجرّب تحديد الموقع بعد</b>
+                : <b className="apu-on">حدّد موقعه بنجاح{d.geoOkAt && ` · آخر نجاح مسجّل ${dateTime(d.geoOkAt)}`}</b>}</div>
             </>}
 
             <h3>سيرفي المندوب</h3>

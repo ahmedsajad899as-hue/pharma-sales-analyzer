@@ -68,7 +68,7 @@ export function surveyByUser(totals, inRange) {
 }
 
 // ── تحديد الموقع ──────────────────────────────────────────────────────────────
-// الواجهة ترسل geo_fail مع كل فشل، وgeo_ok مع كل نجاح (يُحفظ فقط إن كان آخر ما سُجّل فشلاً).
+// الواجهة ترسل geo_fail مع كل فشل، وgeo_ok مع كل نجاح (يُحفظ منه ما يلزم: geoOkWorthSaving).
 export const GEO_ACTIONS = ['geo_fail', 'geo_ok'];
 export const GEO_REASONS = ['denied', 'accuracy', 'timeout', 'unsupported'];
 const GEO_NOTABLE_MS = 10 * 60 * 1000;
@@ -84,6 +84,21 @@ export function geoStates(rows) {
     } else if (cur?.failing) out.set(r.userId, { ...cur, failing: false, fixedAt: r.createdAt });
   }
   return out;
+}
+/** نحفظ النجاح إن كان الأول، أو بعد فشل، أو أول نجاح في يومه — لا مع كل التقاط. */
+export const geoOkWorthSaving = (last, now = new Date()) =>
+  !last || last.action === 'geo_fail' || baghdadDay(last.createdAt) !== baghdadDay(now);
+
+// من يُدخل في سيرفي المندوب بنفسه (FIELD_CREATOR_ROLES هناك)، فيُنتظر منه تحديد موقعه
+const GEO_ROLES = new Set(['scientific_rep', 'team_leader']);
+/**
+ * هل جرّب تحديد موقعه؟ 'ok' نجح، 'tried' جرّب ولم ينجح، 'never' لم يجرّب، null لا يعنيه الأمر.
+ * hasEntry: سجل السيرفي لا يُحفظ بلا موقع، فوجوده دليل نجاح سبق تسجيل geo_ok.
+ */
+export function geoTried({ role, surveyOn, geo, okAt, hasEntry }) {
+  if (okAt || hasEntry) return 'ok';
+  if (geo) return 'tried';
+  return surveyOn && GEO_ROLES.has(role) ? 'never' : null;
 }
 /** إصلاح يستحق التبليغ: إذن مرفوض عاد، أو تعطّل دام 10 دقائق — لا إشارة GPS ضعفت لحظة. */
 export const geoFixNotable = (g) => !g.failing && (g.reason === 'denied' || new Date(g.fixedAt) - new Date(g.since) >= GEO_NOTABLE_MS);
