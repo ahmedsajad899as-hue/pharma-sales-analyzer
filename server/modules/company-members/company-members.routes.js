@@ -18,7 +18,9 @@ function requireCompanyManagerOrAdmin(req, res, next) {
 // التيم ليدر: عرض مندوبيه فقط (النطاق في teamLeaderMemberIds) — كل ما بعده من تعديل مغلق عليه
 const onlyTeamLeader = (req, res, next) => (req.user?.role === 'team_leader' ? next() : next('route'));
 router.get('/', requireAuth, onlyTeamLeader, listCompanyMembers);
-router.get('/usage', requireAuth, onlyTeamLeader, listMembersUsage);
+
+// حالة الدخول والموقع: التيم ليدر ومدير الشركة، كلٌّ لمن تحته
+router.get('/usage', requireAuth, listMembersUsage);
 
 router.use(requireAuth, requireCompanyManagerOrAdmin);
 

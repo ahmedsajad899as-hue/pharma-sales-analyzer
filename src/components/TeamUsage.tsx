@@ -1,4 +1,4 @@
-// حالة مندوبي التيم ليدر في «المستخدمين»: هل دخل التطبيق، وهل يعمل عنده الموقع.
+// حالة الفريق في «المستخدمين» عند التيم ليدر ومدير الشركة: هل دخل التطبيق، وهل يعمل عنده الموقع.
 // السيرفر: GET /api/company-members/usage (server/modules/app-usage/app-usage.service.js)
 import { useEffect, useState } from 'react';
 import { usePageActive } from '../context/PageActiveContext';

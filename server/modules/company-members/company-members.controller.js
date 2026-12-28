@@ -609,10 +609,14 @@ export async function listCompanyMembers(req, res, next) {
   } catch (err) { next(err); }
 }
 
-/** GET /api/company-members/usage — التيم ليدر: هل دخل كل مندوب التطبيق، وهل يعمل عنده الموقع */
+/** GET /api/company-members/usage — التيم ليدر أو مدير الشركة: هل دخل كل من تحته التطبيق، وهل يعمل عنده الموقع */
 export async function listMembersUsage(req, res, next) {
   try {
-    res.json({ success: true, data: await membersUsage(await teamLeaderMemberIds(req.user.id)) });
+    const { id, role } = req.user;
+    if (role !== 'team_leader' && role !== 'company_manager') return res.status(403).json({ error: 'هذه الحالة للتيم ليدر ومدير الشركة فقط.' });
+    // نفس نطاق القائمة في listCompanyMembers
+    const ids = role === 'team_leader' ? await teamLeaderMemberIds(id) : [...(await companyManagerMemberIds(req.user)).ids];
+    res.json({ success: true, data: await membersUsage(ids) });
   } catch (err) { next(err); }
 }
 

@@ -320,7 +320,9 @@ export default function UsersPage() {
   const isOfficeView = currentUser?.role === 'office_manager' || currentUser?.role === 'office_employee' || currentUser?.role === 'office_hr';
   // التيم ليدر: مندوبوه فقط بتفاصيلهم، بلا تعديل
   const isTeamLeadView = currentUser?.role === 'team_leader';
-  const { usage: teamUsage, failed: teamUsageFailed } = useTeamUsage(token, isTeamLeadView);
+  // حالة الدخول والموقع لكل عضو
+  const showUsage = isTeamLeadView || currentUser?.role === 'company_manager';
+  const { usage: teamUsage, failed: teamUsageFailed } = useTeamUsage(token, showUsage);
   const [usageFilter, setUsageFilter] = useState<UsageFilter | null>(null);
   const isCompanyManager = currentUser?.role === 'company_manager' || isOfficeView || isTeamLeadView;
   // رقم/اسما دوفايد وميركاتو: موظفو المكتب، ومدير الشركة لمندوبيه (الخادم يفرض النطاق — canLinkRepIdentity)
@@ -800,7 +802,7 @@ export default function UsersPage() {
               {isOfficeView && <ProvinceScopeSwitch compact reps={officeFieldMembers} value={onlyProvince} onChange={setOnlyProvince} />}
               {!(isMobile && isOfficeView) && <span style={{ fontSize: 12, color: '#64748b' }}>{visibleMembers.length} موظف</span>}
             </div>
-            {isTeamLeadView && teamUsage && <UsageFilterBar usage={teamUsage} ids={companyMembers.filter(m => m.isActive).map(m => m.id)} value={usageFilter} onChange={setUsageFilter} />}
+            {showUsage && teamUsage && <UsageFilterBar usage={teamUsage} ids={companyMembers.filter(m => m.isActive).map(m => m.id)} value={usageFilter} onChange={setUsageFilter} />}
             {teamUsageFailed && <p className="tu-note">تعذّر جلب حالة الدخول والموقع، تُعاد المحاولة تلقائياً.</p>}
             {(() => {
               const q = memberSearch.trim();
@@ -929,6 +931,7 @@ export default function UsersPage() {
                       </div>
                 );
 
+                const geoInfo = showUsage && teamUsage?.get(member.id)?.geo && <div className="tl-info"><GeoDetail u={teamUsage.get(member.id)} /></div>;
                 const details = isTeamLeadView && (
                   <div className="tl-info">
                     <span><small>الهاتف</small>{member.phone ? <a href={`tel:${member.phone}`} dir="ltr">{member.phone}</a> : <i>غير مسجّل</i>}</span>
@@ -952,7 +955,7 @@ export default function UsersPage() {
                           {!member.isActive && <b style={{ color: '#dc2626' }}> · غير نشط</b>}
                           {canAssignTL(member) && !member.teamLeader && !teamLeaders.some(t => member.managerIds?.includes(t.id)) && <b style={{ color: '#b91c1c' }}> · بلا تيم ليدر</b>}
                         </span>
-                        {isTeamLeadView && <UsageLine u={teamUsage?.get(member.id)} />}
+                        {showUsage && <UsageLine u={teamUsage?.get(member.id)} />}
                       </span>
                       <span className="m-user-n">{member.areas.length ? `${member.areas.length} منطقة` : 'بلا مناطق'}</span>
                       <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="#94a3b8" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, transform: expanded ? 'rotate(180deg)' : undefined }}><path d="M2 3.5 5 6.5 8 3.5" /></svg>
@@ -964,6 +967,7 @@ export default function UsersPage() {
                           {member.companies.map(c => <span key={c.id} className={c.isPrimary && !isMarketerMember(member) ? 'is-primary' : undefined}>{c.name}</span>)}
                           <b>{itemsLabel(member)}</b>
                         </div>}
+                        {!details && geoInfo}
                         {summary}
                         {member.areas.length > 0 && regions}
                       </div>
@@ -996,13 +1000,14 @@ export default function UsersPage() {
                           {isTeamLeadView && primaryCompanies(member).length > 0 && <> · <bdi>{primaryCompanies(member).map(c => c.name).join(' + ')}</bdi></>}
                           {!member.isActive && <span style={{ color: '#ef4444', marginRight: 6 }}>● غير نشط</span>}
                         </div>
-                        {isTeamLeadView && <UsageLine u={teamUsage?.get(member.id)} />}
+                        {showUsage && <UsageLine u={teamUsage?.get(member.id)} />}
                       </div>
 
                       {expanded ? summary : <div style={{ flex: 1 }} />}
                       {actions}
                     </div>
 
+                    {expanded && !details && geoInfo && <div style={{ padding: '0 16px 10px' }}>{geoInfo}</div>}
                     {expanded && details && <div style={{ padding: '0 16px 10px' }}>{details}</div>}
                     {expanded && regions}
                   </div>
@@ -1080,9 +1085,9 @@ export default function UsersPage() {
                 });
               }
 
+              const byUsage = filtered.filter(m => matchUsage(teamUsage?.get(m.id), usageFilter) && (!usageFilter || m.isActive));
               // ── عرض التيم ليدر: قائمة واحدة بمندوبيه، وغير النشطين في آخرها ──
               if (isTeamLeadView) {
-                const byUsage = filtered.filter(m => matchUsage(teamUsage?.get(m.id), usageFilter) && (!usageFilter || m.isActive));
                 if (!byUsage.length) return <div style={{ textAlign: 'center', padding: '30px 20px', color: '#64748b', fontSize: 13 }}>{usageFilter && filtered.length ? 'لا أحد بهذه الحالة' : 'لا توجد نتائج مطابقة للبحث'}</div>;
                 const byName = (a: CompanyMember, b: CompanyMember) => (a.displayName || a.username).localeCompare(b.displayName || b.username, 'ar');
                 return [
@@ -1099,7 +1104,8 @@ export default function UsersPage() {
               }
 
               // ── عرض مدير الشركة: حسب منطقة العمل (المندوب بلا تيم ليدر في مكانه مع قائمة «تعيين تيم ليدر») ──
-              return memberSections(filtered).map(section => (
+              if (usageFilter && !byUsage.length) return <div style={{ textAlign: 'center', padding: '30px 20px', color: '#64748b', fontSize: 13 }}>لا أحد بهذه الحالة</div>;
+              return memberSections(byUsage).map(section => (
                 <div key={section.key} style={{ marginBottom: isMobile ? 12 : 18 }}>
                   {sectionHeader(section.province === NO_AREAS_SECTION ? '⚪' : '🗺️', regionLabel(section), section.members.length)}
                   <div style={{ background: '#fff', borderRadius: 14, border: '1px solid #e2e8f0', overflow: 'hidden' }}>
