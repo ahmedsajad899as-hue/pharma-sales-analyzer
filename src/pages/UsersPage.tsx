@@ -190,6 +190,19 @@ function groupByProvince<T extends AreaItem>(areas: T[]): { province: string; ar
 interface LockedArea { name: string; reason: 'outside' | 'province'; }
 
 const NO_AREAS_SECTION = 'بلا مناطق';
+/** منطقة العمل الغالبة: أكثر قسم/محافظة فيه مناطق، و«بلا محافظة» فقط إن لم يُعرف غيرها. */
+function mainRegion(areas: AreaItem[]) {
+  const regions = groupByRegion(areas);
+  const known = regions.filter(r => r.province !== NO_PROVINCE);
+  return (known.length ? known : regions)
+    .reduce<Region<AreaItem> | null>((best, r) => (!best || r.areas.length > best.areas.length ? r : best), null);
+}
+/** «الكرخ» / «الرصافة» / اسم المحافظة — بجانب الحساب الموقوف، فخانته بلا أقسام مناطق. */
+function workPlace(m: CompanyMember) {
+  const r = mainRegion(m.areas);
+  if (r && r.province !== NO_PROVINCE) return r.sub || r.province;
+  return m.provinces?.join('، ') || 'المنطقة غير محددة';
+}
 const ROLE_RANK: Record<string, number> = { supervisor: 0, team_leader: 1 };
 
 /**
@@ -204,10 +217,7 @@ function memberSections<M extends { areas: AreaItem[]; role: string; username: s
     // «بلا محافظة» ليست منطقة عمل بل مناطق لم يُسند لها السوبر أدمن محافظة بعد —
     // لا تُرجَّح على قسم حقيقي: مندوب بمنطقتين في الكرخ وأربع بلا محافظة مكانه تيم
     // الكرخ. يقع في «بلا محافظة» فقط إن لم تكن له أي منطقة بمحافظة معروفة.
-    const regions = groupByRegion(m.areas);
-    const known = regions.filter(r => r.province !== NO_PROVINCE);
-    const main = (known.length ? known : regions)
-      .reduce<Region<AreaItem> | null>((best, r) => (!best || r.areas.length > best.areas.length ? r : best), null);
+    const main = mainRegion(m.areas);
     const key = main ? main.key : NO_AREAS_SECTION;
     if (!map.has(key)) {
       map.set(key, main
@@ -831,6 +841,7 @@ export default function UsersPage() {
                             || (member.isProvinceLeader && member.role === 'team_leader' && `🎯 قائد فريق محافظة${member.provinces?.length ? ' ' + member.provinces.join('، ') : ''}`)
                             || ROLE_LABELS[member.role] || member.role;
                 // «مندوب علمي» هو الأصل عند التيم ليدر ومدير الشركة: لا نكرره في كل سطر
+                const place = member.isActive ? null : <span className="um-place">{workPlace(member)}</span>;
                 const plainRep = showUsage && member.role === 'scientific_rep' && !isMarketerMember(member) && !isLead;
                 const noLeader = canAssignTL(member) && !member.teamLeader && !teamLeaders.some(t => member.managerIds?.includes(t.id));
                 // ملخّص: عدد المناطق + توزيعها على المحافظات
@@ -944,7 +955,7 @@ export default function UsersPage() {
                     <button type="button" className={`m-user-row${showUsage ? ' is-dense' : ''}`} aria-expanded={expanded} onClick={toggle} style={{ paddingInlineStart: 10 + depth * 14 }}>
                       <span className="m-user-ava" style={{ background: isLead ? '#4f46e5' : '#eef2ff', color: isLead ? '#fff' : '#4f46e5' }}>{name[0]?.toUpperCase()}</span>
                       <span className="m-user-txt">
-                        <span className="m-user-name" style={{ fontWeight: isLead ? 800 : 600, color: member.isActive ? '#1e293b' : '#94a3b8' }}>{name}</span>
+                        <span className="m-user-name" style={{ fontWeight: isLead ? 800 : 600, color: member.isActive ? '#1e293b' : '#64748b' }}>{name}{place}</span>
                         {(!plainRep || noLeader) && <span className="m-user-sub">
                           {String(roleLabel).replace(/^[^\p{L}]+/u, '')}{isLead && ` · ${childCount} تحته`}
                           {isTeamLeadView && primaryCompanies(member).length > 0 && <> · <bdi>{primaryCompanies(member).map(c => c.name).join(' + ')}</bdi></>}
@@ -979,6 +990,7 @@ export default function UsersPage() {
                           {name}
                           <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="#94a3b8" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, transform: expanded ? 'rotate(180deg)' : undefined }}><path d="M2 3.5 5 6.5 8 3.5" /></svg>
                         </button>
+                        {place}
                         {(!plainRep || isTeamLeadView) && (
                           <span className="um-role">
                             {!plainRep && String(roleLabel).replace(/^[^\p{L}]+/u, '')}{isLead && ` · ${childCount} تحته`}
