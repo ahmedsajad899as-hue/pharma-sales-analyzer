@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { useBackHandler } from '../hooks/useBackHandler';
 import { usePageActive } from '../context/PageActiveContext';
 import { NAV_ITEMS } from '../config/featureConfig';
+import { searchUsers, type ProvinceNames } from '../lib/appUsageSearch';
 import './AppUsage.css';
 
 // «سجل الدخول» — مشترك بين السوبر أدمن (/api/sa/app-usage) وموظف المكتب (/api/app-usage).
@@ -10,7 +11,7 @@ import './AppUsage.css';
 interface PageUse { page: string; minutes: number; views: number }
 interface Owner {
   id: number; name: string; username: string; role: string; repKind: string | null; phone: string | null;
-  isActive: boolean; createdAt: string; office: string | null; provinces: string[]; companies: string[];
+  isActive: boolean; createdAt: string; office: string | null; provinces: string[]; companies: string[]; mainCompany: string | null;
 }
 /** سيرفي المندوب: المجموع، والمُدخَل في الفترة المختارة، وآخر إدخال */
 interface Survey { doctors: number; pharmacies: number; newDoctors: number; newPharmacies: number; lastAt: string | null }
@@ -67,6 +68,8 @@ const day = (offset = 0) => new Date(Date.now() + 3 * 3600_000 - offset * 86_400
 const time = (iso: string) => new Date(iso).toLocaleTimeString(LOC, { timeZone: TZ, hour: 'numeric', minute: '2-digit' });
 const date = (iso: string) => new Date(iso).toLocaleDateString(LOC, { timeZone: TZ, weekday: 'long', day: 'numeric', month: 'numeric', year: 'numeric' });
 const dateTime = (iso: string) => new Date(iso).toLocaleString(LOC, { timeZone: TZ, day: 'numeric', month: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+// في القائمة: السنة تظهر فقط إن لم تكن الحالية
+const shortTime = (iso: string) => (iso.slice(0, 4) !== day().slice(0, 4) ? dateTime(iso) : new Date(iso).toLocaleString(LOC, { timeZone: TZ, day: 'numeric', month: 'numeric', hour: 'numeric', minute: '2-digit' }));
 const dur = (m: number) => (m < 1 ? '< 1 د' : m < 60 ? `${m} د` : `${Math.floor(m / 60)} س${m % 60 ? ` ${m % 60} د` : ''}`);
 const count = (n: number, one: string, two: string, few: string, many: string) => (n === 1 ? one : n === 2 ? two : n <= 10 ? `${n} ${few}` : `${n} ${many}`);
 export function ago(iso: string) {
@@ -87,11 +90,11 @@ function GeoLine({ u }: { u: UserRow }) {
   const g = u.geo;
   if (g?.failing) {
     const back = u.lastSeenAt && new Date(u.lastSeenAt).getTime() - new Date(g.lastAt).getTime() > 5 * 60_000;
-    return <><small className="apu-warn">فشل تحديد الموقع · آخر محاولة {ago(g.lastAt)}</small>{back && <small className="apu-wait">استخدم التطبيق بعدها ولم يجرّب مجدداً</small>}</>;
+    return <><small className="apu-warn">فشل الموقع {ago(g.lastAt)}</small>{back && <small className="apu-wait">ولم يجرّب مجدداً</small>}</>;
   }
-  if (g) return <small className="apu-on">تصلّح تحديد الموقع · {ago(g.fixedAt!)}</small>;
-  if (u.geoTried === 'ok') return <small className="apu-on">حدّد موقعه بنجاح{u.geoOkAt && ` · ${ago(u.geoOkAt)}`}</small>;
-  return u.geoTried === 'never' ? <small className="apu-wait">لم يجرّب تحديد الموقع بعد</small> : null;
+  if (g) return <small className="apu-on">تصلّح الموقع {ago(g.fixedAt!)}</small>;
+  if (u.geoTried === 'ok') return <small className="apu-on">الموقع يعمل{u.geoOkAt && ` · ${ago(u.geoOkAt)}`}</small>;
+  return u.geoTried === 'never' ? <small className="apu-wait">لم يجرّب الموقع</small> : null;
 }
 
 function Seg<T extends string>({ value, options, onChange, label }: { value: T; options: readonly (readonly [T, string])[]; onChange: (v: T) => void; label: string }) {
@@ -104,6 +107,7 @@ function Seg<T extends string>({ value, options, onChange, label }: { value: T; 
 
 const LIVE_MS = 30_000;      // اليوم
 const LIVE_LONG_MS = 120_000; // فترة أطول = استعلام أثقل
+type Show = 'in' | 'out' | 'all' | 'geo' | 'untried';
 const PRESETS = [['0', 'اليوم'], ['1', 'أمس'], ['7', '7 أيام'], ['30', '30 يوم']] as const;
 type Preset = typeof PRESETS[number][0] | 'custom';
 const presetRange = (p: string) => (p === '1' ? { from: day(1), to: day(1) } : { from: day(Math.max(0, Number(p) - 1)), to: day() });
@@ -111,8 +115,9 @@ const presetRange = (p: string) => (p === '1' ? { from: day(1), to: day(1) } : {
 export default function AppUsage({ base, token, extra }: { base: string; token: string | null; extra?: ReactNode }) {
   const [preset, setPreset] = useState<Preset>('0');
   const [range, setRange] = useState(() => presetRange('0'));
-  const [show, setShow] = useState<'in' | 'out' | 'all' | 'geo' | 'untried'>('in');
+  const [picked, setPicked] = useState<{ show: Show; scope: string | null }>({ show: 'in', scope: null });
   const [q, setQ] = useState('');
+  const [provinces, setProvinces] = useState<ProvinceNames[]>([]);
   const [rows, setRows] = useState<UserRow[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -135,7 +140,7 @@ export default function AppUsage({ base, token, extra }: { base: string; token: 
       fetch(`${base}?from=${range.from}&to=${range.to}`, { headers: { Authorization: `Bearer ${token}` }, signal: ctl.signal })
         .then(r => r.json())
         .then(j => {
-          if (j.data) { setRows(j.data.users); setLoadedAt(new Date().toISOString()); setError(''); }
+          if (j.data) { setRows(j.data.users); setProvinces(j.data.provinces ?? []); setLoadedAt(new Date().toISOString()); setError(''); }
           else if (!silent) setError(j.error || 'تعذّر جلب السجل');
         })
         .catch(e => { if (e.name !== 'AbortError' && !silent) setError('تعذّر الاتصال بالسيرفر. حاول مجدداً.'); })
@@ -152,16 +157,17 @@ export default function AppUsage({ base, token, extra }: { base: string; token: 
     return () => { ctl.abort(); window.clearInterval(timer); document.removeEventListener('visibilitychange', live); };
   }, [base, token, range, preset, tick, active]);
 
-  const entered = rows?.filter(u => u.sessions > 0).length ?? 0;
+  const { users: found, scope } = useMemo(() => searchUsers(rows ?? [], q, provinces, roleOf), [rows, q, provinces]);
+  // البحث عن محافظة أو شركة يعرض الكل (من دخل ومن لم يدخل) حتى يختار المستخدم غير ذلك
+  const show: Show = scope && picked.scope !== scope ? 'all' : picked.scope && !scope ? 'in' : picked.show;
+  const n = (f: (u: UserRow) => boolean) => (rows ? found.filter(f).length : '');
   const list = useMemo(() => {
-    const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
-    return (rows ?? []).filter(u => {
+    return found.filter(u => {
       // الحساب المعطّل الذي لم يدخل لا يُعدّ غائباً
       if (show === 'geo' ? !u.geo?.failing : show === 'untried' ? !notTried(u) : show === 'in' ? !u.sessions : show === 'out' && (u.sessions > 0 || !u.isActive)) return false;
-      const hay = [u.name, u.username, u.phone, roleOf(u), ...u.provinces, ...u.companies].join(' ').toLowerCase();
-      return words.every(w => hay.includes(w));
+      return true;
     });
-  }, [rows, show, q]);
+  }, [found, show]);
 
   const custom = (k: 'from' | 'to', v: string) => { if (v) { setPreset('custom'); setRange(r => ({ ...r, [k]: v })); } };
 
@@ -176,14 +182,15 @@ export default function AppUsage({ base, token, extra }: { base: string; token: 
         {extra}
       </div>
       <div className="apu-bar">
-        <Seg label="العرض" value={show} onChange={setShow}
-          options={[['in', `دخلوا ${rows ? entered : ''}`], ['out', `لم يدخلوا ${rows ? rows.filter(u => !u.sessions && u.isActive).length : ''}`], ['all', 'الكل'], ['geo', `مشكلة موقع ${rows ? rows.filter(u => u.geo?.failing).length : ''}`], ['untried', `لم يجرّب الموقع ${rows ? rows.filter(notTried).length : ''}`]] as const} />
+        <Seg label="العرض" value={show} onChange={v => setPicked({ show: v, scope })}
+          options={[['in', `دخلوا ${n(u => u.sessions > 0)}`], ['out', `لم يدخلوا ${n(u => !u.sessions && u.isActive)}`], ['all', `الكل ${n(() => true)}`], ['geo', `مشكلة موقع ${n(u => !!u.geo?.failing)}`], ['untried', `لم يجرّب الموقع ${n(notTried)}`]] as const} />
         <input type="search" aria-label="بحث" placeholder="الاسم أو المحافظة أو الهاتف أو الشركة" value={q} onChange={e => setQ(e.target.value)} />
+        {scope && <span className="apu-muted">{scope}</span>}
       </div>
 
       {error && <p role="alert" className="apu-err">{error}</p>}
       {!rows ? !error && <p>جارٍ التحميل…</p> : (
-        <div className="apu-list">
+        <div className="apu-list apu-dense">
           <div className="apu-row apu-head" aria-hidden="true">
             <span>صاحب الحساب</span><span>المحافظة</span><span>آخر ظهور</span><span>الجلسات</span><span>المدة</span><span>سيرفي المندوب</span><span>أكثر ما استخدم</span><span>الجهاز</span>
           </div>
@@ -192,16 +199,16 @@ export default function AppUsage({ base, token, extra }: { base: string; token: 
               <span><b>{u.name}</b><small>{roleOf(u)}{u.companies[0] ? ` · ${u.companies[0]}` : ''}{u.isActive ? '' : ' · معطّل'}</small>
                 <GeoLine u={u} /></span>
               <span title={u.provinces.join('، ')}>{provinceText(u.provinces)}</span>
-              <span>{isNow(u.lastSeenAt) ? <span className="apu-on">متصل الآن</span> : u.lastSeenAt ? dateTime(u.lastSeenAt) : 'لم يدخل أبداً'}</span>
+              <span>{isNow(u.lastSeenAt) ? <span className="apu-on">متصل الآن</span> : u.lastSeenAt ? <span title={dateTime(u.lastSeenAt)}>{shortTime(u.lastSeenAt)}</span> : 'لم يدخل أبداً'}</span>
               <span><span className="apu-k">الجلسات: </span>{u.sessions}</span>
               <span><span className="apu-k">المدة: </span>{u.sessions ? dur(u.minutes) : '—'}</span>
-              <span className="apu-wide">{!u.survey ? <><span className="apu-k">سيرفي المندوب: </span>—</> : <>
+              <span className={u.survey ? 'apu-wide' : 'apu-wide apu-none'}>{!u.survey ? <><span className="apu-k">سيرفي المندوب: </span>—</> : <>
                 {u.survey.doctors} طبيب · {u.survey.pharmacies} صيدلية
                 {newText(u.survey) && <small className="apu-on">في الفترة: {newText(u.survey)}</small>}
                 {u.survey.lastAt && <small title={dateTime(u.survey.lastAt)}>آخر إدخال {ago(u.survey.lastAt)}</small>}
               </>}</span>
-              <span className="apu-wide">{u.pages.slice(0, 3).map(p => pageName(p.page)).join('، ') || '—'}{u.pages.length > 3 && <small> +{u.pages.length - 3}</small>}</span>
-              <span className="apu-wide">{u.device ?? '—'}{u.devices > 1 && <small> · {u.devices} أجهزة</small>}</span>
+              <span className="apu-wide apu-none">{u.pages.slice(0, 3).map(p => pageName(p.page)).join('، ') || '—'}{u.pages.length > 3 && <small> +{u.pages.length - 3}</small>}</span>
+              <span className="apu-wide apu-none">{u.device ?? '—'}{u.devices > 1 && <small> · {u.devices} أجهزة</small>}</span>
             </button>
           ))}
           {!list.length && <div className="apu-row" style={{ display: 'block' }}>{q ? 'لا نتائج لهذا البحث.' : show === 'geo' ? 'لا أحد عنده مشكلة موقع الآن.' : show === 'untried' ? 'كل من عنده سيرفي المندوب جرّب تحديد موقعه.' : show === 'in' ? 'لم يدخل أحد في هذه الفترة.' : 'لا توجد حسابات.'}</div>}

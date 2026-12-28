@@ -50,3 +50,15 @@ button.apu-row:hover, button.apu-row:focus-visible { background: var(--c-accent-
   .apu-ov { padding: 0; }
   .apu-dlg { border-radius: 0; min-height: 100dvh; }
 }
+/* قائمة مضغوطة: أكبر عدد من الأسماء في الشاشة */
+.apu-dense .apu-row { grid-template-columns: minmax(200px, 2.6fr) minmax(60px, .7fr) minmax(104px, 1fr) 44px 54px minmax(150px, 1.7fr) minmax(110px, 1.3fr) minmax(90px, 1fr); gap: 8px; padding: 3px 10px; font-size: 11.5px; line-height: 1.45; min-height: 0; border-radius: 0; }
+.apu-dense .apu-head { font-size: 11px; padding-block: 5px; }
+.apu-dense .apu-row b { display: inline; font-size: 12.5px; }
+.apu-dense .apu-row small { font-size: 10.5px; }
+.apu-dense .apu-row b + small, .apu-dense .apu-row small + small { margin-inline-start: 6px; }
+.apu-dense .apu-row small.apu-on, .apu-dense .apu-row small.apu-warn, .apu-dense .apu-row small.apu-wait, .apu-dense .apu-row .apu-wide > small[title] { display: inline; margin-inline-start: 6px; }
+@media (max-width: 760px) {
+  .apu-dense .apu-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 9px; padding: 4px 10px; }
+  .apu-dense .apu-row > :first-child { flex: 1 0 100%; }
+  .apu-dense .apu-head, .apu-dense .apu-row > .apu-none { display: none; }
+}

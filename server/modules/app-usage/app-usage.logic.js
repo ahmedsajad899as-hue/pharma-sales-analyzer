@@ -54,6 +54,12 @@ export function provincesOf(u) {
   return set.length ? set : names((u.areaAssignments ?? []).map(a => a.area.province?.name));
 }
 
+/** الشركة الرئيسية: المعلَّمة رئيسية، أو الوحيدة. */
+export function mainCompanyOf(u) {
+  const list = u.companyAssignments ?? [];
+  return (list.find(c => c.isPrimary) ?? (list.length === 1 ? list[0] : null))?.company.name ?? null;
+}
+
 /** صفوف groupBy(userId, kind) لسيرفي المندوب → لكل مستخدم: المجموع، وما أدخله في الفترة، وآخر إدخال. */
 export function surveyByUser(totals, inRange) {
   const out = new Map();

@@ -1,6 +1,8 @@
 // سجل الدخول والاستخدام — npm run test:app-usage
 import assert from 'node:assert/strict';
-import { buildSessions, summarizeSessions, parseRange, deviceLabel, provincesOf, surveyByUser, geoStates, geoFixNotable, geoOkWorthSaving, geoTried } from '../server/modules/app-usage/app-usage.logic.js';
+import { buildSessions, summarizeSessions, parseRange, deviceLabel, provincesOf, surveyByUser, geoStates, geoFixNotable, geoOkWorthSaving, geoTried, mainCompanyOf } from '../server/modules/app-usage/app-usage.logic.js';
+import { IRAQ_PROVINCES } from '../server/lib/provinces.js';
+import { searchUsers } from '../src/lib/appUsageSearch.ts';
 import { requestMeta } from '../server/lib/activityLogger.js';
 
 const row = (hm, action, o = {}) => ({ action, module: 'app', details: null, deviceId: null, userAgent: null, ipAddress: null, createdAt: new Date(`2026-12-27T${hm}:00Z`), ...o });
@@ -78,5 +80,28 @@ assert.equal(geoTried({ role: 'company_manager', surveyOn: true }), null);
 
 const m = requestMeta({ headers: { 'x-forwarded-for': '5.5.5.5, 10.0.0.1', 'user-agent': 'u'.repeat(999) }, body: { deviceId: { $ne: 1 } } });
 assert.deepEqual([m.ipAddress, m.userAgent.length, m.deviceId], ['5.5.5.5', 300, null]);
+// البحث: محافظة ⇒ مندوبون وقادة فرق فقط؛ شركة رئيسية ⇒ بغداد فقط
+assert.equal(mainCompanyOf({ companyAssignments: [{ isPrimary: false, company: { name: 'A' } }, { isPrimary: true, company: { name: 'B' } }] }), 'B');
+assert.equal(mainCompanyOf({ companyAssignments: [{ isPrimary: false, company: { name: 'A' } }, { isPrimary: false, company: { name: 'B' } }] }), null);
+const U = (name, role, provinces, mainCompany = null, companies = mainCompany ? [mainCompany] : []) => ({ name, username: name, phone: null, role, provinces, mainCompany, companies });
+const people = [
+  U('حيدر', 'scientific_rep', ['بابل'], 'Humanis'), U('زيد', 'team_leader', ['بابل', 'بغداد'], 'Humanis'), U('مدير', 'company_manager', ['بابل'], 'Humanis'),
+  U('علي', 'scientific_rep', ['بغداد'], 'Humanis'), U('سيف', 'scientific_rep', ['بغداد'], 'Orion Pharma', ['Orion Pharma', 'Humanis']),
+  U('أحمد القائم', 'scientific_rep', ['ذي قار']), U('orit', 'company_manager', ['بغداد']),
+];
+const find = q => { const r = searchUsers(people, q, IRAQ_PROVINCES, u => u.role); return [r.users.map(u => u.name).join(','), !!r.scope]; };
+assert.deepEqual(find('بابل'), ['حيدر,زيد', true]);
+assert.deepEqual(find('محافظة الحلة'), ['حيدر,زيد', true]);
+assert.deepEqual(find('ذي قار'), ['أحمد القائم', true]);
+assert.deepEqual(find('الناصريه'), ['أحمد القائم', true]);
+assert.deepEqual(find('humanis'), ['زيد,علي', true]);
+assert.deepEqual(find('شركة human'), ['زيد,علي', true]);
+assert.deepEqual(find('humanis بابل'), ['حيدر,زيد', true]);
+assert.deepEqual(find('pharma'), ['سيف', true]);
+assert.deepEqual(find('ori'), ['سيف,orit', false], 'جزء يطابق اسم شخص: بحث عادي');
+assert.deepEqual(find('حيدر بابل'), ['حيدر', true]);
+assert.deepEqual(find('احمد القائم'), ['أحمد القائم', false]);
+assert.deepEqual(find('مدير'), ['مدير', false]);
+assert.equal(find('')[0].split(',').length, people.length);
 console.log('app-usage: OK');
 process.exit(0);

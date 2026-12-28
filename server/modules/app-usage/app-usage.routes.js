@@ -6,8 +6,9 @@
 import { Router } from 'express';
 import prisma from '../../lib/prisma.js';
 import { userFeatureOn } from '../../lib/userFeatures.js';
+import { IRAQ_PROVINCES } from '../../lib/provinces.js';
 import { requireMasterAdmin } from '../../middleware/superAdminMiddleware.js';
-import { buildSessions, summarizeSessions, deviceLabel, parseRange, provincesOf, surveyByUser, geoStates, geoFixNotable, geoTried, GEO_ACTIONS, DAY_MS } from './app-usage.logic.js';
+import { buildSessions, summarizeSessions, deviceLabel, parseRange, provincesOf, surveyByUser, geoStates, geoFixNotable, geoTried, mainCompanyOf, GEO_ACTIONS, DAY_MS } from './app-usage.logic.js';
 
 export const FEATURE_KEY = 'app_usage';
 const LOG = { userId: true, action: true, module: true, details: true, ipAddress: true, userAgent: true, deviceId: true, createdAt: true };
@@ -25,6 +26,7 @@ const ownerOf = (u) => ({
   id: u.id, name: nameOf(u), username: u.username, role: u.role, repKind: u.linkedRep?.repKind ?? null,
   phone: u.phone, isActive: u.isActive, createdAt: u.createdAt, office: u.office?.name ?? null, provinces: provincesOf(u),
   companies: [...u.companyAssignments].sort((a, b) => Number(b.isPrimary) - Number(a.isPrimary)).map(c => c.company.name),
+  mainCompany: mainCompanyOf(u),
 });
 
 /** ما أدخله كل مستخدم في سيرفي المندوب (سجلاته هو، لا ما أكّده من سجلات زملائه). */
@@ -100,7 +102,7 @@ async function overview(req, res) {
   const rows = users.map(u => ({
     ...ownerOf(u), lastSeenAt: lastBy.get(u.id) ?? null, survey: survey.get(u.id) ?? null, ...geoOf(u, geo, okAt, survey), ...summarizeSessions(buildSessions(byUser.get(u.id) ?? [])),
   })).sort((a, b) => new Date(b.lastSeenAt ?? 0) - new Date(a.lastSeenAt ?? 0));
-  res.json({ success: true, data: { from: range.from, to: range.to, users: rows } });
+  res.json({ success: true, data: { from: range.from, to: range.to, users: rows, provinces: IRAQ_PROVINCES.map(p => ({ name: p.name, aliases: p.aliases })) } });
 }
 
 async function detail(req, res) {
