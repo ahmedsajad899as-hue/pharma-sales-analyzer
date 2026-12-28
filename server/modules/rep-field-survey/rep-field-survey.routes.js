@@ -57,6 +57,7 @@ router.post('/smart/undo',  send(smart.undoRun));
 // «مسار المندوب» على الشوارع — موظف المكتب المفعّلة له rep_survey_track
 const read = (fn) => async (req, res, next) => { try { res.json({ success: true, data: await fn(req.user, req.query) }); } catch (err) { next(err); } };
 router.get('/track/reps', read(trackReps));
+router.get('/name-check', read(svc.checkName));
 router.get('/track',      read(repTrack));
 router.get('/compare',        ctrl.compare);
 router.post('/compare/merge', ctrl.compareMerge);

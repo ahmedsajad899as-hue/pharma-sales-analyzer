@@ -16,7 +16,7 @@ interface Ignored { a: number; b: number; by: string | null; at: string }
 export interface DupToast { text: string; bad?: boolean; undo?: () => void }
 interface Props {
   entries: Entry[]; links: Record<string, DupAreaLink>; loading: boolean; saving: boolean; headers: () => Record<string, string>; scan: MutableRefObject<DupScan | null>;
-  doctorsOf: (pharmacyId: number) => Entry[]; onSaved: () => void; onRefresh: () => Promise<void>; onlyRep: string | null; onAllReps: () => void;
+  doctorsOf: (pharmacyId: number) => Entry[]; onSaved: () => void; onRefresh: () => Promise<unknown>; onlyRep: string | null; onAllReps: () => void;
   onMerge: (ids: number[]) => void; onRename: (e: Entry, name: string) => void; onView: (e: Entry) => void; onEdit: (e: Entry) => void; notify: (t: DupToast | null) => void;
 }
 

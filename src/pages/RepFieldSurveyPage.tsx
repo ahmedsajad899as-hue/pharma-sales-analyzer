@@ -18,7 +18,8 @@ import { useIsMobile } from '../hooks/useIsMobile';
 import SurveyAreaLinkModal, { type AreaCatalog, type AreaLink, type LinkBody } from '../components/SurveyAreaLinkModal';
 import SurveyLocationPreview from '../components/SurveyLocationPreview';
 import { areaKey, areaLevel, compareAreaNames, groupByLevel, LEVEL_MANY, LEVEL_ONE, type AreaLevel, type ProvinceGroup } from '../lib/areaTree';
-import { mapsUrl, newestPlace, normName, reuseSame } from '../lib/surveyFormat';
+import { fmtShortDate, fmtShortTime, mapsUrl, newestPlace, normName, reuseSame } from '../lib/surveyFormat';
+import { findKnown, surveyNameKey } from '../lib/surveyKnown';
 import {
   sendOrQueue, outboxList, outboxFlush, outboxRemove, outboxRetry, compressPhoto, uploadPhoto,
   type OutboxItem,
@@ -75,7 +76,7 @@ export interface Entry {
 interface RepOption { userId: number; name: string; company: string | null; province?: string | null; role?: string | null }
 interface NearbyRow { name: string; specialty: string; className: string }
 interface Coords { latitude: number; longitude: number; accuracy: number }
-interface DupMatch { id: number; name: string; areaName: string; nearPharmacies: string[]; repName?: string | null }
+interface DupMatch { id: number; name: string; areaName: string; nearPharmacies: string[]; repName?: string | null; mine?: boolean }
 interface DupState { kind: Kind; endpoint: string; body: Record<string, unknown>; matches: DupMatch[] }
 interface Notice { kind: Kind; name: string; lines: string[]; confirmed?: boolean }
 
@@ -547,7 +548,7 @@ export default function RepFieldSurveyPage() {
 
   useEffect(() => { load(true); }, [load]);
 
-  // «الأسماء المتشابهة» تجلب الجديد كل دقيقتين: ما لم يتغيّر يبقى كما هو، ولا يُمسّ ما عدّله المستخدم أثناء الجلب
+  // «الأسماء المتشابهة» تجلب الجديد كل دقيقتين، ونموذج المندوب حين يكتب اسماً سجّله غيره بعد فتح الصفحة: ما لم يتغيّر يبقى كما هو، ولا يُمسّ ما عدّله المستخدم أثناء الجلب
   const entriesNow = useRef(entries);
   entriesNow.current = entries;
   const refreshQuietly = useCallback(async () => {
@@ -556,9 +557,11 @@ export default function RepFieldSurveyPage() {
     const r = await fetch(`/api/rep-field-survey/entries${repFilter ? `?repUserId=${repFilter}` : ''}`, { headers: H() });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || !j.success) throw new Error(j.message || 'لم يصل رد من الخادم');
-    if (entriesNow.current !== before || saveChain.current !== chain) return;
-    setEntries(reuseSame(before, isMarketer ? j.data.entries.filter((e: Entry) => e.kind === 'pharmacy') : j.data.entries));
+    const fresh = reuseSame(before, isMarketer ? j.data.entries.filter((e: Entry) => e.kind === 'pharmacy') : j.data.entries as Entry[]);
+    if (entriesNow.current !== before || saveChain.current !== chain) return fresh;
+    setEntries(fresh);
     setAreaLinks(old => (JSON.stringify(old) === JSON.stringify(j.data.areaLinks ?? {}) ? old : j.data.areaLinks ?? {}));
+    return fresh;
   }, [H, repFilter, isMarketer]);
 
   // ── حذف سجل — لمدير الشركة فقط (الخادم يتحقق أيضاً أن السجل لمندوب من فريقه) ──
@@ -1212,7 +1215,36 @@ export default function RepFieldSurveyPage() {
       .slice(0, SUGGEST_MAX)
       .map(x => x.e);
   }, [suggestOn, typedQ, form.areaName, entries, kind, user?.id]);
-  const showSuggest = suggestions.length > 0 && !confirming && dismissedQ !== typedQ;
+
+  // ── «مسجَّل سابقاً»: بعد أن يكمل المندوب كتابة الاسم (توقف لحظة أو خرج من الخانة) ──
+  // يشمل ما سجّله هو اليوم، والوضع المستقل (سجلاته وحدها)
+  const [settledQ, setSettledQ] = useState('');
+  useEffect(() => {
+    const t = window.setTimeout(() => setSettledQ(typedQ), 700);
+    return () => window.clearTimeout(t);
+  }, [typedQ]);
+  const [notSame, setNotSame] = useState<number[]>([]); // «لا، ليس هو» لهذا الإدخال
+  const nameDone = canRecord && !confirming && typedQ.length >= 2 && settledQ === typedQ;
+  const known = useMemo(() => (nameDone
+    ? findKnown(entries, { kind, name: form.name, areaName: form.areaName, userId: user?.id, coords, links: areaLinks }).filter(x => !notSame.includes(x.e.id))
+    : []), [nameDone, entries, kind, form.name, form.areaName, user?.id, coords, areaLinks, notSame]);
+  // اسم سجّله بلا إنترنت وما زال على هاتفه
+  const queuedSame = nameDone ? outbox.find(i => i.status === 'pending' && i.kind === 'create' && i.endpoint.endsWith(kind === 'doctor' ? '/doctors' : '/pharmacies')
+    && surveyNameKey(String(i.body.name ?? '')) === surveyNameKey(form.name)) : undefined;
+  // ما سجّله غيره بعد فتح الصفحة ليس في القائمة: يُسأل الخادم، وإن وجد جديداً تُجلب القائمة
+  useEffect(() => {
+    if (!nameDone || known.length || !navigator.onLine) return;
+    const ctl = new AbortController();
+    const qs = new URLSearchParams({ kind, name: form.name.trim(), areaName: form.areaName.trim() });
+    fetch(`/api/rep-field-survey/name-check?${qs}`, { headers: H(), signal: ctl.signal }).then(r => r.json()).then(j => {
+      const have = new Set(entriesNow.current.map(e => e.id));
+      if (!ctl.signal.aborted && j?.data?.matches?.some((m: DupMatch) => !have.has(m.id))) return refreshQuietly();
+    }).catch(() => { /* يُفحص الاسم مرة أخرى عند الحفظ */ });
+    return () => ctl.abort();
+  }, [nameDone, settledQ, kind, form.areaName, known.length > 0, H, refreshQuietly]); // eslint-disable-line react-hooks/exhaustive-deps
+  const suggestList = [...known.map(x => x.e), ...suggestions.filter(s => !known.some(x => x.e.id === s.id) && !notSame.includes(s.id))].slice(0, Math.max(SUGGEST_MAX, known.length));
+  const knownMine = known.some(x => x.mine);
+  const showSuggest = suggestList.length > 0 && !confirming && dismissedQ !== typedQ;
   const suggestBox = useRef<HTMLDivElement>(null);
   usePopupBack(showSuggest, () => setDismissedQ(typedQ), suggestBox);
 
@@ -1258,17 +1290,22 @@ export default function RepFieldSurveyPage() {
   useEffect(() => { setConfirmMoveLoc(confirmDist != null && confirmDist > 100); }, [confirming?.id, confirmDist != null && confirmDist > 100]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // «نعم، هذا هو» تملأ الحقول ببيانات السجل الموجود فيعدّلها المندوب مباشرة إن احتاج
-  const pickSuggestion = (e: Entry) => {
+  // keepTyped: أكمل النموذج قبل التنبيه — ما كتبه يُكمّل الناقص في السجل ولا يضيع
+  const pickSuggestion = (e: Entry, keepTyped = false) => {
     setPreConfirm({ form, doctorNear });
+    const typed = keepTyped ? form : EMPTY_FORM;
     setForm({
       name: e.name,
-      specialty: e.specialty ?? '',
-      className: e.className ?? '',
+      specialty: e.specialty || typed.specialty,
+      className: e.className || typed.className,
       areaName: e.areaName,
-      notes: e.notes ?? '',
-      phone: e.phone ?? '',
+      notes: e.notes || typed.notes,
+      phone: e.phone || typed.phone,
     });
-    if (e.kind === 'doctor') setDoctorNear(e.nearPharmacies.length ? [...e.nearPharmacies] : []);
+    if (e.kind === 'doctor') {
+      const have = new Set(e.nearPharmacies.map(surveyNameKey));
+      setDoctorNear([...e.nearPharmacies, ...(keepTyped ? doctorNear.filter(p => p.trim() && !have.has(surveyNameKey(p))) : [])]);
+    }
     setConfirmMapOpen(false);
     setConfirming(e);
     // التأكيد يُحفظ مع موقع المندوب لحظتها — يُلتقط تلقائياً
@@ -1358,6 +1395,7 @@ export default function RepFieldSurveyPage() {
     setPreConfirm(null);
     setConfirmMapOpen(false);
     setDismissedQ('');
+    setNotSame([]);
     setForm(f => ({ ...EMPTY_FORM, areaName: f.areaName }));
     setDoctorNear([]);
     setNearby([]);
@@ -1385,6 +1423,7 @@ export default function RepFieldSurveyPage() {
     setPreConfirm(null);
     setConfirmMapOpen(false);
     setDismissedQ('');
+    setNotSame([]);
     clearPhoto();
     setNotesOpen(false);
   };
@@ -1454,6 +1493,7 @@ export default function RepFieldSurveyPage() {
       latitude: coords.latitude,
       longitude: coords.longitude,
       accuracy: coords.accuracy,
+      ...(notSame.length ? { notSameIds: notSame } : {}),
     };
     if (kind === 'doctor') {
       await send('doctor', '/api/rep-field-survey/doctors', {
@@ -1479,6 +1519,16 @@ export default function RepFieldSurveyPage() {
     const name = String(dup.body.name ?? '');
     setDup(null);
     send(dup.kind, dup.endpoint, body, name);
+  };
+
+  /** «نعم، هذا هو» من تنبيه الحفظ — السجل قد يكون أحدث من القائمة المعروضة */
+  const pickMatch = async (m: DupMatch) => {
+    setFormError('');
+    try {
+      const e = entries.find(x => x.id === m.id) ?? (await refreshQuietly()).find(x => x.id === m.id);
+      if (!e) throw new Error('تعذّر فتح السجل الموجود. اضغط «تحديث» ثم أعد المحاولة.');
+      pickSuggestion(e, true);
+    } catch (err: any) { setFormError(err.message); }
   };
 
   // ── تفاصيل سجل (للجميع، للقراءة) ──────────────────────────────────────
@@ -1929,12 +1979,15 @@ export default function RepFieldSurveyPage() {
             <div className="form-group rfs-m-full">
               <label className="form-label">{nameLabel} *</label>
               <input className="form-input" list={suggestOn ? undefined : (kind === 'doctor' ? 'rfs-doctor-names' : 'rfs-pharmacy-names')} value={form.name}
-                onChange={e => setField('name', e.target.value)} />
+                onChange={e => setField('name', e.target.value)} onBlur={() => setSettledQ(typedQ)} />
               <div className="rfs-muted rfs-m-hide">{kind === 'doctor' ? 'اكتب الاسم مباشرة بدون «د.» أو «دكتور».' : 'اكتب الاسم مباشرة بدون كلمة «صيدلية».'} {suggestOn ? 'إن ظهر لك الاسم مسجَّلاً سابقاً فأكّده بدل إدخاله من جديد.' : 'إن ظهر الاسم ضمن الاقتراحات فاختره لتفادي تكرار نفس الاسم بصياغة مختلفة.'}</div>
+              {queuedSame && <div className="rfs-suggest is-known" role="status"><div className="rfs-suggest-title">⚠ أنت سجّلت {kind === 'doctor' ? 'هذا الطبيب' : 'هذه الصيدلية'} قبل قليل، وهو على هاتفك بانتظار الإنترنت. لا حاجة لإعادة تسجيله.</div></div>}
               {showSuggest && (
-                <div className="rfs-suggest" ref={suggestBox}>
-                  <div className="rfs-suggest-title">هل تقصد {kind === 'doctor' ? 'هذا الطبيب' : 'هذه الصيدلية'}؟ (مسجَّل سابقاً)</div>
-                  {suggestions.map(s => {
+                <div className={`rfs-suggest${known.length ? ' is-known' : ''}`} ref={suggestBox} role="status">
+                  <div className="rfs-suggest-title">{known.length
+                    ? `⚠ ${knownMine ? 'أنت سجّلت' : 'مندوب آخر سجّل'} ${kind === 'doctor' ? 'هذا الطبيب' : 'هذه الصيدلية'} سابقاً، فلا ${kind === 'doctor' ? 'تسجّله' : 'تسجّلها'} من جديد`
+                    : <>هل تقصد {kind === 'doctor' ? 'هذا الطبيب' : 'هذه الصيدلية'}؟ (مسجَّل سابقاً)</>}</div>
+                  {suggestList.map(s => {
                     const dist = distanceTo(s);
                     return (
                       <div className="rfs-suggest-item" key={s.id}>
@@ -1947,7 +2000,8 @@ export default function RepFieldSurveyPage() {
                             ? s.nearPharmacies.length > 0 && <div className="rfs-muted">الصيدليات: {s.nearPharmacies.join('، ')}</div>
                             : nearbyOf(s.id).length > 0 && <div className="rfs-muted">أطباء قريبون: {nearbyOf(s.id).map(d => d.name).join('، ')}</div>}
                           <div className="rfs-muted">
-                            سجّله: {s.userId === user?.id ? 'أنا' : (s.repName ?? '—')}
+                            سجّله: {s.userId === user?.id ? 'أنت' : (s.repName ?? '—')} · <span dir="ltr">{fmtShortDate(s.createdAt)}</span>{baghdadDay(s.createdAt) === baghdadDay(new Date()) && <> (اليوم <span dir="ltr">{fmtShortTime(s.createdAt)}</span>)</>}
+                            {s.userId !== user?.id && s.confirmedByMe && ' · وأكّدته أنت'}
                             {dist != null && <> · يبعد عنك {dist} م</>}
                             {' · '}<a href={mapsUrl(s.latitude, s.longitude)} target="_blank" rel="noreferrer">موقعه</a>
                           </div>
@@ -1957,7 +2011,8 @@ export default function RepFieldSurveyPage() {
                     );
                   })}
                   <div className="rfs-suggest-foot">
-                    <button type="button" className="btn btn--secondary btn--sm" onClick={() => setDismissedQ(typedQ)}>لا، {kind === 'doctor' ? 'طبيب' : 'صيدلية'} جديد{kind === 'doctor' ? '' : 'ة'}</button>
+                    {knownMine && <button type="button" className="btn btn--secondary btn--sm" onClick={() => setField('name', '')}>صحيح، امسح الاسم</button>}
+                    <button type="button" className="btn btn--secondary btn--sm" onClick={() => { setDismissedQ(typedQ); setNotSame(l => uniq([...l, ...known.map(x => x.e.id)])); }}>لا، {kind === 'doctor' ? 'طبيب' : 'صيدلية'} جديد{kind === 'doctor' ? '' : 'ة'}</button>
                   </div>
                 </div>
               )}
@@ -2062,7 +2117,7 @@ export default function RepFieldSurveyPage() {
 
           {dup && (
             <div className="alert rfs-dup">
-              <strong>الاسم «{String(dup.body.name ?? '')}» موجود بالفعل:</strong>
+              <strong>⚠ {dup.matches.some(m => m.mine) ? 'أنت سجّلت' : 'مندوب آخر سجّل'} «{String(dup.body.name ?? '')}» سابقاً:</strong>
               <ul className="rfs-dup-list">
                 {dup.matches.map(m => (
                   <li key={m.id}>
@@ -2073,11 +2128,14 @@ export default function RepFieldSurveyPage() {
                 ))}
               </ul>
               <div className="rfs-dup-actions">
-                {dup.kind === 'doctor' && dup.matches.map(m => (
-                  <button key={m.id} className="btn btn--primary btn--sm" disabled={saving} onClick={() => resolveDup({ mergeIntoId: m.id })}>
+                {dup.matches.map(m => (
+                  <button key={`yes-${m.id}`} className="btn btn--primary btn--sm" disabled={saving} onClick={() => pickMatch(m)}>نعم، هذا هو{dup.matches.length > 1 ? ` («${m.name}»، ${m.areaName})` : ''}</button>
+                ))}
+                {dup.kind === 'doctor' && (dup.body.nearPharmacies as string[] | undefined)?.length ? dup.matches.map(m => (
+                  <button key={m.id} className="btn btn--secondary btn--sm" disabled={saving} onClick={() => resolveDup({ mergeIntoId: m.id })}>
                     إضافة الصيدليات إلى «{m.name}»
                   </button>
-                ))}
+                )) : null}
                 <button className="btn btn--secondary btn--sm" disabled={saving} onClick={() => resolveDup('new')}>حفظه كسجل جديد</button>
                 <button className="btn btn--secondary btn--sm" disabled={saving} onClick={() => setDup(null)}>تعديل الاسم</button>
               </div>

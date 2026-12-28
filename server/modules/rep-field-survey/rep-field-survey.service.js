@@ -26,6 +26,7 @@ import { normalizeRepName } from '../scientific-reps/scientific-reps.service.js'
 import { similarity } from '../../lib/fuzzyMatch.js';
 import { distanceMeters } from '../../lib/geo.js';
 import { publishSurvey, restoreSnapshot } from '../client-registry/client-registry.survey.js';
+import { surveyNameKey } from './survey-name-key.js';
 import { userFeatureOn } from '../../lib/userFeatures.js';
 import { borrowedPlaces, CONFIRM_NEAR_M, datesFromLogs, fieldAt, resolveLatest, withOtherPhones } from './survey-latest.js';
 import { SPECIALTY_GROUPS, SPECIALTY_SET, canonicalSpecialty } from '../../lib/doctorSpecialties.js';
@@ -689,14 +690,18 @@ async function ensureOwnPharmacies(userId, names, areaName, coords) {
  * «مدينة الصدر» كلٌّ على حِدة. تقييد مطابقة الزملاء بالمنطقة مقصود: نفس الاسم
  * في منطقة أخرى غالباً شخص آخر، والتنبيه عنه ضجيج.
  */
-async function findNameMatches(user, kind, name, areaName, scope) {
-  const key = kind === 'doctor' ? doctorKey(name) : plainKey(name);
+async function findNameMatches(user, kind, name, areaName, scope, notSameIds = null) {
+  // المطابقة بالمفتاح القديم أو بالمفتاح الأوسع (بلا «ال» والمسافات) — كلاهما تنبيه فقط
+  const oldKey = kind === 'doctor' ? doctorKey : plainKey;
+  const key = oldKey(name), loose = surveyNameKey(name);
+  // «لا، ليس هو» لأسماء عُرضت عليه أثناء الكتابة: لا يُسأل عنها ثانيةً
+  const rejected = new Set((Array.isArray(notSameIds) ? notSameIds : []).map(Number));
   const candidateIds = [user.id, ...scope.peerIds];
   const rows = await prisma.repFieldSurveyEntry.findMany({
     where: { userId: { in: candidateIds }, kind },
-    select: { id: true, userId: true, name: true, areaName: true, nearPharmacies: true },
+    select: { id: true, userId: true, name: true, areaName: true, nearPharmacies: true, confirmedByIds: true, createdAt: true },
   });
-  const nameMatches = rows.filter(e => (kind === 'doctor' ? doctorKey(e.name) : plainKey(e.name)) === key);
+  const nameMatches = rows.filter(e => !rejected.has(e.id) && (oldKey(e.name) === key || (loose && surveyNameKey(e.name) === loose)));
   if (!nameMatches.length) return [];
 
   // منطقة السجل الجديد + مناطق كل مرشّحي الزملاء تُحلّ دفعة واحدة إلى معرّفات
@@ -710,6 +715,7 @@ async function findNameMatches(user, kind, name, areaName, scope) {
     if (e.userId === user.id) return true;
     if (!scope.peerIds.has(e.userId)) return false;
     const eAreaId = areaIdByName.get(String(e.areaName ?? '').trim());
+    if (!areaName) return scopeHasArea(scope, eAreaId); // فحص أثناء الكتابة قبل اختيار المنطقة
     return eAreaId != null && eAreaId === newAreaId;
   });
   if (!matches.length) return [];
@@ -726,7 +732,18 @@ async function findNameMatches(user, kind, name, areaName, scope) {
     areaName: e.areaName,
     nearPharmacies: e.nearPharmacies,
     repName: e.userId === user.id ? null : (ownerName.get(e.userId) ?? null),
+    mine: e.userId === user.id || (e.confirmedByIds ?? []).includes(user.id),
+    createdAt: e.createdAt,
   }));
+}
+
+/** فحص الاسم أثناء الكتابة: يكشف ما سجّله غيره بعد أن فتح المندوب الصفحة. */
+export async function checkName(user, { kind, name, areaName } = {}) {
+  assertFieldRep(user);
+  const k = kind === 'pharmacy' ? 'pharmacy' : 'doctor';
+  const clean = String(name ?? '').trim().slice(0, 200);
+  if (surveyNameKey(clean).length < 2) return { matches: [] };
+  return { matches: await findNameMatches(user, k, clean, String(areaName ?? '').trim(), await resolveRepSharedScope(user)) };
 }
 
 // ─── Create ──────────────────────────────────────────────────
@@ -774,7 +791,7 @@ export async function createDoctorEntry(user, body) {
   }
 
   if (!body?.allowDuplicate) {
-    const matches = await findNameMatches(user, 'doctor', name, areaName, scope);
+    const matches = await findNameMatches(user, 'doctor', name, areaName, scope, body?.notSameIds);
     if (matches.length) return { duplicate: true, matches };
   }
 
@@ -812,7 +829,7 @@ export async function createPharmacyEntry(user, body) {
 
   if (!body?.allowDuplicate) {
     const scope = await resolveRepSharedScope(user);
-    const matches = await findNameMatches(user, 'pharmacy', name, areaName, scope);
+    const matches = await findNameMatches(user, 'pharmacy', name, areaName, scope, body?.notSameIds);
     if (matches.length) return { duplicate: true, matches };
   }
 

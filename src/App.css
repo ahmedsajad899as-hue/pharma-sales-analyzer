@@ -3921,10 +3921,12 @@ tr.rfs-area-head td, div.rfs-area-head { padding: 8px 12px; background: var(--c-
 .rfs-dup-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 /* اقتراح الأسماء الموجودة أثناء الكتابة (الوضع المشترك) */
 .rfs-suggest { margin-top: 8px; border: 1px solid var(--c-purple-border); background: var(--c-accent-light); border-radius: var(--radius-md); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.rfs-suggest.is-known { border-color: #f59e0b; background: #fffbeb; }
+.rfs-suggest.is-known .rfs-suggest-title { color: #92400e; font-size: 14.5px; }
 .rfs-suggest-title { font-weight: 700; font-size: 13px; }
 .rfs-suggest-item { background: var(--c-surface, #fff); border: 1px solid var(--c-border); border-radius: var(--radius-md); padding: 8px 10px; display: flex; align-items: center; gap: 10px; justify-content: space-between; flex-wrap: wrap; font-size: 13px; }
 .rfs-suggest-item strong { font-size: 14px; }
-.rfs-suggest-foot { display: flex; justify-content: flex-end; }
+.rfs-suggest-foot { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; }
 .rfs-confirm { margin-top: 14px; border: 1px solid var(--c-green-border, #86efac); background: var(--c-green-light, #f0fdf4); border-radius: var(--radius-md); padding: 12px; display: flex; flex-direction: column; gap: 8px; font-size: 13.5px; }
 .rfs-confirm label { display: flex; align-items: center; gap: 8px; }
 .rfs-confirm-actions { display: flex; flex-wrap: wrap; gap: 8px; }
