@@ -1827,7 +1827,7 @@ export default function RepFieldSurveyPage() {
         </div>
         <div className="rfs-actions">
           <button className="btn btn--secondary btn--sm" onClick={load} disabled={loading}>تحديث</button>
-          {!isRep && reps.length > 0 && (
+          {!isRep && user?.role !== 'team_leader' && reps.length > 0 && (
             <button className="btn btn--secondary btn--sm" onClick={() => setCompareOpen(true)}>مقارنة بالسيرفي السابق</button>
           )}
           {canExport && (
