@@ -996,22 +996,31 @@ export default function RepFieldSurveyPage() {
 
   // الترتيب: الأحدث (كما يصل من الخادم)، أو أبجدي، أو مناطق داخلها الأسماء أبجدياً («النور» و«نور» متجاوران)
   const [listSort, setListSort] = useState<'new' | 'name' | 'area'>('new');
-  const visible = useMemo(() => {
+  // ما اختاره المستخدم من الفلاتر عدا النوع — منه الأرقام أعلى الصفحة (طبيب/صيدلية مفصولان فيها أصلاً)
+  const scoped = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = shown.filter(e => {
-      if (kindFilter !== 'all' && e.kind !== kindFilter) return false;
+    if (!q && !groupUserIds && !areaFilterKeys) return shown;
+    return shown.filter(e => {
       if (groupUserIds && !groupUserIds.has(e.userId)) return false;
       if (areaFilterKeys && !areaFilterKeys.has(areaKey(e.areaName))) return false;
       if (!q) return true;
       return [e.name, e.areaName, e.specialty, e.repName, ...e.nearPharmacies]
         .some(v => (v ?? '').toLowerCase().includes(q));
     });
+  }, [shown, search, groupUserIds, areaFilterKeys]);
+  const filterNames = [areaFilter?.name ?? groupFilter, repFilter ? reps.find(r => r.userId === repFilter)?.name : '', search.trim() && `«${search.trim()}»`].filter(Boolean);
+  const cardTotals = useMemo(() => {
+    const doctors = scoped.filter(e => e.kind === 'doctor').length;
+    return { all: scoped.length, doctors, pharmacies: scoped.length - doctors, areas: new Set(scoped.map(e => areaKey(e.areaName) || normArea(e.areaName))).size };
+  }, [scoped]);
+  const visible = useMemo(() => {
+    const list = scoped.filter(e => kindFilter === 'all' || e.kind === kindFilter);
     if (listSort === 'new') return list;
     const ar = new Intl.Collator('ar', { sensitivity: 'base', numeric: true });
     const key = new Map(list.map(e => [e.id, normName(e.name)]));
     const area = (e: Entry) => areaKey(e.areaName);
     return list.sort((a, b) => (listSort === 'area' ? ar.compare(area(a), area(b)) : 0) || ar.compare(key.get(a.id)!, key.get(b.id)!) || a.id - b.id);
-  }, [shown, kindFilter, search, groupUserIds, areaFilterKeys, listSort]);
+  }, [scoped, kindFilter, listSort]);
 
   // ── تعديل الاسم من مكانه + تحديد عدة أسماء لدمجها (الإدارة) ──
   const canMerge = (canRenameArea || user?.role === 'team_leader') && !isRep; // التيم ليدر: سجلاته وسجلات فريقه (canMergeEntries)
@@ -1754,11 +1763,18 @@ export default function RepFieldSurveyPage() {
   }) : null;
 
   const statsGrid = (
+    <>
+    {filterNames.length > 0 && (
+      <div className="rfs-stats-filter" role="status">
+        <span>الأرقام حسب الفلتر: <strong>{filterNames.join(' · ')}</strong></span>
+        <button type="button" className="btn btn--secondary btn--sm" onClick={() => { pickGroup(''); setRepFilter(''); setSearch(''); }}>عرض الكل</button>
+      </div>
+    )}
     <div className="stats-grid stats-grid--4">
           <div className="stat-card">
             <div className="stat-card-icon stat-card-icon--blue">∑</div>
             <div className="stat-card-body">
-              <div className="stat-card-value">{totals.all}</div>
+              <div className="stat-card-value">{cardTotals.all}</div>
               <div className="stat-card-label">إجمالي المسجَّل</div>
             </div>
           </div>
@@ -1766,7 +1782,7 @@ export default function RepFieldSurveyPage() {
             <div className="stat-card">
               <div className="stat-card-icon stat-card-icon--green">👨‍⚕️</div>
               <div className="stat-card-body">
-                <div className="stat-card-value">{totals.doctors}</div>
+                <div className="stat-card-value">{cardTotals.doctors}</div>
                 <div className="stat-card-label">أطباء</div>
               </div>
             </div>
@@ -1774,18 +1790,19 @@ export default function RepFieldSurveyPage() {
           <div className="stat-card">
             <div className="stat-card-icon stat-card-icon--purple">💊</div>
             <div className="stat-card-body">
-              <div className="stat-card-value">{totals.pharmacies}</div>
+              <div className="stat-card-value">{cardTotals.pharmacies}</div>
               <div className="stat-card-label">صيدليات</div>
             </div>
           </div>
           <div className="stat-card">
             <div className="stat-card-icon stat-card-icon--amber">📍</div>
             <div className="stat-card-body">
-              <div className="stat-card-value">{totals.areas}</div>
+              <div className="stat-card-value">{cardTotals.areas}</div>
               <div className="stat-card-label">مناطق</div>
             </div>
           </div>
         </div>
+    </>
   );
 
   return (
@@ -2245,7 +2262,7 @@ export default function RepFieldSurveyPage() {
           <span style={{ display: 'inline-block', transition: 'transform .15s', transform: areaSummaryOpen ? 'rotate(90deg)' : 'rotate(180deg)', fontSize: 12, opacity: 0.6 }}>▶</span>
           <span className="section-title" style={{ margin: 0 }}>{canRecord ? 'الإحصائيات' : isMarketer ? 'الإحصاء حسب المنطقة' : 'الإحصاء حسب المنطقة والاختصاص'}</span>
           <span style={{ marginInlineStart: 'auto', fontSize: 13, opacity: 0.7 }}>
-            {totals.all} سجل{!isMarketer ? ` · ${totals.doctors} طبيب` : ''} · {totals.pharmacies} صيدلية · {areaSummary.length} منطقة
+            {scoped !== shown && 'الجدول بلا الفلتر: '}{totals.all} سجل{!isMarketer ? ` · ${totals.doctors} طبيب` : ''} · {totals.pharmacies} صيدلية · {areaSummary.length} منطقة
           </span>
         </button>
         {areaSummaryOpen && canRecord && <div style={{ marginTop: 10 }}>{statsGrid}</div>}

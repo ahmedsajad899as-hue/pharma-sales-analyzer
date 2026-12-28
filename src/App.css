@@ -3921,6 +3921,7 @@ tr.rfs-area-head td, div.rfs-area-head { padding: 8px 12px; background: var(--c-
 .rfs-dup-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 /* اقتراح الأسماء الموجودة أثناء الكتابة (الوضع المشترك) */
 .rfs-suggest { margin-top: 8px; border: 1px solid var(--c-purple-border); background: var(--c-accent-light); border-radius: var(--radius-md); padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.rfs-stats-filter { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; margin-bottom: 10px; font-size: 14px; }
 .rfs-nearby-known { color: #92400e; font-size: 13px; font-weight: 600; }
 .rfs-suggest.is-known { border-color: #f59e0b; background: #fffbeb; }
 .rfs-suggest.is-known .rfs-suggest-title { color: #92400e; font-size: 14.5px; }
