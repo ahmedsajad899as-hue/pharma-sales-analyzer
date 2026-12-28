@@ -1,0 +1,23 @@
+/* قائمة الموظفين المضغوطة: سطر واحد لكل موظف على الحاسبة */
+.um-box { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; overflow: hidden; }
+.um-row { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 2px 10px; }
+.um-row:hover { background: #f8fafc; }
+.um-ava { flex: none; width: 22px; height: 22px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 800; background: #eef2ff; color: #4f46e5; }
+.um-ava.is-lead { background: #4f46e5; color: #fff; }
+.um-name { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; gap: 5px; padding: 3px 0; border: 0; background: none; font: inherit; font-size: 12.5px; font-weight: 700; color: #1e293b; text-align: start; cursor: pointer; }
+.um-who { flex: 0 1 300px; min-width: 150px; display: flex; align-items: center; gap: 8px; }
+.um-role { font-size: 10.5px; color: #64748b; white-space: nowrap; }
+.um-row .tu-line { flex: none; font-size: 10.5px; }
+.um-row .tu-line > span:first-child { min-width: 118px; }
+.um-acts { margin-inline-start: auto; }
+.um-acts, .um-btns { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
+.um-btns button { padding: 2px 8px; border: 1px solid #e2e8f0; border-radius: 6px; background: #fff; color: #475569; font: inherit; font-size: 10.5px; font-weight: 600; line-height: 1.6; white-space: nowrap; cursor: pointer; }
+.um-btns button:hover { border-color: #4f46e5; color: #4338ca; }
+.um-more { display: flex; flex-direction: column; gap: 8px; padding: 4px 10px 10px; background: #f8fafc; }
+.um-stopped { margin: 4px 0 16px; }
+.um-stopped > button { display: flex; align-items: center; gap: 6px; min-height: 34px; padding: 4px 8px; border: 0; background: none; color: #64748b; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; }
+.um-stopped > button:hover { color: #1e293b; }
+.um-stopped .um-box { opacity: .85; }
+@media (max-width: 767px) {
+  .m-user-row.is-dense { min-height: 40px; padding-block: 2px; }
+}

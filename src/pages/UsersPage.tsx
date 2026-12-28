@@ -7,6 +7,7 @@ import { useLanguage } from '../context/LanguageContext';
 import { ProvinceScopeSwitch, useProvinceRepScope } from '../components/ProvinceRepsToggle';
 import { RenameModeDialog, SalesStartField, type RenameChoice } from '../components/RepPeriods';
 import { GeoDetail, UsageFilterBar, UsageLine, matchUsage, useTeamUsage, type UsageFilter } from '../components/TeamUsage';
+import './UsersPage.css';
 import ExternalIdentityFields, { externalIdentityDiff, type ExternalIdentity } from '../components/ExternalIdentityFields';
 
 // «إضافة مستخدم» لإدارة المكتب — تُحمَّل عند الفتح فقط (تسحب مكوّنات نموذج السوبر أدمن)
@@ -402,6 +403,7 @@ export default function UsersPage() {
   const [openProvinces, setOpenProvinces]         = useState<Set<string>>(new Set());
   const [expandedMembers, setExpandedMembers]     = useState<Set<number>>(new Set());
   const [memberSearch, setMemberSearch]           = useState('');
+  const [stoppedOpen, setStoppedOpen]             = useState(false);
 
   // Form fields
   const [fUsername,     setFUsername]     = useState('');
@@ -687,10 +689,11 @@ export default function UsersPage() {
     .filter(m => OFFICE_VIEW_ROLES.has(m.role))
     .map(m => ({ ...m, isProvinceMember: isProvinceSide(m) }));
   const scopeMembers = officeFieldMembers.filter(m => m.isProvinceMember === onlyProvince);
+  const activeScope = scopeMembers.filter(m => m.isActive); // الموقوفون في خانتهم أسفل القائمة، خارج العدّ
   const kindCounts = {
-    all: scopeMembers.length,
-    scientific: scopeMembers.filter(m => !isMarketerMember(m)).length,
-    marketer: scopeMembers.filter(isMarketerMember).length,
+    all: activeScope.length,
+    scientific: activeScope.filter(m => !isMarketerMember(m)).length,
+    marketer: activeScope.filter(isMarketerMember).length,
   };
   const visibleMembers = isOfficeView
     ? scopeMembers.filter(m => kindFilter === 'all' || (kindFilter === 'marketer') === isMarketerMember(m))
@@ -799,16 +802,19 @@ export default function UsersPage() {
               />
               {isMobile && headerButtons}
               {isOfficeView && <KindFilterSwitch value={kindFilter} onChange={setKindFilter} counts={kindCounts} />}
-              {isOfficeView && <ProvinceScopeSwitch compact reps={officeFieldMembers} value={onlyProvince} onChange={setOnlyProvince} />}
-              {!(isMobile && isOfficeView) && <span style={{ fontSize: 12, color: '#64748b' }}>{visibleMembers.length} موظف</span>}
+              {isOfficeView && <ProvinceScopeSwitch compact reps={officeFieldMembers.filter(m => m.isActive)} value={onlyProvince} onChange={setOnlyProvince} />}
+              {!(isMobile && isOfficeView) && <span style={{ fontSize: 12, color: '#64748b' }}>{visibleMembers.filter(m => m.isActive).length} موظف</span>}
             </div>
             {showUsage && teamUsage && <UsageFilterBar usage={teamUsage} ids={companyMembers.filter(m => m.isActive).map(m => m.id)} value={usageFilter} onChange={setUsageFilter} />}
             {teamUsageFailed && <p className="tu-note">تعذّر جلب حالة الدخول والموقع، تُعاد المحاولة تلقائياً.</p>}
             {(() => {
               const q = memberSearch.trim();
-              const filtered = visibleMembers.filter(m =>
+              const matched = visibleMembers.filter(m =>
                 !q || (m.displayName || '').includes(q) || m.username.includes(q) || m.areas.some(a => a.name.includes(q))
                 || m.companies.some(c => c.name.includes(q)));
+              const filtered = matched.filter(m => m.isActive);
+              const stopped = matched.filter(m => !m.isActive)
+                .sort((a, b) => (a.displayName || a.username).localeCompare(b.displayName || b.username, 'ar'));
 
               // صف موظف واحد — depth = مستوى التداخل في شجرة الشركة (عرض المكتب)
               const renderMember = (member: CompanyMember, idx: number, depth = 0, childCount = 0) => {
@@ -824,6 +830,9 @@ export default function UsersPage() {
                 const roleLabel = (isMarketerMember(member) && MARKETER_ROLE_LABELS[member.role])
                             || (member.isProvinceLeader && member.role === 'team_leader' && `🎯 قائد فريق محافظة${member.provinces?.length ? ' ' + member.provinces.join('، ') : ''}`)
                             || ROLE_LABELS[member.role] || member.role;
+                // «مندوب علمي» هو الأصل عند التيم ليدر ومدير الشركة: لا نكرره في كل سطر
+                const plainRep = showUsage && member.role === 'scientific_rep' && !isMarketerMember(member) && !isLead;
+                const noLeader = canAssignTL(member) && !member.teamLeader && !teamLeaders.some(t => member.managerIds?.includes(t.id));
                 // ملخّص: عدد المناطق + توزيعها على المحافظات
                 const summary = (
                       <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -871,13 +880,7 @@ export default function UsersPage() {
                       </div>
                 );
                 const actions = (
-                      <div style={{ display: 'flex', gap: isMobile ? 6 : 4, flexShrink: 0, flexWrap: isMobile ? 'wrap' : undefined }}>
-                        {canAssignTL(member) && member.teamLeader && (
-                          <span title="التيم ليدر — يغيّره السوبر أدمن" style={{
-                            padding: '3px 8px', fontSize: 11, fontWeight: 700, borderRadius: 6, whiteSpace: 'nowrap',
-                            background: '#f5f3ff', color: '#5b21b6', border: '1px solid #ddd6fe', alignSelf: 'center',
-                          }}>🎯 {member.teamLeader.name}</span>
-                        )}
+                      <div className="um-acts">
                         {canAssignTL(member) && !member.teamLeader && (() => {
                           const current = teamLeaders.find(t => member.managerIds?.includes(t.id));
                           return (
@@ -896,30 +899,21 @@ export default function UsersPage() {
                         })()}
                         {canEditMembers && !(currentUser?.role === 'office_employee'
                           && ['office_manager', 'office_hr', 'office_employee', 'admin', 'super_admin'].includes(member.role)) && (
-                          <>
-                            <button onClick={() => openAccountModal(member)} style={{
-                              padding: isMobile ? '3px 8px' : '1px 6px', fontSize: isMobile ? 11 : 9.5, fontWeight: 700, background: '#f8fafc', color: '#334155',
-                              border: '1px solid #e2e8f0', borderRadius: 5, cursor: 'pointer', whiteSpace: 'nowrap',
-                            }}>👤 تعديل الحساب</button>
-                            <button onClick={() => openAreasModal(member)} style={{
-                              padding: isMobile ? '3px 8px' : '1px 6px', fontSize: isMobile ? 11 : 9.5, fontWeight: 700, background: '#eef2ff', color: '#4f46e5',
-                              border: '1px solid #c7d2fe', borderRadius: 5, cursor: 'pointer', whiteSpace: 'nowrap',
-                            }}>✏️ تعديل المناطق</button>
+                          <div className="um-btns">
+                            <button type="button" title="تعديل الحساب" onClick={() => openAccountModal(member)}>الحساب</button>
+                            <button type="button" title="تعديل المناطق" onClick={() => openAreasModal(member)}>المناطق</button>
                             {!['office_manager', 'office_hr', 'office_employee', 'admin', 'super_admin'].includes(member.role) && (
-                              <button onClick={() => canManageMarketers && isMarketerMember(member)
-                                ? setWorkMember(member) : setScopeUser({ id: member.id, name: member.displayName || member.username })} style={{
-                                padding: isMobile ? '3px 8px' : '1px 6px', fontSize: isMobile ? 11 : 9.5, fontWeight: 700, background: '#fffbeb', color: '#92400e',
-                                border: '1px solid #fde68a', borderRadius: 5, cursor: 'pointer', whiteSpace: 'nowrap',
-                              }}>🏢 الشركات والايتمات</button>
+                              <button type="button" title="تعديل الشركات والايتمات" onClick={() => canManageMarketers && isMarketerMember(member)
+                                ? setWorkMember(member) : setScopeUser({ id: member.id, name: member.displayName || member.username })}>الشركات</button>
                             )}
-                          </>
+                          </div>
                         )}
                       </div>
                 );
                 const regions = (
-                      <div style={{ padding: isMobile ? 0 : '0 16px 12px 16px', paddingInlineStart: isMobile ? 0 : 16 + depth * 28, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                         {groups.map(g => (
-                          <div key={g.key} style={{ display: 'flex', flexDirection: isMobile ? 'column' : undefined, gap: isMobile ? 0 : 10, alignItems: isMobile ? 'stretch' : 'baseline', background: isMobile ? '#fff' : '#f8fafc', borderRadius: 8, padding: '6px 10px' }}>
+                          <div key={g.key} style={{ display: 'flex', flexDirection: isMobile ? 'column' : undefined, gap: isMobile ? 0 : 10, alignItems: isMobile ? 'stretch' : 'baseline', background: '#fff', borderRadius: 8, padding: '4px 10px' }}>
                             <span style={{ fontSize: 12, fontWeight: 800, color: '#334155', minWidth: 120, flexShrink: 0 }}>
                               🗺️ {regionLabel(g)} <span style={{ color: '#94a3b8', fontWeight: 600 }}>({g.areas.length})</span>
                             </span>
@@ -933,7 +927,7 @@ export default function UsersPage() {
 
                 const phoneInfo = <span><small>الهاتف</small>{member.phone ? <a href={`tel:${member.phone}`} dir="ltr">{member.phone}</a> : <i>غير مسجّل</i>}</span>;
                 // مدير الشركة: الهاتف وحالة الموقع (التيم ليدر يراهما ضمن details)
-                const contactInfo = showUsage && <div className="tl-info">{phoneInfo}<GeoDetail u={teamUsage?.get(member.id)} /></div>;
+                const contactInfo = showUsage && <div className="tl-info">{phoneInfo}{canAssignTL(member) && member.teamLeader && <span><small>التيم ليدر</small><b>{member.teamLeader.name}</b></span>}<GeoDetail u={teamUsage?.get(member.id)} /></div>;
                 const details = isTeamLeadView && (
                   <div className="tl-info">
                     {phoneInfo}
@@ -947,16 +941,15 @@ export default function UsersPage() {
                 // الهاتف: سطر واحد لكل موظف، والضغط عليه يفتح المناطق وأزرار التعديل
                 if (isMobile) return (
                   <div key={member.id} style={{ borderTop: idx ? '1px solid #f1f5f9' : 'none', background: expanded ? '#f8fafc' : isLead ? '#f5f6ff' : undefined }}>
-                    <button type="button" className="m-user-row" aria-expanded={expanded} onClick={toggle} style={{ paddingInlineStart: 10 + depth * 14 }}>
+                    <button type="button" className={`m-user-row${showUsage ? ' is-dense' : ''}`} aria-expanded={expanded} onClick={toggle} style={{ paddingInlineStart: 10 + depth * 14 }}>
                       <span className="m-user-ava" style={{ background: isLead ? '#4f46e5' : '#eef2ff', color: isLead ? '#fff' : '#4f46e5' }}>{name[0]?.toUpperCase()}</span>
                       <span className="m-user-txt">
                         <span className="m-user-name" style={{ fontWeight: isLead ? 800 : 600, color: member.isActive ? '#1e293b' : '#94a3b8' }}>{name}</span>
-                        <span className="m-user-sub">
+                        {(!plainRep || noLeader) && <span className="m-user-sub">
                           {String(roleLabel).replace(/^[^\p{L}]+/u, '')}{isLead && ` · ${childCount} تحته`}
                           {isTeamLeadView && primaryCompanies(member).length > 0 && <> · <bdi>{primaryCompanies(member).map(c => c.name).join(' + ')}</bdi></>}
-                          {!member.isActive && <b style={{ color: '#dc2626' }}> · غير نشط</b>}
-                          {canAssignTL(member) && !member.teamLeader && !teamLeaders.some(t => member.managerIds?.includes(t.id)) && <b style={{ color: '#b91c1c' }}> · بلا تيم ليدر</b>}
-                        </span>
+                          {noLeader && <b style={{ color: '#b91c1c' }}> · بلا تيم ليدر</b>}
+                        </span>}
                         {showUsage && <UsageLine u={teamUsage?.get(member.id)} />}
                       </span>
                       <span className="m-user-n">{member.areas.length ? `${member.areas.length} منطقة` : 'بلا مناطق'}</span>
@@ -977,48 +970,39 @@ export default function UsersPage() {
                   </div>
                 );
                 return (
-                  <div key={member.id} style={{
-                    borderTop: idx ? '1px solid #f1f5f9' : 'none',
-                    background: !member.isActive ? '#fef2f2' : isLead ? '#fafaff' : undefined,
-                  }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 16px', paddingInlineStart: 16 + depth * 28, flexWrap: 'wrap' }}>
-                      {depth > 0 && <span style={{ color: '#cbd5e1', fontSize: 14, marginInlineEnd: -6 }}>└</span>}
-                      <div style={{
-                        width: 36, height: 36, borderRadius: '50%', flexShrink: 0,
-                        background: isLead ? '#4f46e5' : '#eef2ff', color: isLead ? '#fff' : '#4f46e5',
-                        display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 900, fontSize: 16,
-                      }}>{name[0]?.toUpperCase()}</div>
-
-                      <div style={{ minWidth: 150, flex: '0 1 220px' }}>
-                        {/* تفاصيل الموظف (الشركات والمناطق) مخفية حتى الضغط على اسمه */}
-                        <button type="button" onClick={toggle} aria-expanded={expanded} title={expanded ? 'إخفاء التفاصيل' : 'عرض الشركات والمناطق'}
-                          style={{ display: 'flex', alignItems: 'center', gap: 6, padding: 0, background: 'none', border: 'none', fontFamily: 'inherit', textAlign: 'start', cursor: 'pointer', fontWeight: isLead ? 900 : 700, fontSize: 14, color: '#1e293b' }}>
+                  <div key={member.id} style={{ borderTop: idx ? '1px solid #f1f5f9' : 'none', background: isLead ? '#fafaff' : undefined }}>
+                    <div className="um-row" style={{ paddingInlineStart: 10 + depth * 22 }}>
+                      <span className={`um-ava${isLead ? ' is-lead' : ''}`} aria-hidden="true">{name[0]?.toUpperCase()}</span>
+                      <div className="um-who">
+                        {/* تفاصيل الموظف مخفية حتى الضغط على اسمه */}
+                        <button type="button" className="um-name" onClick={toggle} aria-expanded={expanded} title={expanded ? 'إخفاء التفاصيل' : 'عرض التفاصيل'}>
                           {name}
-                          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="#94a3b8" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, transform: expanded ? 'rotate(180deg)' : undefined }}><path d="M2 3.5 5 6.5 8 3.5" /></svg>
+                          <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="#94a3b8" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, transform: expanded ? 'rotate(180deg)' : undefined }}><path d="M2 3.5 5 6.5 8 3.5" /></svg>
                         </button>
-                        <div style={{ fontSize: 11, color: '#6366f1', marginTop: 2 }}>
-                          {roleLabel}
-                          {isLead && <span style={{ color: '#64748b', marginRight: 6 }}>· {childCount} تحته</span>}
-                          {isTeamLeadView && primaryCompanies(member).length > 0 && <> · <bdi>{primaryCompanies(member).map(c => c.name).join(' + ')}</bdi></>}
-                          {!member.isActive && <span style={{ color: '#ef4444', marginRight: 6 }}>● غير نشط</span>}
-                        </div>
-                        {showUsage && <UsageLine u={teamUsage?.get(member.id)} />}
+                        {(!plainRep || isTeamLeadView) && (
+                          <span className="um-role">
+                            {!plainRep && String(roleLabel).replace(/^[^\p{L}]+/u, '')}{isLead && ` · ${childCount} تحته`}
+                            {isTeamLeadView && primaryCompanies(member).length > 0 && <bdi>{primaryCompanies(member).map(c => c.name).join(' + ')}</bdi>}
+                          </span>
+                        )}
                       </div>
-
-                      {expanded ? summary : <div style={{ flex: 1 }} />}
+                      {showUsage && <UsageLine u={teamUsage?.get(member.id)} />}
                       {actions}
                     </div>
-
-                    {expanded && !details && contactInfo && <div style={{ padding: '0 16px 10px' }}>{contactInfo}</div>}
-                    {expanded && details && <div style={{ padding: '0 16px 10px' }}>{details}</div>}
-                    {expanded && regions}
+                    {expanded && (
+                      <div className="um-more" style={{ paddingInlineStart: 40 + depth * 22 }}>
+                        {details || contactInfo}
+                        {summary}
+                        {member.areas.length > 0 && regions}
+                      </div>
+                    )}
                   </div>
                 );
               };
 
               const sectionHeader = (icon: string, label: string, count: number) => (
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: isMobile ? '0 4px 5px' : '0 4px 8px' }}>
-                  <span style={{ fontSize: isMobile ? 13 : 14, fontWeight: 900, color: '#1e293b' }}>{icon} {label}</span>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '0 4px 5px' }}>
+                  <span style={{ fontSize: 13, fontWeight: 800, color: '#1e293b' }}>{icon} {label}</span>
                   <span style={{ fontSize: 11, fontWeight: 700, color: '#4f46e5', background: '#eef2ff', padding: '2px 8px', borderRadius: 10 }}>
                     {count}
                   </span>
@@ -1026,6 +1010,8 @@ export default function UsersPage() {
                 </div>
               );
 
+              const activeList = (() => {
+              if (!filtered.length && stopped.length) return null;
               // ── عرض المكتب: الشركة ← التيم ليدر ← المندوبين ──
               if (isOfficeView) {
                 // المسوقون قسم مستقل للمكتب كله، لا تحت أي شركة: شركات المكتب كلها «رئيسية»
@@ -1077,9 +1063,9 @@ export default function UsersPage() {
                   };
                   section.roots.forEach(r => walk(r, 0));
                   return (
-                    <div key={section.key} style={{ marginBottom: isMobile ? 12 : 18 }}>
+                    <div key={section.key} style={{ marginBottom: 12 }}>
                       {sectionHeader(section.icon, section.name, section.members.length)}
-                      <div style={{ background: '#fff', borderRadius: 14, border: '1px solid #e2e8f0', overflow: 'hidden' }}>
+                      <div className="um-box">
                         {rows}
                       </div>
                     </div>
@@ -1087,34 +1073,44 @@ export default function UsersPage() {
                 });
               }
 
-              const byUsage = filtered.filter(m => matchUsage(teamUsage?.get(m.id), usageFilter) && (!usageFilter || m.isActive));
-              // ── عرض التيم ليدر: قائمة واحدة بمندوبيه، وغير النشطين في آخرها ──
+              const byUsage = filtered.filter(m => matchUsage(teamUsage?.get(m.id), usageFilter));
+              // ── عرض التيم ليدر: قائمة واحدة بمندوبيه ──
               if (isTeamLeadView) {
                 if (!byUsage.length) return <div style={{ textAlign: 'center', padding: '30px 20px', color: '#64748b', fontSize: 13 }}>{usageFilter && filtered.length ? 'لا أحد بهذه الحالة' : 'لا توجد نتائج مطابقة للبحث'}</div>;
                 const byName = (a: CompanyMember, b: CompanyMember) => (a.displayName || a.username).localeCompare(b.displayName || b.username, 'ar');
-                return [
-                  { key: 'on', label: 'مندوبي فريقي', list: byUsage.filter(m => m.isActive).sort(byName) },
-                  { key: 'off', label: 'حسابات غير نشطة', list: byUsage.filter(m => !m.isActive).sort(byName) },
-                ].filter(s => s.list.length).map(s => (
-                  <div key={s.key} style={{ marginBottom: isMobile ? 12 : 18 }}>
-                    {sectionHeader('', s.label, s.list.length)}
-                    <div style={{ background: '#fff', borderRadius: 14, border: '1px solid #e2e8f0', overflow: 'hidden' }}>
-                      {s.list.map((member, idx) => renderMember(member, idx))}
-                    </div>
+                return (
+                  <div style={{ marginBottom: 12 }}>
+                    {sectionHeader('', 'مندوبي فريقي', byUsage.length)}
+                    <div className="um-box">{[...byUsage].sort(byName).map((member, idx) => renderMember(member, idx))}</div>
                   </div>
-                ));
+                );
               }
 
               // ── عرض مدير الشركة: حسب منطقة العمل (المندوب بلا تيم ليدر في مكانه مع قائمة «تعيين تيم ليدر») ──
               if (usageFilter && !byUsage.length) return <div style={{ textAlign: 'center', padding: '30px 20px', color: '#64748b', fontSize: 13 }}>لا أحد بهذه الحالة</div>;
               return memberSections(byUsage).map(section => (
-                <div key={section.key} style={{ marginBottom: isMobile ? 12 : 18 }}>
+                <div key={section.key} style={{ marginBottom: 12 }}>
                   {sectionHeader(section.province === NO_AREAS_SECTION ? '⚪' : '🗺️', regionLabel(section), section.members.length)}
-                  <div style={{ background: '#fff', borderRadius: 14, border: '1px solid #e2e8f0', overflow: 'hidden' }}>
+                  <div className="um-box">
                     {section.members.map((member, idx) => renderMember(member, idx))}
                   </div>
                 </div>
               ));
+              })();
+              // الحسابات الموقوفة: خانة مطوية أسفل القائمة، وتنفتح وحدها إن طابقها البحث
+              const showStopped = stoppedOpen || !!q;
+              return <>
+                {activeList}
+                {stopped.length > 0 && (
+                  <div className="um-stopped">
+                    <button type="button" aria-expanded={showStopped} onClick={() => setStoppedOpen(o => !o)}>
+                      الحسابات الموقوفة ({stopped.length})
+                      <svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ transform: showStopped ? 'rotate(180deg)' : undefined }}><path d="M2 3.5 5 6.5 8 3.5" /></svg>
+                    </button>
+                    {showStopped && <div className="um-box">{stopped.map((member, idx) => renderMember(member, idx))}</div>}
+                  </div>
+                )}
+              </>;
             })()}
           </>
         )}
