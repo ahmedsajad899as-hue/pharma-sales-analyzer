@@ -892,12 +892,6 @@ export default function UsersPage() {
                             </select>
                           );
                         })()}
-                        {!isMobile && (member.areas.length > 0 || isTeamLeadView) && (
-                          <button onClick={toggle} style={{
-                            padding: isMobile ? '3px 8px' : '1px 6px', fontSize: isMobile ? 11 : 9.5, fontWeight: 600, background: '#f8fafc', color: '#475569',
-                            border: '1px solid #e2e8f0', borderRadius: 5, cursor: 'pointer', whiteSpace: 'nowrap',
-                          }}>{expanded ? '▴ إخفاء' : '▾ عرض'}</button>
-                        )}
                         {canEditMembers && !(currentUser?.role === 'office_employee'
                           && ['office_manager', 'office_hr', 'office_employee', 'admin', 'super_admin'].includes(member.role)) && (
                           <>
@@ -990,7 +984,12 @@ export default function UsersPage() {
                       }}>{name[0]?.toUpperCase()}</div>
 
                       <div style={{ minWidth: 150, flex: '0 1 220px' }}>
-                        <div style={{ fontWeight: isLead ? 900 : 700, fontSize: 14, color: '#1e293b' }}>{name}</div>
+                        {/* تفاصيل الموظف (الشركات والمناطق) مخفية حتى الضغط على اسمه */}
+                        <button type="button" onClick={toggle} aria-expanded={expanded} title={expanded ? 'إخفاء التفاصيل' : 'عرض الشركات والمناطق'}
+                          style={{ display: 'flex', alignItems: 'center', gap: 6, padding: 0, background: 'none', border: 'none', fontFamily: 'inherit', textAlign: 'start', cursor: 'pointer', fontWeight: isLead ? 900 : 700, fontSize: 14, color: '#1e293b' }}>
+                          {name}
+                          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="#94a3b8" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, transform: expanded ? 'rotate(180deg)' : undefined }}><path d="M2 3.5 5 6.5 8 3.5" /></svg>
+                        </button>
                         <div style={{ fontSize: 11, color: '#6366f1', marginTop: 2 }}>
                           {roleLabel}
                           {isLead && <span style={{ color: '#64748b', marginRight: 6 }}>· {childCount} تحته</span>}
@@ -1000,7 +999,7 @@ export default function UsersPage() {
                         {isTeamLeadView && <UsageLine u={teamUsage?.get(member.id)} />}
                       </div>
 
-                      {summary}
+                      {expanded ? summary : <div style={{ flex: 1 }} />}
                       {actions}
                     </div>
 
