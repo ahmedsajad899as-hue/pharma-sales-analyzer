@@ -370,7 +370,7 @@ export async function directory(req, res, next) {
     // ── التارگت (كمية لكل ايتم/شهر لحساب المندوب العلمي المرتبط) ──────────────
     const monthPairs = [];
     {
-      const parts = month.split('..').map(s => /^(\d{4})-(\d{1,2})$/.exec(s.trim())).filter(Boolean);
+      const parts = month.split('..').map(s => /^(\d{4})-(\d{1,2})(?:@\d+)?$/.exec(s.trim())).filter(Boolean);
       if (parts.length) {
         let y = +parts[0][1], m = +parts[0][2];
         const ly = +(parts[1] ?? parts[0])[1], lm = +(parts[1] ?? parts[0])[2];

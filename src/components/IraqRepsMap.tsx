@@ -164,6 +164,7 @@ function cacheGet(k: string): CacheEntry | undefined {
 /** stale = نسخة قديمة من السيرفر: تُحفظ لتُعرض في الفتحة القادمة، ولا تُعامل كحديثة. */
 function cacheSet(k: string, v: any, sig = '', at = 0, stale = false) {
   const e: CacheEntry = { v, t: stale ? 0 : Date.now(), sig, at: at || undefined }; MEM.set(k, e);
+  if (k.includes('@')) return; // «لغاية يوم»: ذاكرة الجلسة فقط، كي لا تطرد الأشهر المحفوظة
   try {
     const s = JSON.stringify(e);
     try { localStorage.setItem(LS_PREFIX + k, s); }
@@ -390,7 +391,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
   const showMonth = !ready && monthKey === 'all' ? (() => { try { return localStorage.getItem(lastMonthKey) || monthKey; } catch { return monthKey; } })() : monthKey;
   useEffect(() => {
     if (!ready || !fileKey || monthKey === 'custom') return;
-    try { localStorage.setItem(lastMonthKey, monthKey); } catch { /* ignore */ }
+    try { localStorage.setItem(lastMonthKey, monthKey.split('@')[0]); } catch { /* ignore */ }
   }, [ready, fileKey, monthKey, lastMonthKey]);
   // الطلبات الجارية لكل جزء — ولو فوق بيانات معروضة: شريط التحميل يتبعها (طلب 2026-12-27)
   type Part = 'sales' | 'reps' | 'teams' | 'repSales';
@@ -1156,7 +1157,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
         XLSX.utils.book_append_sheet(wb, sheet(s4, [22, 18, 18], { nums: [1, 2] }), 'بلا محافظة');
       }
 
-      const period = monthKey === 'custom' ? `${fromDate}_${toDate}` : monthKey;
+      const period = monthKey === 'custom' ? `${fromDate}_${toDate}` : monthKey.replace('@', ' لغاية يوم ');
       XLSX.writeFile(wb, `${marketers ? 'مسوقو' : 'مندوبو'} المحافظات - ${period || 'الكل'}.xlsx`);
     } catch (e: any) {
       setErr(e?.message || 'تعذّر تصدير الإكسل');

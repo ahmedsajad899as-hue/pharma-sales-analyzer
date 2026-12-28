@@ -35,12 +35,18 @@ export const MONTH_UNDATED = 'none';
 export const MONTH_CUSTOM = 'custom';
 
 const pad = (n: number) => String(n).padStart(2, '0');
+/** «الشهر لغاية يوم»: '2026-12@15' = من 1-12 إلى 15-12 — تفهمه buildMonthFilter في السيرفر. */
+export const monthUpTo = (ym: string, day: number) => `${ym}@${pad(day)}`;
+export const baseMonth = (m: string) => m.split('@')[0];
+export const upToDay = (m: string) => Number(m.split('@')[1]) || null;
+
 /** '2026-10' → { from: '2026-10-01', to: '2026-10-31' } (تواريخ محلية، بلا انزياح UTC). */
 export function monthDateRange(ym: string): { from: string; to: string } | null {
-  const m = /^(\d{4})-(\d{2})$/.exec(ym);
+  const m = /^(\d{4})-(\d{2})(?:@(\d{2}))?$/.exec(ym);
   if (!m) return null;
   const y = Number(m[1]), mo = Number(m[2]);
-  const last = new Date(y, mo, 0).getDate();
+  const monthEnd = new Date(y, mo, 0).getDate();
+  const last = m[3] ? Math.min(Number(m[3]), monthEnd) : monthEnd;
   return { from: `${y}-${pad(mo)}-01`, to: `${y}-${pad(mo)}-${pad(last)}` };
 }
 
@@ -138,7 +144,8 @@ interface Props {
   hideWhenEmpty?: boolean;
 }
 
-export default function MonthChips({ months, undatedCount, value, onChange, loading, hideWhenEmpty = true }: Props) {
+export default function MonthChips({ months, undatedCount, value: picked, onChange, loading, hideWhenEmpty = true }: Props) {
+  const value = baseMonth(picked);
   if (hideWhenEmpty && months.length === 0 && undatedCount === 0) return null;
 
   // الملف التراكمي يكبر شهراً بعد شهر: نُظهر آخر 4 أشهر كشرائح، والأقدم في قائمة

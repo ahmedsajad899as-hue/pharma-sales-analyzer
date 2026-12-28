@@ -33,6 +33,7 @@ export const UNDATED_ONLY = { saleDate: { lt: UNDATED_CUTOFF } };
  *   'none'                 → الصفوف بلا تاريخ وحدها
  *   '2026-09'              → الشهر الميلادي كاملاً (بتوقيت UTC)
  *   '2026-09..2026-11'     → مدى أشهر متصل
+ *   '2026-09@15'           → من أول الشهر لغاية يوم 15 (مربعات الأيام في التقارير)
  *
  * نهاية الشهر تُحسب كبداية الشهر التالي مع `lt` بدل `lte` على آخر يوم: الصفوف
  * المخزَّنة بتوقيت محلي (UTC+3) تقع بعد منتصف ليل اليوم الأخير بـ UTC، وكانت
@@ -45,6 +46,14 @@ export function buildMonthFilter(month) {
   const m = String(month ?? '').trim();
   if (!m || m === 'all') return {};
   if (m === 'none') return { ...UNDATED_ONLY };
+
+  const upTo = /^(\d{4}-\d{1,2})@(\d{1,2})$/.exec(m);
+  if (upTo) {
+    const mo = parseMonth(upTo[1]);
+    if (!mo) return {};
+    const nextDay = new Date(mo.start.getTime() + Math.max(1, Number(upTo[2])) * 86400000);
+    return { saleDate: { gte: mo.start, lt: nextDay < mo.nextStart ? nextDay : mo.nextStart } };
+  }
 
   const parts = m.split('..').map(s => s.trim()).filter(Boolean);
   const first = parseMonth(parts[0]);

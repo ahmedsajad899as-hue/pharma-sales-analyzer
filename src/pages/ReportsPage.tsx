@@ -1963,6 +1963,7 @@ export default function ReportsPage({ activeFileIds: activeFileIdsProp, onNaviga
   const prefetchIds = mode === 'commercial' ? commReps.map(r => r.id).join(',') : sciRepsOrdered.map(r => r.id).join(',');
   useEffect(() => {
     if ((mode !== 'scientific' && mode !== 'commercial') || !hasRepReport || !monthsReady) return;
+    if (selMonth.includes('@')) return; // «لغاية يوم»: لا نحسب كل المندوبين مع كل ضغطة على يوم
     const sci = mode === 'scientific';
     const ids = (sci ? sciRepsOrdered : commReps).map(r => String(r.id));
     // الأقرب للمندوب الحالي أولاً (التنقّل بالأسهم ↑↓ يطلبه تالياً).
@@ -2440,7 +2441,7 @@ export default function ReportsPage({ activeFileIds: activeFileIdsProp, onNaviga
   // Load targets for a rep + derive period from fromDate or current month
   // شهر التارگت = شريحة الشهر المختارة، وإلا بداية الفترة، وإلا الشهر الحالي.
   const targetPeriod = () => {
-    const m = /^(\d{4})-(\d{2})$/.exec(selMonth || '');
+    const m = /^(\d{4})-(\d{2})(?:@\d+)?$/.exec(selMonth || '');
     if (m) return { year: Number(m[1]), month: Number(m[2]) };
     const refDate = fromDate ? new Date(fromDate) : new Date();
     return { year: refDate.getFullYear(), month: refDate.getMonth() + 1 };
@@ -4914,7 +4915,7 @@ export default function ReportsPage({ activeFileIds: activeFileIdsProp, onNaviga
 
         </div>
         {/* آخر يوم مبيع مرفوع ضمن الفترة المختارة */}
-        <SalesCoverageStrip fileIds={monthFileIds} token={token} month={selMonth} fromDate={fromDate} toDate={toDate} ready={monthsReady} />
+        <SalesCoverageStrip fileIds={monthFileIds} token={token} month={selMonth} fromDate={fromDate} toDate={toDate} ready={monthsReady} onPick={monthsState.setMonth} />
         {mode === 'scientific' && sciReport && sciRefreshNote}
         {/* شركات/أقسام ثم مندوبوها — بعرض البطاقة كاملاً: لكل تيم ليدر سطران فقط لمندوبيه */}
         {mode === 'scientific' && (() => {
@@ -5028,7 +5029,7 @@ export default function ReportsPage({ activeFileIds: activeFileIdsProp, onNaviga
                 <button key={c} type="button" onClick={() => setFileCurrencyMode(c)} style={{ padding: '5px 14px', border: 'none', cursor: 'pointer', fontSize: 12, fontWeight: 700, background: fileCurrencyMode === c ? '#0f172a' : 'transparent', color: fileCurrencyMode === c ? '#fff' : '#475569' }}>{c === 'IQD' ? 'د.ع' : '$'}</button>
               ))}
             </div>
-            <SalesCoverageStrip fileIds={activeFileIds} token={token} month={selMonth} fromDate={fromDate} toDate={toDate} ready={monthsReady} />
+            <SalesCoverageStrip fileIds={activeFileIds} token={token} month={selMonth} fromDate={fromDate} toDate={toDate} ready={monthsReady} onPick={monthsState.setMonth} />
           </div>
           {provCondMsg && (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '10px 0 0', padding: '8px 12px', borderRadius: 10, background: '#ecfdf5', border: '1px solid #a7f3d0', color: '#065f46', fontSize: 13, fontWeight: 600 }}>
@@ -5060,7 +5061,7 @@ export default function ReportsPage({ activeFileIds: activeFileIdsProp, onNaviga
               currencyLabel={fileCurrencyMode === 'USD' ? '$' : 'د.ع'} onClose={() => setShowAllProvLiq(false)}
               marketerRepIds={provLiquidation ? undefined : provReps.map(r => Number(r.id)).filter(n => Number.isInteger(n) && n > 0)}
               scopedProvinces={isMarketersManager ? marketersScope?.provinces : undefined}
-              periodLabel={selMonth === 'all' ? 'الكل' : selMonth === 'none' ? 'بلا تاريخ' : selMonth === 'custom' ? `${fromDate} إلى ${toDate}` : selMonth} />
+              periodLabel={selMonth === 'all' ? 'الكل' : selMonth === 'none' ? 'بلا تاريخ' : selMonth === 'custom' ? `${fromDate} إلى ${toDate}` : selMonth.replace('@', ' لغاية يوم ')} />
           )}
           {showProvCondition && token && (
             <WarehouseGapImportModal token={token} provinceMode

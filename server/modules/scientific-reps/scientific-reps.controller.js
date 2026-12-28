@@ -25,7 +25,7 @@ function applyMonth(query, month) {
 
 /** شهر التارگت: شريحة الشهر (2026-09) ← وإلا بداية المدى ← وإلا الشهر الحالي. */
 function targetPeriodOf(q) {
-  const m = /^(\d{4})-(\d{1,2})$/.exec(String(q.month || ''));
+  const m = /^(\d{4})-(\d{1,2})(?:@\d+)?$/.exec(String(q.month || ''));
   if (m) return { year: +m[1], month: +m[2] };
   const d = q.startDate ? new Date(q.startDate) : new Date();
   const ok = !Number.isNaN(d.getTime()) ? d : new Date();
