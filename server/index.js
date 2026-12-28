@@ -22,6 +22,7 @@ import { backfillProductManagerFileShares } from './lib/backfillProductManagerFi
 import { backfillConditionFileShares } from './lib/officeFileShares.js';
 import { backfillCustomerInfoNorm } from './lib/backfillCustomerInfoNorm.js';
 import { backfillMercatoManualRows } from './lib/backfillMercatoManualRows.js';
+import { repairSurveyAreaProvince } from './lib/repairSurveyAreaProvince.js';
 import { backfillVisitImportDuplicates } from './lib/visitImportDedup.js';
 import { updateConditionRow, deleteConditionRow, canEditConditionFile } from './modules/sales/sales.service.js';
 import { loadConditionSheets, attachMarketerReportRows, scopeSheetsToRoster, buildCompanySheet, buildConditionWorkbook, migrateRowsToConditionFiles, transitSourceFiles, filterSheetsByProvince, renameConditionFiles, attachConditionTeams, filterConditionByTeam } from './lib/conditionFile.js';
@@ -719,6 +720,9 @@ app.get('/api/sa/areas', requireSuperAdmin, async (req, res) => {
       where: { OR: [{ parentId: { not: null } }, { children: { some: {} } }] }, select: { id: true },
     });
     for (const { id } of tree) seenIds.add(id);
+    // وكل منطقة معتمدة لها محافظة: المضافة حديثاً من صفحة المناطق لا سيرفي لها ولا تعيين بعد
+    const approved = await prisma.area.findMany({ where: { needsReview: false, provinceId: { not: null } }, select: { id: true } });
+    for (const { id } of approved) seenIds.add(id);
   }
   // If survey has no area data, fall back to all areas in the Area table (deduplicated by name)
   if (result.length === 0) {
@@ -5620,6 +5624,9 @@ if (process.env.VERCEL) {
       .then(() => migrateRowsToConditionFiles())
       .then(n => { if (n) console.log(`✓ نُقل ${n} صف طلبيات بوت/كوديشن إلى ملف الكوديشن`); })
       .catch(e => console.error('[migrateRowsToConditionFiles]', e.message));
+    // سجلات سيرفي حوّلتها قاعدة تسمية قديمة إلى منطقة بمحافظة أخرى — عدّ فقط، بلا تغيير
+    repairSurveyAreaProvince({ dryRun: true })
+      .catch(e => console.error('[survey-area-province]', e.message));
     // زيارات مكرّرة بين ملفات استيراد مفعّلة رُفعت قبل ميزة منع التكرار — idempotent
     backfillVisitImportDuplicates()
       .then(n => { if (n) console.log(`✓ ${n} زيارة مكرّرة بين ملفات الاستيراد لن تُحسب مرتين`); })

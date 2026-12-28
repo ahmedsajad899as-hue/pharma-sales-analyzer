@@ -17,7 +17,7 @@ import { provinceAreaIdsByUser, provinceIdsByMember } from '../../lib/provinceSc
 import { resolveAreaByName, requireKnownArea, unknownAreaError, buildKnownAreaLookup } from '../../lib/areaResolver.js';
 import { addSubAreas, detachSubAreas, areaLinksFor } from '../../lib/areaHierarchy.js';
 import { linkArea, ownAreaRow, renameArea } from '../../lib/areaUnify.js';
-import { normAreaText, surveyAreaRenameMap, surveyAreaNames, rewriteSurveyNames, surveyLabelOf } from '../../lib/surveyAreaSync.js';
+import { normAreaText, renamedSurveyArea, surveyAreaNames, rewriteSurveyNames, surveyLabelOf } from '../../lib/surveyAreaSync.js';
 import { AREA_HIERARCHY_SEEDS } from '../../lib/data/areaHierarchySeeds.js';
 import { normalizeAreaName } from '../../lib/itemResolver.js';
 import { areaLevel } from '../../lib/areaLevels.js';
@@ -120,7 +120,7 @@ async function surveySpecialty(value, current = null) {
 /** اسم المنطقة المُدخَل بعد التحقق + تطبيق قواعد التصحيح المعتمدة. */
 async function surveyAreaName(value) {
   const s = normAreaText(requireText(value, 'المنطقة مطلوبة'));
-  const name = (await surveyAreaRenameMap()).get(s) ?? s;
+  const name = (await renamedSurveyArea(s)) ?? s;
   // كتالوج المناطق واحد: صيغة أخرى لاسم موجود تأخذ كتابته، والاسم غير الموجود يُرفض
   // (المناطق تُنشأ من السوبر أدمن فقط، 2026-12-25).
   const known = await requireKnownArea(name);

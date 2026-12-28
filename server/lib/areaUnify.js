@@ -13,7 +13,7 @@ import { buildKnownAreaLookup, invalidateAreaSnapshot } from './areaResolver.js'
 import { addSubAreas, idsWithChildren } from './areaHierarchy.js';
 import { mergeAreaInto } from './mergeAreas.js';
 import { syncUserAreaDerivedLinks, userIdsAssignedToProvinces, userIdsAssignedToSubProvinces } from './areaScope.js';
-import { surveyNamesOf, surveyAreaNames, pointSurveyNamesTo, isOwnAreaName, normAreaText } from './surveyAreaSync.js';
+import { surveyNamesOf, surveyAreaNames, pointSurveyNamesTo, isOwnAreaName, normAreaText, dropSurveyRulesFor } from './surveyAreaSync.js';
 
 function fail(message, status = 400) {
   const err = new Error(message);
@@ -131,6 +131,7 @@ export async function linkArea({ name: rawName, sameAsId = null, parentId = null
       await prisma.area.update({ where: { id: own.id }, data: { parentId: null, provinceId: parent.provinceId, subProvinceId: parent.subProvinceId, provinceConflict: null } });
       await syncProvinceUsers([own.provinceId], [own.subProvinceId]);
     }
+    if (!own) await dropSurveyRulesFor(name);
     const stats = await addSubAreas(own ? { parentId, childIds: [own.id] } : { parentId, names: [name] });
     return { areaId: own?.id ?? (await ownAreaRow(name))?.id ?? null, name: own?.name ?? name, parent: parent.name, updated: 0, ...stats };
   }
@@ -150,6 +151,7 @@ export async function linkArea({ name: rawName, sameAsId = null, parentId = null
     if (own.parentId) await prisma.area.update({ where: { id: own.id }, data: { parentId: null } });
   } else {
     await prisma.areaAlias.deleteMany({ where: { fromKey: key } });
+    await dropSurveyRulesFor(name);
     areaId = (await prisma.area.create({ data: { name, userId: null, ...place } })).id;
   }
   invalidateAreaSnapshot();

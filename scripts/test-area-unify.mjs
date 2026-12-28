@@ -105,6 +105,36 @@ await mergeAreaInto(prisma, x.id, dup2.id);
 assert.equal(await count('المركز'), 0);
 assert.equal((await resolveAreaByName('وسط المدينة')).area.id, dup2.id);
 
+// 9) قاعدة تسمية قديمة لا تخطف منطقة جديدة بالاسم نفسه في محافظة أخرى (القادسية، 12-28)
+{
+  const { repairSurveyAreaProvince } = await import('../server/lib/repairSurveyAreaProvince.js');
+  const { invalidateSurveyRenameCache } = await import('../server/lib/surveyAreaSync.js');
+  const qad = await prov('القادسية');
+  await area('الحلة - شارع العيادات', { provinceId: babil.id });
+  const rule = { fromName: 'شارع العيادات', toName: 'الحلة - شارع العيادات' };
+  await prisma.repSurveyAreaRename.create({ data: rule });
+  invalidateSurveyRenameCache();
+  const add = n => S.createPharmacyEntry(emp2, { name: n, areaName: 'شارع العيادات', ...coords });
+  const emp2 = await user('qrep', 'scientific_rep');
+  const { areaId } = await linkArea({ name: 'شارع العيادات', provinceId: qad.id });
+  assert.equal(await prisma.repSurveyAreaRename.count({ where: { fromName: rule.fromName } }), 0); // الإنشاء يُسقط القاعدة
+  await prisma.repSurveyAreaRename.create({ data: rule }); // حالة الإنتاج: القاعدة بقيت بعد الإنشاء
+  invalidateSurveyRenameCache();
+  await prisma.userAreaAssignment.create({ data: { userId: emp2.id, areaId } });
+  await add('صيدلية القادسية');
+  assert.equal(await count('شارع العيادات'), 1);
+  // التصحيح: سجل مندوب القادسية فقط، وسجل غيره يبقى
+  const office = await prisma.scientificOffice.create({ data: { name: `مكتب ${Date.now()}` } });
+  await prisma.provinceTeam.create({ data: { officeId: office.id, provinceId: qad.id, leaderUserId: emp2.id } });
+  const wrong = await prisma.repFieldSurveyEntry.create({ data: { userId: emp2.id, kind: 'doctor', name: 'د', areaName: rule.toName, latitude: 1, longitude: 1 } });
+  await entry(rule.toName);
+  assert.equal(await repairSurveyAreaProvince({ dryRun: true }), 1);
+  assert.equal(await count(rule.toName), 2);
+  assert.equal(await repairSurveyAreaProvince({ dryRun: false }), 1);
+  assert.equal((await prisma.repFieldSurveyEntry.findUnique({ where: { id: wrong.id } })).areaName, 'شارع العيادات');
+  assert.equal(await count(rule.toName), 1);
+}
+
 // مصدر المنطقة يذكر سيرفي المندوب
 const o = (await getAreaOrigins([musayyab.id])).get(musayyab.id);
 assert.deepEqual([o[0].kind, o[0].count, o[0].reps[0].name], ['field_survey', 5, 'rep']);

@@ -27,6 +27,34 @@ export async function surveyAreaRenameMap() {
 
 export function invalidateSurveyRenameCache() { renameCache = null; }
 
+/** الاسم بعد قاعدة التصحيح، أو null إن لم تنطبق قاعدة. */
+export async function renamedSurveyArea(name) {
+  const to = (await surveyAreaRenameMap()).get(name);
+  if (!to) return null;
+  // القاعدة لاسم لم يعد موجوداً. إن أُنشئت لاحقاً منطقة بهذا الاسم («شارع الاطباء»
+  // القادسية، والقاعدة القديمة تشير إلى «الحلة - شارع الاطباء») فالاسم لها هي.
+  const lookup = await buildKnownAreaLookup();
+  const own = lookup(name), target = lookup(to);
+  if (own && target && own.id !== target.id && !own.needsReview && normalizeAreaName(own.name) === normalizeAreaName(name)) {
+    if (own.provinceId != null && target.provinceId != null && own.provinceId !== target.provinceId) return null;
+    const [area, rule] = await Promise.all([
+      prisma.area.findUnique({ where: { id: own.id }, select: { createdAt: true } }),
+      prisma.repSurveyAreaRename.findUnique({ where: { fromName: name }, select: { createdAt: true } }),
+    ]);
+    if (area && rule && area.createdAt > rule.createdAt) return null;
+  }
+  return to;
+}
+
+/** منطقة جديدة بهذا الاسم: قواعد التصحيح القديمة عنه لم تعد تخصّه. */
+export async function dropSurveyRulesFor(name) {
+  const key = normalizeAreaName(name);
+  const rules = await prisma.repSurveyAreaRename.findMany({ select: { id: true, fromName: true } });
+  const ids = rules.filter(r => normalizeAreaName(r.fromName) === key).map(r => r.id);
+  if (ids.length) await prisma.repSurveyAreaRename.deleteMany({ where: { id: { in: ids } } });
+  renameCache = null;
+}
+
 export async function surveyAreaNames() {
   const rows = await prisma.repFieldSurveyEntry.findMany({ distinct: ['areaName'], select: { areaName: true } });
   return rows.map(r => r.areaName);
