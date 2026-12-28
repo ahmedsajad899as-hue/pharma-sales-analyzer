@@ -9,7 +9,7 @@ import { AppError } from '../../middleware/errorHandler.js';
 import { areaLinksFor } from '../../lib/areaHierarchy.js';
 import { callAI, friendlyAiError } from '../../lib/geminiAi.js';
 import { AI_MODELS } from '../../lib/aiModelSettings.js';
-import { canRenameAreas, latestFor, mergeEntries, viewerOwnerIds } from './rep-field-survey.service.js';
+import { canMergeEntries, latestFor, mergeEntries, viewerOwnerIds } from './rep-field-survey.service.js';
 import { fieldAt, metersBetweenRows, noteParts } from './survey-latest.js';
 import { buildJudgePrompt, buildNotesPrompt, readNotes, readVerdicts } from './survey-smart-ai.js';
 
@@ -17,7 +17,7 @@ const PLAN_MAX = 300, AI_MAX = 20, APPLY_MAX = 15, GROUP_MAX = 50;
 const RUN_RE = /^[a-z0-9-]{8,40}$/i;
 
 async function scopeOf(user) {
-  if (!canRenameAreas(user)) throw new AppError('إلغاء التكرار لموظف المكتب والمدراء', 403, 'FORBIDDEN');
+  if (!canMergeEntries(user)) throw new AppError('إلغاء التكرار لموظف المكتب والمدراء والتيم ليدر', 403, 'FORBIDDEN');
   return user.role === 'admin' ? null : (await viewerOwnerIds(user)).ids.add(user.id);
 }
 function readGroups(body, max) {

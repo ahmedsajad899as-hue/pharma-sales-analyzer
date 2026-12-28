@@ -4,12 +4,12 @@
  */
 import prisma from '../../lib/prisma.js';
 import { AppError } from '../../middleware/errorHandler.js';
-import { canRenameAreas, viewerOwnerIds } from './rep-field-survey.service.js';
+import { canMergeEntries, viewerOwnerIds } from './rep-field-survey.service.js';
 
 const PAIRS_MAX = 500;
 
 function assertAllowed(user) {
-  if (!canRenameAreas(user)) throw new AppError('الأسماء المتشابهة لموظف المكتب والمدراء', 403, 'FORBIDDEN');
+  if (!canMergeEntries(user)) throw new AppError('الأسماء المتشابهة لموظف المكتب والمدراء والتيم ليدر', 403, 'FORBIDDEN');
 }
 /** من السجلات المطلوبة: ما هو موجود وضمن نطاق المستخدم. @returns {Map<id, kind>} */
 async function visibleEntries(user, ids) {

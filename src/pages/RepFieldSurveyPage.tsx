@@ -473,6 +473,7 @@ function describeSave(kind: Kind, data: any): string[] {
   }
   const lines: string[] = [data.nearbyCount ? `مع ${data.nearbyCount} طبيب قريب.` : 'بدون أطباء قريبين.'];
   if (data.nearby?.linkedOwn) lines.push(`ربط ${data.nearby.linkedOwn} من أطبائك المسجَّلين سابقاً بهذه الصيدلية.`);
+  if (data.nearby?.linkedPeer) lines.push(`${data.nearby.linkedPeer} طبيب سجّله زملاؤك سابقاً: رُبط بهذه الصيدلية بدل تكراره.`);
   return lines;
 }
 
@@ -1013,7 +1014,7 @@ export default function RepFieldSurveyPage() {
   }, [shown, kindFilter, search, groupUserIds, areaFilterKeys, listSort]);
 
   // ── تعديل الاسم من مكانه + تحديد عدة أسماء لدمجها (الإدارة) ──
-  const canMerge = canRenameArea && !isRep;
+  const canMerge = (canRenameArea || user?.role === 'team_leader') && !isRep; // التيم ليدر: سجلاته وسجلات فريقه (canMergeEntries)
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [mergeIds, setMergeIds] = useState<number[]>([]); // ما تعرضه نافذة الدمج، بترتيبه
   const [toast, setToast] = useState<DupToast | null>(null);
@@ -1242,6 +1243,11 @@ export default function RepFieldSurveyPage() {
     }).catch(() => { /* يُفحص الاسم مرة أخرى عند الحفظ */ });
     return () => ctl.abort();
   }, [nameDone, settledQ, kind, form.areaName, known.length > 0, H, refreshQuietly]); // eslint-disable-line react-hooks/exhaustive-deps
+  // الأطباء المكتوبون مع الصيدلية: المسجَّل منهم يُربط بها عند الحفظ (attachNearbyDoctors) ولا يُكرَّر
+  const nearbyKnown = useMemo(() => nearby.map(d => {
+    const name = normName(d.name), hit = canRecord && name.length > 1 ? findKnown(entries, { kind: 'doctor', name: d.name, areaName: form.areaName, userId: user?.id, links: areaLinks }) : [];
+    return hit.find(x => x.e.userId === user?.id) ?? (form.areaName.trim() && name.includes(' ') ? hit.find(x => !x.e.closedReason) : undefined);
+  }), [nearby, entries, form.areaName, areaLinks, canRecord, user?.id]);
   const suggestList = [...known.map(x => x.e), ...suggestions.filter(s => !known.some(x => x.e.id === s.id) && !notSame.includes(s.id))].slice(0, Math.max(SUGGEST_MAX, known.length));
   const knownMine = known.some(x => x.mine);
   const showSuggest = suggestList.length > 0 && !confirming && dismissedQ !== typedQ;
@@ -1377,6 +1383,7 @@ export default function RepFieldSurveyPage() {
       if (changed.length) lines.push(`تم تحديث: ${changed.join('، ')} — يظهر التعديل في «التأكيدات» لمراجعته من المكتب.`);
       if (j.data?.pharmaciesCreated) lines.push(`أُضيفت ${j.data.pharmaciesCreated} صيدلية جديدة وربطت بالطبيب.`);
       if (j.data?.nearby?.created) lines.push(`أُضيف ${j.data.nearby.created} طبيب قريب.`);
+      if (j.data?.nearby?.linkedPeer) lines.push(`رُبط ${j.data.nearby.linkedPeer} طبيب سجّله زملاؤك سابقاً بدل تكراره.`);
       rememberArea(form.areaName);
       setNotice({ kind: confirming.kind, name: String(confirmEdits.name ?? confirming.name), lines, confirmed: true });
       markLocal(confirming.id, { doneToday: true, closedReason: null, hidden: false });
@@ -2069,7 +2076,8 @@ export default function RepFieldSurveyPage() {
                 <button className="btn btn--secondary btn--sm" onClick={() => setNearby([...nearby, { name: '', specialty: '', className: '' }])}>+ إضافة طبيب</button>
               </div>
               {nearby.map((d, i) => (
-                <div className="rfs-nearby-row" key={i}>
+                <Fragment key={i}>
+                <div className="rfs-nearby-row">
                   <input className="form-input" list="rfs-doctor-names" placeholder="اسم الطبيب" value={d.name}
                     onChange={e => setNearby(nearby.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} />
                   {specialtySelect(d.specialty, v => setNearby(nearby.map((x, j) => j === i ? { ...x, specialty: v } : x)), { placeholder: 'الاختصاص' })}
@@ -2080,6 +2088,8 @@ export default function RepFieldSurveyPage() {
                   </select>
                   <button className="btn btn--secondary btn--sm" title="حذف" onClick={() => setNearby(nearby.filter((_, j) => j !== i))}>✕</button>
                 </div>
+                {nearbyKnown[i] && <div className="rfs-nearby-known" role="status">⚠ {nearbyKnown[i]!.e.userId === user?.id ? 'أنت سجّلته' : `سجّله ${nearbyKnown[i]!.e.repName ?? 'زميلك'}`} سابقاً ({nearbyKnown[i]!.e.areaName}). يُربط بهذه الصيدلية ولا يُكرَّر.</div>}
+                </Fragment>
               ))}
               <button type="button" className="rfs-add-more" onClick={() => setNearby([...nearby, { name: '', specialty: '', className: '' }])}>
                 + إضافة طبيب آخر قريب من الصيدلية

@@ -845,9 +845,41 @@ export async function createPharmacyEntry(user, body) {
 }
 
 /**
+ * الطبيب المكتوب مع صيدلية وهو مسجَّل لدى زميل في المنطقة نفسها (نطاق المشاركة نفسه).
+ * كلمة واحدة («احمد») لا تحدد طبيباً. وإن كان مكرراً لدى الزملاء فالأقرب موقعاً ثم الأقدم.
+ * @returns {Promise<(name: string) => object | null>}
+ */
+async function peerDoctorFinder(ownerId, wanted, areaName, coords) {
+  const none = () => null;
+  const keys = new Set(wanted.filter(d => cleanDoctorName(d.name).split(/\s+/).length > 1).map(d => surveyNameKey(d.name)));
+  if (!keys.size) return none;
+  try {
+    const owner = await prisma.user.findUnique({ where: { id: ownerId }, select: { id: true, role: true } });
+    const scope = await resolveRepSharedScope(owner);
+    const areaId = scope.peerIds.size ? await resolveAreaId(areaName) : null;
+    if (areaId == null) return none;
+    const names = await prisma.repFieldSurveyEntry.findMany({
+      where: { kind: 'doctor', closedReason: null, OR: [{ userId: { in: [...scope.peerIds] } }, { confirmedByIds: { has: ownerId } }] },
+      select: { id: true, name: true, areaName: true },
+    });
+    const same = names.filter(p => keys.has(surveyNameKey(p.name)));
+    const areaIds = await canonicalAreaIdMap(same.map(p => p.areaName));
+    const ids = same.filter(p => areaIds.get(String(p.areaName ?? '').trim()) === areaId).map(p => p.id);
+    if (!ids.length) return none;
+    const far = p => distanceMeters(coords.latitude, coords.longitude, p.latitude, p.longitude) ?? Infinity;
+    const rows = (await prisma.repFieldSurveyEntry.findMany({ where: { id: { in: ids } } })).sort((a, b) => far(a) - far(b) || a.id - b.id);
+    return name => rows.find(p => surveyNameKey(p.name) === surveyNameKey(name)) ?? null;
+  } catch (err) {
+    console.error('[rep-field-survey] find peer doctors failed', err?.message);
+    return none;
+  }
+}
+
+/**
  * يربط/ينشئ أطباء قرب صيدلية تحت حساب ownerId (عند تسجيل صيدلية جديدة أو
  * تعديل صيدلية قائمة). طبيب مسجَّل لدى المالك بنفس الاسم تُضاف إليه الصيدلية
- * (بلا تغيير موقعه) بدل التكرار؛ الطبيب الجديد يرث منطقة الصيدلية وموقعها.
+ * (بلا تغيير موقعه) بدل التكرار، وكذلك المسجَّل لدى زميل في منطقة الصيدلية نفسها
+ * (طلب المستخدم 2026-12-28)؛ الطبيب الجديد يرث منطقة الصيدلية وموقعها.
  */
 async function attachNearbyDoctors(ownerId, pharmacyName, areaName, coords, doctorsInput) {
   const nearbyInput = [];
@@ -860,15 +892,29 @@ async function attachNearbyDoctors(ownerId, pharmacyName, areaName, coords, doct
     seenKeys.add(k);
     nearbyInput.push({ name: dName, specialty: await surveySpecialty(d?.specialty), className: optionalText(d?.className, 100) });
   }
-  const counts = { created: 0, linkedOwn: 0, failed: 0 };
+  const counts = { created: 0, linkedOwn: 0, linkedPeer: 0, failed: 0 };
   if (!nearbyInput.length) return { nearbyCount: 0, counts };
 
   const ownDoctors = await prisma.repFieldSurveyEntry.findMany({ where: { userId: ownerId, kind: 'doctor' } });
+  const isOwn = (o, d) => doctorKey(o.name) === doctorKey(d.name) || surveyNameKey(o.name) === surveyNameKey(d.name);
+  const peerOf = await peerDoctorFinder(ownerId, nearbyInput.filter(d => !ownDoctors.some(o => isOwn(o, d))), areaName, coords);
   for (const d of nearbyInput) {
     try {
-      const k = doctorKey(d.name);
-      const own = ownDoctors.find(o => doctorKey(o.name) === k);
-      if (own) {
+      const own = ownDoctors.find(o => isOwn(o, d));
+      const peer = own ? null : peerOf(d.name);
+      if (peer) {
+        const base = await migrateLegacyParent(peer);
+        await prisma.repFieldSurveyEntry.update({
+          where: { id: peer.id },
+          data: {
+            nearPharmacies: dedupeNames([...base.nearPharmacies, pharmacyName]), parentId: null, editedAt: new Date(), editedById: ownerId,
+            // يُكمَّل الناقص فقط، ولا يُستبدل ما كتبه صاحب السجل
+            ...(!peer.specialty && d.specialty ? { specialty: d.specialty } : {}), ...(!peer.className && d.className ? { className: d.className } : {}),
+            ...((peer.confirmedByIds ?? []).includes(ownerId) ? {} : { confirmedByIds: { push: ownerId } }),
+          },
+        });
+        counts.linkedPeer++;
+      } else if (own) {
         const base = await migrateLegacyParent(own);
         await prisma.repFieldSurveyEntry.update({
           where: { id: own.id },
@@ -1068,7 +1114,7 @@ export async function updateEntry(user, entryId, body, { skipLog = false, at = n
       latitude: row.latitude, longitude: row.longitude, accuracy: row.accuracy,
     }, body.addDoctors)).counts;
   }
-  if (nearby?.created || nearby?.linkedOwn) {
+  if (nearby?.created || nearby?.linkedOwn || nearby?.linkedPeer) {
     changes.addedDoctors = { from: null, to: (body.addDoctors ?? []).map(d => String(d?.name ?? '').trim()).filter(Boolean) };
   }
 
@@ -1348,6 +1394,13 @@ const AREA_RENAME_ROLES = new Set(['company_manager', 'office_manager', 'office_
 
 export function canRenameAreas(user) {
   return AREA_RENAME_ROLES.has(user?.role);
+}
+/**
+ * «الأسماء المتشابهة» والدمج: من سبق + التيم ليدر على سجلاته وسجلات فريقه (viewerOwnerIds) — طلب المستخدم 2026-12-28.
+ * لا يشمل تسمية المناطق والاختصاصات، وتعديل التيم ليدر لاسمٍ يبقى بانتظار مراجعة المكتب.
+ */
+export function canMergeEntries(user) {
+  return canRenameAreas(user) || user?.role === TEAM_LEADER_ROLE;
 }
 
 export async function renameSurveyArea(user, body) {
@@ -2100,7 +2153,7 @@ export async function latestFor(groups) {
 export async function mergeEntries(user, body, { allowed = null, run = null } = {}) {
   if (body?.pharmacies && !allowed) return mergeWithPharmacies(user, body);
   if (body?.doctors && !allowed) return mergeWithDoctors(user, body);
-  if (!allowed && !canRenameAreas(user)) throw new AppError('دمج السجلات لموظف المكتب والمدراء', 403, 'FORBIDDEN');
+  if (!allowed && !canMergeEntries(user)) throw new AppError('دمج السجلات لموظف المكتب والمدراء والتيم ليدر', 403, 'FORBIDDEN');
   const ids = [...new Set((Array.isArray(body?.ids) ? body.ids : []).map(Number))].filter(n => Number.isInteger(n) && n > 0);
   if (ids.length < 2) throw new AppError('اختر اسمين أو أكثر للدمج', 400, 'VALIDATION_ERROR');
   if (ids.length > MERGE_MAX) throw new AppError(`لا يُدمج أكثر من ${MERGE_MAX} سجلاً دفعة واحدة`, 400, 'VALIDATION_ERROR');
@@ -2192,7 +2245,7 @@ const intIds = (list) => (Array.isArray(list) ? list : []).map(Number);
 
 /** يُفحص الطرفان قبل أي حفظ: لا يُدمج أحدهما ثم يُرفض الآخر */
 async function assertMergeable(user, pharmacyIds, doctorIds) {
-  if (!canRenameAreas(user)) throw new AppError('دمج السجلات لموظف المكتب والمدراء', 403, 'FORBIDDEN');
+  if (!canMergeEntries(user)) throw new AppError('دمج السجلات لموظف المكتب والمدراء والتيم ليدر', 403, 'FORBIDDEN');
   const all = [...pharmacyIds, ...doctorIds];
   const rows = await prisma.repFieldSurveyEntry.findMany({ where: { id: { in: all.filter(n => Number.isInteger(n) && n > 0) } }, select: { id: true, kind: true, userId: true } });
   const kindOf = new Map(rows.map(r => [r.id, r.kind]));

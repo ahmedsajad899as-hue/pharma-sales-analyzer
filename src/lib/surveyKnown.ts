@@ -7,7 +7,16 @@ import { areaKey } from './areaTree';
 import { metersBetween, normName } from './surveyFormat';
 
 /** مفتاح الاسم بلا فروق الإملاء والمسافات — يطابق surveyNameKey في الخادم (survey-name-key.js) */
-export const surveyNameKey = (s: string) => normName(s)
+const memo = new Map<string, string>();
+export function surveyNameKey(s: string): string {
+  let k = memo.get(s);
+  if (k === undefined) {
+    if (memo.size > 20000) memo.clear();
+    memo.set(s, k = makeKey(s));
+  }
+  return k;
+}
+const makeKey = (s: string) => normName(s)
   .replace(/[٠-٩]/g, c => String(c.charCodeAt(0) - 0x660))
   .replace(/ؤ/g, 'و').replace(/ئ/g, 'ي').replace(/[^\p{L}\d]+/gu, '').replace(/ء/g, '').replace(/ال/g, ''); // «نور الدين» = «نورالدين»
 
