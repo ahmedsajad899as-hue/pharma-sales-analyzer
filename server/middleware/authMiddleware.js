@@ -14,18 +14,21 @@ export function requireAuth(req, res, next) {
   const token = header.slice(7);
   try {
     // لا انتهاء للجلسة أبداً (طلب المستخدم 2026-11-15): توكنات قديمة صدرت بمدة 7 أيام
-    // ما زالت محفوظة في «تبديل الحساب» وكانت تُرجع 401 فتُخرج المستخدم. التوقيع يكفي؛
-    // الحساب المعطَّل يُرفض في /api/auth/me.
+    // ما زالت محفوظة في «تبديل الحساب» وكانت تُرجع 401 فتُخرج المستخدم. التوقيع يكفي،
+    // ما دام الحساب نفسه فعّالاً.
     const payload = jwt.verify(token, JWT_SECRET, { ignoreExpiration: true });
-    req.user = payload; // { id, username, role }
+    // الحساب الموقوف يُرفض في كل طلب لا في /api/auth/me وحده: هاتف محفوظ عليه الحساب كان يجلب
+    // البيانات ويُسجَّل «دخوله» قبل أن تُخرجه الواجهة.
     // التوكن لا ينتهي، فالدور المختوم فيه يبقى قديماً بعد تغيير دور الحساب من السوبر أدمن
     // (موظف مكتب بتوكن «مدير شركة» رأى قائمة مستخدمين فارغة). الدور الحالي من القاعدة.
     if (payload?.role && Number.isInteger(payload.id)) {
-      return currentRole(payload.id).then(role => {
-        if (role && role !== payload.role) req.user = { ...payload, role };
+      return currentAccount(payload.id).then(acc => {
+        if (acc && !acc.isActive) return res.status(401).json({ error: 'هذا الحساب موقوف. راجع الإدارة.', disabled: true });
+        req.user = acc?.role && acc.role !== payload.role ? { ...payload, role: acc.role } : payload; // { id, username, role }
         next();
-      }, () => next());
+      }, () => { req.user = payload; next(); });
     }
+    req.user = payload;
     next();
   } catch {
     return res.status(401).json({ error: 'الجلسة منتهية. يرجى تسجيل الدخول مجدداً.' });
@@ -33,15 +36,16 @@ export function requireAuth(req, res, next) {
 }
 
 const ROLE_TTL_MS = 60_000;
-const roleCache = new Map(); // userId → { role, at }
-async function currentRole(userId) {
-  const hit = roleCache.get(userId);
-  if (hit && Date.now() - hit.at < ROLE_TTL_MS) return hit.role;
-  const row = await prisma.user.findUnique({ where: { id: userId }, select: { role: true } });
-  const role = row?.role ?? null;
-  roleCache.set(userId, { role, at: Date.now() });
-  return role;
+const accountCache = new Map(); // userId → { account: { role, isActive } | null, at }
+async function currentAccount(userId) {
+  const hit = accountCache.get(userId);
+  if (hit && Date.now() - hit.at < ROLE_TTL_MS) return hit.account;
+  const account = await prisma.user.findUnique({ where: { id: userId }, select: { role: true, isActive: true } });
+  accountCache.set(userId, { account, at: Date.now() });
+  return account;
 }
+/** بعد إيقاف حساب أو تفعيله أو تغيير دوره: يسري فوراً بدل انتظار الدقيقة. */
+export const forgetAccount = (userId) => accountCache.delete(userId);
 
 /**
  * Middleware: require admin role (must come after requireAuth)

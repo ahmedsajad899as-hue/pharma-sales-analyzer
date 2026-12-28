@@ -1,5 +1,7 @@
 import bcrypt from 'bcryptjs';
 import prisma from '../../lib/prisma.js';
+import { forgetAccount } from '../../middleware/authMiddleware.js';
+import { invalidateQuickLoginCache } from '../auth/quickLogin.js';
 import { loginNameForRename } from '../../lib/loginName.js';
 import { recordRepRename, setUserSalesStart, syncRepRecordName } from '../../lib/repPeriods.js';
 import { encryptPassword, decryptPassword } from '../../lib/passwordCrypto.js';
@@ -407,6 +409,7 @@ export async function updateUser(req, res) {
       if (login) data.username = login;
     }
     let user = await prisma.user.update({ where: { id }, data, select: userSelect });
+    if (data.isActive !== undefined || data.role !== undefined) { forgetAccount(id); invalidateQuickLoginCache(); }
 
     // تغيّر الدور إلى/داخل الأدوار المكتبية، أو تغيّر المكتب نفسه لمستخدم مكتبي
     // أصلاً: أعد مزامنة شركاته على كل شركات مكتبه الحالي (راجع createUser أعلاه).

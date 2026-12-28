@@ -1,4 +1,5 @@
 import prisma from '../../lib/prisma.js';
+import { forgetAccount } from '../../middleware/authMiddleware.js';
 import { loginNameForRename } from '../../lib/loginName.js';
 import { recordRepRename, setUserSalesStart, syncRepRecordName } from '../../lib/repPeriods.js';
 import { normalizeAreaName } from '../../lib/itemResolver.js';
@@ -12,6 +13,7 @@ import { loadSeatManagers } from '../../lib/provinceSeats.js';
 import { PHARMACY_KIND } from '../../lib/pharmacyRep.js';
 import { managesProvinceMarketersPosition } from '../../lib/marketersManagerScope.js';
 import { pickExternalIdentity, applyExternalIdentity, dofiedIdConflict } from '../../lib/externalRepIdentity.js';
+import { invalidateQuickLoginCache } from '../auth/quickLogin.js';
 import { membersUsage } from '../app-usage/app-usage.service.js';
 import { repTeamCompany } from '../province-teams/province-teams.rules.js';
 import { syncTeamsWithManagers } from '../province-teams/province-teams.service.js';
@@ -772,6 +774,7 @@ export async function updateMember(req, res, next) {
           select: { id: true, username: true, displayName: true, isActive: true },
         })
       : before;
+    if (data.isActive !== undefined) { forgetAccount(targetUserId); invalidateQuickLoginCache(); }
     let rename = null;
     if (data.displayName !== undefined) {
       await syncRepRecordName(targetUserId, data.displayName);
