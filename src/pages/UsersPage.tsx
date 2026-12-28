@@ -83,7 +83,7 @@ interface CompanyMember {
   teamCompany?: string | null;
   /** مدير الشركة: مندوب جديد في شركته بلا تيم ليدر بعد */
   unassigned?: boolean;
-  /** يصلان للتيم ليدر فقط (تفاصيل مندوبيه) */
+  /** الهاتف للتيم ليدر ومدير الشركة، والايتمات للتيم ليدر فقط */
   phone?: string | null;
   items?: { name: string; companyId: number | null }[];
   /** التيم ليدر الحالي (تيم ليدر الشركة أو المحافظة) */
@@ -931,10 +931,12 @@ export default function UsersPage() {
                       </div>
                 );
 
-                const geoInfo = showUsage && teamUsage?.get(member.id)?.geo && <div className="tl-info"><GeoDetail u={teamUsage.get(member.id)} /></div>;
+                const phoneInfo = <span><small>الهاتف</small>{member.phone ? <a href={`tel:${member.phone}`} dir="ltr">{member.phone}</a> : <i>غير مسجّل</i>}</span>;
+                // مدير الشركة: الهاتف وحالة الموقع (التيم ليدر يراهما ضمن details)
+                const contactInfo = showUsage && <div className="tl-info">{phoneInfo}<GeoDetail u={teamUsage?.get(member.id)} /></div>;
                 const details = isTeamLeadView && (
                   <div className="tl-info">
-                    <span><small>الهاتف</small>{member.phone ? <a href={`tel:${member.phone}`} dir="ltr">{member.phone}</a> : <i>غير مسجّل</i>}</span>
+                    {phoneInfo}
                     <span><small>اسم الدخول</small><b dir="auto">{member.username}</b></span>
                     {!!member.provinces?.length && <span><small>المحافظة</small><b>{member.provinces.join('، ')}</b></span>}
                     <GeoDetail u={teamUsage?.get(member.id)} />
@@ -967,7 +969,7 @@ export default function UsersPage() {
                           {member.companies.map(c => <span key={c.id} className={c.isPrimary && !isMarketerMember(member) ? 'is-primary' : undefined}>{c.name}</span>)}
                           <b>{itemsLabel(member)}</b>
                         </div>}
-                        {!details && geoInfo}
+                        {!details && contactInfo}
                         {summary}
                         {member.areas.length > 0 && regions}
                       </div>
@@ -1007,7 +1009,7 @@ export default function UsersPage() {
                       {actions}
                     </div>
 
-                    {expanded && !details && geoInfo && <div style={{ padding: '0 16px 10px' }}>{geoInfo}</div>}
+                    {expanded && !details && contactInfo && <div style={{ padding: '0 16px 10px' }}>{contactInfo}</div>}
                     {expanded && details && <div style={{ padding: '0 16px 10px' }}>{details}</div>}
                     {expanded && regions}
                   </div>

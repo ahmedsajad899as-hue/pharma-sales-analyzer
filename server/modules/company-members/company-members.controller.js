@@ -553,6 +553,7 @@ export async function listCompanyMembers(req, res, next) {
         },
         _count: { select: { itemAssignments: true } },
         // تفاصيل المندوب عند التيم ليدر: هاتفه وايتماته موزعة على شركاتها
+        ...(req.user.role === 'company_manager' ? { phone: true } : {}),
         ...(isTeamLeader ? { phone: true, itemAssignments: { select: { item: { select: { name: true, scientificCompanyId: true } } } } } : {}),
         managersOfUser: { select: { managerId: true, manager: { select: { role: true, isActive: true, username: true, displayName: true } } } },
       },
@@ -579,6 +580,7 @@ export async function listCompanyMembers(req, res, next) {
       companies: m.companyAssignments.map(a => ({ ...a.company, isPrimary: a.isPrimary })),
       // 0 = بلا تحديد (كل ايتمات شركاته / ايتمات مديره)
       itemCount: m._count.itemAssignments,
+      ...(req.user.role === 'company_manager' ? { phone: m.phone } : {}),
       ...(isTeamLeader ? {
         phone: m.phone,
         items: m.itemAssignments.map(a => ({ name: a.item.name, companyId: a.item.scientificCompanyId }))

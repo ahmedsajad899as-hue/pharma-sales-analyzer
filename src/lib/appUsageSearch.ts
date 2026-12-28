@@ -7,7 +7,7 @@ export interface SearchUser {
 export interface ProvinceNames { name: string; aliases: string[] }
 export interface SearchResult<T> { users: T[]; scope: string | null }
 
-const FIELD_ROLES = new Set(['scientific_rep', 'commercial_rep', 'team_leader', 'commercial_team_leader']);
+const FIELD_ROLES = new Set(['scientific_rep', 'team_leader']);
 const isField = (u: SearchUser) => FIELD_ROLES.has(u.role) && u.repKind !== 'pharmacy';
 const HOME = 'بغداد';
 
@@ -38,7 +38,7 @@ export function searchUsers<T extends SearchUser>(users: T[], query: string, pro
   let { province, rest } = takeProvince(bare, lookup);
   // كلمة لم تكتمل («البصر»): أول اسم محافظة واحدة، ما لم تكن اسم شخص
   const start = bare.join(' ');
-  if (!province && start.length >= 3 && !byName(bare)) {
+  if (!province && start.length >= 2 && !byName(bare)) {
     const near = new Set([...lookup].filter(([k]) => k.startsWith(start)).map(([, p]) => p));
     if (near.size === 1) { province = [...near][0]; rest = []; }
   }

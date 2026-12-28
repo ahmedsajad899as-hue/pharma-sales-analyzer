@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useBackHandler } from '../hooks/useBackHandler';
 import { usePageActive } from '../context/PageActiveContext';
@@ -147,8 +147,11 @@ export default function AppUsage({ base, token, extra }: { base: string; token: 
   }, [base, token, range, preset, tick, active]);
 
   const { users: found, scope } = useMemo(() => searchUsers(rows ?? [], q, provinces, roleOf), [rows, q, provinces]);
-  // البحث عن محافظة أو شركة يعرض الكل (من دخل ومن لم يدخل) حتى يختار المستخدم غير ذلك
-  const show: Show = scope && picked.scope !== scope ? 'all' : picked.scope && !scope ? 'in' : picked.show;
+  // البحث يعرض من دخل ومن لم يدخل معاً، حتى يختار المستخدم تبويباً آخر أثناءه
+  const searchKey = scope ?? (q.trim() ? 'text' : null);
+  const show: Show = picked.scope === searchKey ? picked.show
+    : searchKey === 'text' && !picked.scope && picked.show !== 'in' ? picked.show
+      : searchKey ? 'all' : 'in';
   const n = (f: (u: UserRow) => boolean) => (rows ? found.filter(f).length : '');
   const list = useMemo(() => {
     return found.filter(u => {
@@ -157,6 +160,13 @@ export default function AppUsage({ base, token, extra }: { base: string; token: 
       return true;
     });
   }, [found, show]);
+  // «الكل»: من دخل أولاً، ثم من لم يدخل، ثم المعطّل
+  const groups = show !== 'all' ? [{ key: 'all', label: '', rows: list }] : [
+    { key: 'in', label: 'دخلوا', rows: list.filter(u => u.sessions > 0) },
+    { key: 'out', label: 'لم يدخلوا', rows: list.filter(u => !u.sessions && u.isActive) },
+    { key: 'off', label: 'حسابات معطّلة', rows: list.filter(u => !u.sessions && !u.isActive) },
+  ].filter(g => g.rows.length);
+  const when = preset === '0' ? 'اليوم' : preset === '1' ? 'أمس' : 'في هذه الفترة';
 
   const custom = (k: 'from' | 'to', v: string) => { if (v) { setPreset('custom'); setRange(r => ({ ...r, [k]: v })); } };
 
@@ -171,7 +181,7 @@ export default function AppUsage({ base, token, extra }: { base: string; token: 
         {extra}
       </div>
       <div className="apu-bar">
-        <Seg label="العرض" value={show} onChange={v => setPicked({ show: v, scope })}
+        <Seg label="العرض" value={show} onChange={v => setPicked({ show: v, scope: searchKey })}
           options={[['in', `دخلوا ${n(u => u.sessions > 0)}`], ['out', `لم يدخلوا ${n(u => !u.sessions && u.isActive)}`], ['all', `الكل ${n(() => true)}`], ['geo', `مشكلة موقع ${n(u => !!u.geo?.failing)}`], ['untried', `لم يجرّب الموقع ${n(notTried)}`]] as const} />
         <input type="search" aria-label="بحث" placeholder="الاسم أو المحافظة أو الهاتف أو الشركة" value={q} onChange={e => setQ(e.target.value)} />
         {scope && <span className="apu-muted">{scope}</span>}
@@ -183,7 +193,9 @@ export default function AppUsage({ base, token, extra }: { base: string; token: 
           <div className="apu-row apu-head" aria-hidden="true">
             <span>صاحب الحساب</span><span>المحافظة</span><span>آخر ظهور</span><span>الجلسات</span><span>المدة</span><span>سيرفي المندوب</span><span>أكثر ما استخدم</span><span>الجهاز</span>
           </div>
-          {list.map(u => (
+          {groups.map(g => <Fragment key={g.key}>
+          {g.label && <div className={`apu-group is-${g.key}`}>{g.label}{g.key !== 'off' && ` ${when}`} <b>{g.rows.length}</b></div>}
+          {g.rows.map(u => (
             <button type="button" className="apu-row" key={u.id} onClick={() => setOpenId(u.id)}>
               <span><b>{u.name}</b><small>{roleOf(u)}{u.companies[0] ? ` · ${u.companies[0]}` : ''}{u.isActive ? '' : ' · معطّل'}</small>
                 <GeoLine u={u} /></span>
@@ -200,6 +212,7 @@ export default function AppUsage({ base, token, extra }: { base: string; token: 
               <span className="apu-wide apu-none">{u.device ?? '—'}{u.devices > 1 && <small> · {u.devices} أجهزة</small>}</span>
             </button>
           ))}
+          </Fragment>)}
           {!list.length && <div className="apu-row" style={{ display: 'block' }}>{q ? 'لا نتائج لهذا البحث.' : show === 'geo' ? 'لا أحد عنده مشكلة موقع الآن.' : show === 'untried' ? 'كل من عنده سيرفي المندوب جرّب تحديد موقعه.' : show === 'in' ? 'لم يدخل أحد في هذه الفترة.' : 'لا توجد حسابات.'}</div>}
         </div>
       )}
