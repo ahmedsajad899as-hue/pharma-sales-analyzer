@@ -1,13 +1,14 @@
-// بحث «سجل الدخول». اسم محافظة ⇒ مندوبوها وقادة فرقها فقط (بلا مدراء).
+// بحث «سجل الدخول». اسم محافظة (أو أوله) ⇒ مندوبوها وقادة فرقها فقط: لا مدراء ولا مسوّقين، وهؤلاء يُبحث عنهم بالاسم.
 // اسم شركة رئيسية ⇒ مندوبوها وقادة فرقها في بغداد، أو في محافظة تُكتب مع اسمها. غير ذلك ⇒ بحث نصي عادي.
 export interface SearchUser {
-  name: string; username: string; phone: string | null; role: string;
+  name: string; username: string; phone: string | null; role: string; repKind: string | null;
   provinces: string[]; companies: string[]; mainCompany: string | null;
 }
 export interface ProvinceNames { name: string; aliases: string[] }
 export interface SearchResult<T> { users: T[]; scope: string | null }
 
 const FIELD_ROLES = new Set(['scientific_rep', 'commercial_rep', 'team_leader', 'commercial_team_leader']);
+const isField = (u: SearchUser) => FIELD_ROLES.has(u.role) && u.repKind !== 'pharmacy';
 const HOME = 'بغداد';
 
 const norm = (s: string) => s.toLowerCase()
@@ -34,8 +35,14 @@ export function searchUsers<T extends SearchUser>(users: T[], query: string, pro
 
   const lookup = new Map(provinces.flatMap(p => [p.name, ...p.aliases].map(a => [norm(a), p.name] as const)));
   const bare = typed.filter(w => w !== 'محافظه' && w !== 'شركه');
-  const { province, rest } = takeProvince(bare, lookup);
-  const inProvince = (p: string) => users.filter(u => FIELD_ROLES.has(u.role) && u.provinces.includes(p));
+  let { province, rest } = takeProvince(bare, lookup);
+  // كلمة لم تكتمل («البصر»): أول اسم محافظة واحدة، ما لم تكن اسم شخص
+  const start = bare.join(' ');
+  if (!province && start.length >= 3 && !byName(bare)) {
+    const near = new Set([...lookup].filter(([k]) => k.startsWith(start)).map(([, p]) => p));
+    if (near.size === 1) { province = [...near][0]; rest = []; }
+  }
+  const inProvince = (p: string) => users.filter(u => isField(u) && u.provinces.includes(p));
 
   if (province && !rest.length) return { users: inProvince(province), scope: `مندوبو وقادة فرق محافظة ${province}` };
 
@@ -51,7 +58,8 @@ export function searchUsers<T extends SearchUser>(users: T[], query: string, pro
     }
   }
 
-  const plain = (list: T[], ws: string[]) => list.filter(u => has(norm([u.name, u.username, u.phone, roleLabel(u), ...u.provinces, ...u.companies].join(' ')), ws));
+  // المحافظة تُطابَق للمندوبين وقادة الفرق فقط، والشركة لغير المسوّقين
+  const plain = (list: T[], ws: string[]) => list.filter(u => has(norm([u.name, u.username, u.phone, roleLabel(u), ...(isField(u) ? u.provinces : []), ...(u.repKind === 'pharmacy' ? [] : u.companies)].join(' ')), ws));
   // «حيدر بابل»: الاسم داخل المحافظة، ما لم تكن الكلمتان اسم شخص
   if (province && !byName(typed)) return { users: plain(inProvince(province), rest), scope: `مندوبو وقادة فرق محافظة ${province}` };
   return { users: plain(users, typed), scope: null };

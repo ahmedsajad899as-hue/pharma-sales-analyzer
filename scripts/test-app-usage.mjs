@@ -83,15 +83,20 @@ assert.deepEqual([m.ipAddress, m.userAgent.length, m.deviceId], ['5.5.5.5', 300,
 // البحث: محافظة ⇒ مندوبون وقادة فرق فقط؛ شركة رئيسية ⇒ بغداد فقط
 assert.equal(mainCompanyOf({ companyAssignments: [{ isPrimary: false, company: { name: 'A' } }, { isPrimary: true, company: { name: 'B' } }] }), 'B');
 assert.equal(mainCompanyOf({ companyAssignments: [{ isPrimary: false, company: { name: 'A' } }, { isPrimary: false, company: { name: 'B' } }] }), null);
-const U = (name, role, provinces, mainCompany = null, companies = mainCompany ? [mainCompany] : []) => ({ name, username: name, phone: null, role, provinces, mainCompany, companies });
+const U = (name, role, provinces, mainCompany = null, companies = mainCompany ? [mainCompany] : []) => ({ name, username: name, phone: null, role, repKind: null, provinces, mainCompany, companies });
 const people = [
   U('حيدر', 'scientific_rep', ['بابل'], 'Humanis'), U('زيد', 'team_leader', ['بابل', 'بغداد'], 'Humanis'), U('مدير', 'company_manager', ['بابل'], 'Humanis'),
   U('علي', 'scientific_rep', ['بغداد'], 'Humanis'), U('سيف', 'scientific_rep', ['بغداد'], 'Orion Pharma', ['Orion Pharma', 'Humanis']),
   U('أحمد القائم', 'scientific_rep', ['ذي قار']), U('orit', 'company_manager', ['بغداد']),
+  { ...U('مروان', 'scientific_rep', ['بابل', 'بغداد'], 'Humanis'), repKind: 'pharmacy' }, U('yahya', 'company_manager', ['البصرة', 'بابل', 'واسط']), U('عباس', 'scientific_rep', ['البصرة']),
 ];
 const find = q => { const r = searchUsers(people, q, IRAQ_PROVINCES, u => u.role); return [r.users.map(u => u.name).join(','), !!r.scope]; };
 assert.deepEqual(find('بابل'), ['حيدر,زيد', true]);
 assert.deepEqual(find('محافظة الحلة'), ['حيدر,زيد', true]);
+assert.deepEqual(find('البصر'), ['عباس', true], 'كلمة ناقصة: بلا مدراء');
+assert.deepEqual(find('بص'), ['عباس', false]);
+assert.deepEqual(find('مروان'), ['مروان', false]);
+assert.deepEqual(find('yahya'), ['yahya', false]);
 assert.deepEqual(find('ذي قار'), ['أحمد القائم', true]);
 assert.deepEqual(find('الناصريه'), ['أحمد القائم', true]);
 assert.deepEqual(find('humanis'), ['زيد,علي', true]);
