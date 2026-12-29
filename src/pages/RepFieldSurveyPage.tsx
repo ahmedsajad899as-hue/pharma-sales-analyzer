@@ -12,7 +12,7 @@ import SurveyMergeModal, { type MergeChoice } from '../components/SurveyMergeMod
 import { usePageBackHandler, usePopupBack } from '../hooks/useBackHandler';
 import SearchPicker, { type PickOption } from '../components/SearchPicker';
 import SurveyDuplicates, { type DupToast } from '../components/SurveyDuplicates';
-import { pairId, type DupScan } from '../lib/surveyDuplicates';
+import { findNearNames, pairId, type DupScan } from '../lib/surveyDuplicates';
 import SurveyListRow, { SurveyDetail, type RowActions, type RowFlags } from '../components/SurveyListRow';
 import { useIsMobile } from '../hooks/useIsMobile';
 import SurveyAreaLinkModal, { type AreaCatalog, type AreaLink, type LinkBody } from '../components/SurveyAreaLinkModal';
@@ -21,7 +21,6 @@ import { areaKey, areaLevel, compareAreaNames, groupByLevel, LEVEL_MANY, LEVEL_O
 import { fmtShortDate, fmtShortTime, mapsUrl, newestPlace, normName, reuseSame } from '../lib/surveyFormat';
 import { findKnown, surveyNameKey } from '../lib/surveyKnown';
 import { suggestScore } from '../lib/surveySuggest';
-import { findNearNames } from '../lib/surveyDuplicates';
 import SurveyGeoCheck from '../components/SurveyGeoCheck';
 import SurveyDoctorInput from '../components/SurveyDoctorInput';
 import {
