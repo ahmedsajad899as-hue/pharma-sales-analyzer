@@ -46,6 +46,12 @@ const ROLES: Record<string, string> = {
 const MARKETER_ROLES: Record<string, string> = { company_manager: 'مدير المسوقين', team_leader: 'قائد فريق المسوقين', scientific_rep: 'مسوّق' };
 const roleOf = (u: Owner) => (u.repKind === 'pharmacy' && MARKETER_ROLES[u.role]) || ROLES[u.role] || u.role;
 
+// تقسيم الأشخاص: المسوّق ومدراؤه بنوع السجل، والعلميون بالدور. موظفو المكتب والتجاريون في «الكل» فقط.
+type Kind = 'sci' | 'mkt' | 'all';
+const KINDS = [['sci', 'علميين'], ['mkt', 'مسوقين'], ['all', 'الكل']] as const;
+const SCI_ROLES = new Set(['scientific_rep', 'team_leader', 'company_manager', 'manager', 'supervisor', 'product_manager']);
+const inKind = (u: Owner, k: Kind) => k === 'all' || (k === 'mkt' ? u.repKind === 'pharmacy' : u.repKind !== 'pharmacy' && SCI_ROLES.has(u.role));
+
 const PAGES: Record<string, string> = Object.fromEntries(NAV_ITEMS.map(n => [n.id, n.labelAr]));
 const MODULES: Record<string, string> = {
   ...PAGES,
@@ -105,6 +111,7 @@ export default function AppUsage({ base, token, extra }: { base: string; token: 
   const [preset, setPreset] = useState<Preset>('0');
   const [range, setRange] = useState(() => presetRange('0'));
   const [picked, setPicked] = useState<{ show: Show; scope: string | null }>({ show: 'in', scope: null });
+  const [kind, setKind] = useState<Kind>('sci');
   const [q, setQ] = useState('');
   const [provinces, setProvinces] = useState<ProvinceNames[]>([]);
   const [rows, setRows] = useState<UserRow[] | null>(null);
@@ -146,7 +153,8 @@ export default function AppUsage({ base, token, extra }: { base: string; token: 
     return () => { ctl.abort(); window.clearInterval(timer); document.removeEventListener('visibilitychange', live); };
   }, [base, token, range, preset, tick, active]);
 
-  const { users: found, scope } = useMemo(() => searchUsers(rows ?? [], q, provinces, roleOf), [rows, q, provinces]);
+  const { users: matched, scope } = useMemo(() => searchUsers(rows ?? [], q, provinces, roleOf), [rows, q, provinces]);
+  const found = useMemo(() => matched.filter(u => inKind(u, kind)), [matched, kind]);
   // البحث يعرض من دخل ومن لم يدخل معاً، حتى يختار المستخدم تبويباً آخر أثناءه
   const searchKey = scope ?? (q.trim() ? 'text' : null);
   const show: Show = picked.scope === searchKey ? picked.show
@@ -179,6 +187,7 @@ export default function AppUsage({ base, token, extra }: { base: string; token: 
         <button type="button" className="apu-btn" disabled={busy} onClick={() => setTick(t => t + 1)}>{busy ? 'جارٍ التحديث…' : 'تحديث'}</button>
         {loadedAt && <span className="apu-muted">تتحدث تلقائياً · آخر تحديث {time(loadedAt)}</span>}
         {extra}
+        <div className="apu-kind"><Seg label="نوع الأشخاص" value={kind} options={KINDS} onChange={setKind} /></div>
       </div>
       <div className="apu-bar">
         <Seg label="العرض" value={show} onChange={v => setPicked({ show: v, scope: searchKey })}
@@ -213,7 +222,9 @@ export default function AppUsage({ base, token, extra }: { base: string; token: 
             </button>
           ))}
           </Fragment>)}
-          {!list.length && <div className="apu-row" style={{ display: 'block' }}>{q ? 'لا نتائج لهذا البحث.' : show === 'geo' ? 'لا أحد عنده مشكلة موقع الآن.' : show === 'untried' ? 'كل من عنده سيرفي المندوب جرّب تحديد موقعه.' : show === 'in' ? 'لم يدخل أحد في هذه الفترة.' : 'لا توجد حسابات.'}</div>}
+          {!found.length && matched.length > 0 && q.trim() ? (
+            <div className="apu-row" style={{ display: 'block' }}>لا نتائج ضمن {kind === 'sci' ? 'العلميين' : 'المسوقين'}. <button type="button" className="apu-btn" onClick={() => setKind('all')}>عرض {matched.length} من الكل</button></div>
+          ) : !list.length && <div className="apu-row" style={{ display: 'block' }}>{q ? 'لا نتائج لهذا البحث.' : show === 'geo' ? 'لا أحد عنده مشكلة موقع الآن.' : show === 'untried' ? 'كل من عنده سيرفي المندوب جرّب تحديد موقعه.' : show === 'in' ? 'لم يدخل أحد في هذه الفترة.' : 'لا توجد حسابات.'}</div>}
         </div>
       )}
       {active && openId !== null && <UserDetail key={openId} url={`${base}/${openId}?from=${range.from}&to=${range.to}`} token={token} onClose={close} onOpen={setOpenId} />}

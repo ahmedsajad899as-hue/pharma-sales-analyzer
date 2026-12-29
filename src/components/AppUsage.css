@@ -7,6 +7,7 @@
 .apu-seg button { border: 0; background: none; padding: 7px 12px; font-size: 13px; color: var(--c-text-secondary, #5a6a8a); white-space: nowrap; }
 .apu-seg button + button { border-inline-start: 1px solid var(--c-border, #dde3ef); }
 .apu-seg button[aria-pressed=true] { background: var(--c-primary, #0f1e35); color: #fff; }
+.apu-kind { display: flex; margin-inline-start: auto; }
 .apu-btn { border: 1px solid var(--c-border, #dde3ef); background: var(--c-surface, #fff); color: inherit; border-radius: 8px; padding: 7px 12px; font-size: 13px; }
 .apu-muted { color: var(--c-text-secondary, #5a6a8a); font-size: 12.5px; }
 .apu-err { color: var(--c-danger, #dc2626); margin: 0; }
