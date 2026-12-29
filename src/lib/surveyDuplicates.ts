@@ -189,6 +189,36 @@ function nameSim(kind: 'doctor' | 'pharmacy', x: Name, y: Name): number {
 /** للاختبار */
 export const compareNames = (kind: 'doctor' | 'pharmacy', a: string, b: string) => nameSim(kind, parseName(kind, a), parseName(kind, b));
 
+const ASK_FLOOR = 0.8, ASK_NEAR_M = 500;
+/**
+ * سؤال الحفظ «هل هو نفسه؟»: أسماء قريبة جداً من الاسم المكتوب في منطقته (أو فرعيتها) أو على بعد خطوات، الأشبه أولاً.
+ * «احمد علي» = «احمد علي حسين» يُسأل عنه، و«احمد» وحدها لا.
+ */
+export function findNearNames<T extends Pick<DupEntry, 'kind' | 'name' | 'areaName' | 'latitude' | 'longitude'>>(entries: T[], q: {
+  kind: T['kind']; name: string; areaName: string; coords?: { latitude: number; longitude: number } | null;
+  links: Record<string, { name: string; parent?: string | null } | undefined>;
+}, max = 3): T[] {
+  const typed = parseName(q.kind, q.name);
+  if (!typed.tokens.length) return [];
+  const place = (a: string) => {
+    const link = q.links[a] ?? q.links[a.trim()], area = areaKey(link?.name ?? a);
+    return { area, root: link?.parent ? areaKey(link.parent) : area };
+  };
+  const here = place(q.areaName);
+  return entries
+    .filter(e => {
+      if (e.kind !== q.kind) return false;
+      const p = place(e.areaName);
+      return p.area === here.area || (p.root === here.root && (p.area === p.root || here.area === here.root))
+        || (!!q.coords && metersBetween(e, q.coords) <= ASK_NEAR_M);
+    })
+    .map(e => ({ e, sc: nameSim(q.kind, typed, parseName(e.kind, e.name)) }))
+    .filter(x => x.sc >= ASK_FLOOR)
+    .sort((a, b) => b.sc - a.sc)
+    .slice(0, max)
+    .map(x => x.e);
+}
+
 // ─── السجلات ────────────────────────────────────────────────────
 interface Row { e: DupEntry; n: Name; norm: string; area: string; root: string; province: string | null; phone: string; spec: string; near: Set<string>; x: number; y: number }
 const phoneKey = (p?: string | null) => { const d = fold(p ?? '').replace(/\D/g, ''); return d.length >= 8 ? d.slice(-10) : ''; };

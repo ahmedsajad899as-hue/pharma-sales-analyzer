@@ -8,7 +8,7 @@ export interface TreeArea { id: number; name: string; parentId?: number | null }
 
 /** نفس normalizeAreaName في السيرفر (server/lib/itemResolver.js) — صيغ الاسم الواحد تتساوى. */
 export const areaKey = (s: string): string =>
-  String(s ?? '').trim()
+  String(s ?? '').replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '').trim()
     .replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي')
     .replace(/ـ/g, '').replace(/[ً-ٟ]/g, '')
     .replace(/[-–—,،/\\]+/g, ' ')

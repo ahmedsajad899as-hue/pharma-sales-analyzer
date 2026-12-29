@@ -45,7 +45,8 @@ export function normalizeArabic(str) {
  * (تهجئة السيرفي النشط)، فتختفي كل أطباء تلك المنطقة من التحليل والأرشيف.
  */
 export function normalizeAreaName(str) {
-  return normalizeArabic(str)
+  // علامات الاتجاه والمحارف غير المرئية (نسخ من واتساب) لا تفرّق اسماً عن اسم
+  return normalizeArabic(String(str).replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, ''))
     .replace(/^(حي |محله |قضاء |ناحيه |ناحية )/, '')
     .toLowerCase();
 }

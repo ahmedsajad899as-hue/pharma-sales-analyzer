@@ -21,6 +21,7 @@ import { areaKey, areaLevel, compareAreaNames, groupByLevel, LEVEL_MANY, LEVEL_O
 import { fmtShortDate, fmtShortTime, mapsUrl, newestPlace, normName, reuseSame } from '../lib/surveyFormat';
 import { findKnown, surveyNameKey } from '../lib/surveyKnown';
 import { suggestScore } from '../lib/surveySuggest';
+import { findNearNames } from '../lib/surveyDuplicates';
 import SurveyGeoCheck from '../components/SurveyGeoCheck';
 import SurveyDoctorInput from '../components/SurveyDoctorInput';
 import {
@@ -80,8 +81,9 @@ interface RepOption { userId: number; name: string; company: string | null; prov
 /** entryId: سجل موجود اختاره المستخدم من الاقتراحات */
 interface NearbyRow { name: string; specialty: string; className: string; entryId?: number }
 interface Coords { latitude: number; longitude: number; accuracy: number }
-interface DupMatch { id: number; name: string; areaName: string; nearPharmacies: string[]; repName?: string | null; mine?: boolean }
-interface DupState { kind: Kind; endpoint: string; body: Record<string, unknown>; matches: DupMatch[] }
+interface DupMatch { id: number; name: string; areaName: string; nearPharmacies: string[]; repName?: string | null; mine?: boolean; specialty?: string | null }
+/** similar: أسماء قريبة لا مطابقة — سؤال قبل الإرسال */
+interface DupState { similar?: boolean; kind: Kind; endpoint: string; body: Record<string, unknown>; matches: DupMatch[] }
 interface Notice { kind: Kind; name: string; lines: string[]; confirmed?: boolean }
 
 // دقة الموقع: ننتظر حتى تتحسن القراءة، ونرفض ما هو أسوأ من الحد
@@ -966,14 +968,14 @@ export default function RepFieldSurveyPage() {
   const [listSort, setListSort] = useState<'new' | 'name' | 'area'>('new');
   // ما اختاره المستخدم من الفلاتر عدا النوع — منه الأرقام أعلى الصفحة (طبيب/صيدلية مفصولان فيها أصلاً)
   const scoped = useMemo(() => {
-    const q = search.trim().toLowerCase();
+    const q = search.trim().toLowerCase(), nq = normName(search); // «الجامعة» = «جامعه»
     if (!q && !groupUserIds && !areaFilterKeys) return shown;
     return shown.filter(e => {
       if (groupUserIds && !groupUserIds.has(e.userId)) return false;
       if (areaFilterKeys && !areaFilterKeys.has(areaKey(e.areaName))) return false;
       if (!q) return true;
       return [e.name, e.areaName, e.specialty, e.repName, ...e.nearPharmacies]
-        .some(v => (v ?? '').toLowerCase().includes(q));
+        .some(v => !!v && (v.toLowerCase().includes(q) || (!!nq && normName(v).includes(nq))));
     });
   }, [shown, search, groupUserIds, areaFilterKeys]);
   const filterNames = [areaFilter?.name ?? groupFilter, repFilter ? reps.find(r => r.userId === repFilter)?.name : '', search.trim() && `«${search.trim()}»`].filter(Boolean);
@@ -1185,7 +1187,7 @@ export default function RepFieldSurveyPage() {
   const typedQ = normName(form.name);
   const suggestions = useMemo(() => {
     if (!suggestOn || typedQ.length < 2) return [];
-    const area = normName(form.areaName);
+    const area = areaKey(form.areaName);
     // ما سجّله المندوب بنفسه اليوم لا يُقترح عليه (لن يكرر نفس الطبيب في يوم السيرفي نفسه)
     // — يعود للاقتراح من اليوم التالي (طلب المستخدم 2026-12-23)
     const today = baghdadDay(new Date());
@@ -1194,7 +1196,7 @@ export default function RepFieldSurveyPage() {
       .filter(e => !(e.userId === user?.id && baghdadDay(e.createdAt) === today))
       .map(e => {
         let sc = suggestScore(typedQ, normName(e.name));
-        if (sc && area && normName(e.areaName) === area) sc += 10;
+        if (sc && area && areaKey(e.areaName) === area) sc += 10;
         return { e, sc };
       })
       .filter(x => x.sc > 0)
@@ -1211,6 +1213,9 @@ export default function RepFieldSurveyPage() {
     return () => window.clearTimeout(t);
   }, [typedQ]);
   const [notSame, setNotSame] = useState<number[]>([]); // «لا، ليس هو» لهذا الإدخال
+  // أسماء قريبة قال إنها ليست هو، لهذا النص وحده: إن غيّر الاسم سُئل من جديد
+  const [notNear, setNotNear] = useState<{ q: string; ids: number[] }>({ q: '', ids: [] });
+  const rejectNear = (ids: number[]) => setNotNear(p => ({ q: typedQ, ids: p.q === typedQ ? uniq([...p.ids, ...ids]) : ids }));
   const nameDone = canRecord && !confirming && typedQ.length >= 2 && settledQ === typedQ;
   const known = useMemo(() => (nameDone
     ? findKnown(entries, { kind, name: form.name, areaName: form.areaName, userId: user?.id, coords, links: areaLinks }).filter(x => !notSame.includes(x.e.id))
@@ -1257,10 +1262,10 @@ export default function RepFieldSurveyPage() {
     return groupByLevel([...m.entries()], ([name]) => ({ ...(areaLinks[name] ?? myAreas?.places?.[name]), name }));
   }, [entries, areaOptions, areaLinks, myAreas]);
   const checklist = useMemo(() => {
-    const area = normName(listArea);
+    const area = areaKey(listArea);
     if (!area) return [];
     return entries
-      .filter(e => normName(e.areaName) === area && (listKind === 'all' || e.kind === listKind))
+      .filter(e => areaKey(e.areaName) === area && (listKind === 'all' || e.kind === listKind))
       .map(e => ({ e, done: !!e.doneToday, dist: distanceTo(e) }))
       .sort((a, b) => Number(a.done) - Number(b.done)
         || (a.dist ?? 1e9) - (b.dist ?? 1e9)
@@ -1388,7 +1393,7 @@ export default function RepFieldSurveyPage() {
     setPreConfirm(null);
     setConfirmMapOpen(false);
     setDismissedQ('');
-    setNotSame([]);
+    setNotSame([]); setNotNear({ q: '', ids: [] });
     setForm(f => ({ ...EMPTY_FORM, areaName: f.areaName }));
     setDoctorNear([]);
     setNearby([]);
@@ -1416,7 +1421,7 @@ export default function RepFieldSurveyPage() {
     setPreConfirm(null);
     setConfirmMapOpen(false);
     setDismissedQ('');
-    setNotSame([]);
+    setNotSame([]); setNotNear({ q: '', ids: [] });
     clearPhoto();
     setNotesOpen(false);
   };
@@ -1492,26 +1497,37 @@ export default function RepFieldSurveyPage() {
       accuracy: coords.accuracy,
       ...(notSame.length ? { notSameIds: notSame } : {}),
     };
-    if (kind === 'doctor') {
-      await send('doctor', '/api/rep-field-survey/doctors', {
-        ...base,
-        specialty: form.specialty.trim() || null,
-        className: form.className.trim() || null,
-        nearPharmacies: doctorNear.filter(p => p.trim()),
-      }, base.name);
-    } else {
-      await send('pharmacy', '/api/rep-field-survey/pharmacies', {
-        ...base,
-        doctors: nearby.filter(d => d.name.trim()),
-      }, base.name);
+    const endpoint = `/api/rep-field-survey/${kind === 'doctor' ? 'doctors' : 'pharmacies'}`;
+    const body: Record<string, unknown> = kind === 'doctor' ? {
+      ...base,
+      specialty: form.specialty.trim() || null,
+      className: form.className.trim() || null,
+      nearPharmacies: doctorNear.filter(p => p.trim()),
+    } : {
+      ...base,
+      doctors: nearby.filter(d => d.name.trim()),
+    };
+    // اسم قريب جداً في نفس المنطقة: «هل هو نفسه؟» قبل إنشاء سجل جديد (يعمل بلا إنترنت أيضاً).
+    // المطابق تماماً يكشفه الخادم، وما سجّله هو اليوم لا يُسأل عنه (كالاقتراحات).
+    const search = { kind, name: base.name, areaName: base.areaName, coords, links: areaLinks };
+    const skip = new Set([...notSame, ...(notNear.q === typedQ ? notNear.ids : [])]);
+    const today = baghdadDay(new Date());
+    const exact = findKnown(entries, { ...search, userId: user?.id }).some(x => !skip.has(x.e.id));
+    const near = exact ? [] : findNearNames(entries.filter(e => !skip.has(e.id) && !(e.userId === user?.id && baghdadDay(e.createdAt) === today)), search);
+    if (near.length) {
+      setDup({ similar: true, kind, endpoint, body, matches: near.map(e => ({ id: e.id, name: e.name, areaName: e.areaName, nearPharmacies: e.nearPharmacies, specialty: e.specialty })) });
+      return;
     }
+    await send(kind, endpoint, body, base.name);
   };
 
   // قرار المستخدم عند الاسم المكرر: دمج الصيدليات مع الموجود، أو حفظه كسجل جديد
   const resolveDup = (choice: { mergeIntoId: number } | 'new') => {
     if (!dup) return;
+    // «ليس هو» لاسم قريب لا يُلغي فحص الاسم المطابق عند الخادم
+    if (dup.similar && choice === 'new') rejectNear(dup.matches.map(m => m.id));
     const body = choice === 'new'
-      ? { ...dup.body, allowDuplicate: true }
+      ? (dup.similar ? dup.body : { ...dup.body, allowDuplicate: true })
       : { ...dup.body, mergeIntoId: choice.mergeIntoId };
     const name = String(dup.body.name ?? '');
     setDup(null);
@@ -2019,7 +2035,7 @@ export default function RepFieldSurveyPage() {
                   })}
                   <div className="rfs-suggest-foot">
                     {knownMine && <button type="button" className="btn btn--secondary btn--sm" onClick={() => setField('name', '')}>صحيح، امسح الاسم</button>}
-                    <button type="button" className="btn btn--secondary btn--sm" onClick={() => { setDismissedQ(typedQ); setNotSame(l => uniq([...l, ...known.map(x => x.e.id)])); }}>لا، {kind === 'doctor' ? 'طبيب' : 'صيدلية'} جديد{kind === 'doctor' ? '' : 'ة'}</button>
+                    <button type="button" className="btn btn--secondary btn--sm" onClick={() => { setDismissedQ(typedQ); setNotSame(l => uniq([...l, ...known.map(x => x.e.id)])); rejectNear(suggestList.map(s => s.id)); }}>لا، {kind === 'doctor' ? 'طبيب' : 'صيدلية'} جديد{kind === 'doctor' ? '' : 'ة'}</button>
                   </div>
                 </div>
               )}
@@ -2128,11 +2144,13 @@ export default function RepFieldSurveyPage() {
 
           {dup && (
             <div className="alert rfs-dup">
-              <strong>⚠ {dup.matches.some(m => m.mine) ? 'أنت سجّلت' : 'مندوب آخر سجّل'} «{String(dup.body.name ?? '')}» سابقاً:</strong>
+              <strong>{dup.similar
+                ? `⚠ يوجد اسم قريب من «${String(dup.body.name ?? '')}» مسجَّل سابقاً. هل هو ${dup.kind === 'doctor' ? 'الطبيب نفسه' : 'الصيدلية نفسها'}؟`
+                : `⚠ ${dup.matches.some(m => m.mine) ? 'أنت سجّلت' : 'مندوب آخر سجّل'} «${String(dup.body.name ?? '')}» سابقاً:`}</strong>
               <ul className="rfs-dup-list">
                 {dup.matches.map(m => (
                   <li key={m.id}>
-                    {m.name} · {m.areaName}
+                    {[m.name, m.areaName, m.specialty].filter(Boolean).join(' · ')}
                     {m.nearPharmacies.length > 0 && <span className="rfs-muted"> · ص: {m.nearPharmacies.join('، ')}</span>}
                   </li>
                 ))}
@@ -2146,7 +2164,7 @@ export default function RepFieldSurveyPage() {
                     إضافة الصيدليات إلى «{m.name}»
                   </button>
                 )) : null}
-                <button className="btn btn--secondary btn--sm" disabled={saving} onClick={() => resolveDup('new')}>حفظه كسجل جديد</button>
+                <button className="btn btn--secondary btn--sm" disabled={saving} onClick={() => resolveDup('new')}>{dup.similar ? 'لا، احفظه كسجل جديد' : 'حفظه كسجل جديد'}</button>
                 <button className="btn btn--secondary btn--sm" disabled={saving} onClick={() => setDup(null)}>تعديل الاسم</button>
               </div>
             </div>

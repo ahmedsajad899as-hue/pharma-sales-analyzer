@@ -47,5 +47,17 @@ const m = []; for (const n of ['مثنى محسن', 'مثنى محسن', 'الم
 const shop = (await entry('المياسين', 'المنصور', 'pharmacy')).id;
 await S.mergeEntries({ id: 0, role: 'admin' }, { ids: [m[0], m[1]], keepId: m[1], differentIds: [m[2], m[2], m[0], shop, 999999] });
 assert.deepEqual((await prisma.repSurveyNotSame.findMany()).map(p => [p.a, p.b]), [[m[1], m[2]]]);
+// «حي الجامعة» و«حي جامعه» منطقة واحدة: اسم واحد في العرض، والسجل المحفوظ كما هو
+const uni = await prisma.area.create({ data: { name: 'حي جامعه', provinceId: bg.id } });
+await prisma.area.create({ data: { name: 'الجامعة', provinceId: basra.id } }); // اسم مشترك مع محافظة أخرى
+const wahab = await user('wahab');
+await prisma.userAreaAssignment.create({ data: { userId: wahab.id, areaId: uni.id } });
+await entry('دار المعروف', 'حي الجامعة', 'pharmacy'); await entry('بلال ناطق', 'حي جامعه'); await entry('سرى احمد', '\u200fالجامعه');
+const rowsOf = async u => (await S.listEntries(u)).entries;
+assert.deepEqual((await rowsOf(wahab)).map(e => e.areaName), ['حي جامعه', 'حي جامعه', 'حي جامعه']);
+assert.deepEqual((await S.mySurveyAreas(wahab)).assigned, ['حي جامعه']);
+assert.equal((await S.checkName(wahab, { kind: 'pharmacy', name: 'دار المعروف', areaName: 'حي جامعه' })).matches.length, 1);
+assert.ok((await rowsOf({ id: 0, role: 'admin' })).filter(e => /جامع/.test(e.areaName)).every(e => e.areaName === 'حي جامعه'));
+assert.equal(await prisma.repFieldSurveyEntry.count({ where: { areaName: 'حي الجامعة' } }), 1);
 console.log('✓ survey-scope');
 await prisma.$disconnect();

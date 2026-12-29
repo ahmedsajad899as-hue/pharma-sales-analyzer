@@ -17,7 +17,7 @@ import { provinceAreaIdsByUser, provinceIdsByMember } from '../../lib/provinceSc
 import { resolveAreaByName, requireKnownArea, unknownAreaError, buildKnownAreaLookup } from '../../lib/areaResolver.js';
 import { addSubAreas, detachSubAreas, areaLinksFor } from '../../lib/areaHierarchy.js';
 import { linkArea, ownAreaRow, renameArea } from '../../lib/areaUnify.js';
-import { normAreaText, renamedSurveyArea, surveyAreaNames, rewriteSurveyNames, surveyLabelOf } from '../../lib/surveyAreaSync.js';
+import { normAreaText, renamedSurveyArea, surveyAreaNames, rewriteSurveyNames, surveyAreaSpelling, surveyLabelOf } from '../../lib/surveyAreaSync.js';
 import { AREA_HIERARCHY_SEEDS } from '../../lib/data/areaHierarchySeeds.js';
 import { normalizeAreaName } from '../../lib/itemResolver.js';
 import { areaLevel } from '../../lib/areaLevels.js';
@@ -477,7 +477,8 @@ async function assignedSurveyAreaNames(userId) {
 /** GET /areas/mine — { assigned, extra, parents: { فرعية: رئيسيتها }, places: { اسم: { province, level } }, all: [{ name, province }] } لحقل المنطقة وزر «منطقة أخرى». */
 export async function mySurveyAreas(user) {
   const sort = (l) => [...new Set(l)].sort((a, b) => a.localeCompare(b, 'ar'));
-  const [assigned, extra, all, provinceRep] = await Promise.all([
+  const [assignedRaw, extraRaw, all, provinceRep, spell] = await Promise.all([
+    // أسماء الخانة بكتابة السجلات نفسها، وصيغتا المنطقة الواحدة خيار واحد
     assignedSurveyAreaNames(user.id),
     extraSurveyAreaNames(user.id),
     prisma.area.findMany({
@@ -486,7 +487,9 @@ export async function mySurveyAreas(user) {
       orderBy: { name: 'asc' },
     }),
     isProvinceSurveyRep(user.id),
+    surveyAreaSpelling(),
   ]);
+  const [assigned, extra] = [assignedRaw, extraRaw].map(l => [...new Set(l.map(n => spell(n, user.id)))]);
   const own = new Set(assigned.map(n => normalizeAreaName(n)));
   const seen = new Set();
   const allList = [];
@@ -1214,6 +1217,8 @@ export async function listEntries(user, { repUserId = null, kind = null } = {}) 
     orderBy: { createdAt: 'desc' },
     include: { parent: { select: { name: true } } },
   });
+  const spell = await surveyAreaSpelling();
+  for (const r of allRows) r.areaName = spell(r.areaName, r.userId);
 
   // من سجلات الزملاء لا يظهر إلا ما يقع في مناطق هذا المندوب (بالمعرّف القانوني
   // لا بمقارنة نصّية — راجع canonicalAreaIdMap) — سجلاته هو تظهر كاملة مهما
@@ -1647,6 +1652,8 @@ export async function adminListEntries() {
     }
   }
 
+  const spell = await surveyAreaSpelling();
+  for (const r of rows) r.areaName = spell(r.areaName, r.userId);
   const areaLinks = await areaLinksFor(rows.map(r => r.areaName));
   return rows.map(r => {
     const owner = person.get(r.userId);

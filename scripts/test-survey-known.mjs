@@ -32,4 +32,18 @@ assert.deepEqual(sug('د. أحم', 'الشعب'), [2, 1]);
 assert.deepEqual(sug('أحمد', 'المنصور'), [1, 2]);
 assert.deepEqual(sug('كريم', 'الشعب'), [4]);
 assert.deepEqual(sug('ا', 'الشعب'), []);
+
+// سؤال الحفظ «هل هو نفسه؟»: اسم قريب جداً في نفس المنطقة
+const nb = await build({ entryPoints: ['src/lib/surveyDuplicates.ts'], bundle: true, write: false, format: 'esm', platform: 'node' });
+const { findNearNames } = await import(`data:text/javascript;base64,${Buffer.from(nb.outputFiles[0].contents).toString('base64')}`);
+const pool = [e(1, 8, 'احمد علي حسين', 'شعب'), e(2, 8, 'سعد كريم', 'المنصور'), e(3, 8, 'النور الجديدة', 'الشعب', { kind: 'pharmacy' }), e(4, 8, 'الحياة 1', 'الشعب', { kind: 'pharmacy' })];
+const near = (name, areaName, kind = 'doctor', x = {}) => findNearNames(pool, { kind, name, areaName, links, ...x }).map(r => r.id);
+assert.deepEqual(near('احمد علي', 'الشعب'), [1]);
+assert.deepEqual(near('د. أحمد على حسن', 'الشعب'), [1]);
+assert.deepEqual(near('احمد', 'الشعب'), []);                       // كلمة واحدة لا تكفي
+assert.deepEqual(near('احمد علي', 'المنصور'), []);                 // منطقة أخرى
+assert.deepEqual(near('احمد علي', 'المنصور', 'doctor', { coords: { latitude: 33.301, longitude: 44.4 } }), [1]); // لكنه قريب
+assert.deepEqual(near('كرار محمد', 'المنصور'), []);
+assert.deepEqual(near('صيدلية النور', 'الشعب', 'pharmacy'), [3]);
+assert.deepEqual(near('الحياة 2', 'الشعب', 'pharmacy'), []);
 console.log('✓ survey-known');
