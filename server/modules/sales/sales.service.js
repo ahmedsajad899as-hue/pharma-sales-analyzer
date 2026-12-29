@@ -4,6 +4,7 @@
  * Orchestrates repository calls — no direct DB access here.
  */
 
+import { setRowCompany } from '../../lib/conditionRowCompany.js';
 import { canRotate, rotateJpeg, cropJpeg, downscaleJpeg } from '../../lib/invoiceImage.js';
 import { loadInvoiceCards, matchCard, noteCardUse, CARD_BASE_PROMPT, parseCardReply } from '../../lib/invoiceCards.js';
 import { getAiMode, AI_MODELS, diagnoseInvoiceRows } from '../../lib/aiModelSettings.js';
@@ -3522,7 +3523,6 @@ export async function updateConditionRow({ fileId, saleId, user, fields, area = 
   }
   if (has('invoice'))   { raw.invoiceNumber = str('invoice') || null; if (h) setRaw(h.orderNumber, str('invoice')); }
   if (has('warehouse')) { raw.warehouse = str('warehouse') || null;   if (h) setRaw(h.warehouse, str('warehouse')); }
-  if (has('company'))   { raw.company = str('company') || null; }
 
   // الكيانات
   if (has('item')) {
@@ -3534,8 +3534,13 @@ export async function updateConditionRow({ fileId, saleId, user, fields, area = 
     const ctx = ids.length ? await loadResolutionContext({ scientificCompanyIds: ids, userId }) : null;
     const item = await findOrCreateItem(name, userId, ids, ctx);
     data.itemId = item.id;
-    if (h) { setRaw(h.item, item.name); setRaw(h.company, item.name); }
+    if (h) setRaw(h.item, item.name);
+    const co = await prisma.item.findUnique({ where: { id: item.id }, select: { scientificCompany: { select: { name: true } }, company: { select: { name: true } } } });
+    const coName = co?.scientificCompany?.name || co?.company?.name;
+    if (coName) setRowCompany(raw, coName, h?.company);
   }
+  // بعد الايتم: الشركة المكتوبة صراحةً تغلب شركة الايتم.
+  if (has('company')) setRowCompany(raw, str('company'), h?.company);
   if (has('pharmacy')) {
     const name = cleanPharmacyName(str('pharmacy'));
     raw.pharmacy = name || null;

@@ -21,6 +21,7 @@ import { normalizeAreaName } from '../../lib/itemResolver.js';
 import { loadRepLocations, provinceByAreaName } from '../../lib/repLocation.js';
 import { unknownAreaError } from '../../lib/areaResolver.js';
 import { dedupCrossFile } from '../../lib/crossFileDedup.js';
+import { needsCompany, withCompany } from '../../lib/conditionRowCompany.js';
 import { dateRangeWhere, dropConditionRowsFoundInMercato, assignProvince, isInDateRange, isLiquidationRow, isPureMercatoRow, widenDateRange } from '../../lib/repLiquidation.js';
 import { loadMarketersManagerScope } from '../../lib/marketersManagerScope.js';
 import { loadTransitInYazen } from '../../lib/yazenTransit.js';
@@ -3439,9 +3440,19 @@ async function buildReport(resolved, query) {
     const pickSrc = query.sourceLines === 'office' ? isOfficeSrc
       : query.sourceLines === 'mercato' ? (s => isMercatoSrc(s) && !isConditionFileRow(s))
       : isConditionRow;
-    const lines = rawSales.filter(pickSrc).map(s => {
+    const parsed = rawSales.filter(pickSrc).map(s => {
       let raw = s.rawData;
       if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch { raw = null; } }
+      return { s, raw };
+    });
+    // «الصنف» الفارغ في صف مُدخل من التطبيق: شركة الصف وإلا شركة ايتمه.
+    const lackIds = [...new Set(parsed.filter(p => needsCompany(p.raw) && !p.raw.company && p.s.itemId).map(p => p.s.itemId))];
+    const itemCompanies = new Map(lackIds.length
+      ? (await prisma.item.findMany({ where: { id: { in: lackIds } }, select: { id: true, scientificCompany: { select: { name: true } }, company: { select: { name: true } } } }))
+          .map(i => [i.id, i.scientificCompany?.name || i.company?.name || ''])
+      : []);
+    const lines = parsed.map(({ s, raw: fileRaw }) => {
+      const raw = withCompany(fileRaw, itemCompanies.get(s.itemId));
       return {
         date: s.saleDate ? new Date(s.saleDate).toISOString().slice(0, 10) : null,
         type: String(s.recordType ?? '').trim().toLowerCase() === 'return' ? 'return' : 'sale',
