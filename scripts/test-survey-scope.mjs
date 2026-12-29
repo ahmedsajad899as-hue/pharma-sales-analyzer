@@ -1,0 +1,33 @@
+// مندوب المحافظة يرى أسماء غيره في مناطق محافظته أثناء الكتابة — قاعدة **فارغة مؤقتة** فقط.
+//   DATABASE_URL=postgresql://t@127.0.0.1:55437/t node scripts/test-survey-scope.mjs
+import assert from 'node:assert/strict';
+if (!/127\.0\.0\.1:5543\d/.test(process.env.DATABASE_URL || '')) { console.error('قاعدة اختبار مؤقتة فقط (127.0.0.1:5543x)'); process.exit(1); }
+const { default: prisma } = await import('../server/lib/prisma.js');
+const S = await import('../server/modules/rep-field-survey/rep-field-survey.service.js');
+if (await prisma.user.count()) { console.error('القاعدة ليست فارغة'); process.exit(1); }
+
+const user = (username, x = {}) => prisma.user.create({ data: { username, passwordHash: 'x', role: 'scientific_rep', ...x } });
+const [bg, diyala, basra] = await Promise.all(['بغداد', 'ديالى', 'البصرة'].map(name => prisma.province.create({ data: { name } })));
+const mansour = await prisma.area.create({ data: { name: 'المنصور', provinceId: bg.id } });
+await prisma.area.create({ data: { name: 'بعقوبة', provinceId: diyala.id } });
+await prisma.area.create({ data: { name: 'الزبير', provinceId: basra.id } });
+const office = await prisma.scientificOffice.create({ data: { name: 'مكتب' } });
+const company = await prisma.scientificCompany.create({ data: { name: 'شركة', officeId: office.id } });
+const team = await prisma.provinceTeam.create({ data: { officeId: office.id, provinceId: diyala.id } });
+const old = await user('old'), prov = await user('prov'), city = await user('city'), none = await user('none');
+const alone = await user('alone', { permissions: JSON.stringify({ disabledFeatures: ['rep_field_survey_shared'] }) });
+for (const u of [prov, alone]) await prisma.provinceRepAssignment.create({ data: { teamId: team.id, repUserId: u.id, companyId: company.id } });
+await prisma.userAreaAssignment.create({ data: { userId: city.id, areaId: mansour.id } });
+const entry = (name, areaName, kind = 'doctor') => prisma.repFieldSurveyEntry.create({ data: { userId: old.id, kind, name, areaName, latitude: 33, longitude: 44 } });
+await entry('احمد علي', 'بعقوبه'); await entry('الشفاء', 'بعقوبة', 'pharmacy'); await entry('سعد كريم', 'المنصور'); await entry('رنا خالد', 'الزبير');
+
+const sees = async u => (await S.listEntries(u)).entries.map(e => e.name).sort();
+assert.deepEqual(await sees(prov), ['احمد علي', 'الشفاء'].sort());  // محافظته فقط، لا بغداد ولا البصرة
+assert.ok((await S.listEntries(prov)).entries.every(e => e.hidden)); // للاقتراحات فقط، لا في قائمته
+assert.equal((await S.checkName(prov, { kind: 'doctor', name: 'أحمد على', areaName: 'بعقوبة' })).matches.length, 1);
+assert.equal((await S.checkName(prov, { kind: 'pharmacy', name: 'صيدلية الشفاء' })).matches.length, 1);
+assert.deepEqual(await sees(city), ['سعد كريم']);
+assert.deepEqual(await sees(none), []);
+assert.deepEqual(await sees(alone), []);                            // الوضع المستقل كما هو
+console.log('✓ survey-scope');
+await prisma.$disconnect();

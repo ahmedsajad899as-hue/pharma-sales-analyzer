@@ -42,6 +42,7 @@
     "test:roleplay": "node scripts/test-roleplay.mjs",
     "test:lecture": "node scripts/test-lecture.mjs",
     "test:client-registry": "node scripts/test-client-registry.mjs",
+    "test:survey-scope": "node scripts/test-survey-scope.mjs",
     "test:survey-known": "node scripts/test-survey-known.mjs",
     "test:survey-duplicates": "node scripts/test-survey-duplicates.mjs",
     "test:survey-smart": "node scripts/test-survey-smart.mjs",

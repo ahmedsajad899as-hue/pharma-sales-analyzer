@@ -428,7 +428,9 @@ export async function resolveRepSharedScope(user, { ignoreMode = false } = {}) {
   // الأسماء في مناطقه من أي مندوب/تيم ليدر/مكتب (المستخدم: «كل المكاتب متصلة»).
   // الحدّ الوحيد الباقي هو المنطقة: بلا مناطق مُعيَّنة → سجلاته وحدها.
   // + مناطق «للسيرفي فقط» التي اختارها بنفسه (RepSurveyExtraArea) — يرى أسماءها قبل الإضافة.
-  const areaNames = [...new Set([...(await resolveEffectiveAreaNames(user.id)), ...(await extraSurveyAreaNames(user.id))])];
+  // نفس مصادر خانة المنطقة (assignedSurveyAreaNames): مندوب المحافظة مناطقه من فريق محافظته لا من تعيين
+  // مباشر، وبدونها يختار المنطقة ولا تُقترح عليه أسماؤها فيكرّرها (2026-12-29).
+  const areaNames = [...new Set([...(await assignedSurveyAreaNames(user.id)), ...(await extraSurveyAreaNames(user.id))])];
   if (!areaNames.length) return empty;
 
   const nameToId = await canonicalAreaIdMap(areaNames);
@@ -1205,6 +1207,9 @@ export async function listEntries(user, { repUserId = null, kind = null } = {}) 
   const rows = scope
     ? allRows.filter(r => r.userId === user.id || (r.confirmedByIds ?? []).includes(user.id) || scopeHasArea(scope, peerAreaIdByName.get(String(r.areaName ?? '').trim())))
     : allRows;
+
+  // لتشخيص «لا تظهر لي أسماء مسجَّلة»: الوضع وعدد المناطق وما وصله من أسماء غيره
+  if (scope) console.log(`[survey-scope] user=${user.id} mode=${mode} areas=${scope.areaIds?.size ?? 'all'} own=${rows.filter(r => r.userId === user.id).length} peers=${rows.filter(r => r.userId !== user.id).length}`);
 
   // «قائمة منطقتي»: ما أنجزه هذا المستخدم اليوم (بتوقيت بغداد) — أكّده، أو علّمه
   // مغلقاً، أو عدّله، أو سجّله بنفسه اليوم.
