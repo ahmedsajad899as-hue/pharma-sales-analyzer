@@ -8,7 +8,8 @@ import SurveyDoctorGroups, { doctorMerges, type DoctorGroup, type DoctorMerge } 
 const FAR_M = 300;
 const uniq = (l: (string | null | undefined)[]) => [...new Set(l.map(x => x?.trim()).filter(Boolean) as string[])];
 
-export interface MergeChoice { ids: number[]; keepId: number; name: string; areaName: string; locationId: number; specialty?: string; pharmacies?: { name: string; names: string[]; ids: number[]; keepId?: number; areaName?: string }; doctors?: DoctorMerge[] }
+/** differentIds: ما بقي في بطاقة «الأسماء المتشابهة» بلا تحديد، أي أسماء أخرى غير المدموج */
+export interface MergeChoice { ids: number[]; differentIds?: number[]; keepId: number; name: string; areaName: string; locationId: number; specialty?: string; pharmacies?: { name: string; names: string[]; ids: number[]; keepId?: number; areaName?: string }; doctors?: DoctorMerge[] }
 
 export default function SurveyMergeModal({ rows, doctorsOf, pharmaciesOf, onRemove, onClose, onMerge }: {
   rows: Entry[]; doctorsOf: (pharmacyId: number) => Entry[]; pharmaciesOf: (doctors: Entry[]) => { name: string; entry?: Entry }[];

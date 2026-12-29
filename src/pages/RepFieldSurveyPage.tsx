@@ -12,7 +12,7 @@ import SurveyMergeModal, { type MergeChoice } from '../components/SurveyMergeMod
 import { usePageBackHandler, usePopupBack } from '../hooks/useBackHandler';
 import SearchPicker, { type PickOption } from '../components/SearchPicker';
 import SurveyDuplicates, { type DupToast } from '../components/SurveyDuplicates';
-import type { DupScan } from '../lib/surveyDuplicates';
+import { pairId, type DupScan } from '../lib/surveyDuplicates';
 import SurveyListRow, { SurveyDetail, type RowActions, type RowFlags } from '../components/SurveyListRow';
 import { useIsMobile } from '../hooks/useIsMobile';
 import SurveyAreaLinkModal, { type AreaCatalog, type AreaLink, type LinkBody } from '../components/SurveyAreaLinkModal';
@@ -993,6 +993,11 @@ export default function RepFieldSurveyPage() {
   const canMerge = (canRenameArea || user?.role === 'team_leader') && !isRep; // التيم ليدر: سجلاته وسجلات فريقه (canMergeEntries)
   const [picked, setPicked] = useState<Set<number>>(new Set());
   const [mergeIds, setMergeIds] = useState<number[]>([]); // ما تعرضه نافذة الدمج، بترتيبه
+  // الدمج من بطاقة متشابهة قرار في البطاقة كلها: ما لم يُدمج منها اسم آخر، فلا تعود البطاقة به (طلب المستخدم 2026-12-29)
+  const [mergeCard, setMergeCard] = useState<number[]>([]);
+  const [apart, setApart] = useState<string[]>([]); // أزواجه حتى تصل من الخادم مع المتجاهَل
+  const clearApart = useCallback(() => setApart(l => (l.length ? [] : l)), []);
+  const closeMerge = () => { setMergeIds([]); setMergeCard([]); };
   const [toast, setToast] = useState<DupToast | null>(null);
   const dupScan = useRef<DupScan | null>(null); // نتيجة المقارنة تبقى عند التنقل بين التبويبات
   useEffect(() => {
@@ -1044,7 +1049,10 @@ export default function RepFieldSurveyPage() {
     const bare = new Map(doctors.flatMap(d => d.nearPharmacies).filter(n => !have.has(normName(n))).map(n => [normName(n), { name: n, entry: undefined }]));
     return [...linked, ...bare.values()].sort((x, y) => x.name.localeCompare(y.name, 'ar'));
   };
-  const mergeNow = (c: MergeChoice) => {
+  const mergeNow = (choice: MergeChoice) => {
+    const rest = choice.ids.every(id => mergeCard.includes(id)) ? mergeCard.filter(id => !choice.ids.includes(id)) : [];
+    const c = rest.length ? { ...choice, differentIds: rest } : choice, split = rest.map(id => pairId(choice.keepId, id));
+    setApart(l => [...l, ...split]);
     const ph = c.pharmacies;
     let next = entries;
     if (ph) {
@@ -1063,14 +1071,15 @@ export default function RepFieldSurveyPage() {
     const now = new Map(next.map(e => [e.id, e]));
     const touched = entries.filter(e => now.get(e.id) !== e), ids = new Set(touched.map(e => e.id));
     setEntries(next);
-    setMergeIds([]); setPicked(p => new Set([...p].filter(id => !c.ids.includes(id)))); setToast(null);
+    closeMerge(); setPicked(p => new Set([...p].filter(id => !c.ids.includes(id)))); setToast(null);
     saveLater('POST', 'merge', c, d => {
       const fix = new Map([d.entry, d.pharmacy, ...(d.doctors ?? [])].filter(Boolean).map(({ id, name, areaName, specialty, notes, phone, latitude, longitude, accuracy }: Entry) => [id, { name, areaName, specialty, notes, phone, latitude, longitude, accuracy }]));
       setEntries(list => list.map(x => (fix.has(x.id) ? { ...x, ...fix.get(x.id) } : x)));
-      const text = `دُمج ${c.ids.length} سجلات في «${d.entry.name}»${ph ? ` وصيدلياتهم في «${ph.name}»` : ''}${c.doctors ? ` ومعها ${c.doctors.map(g => `«${g.name}»`).join('، ')}` : ''}`;
+      const text = `دُمج ${c.ids.length} سجلات في «${d.entry.name}»${ph ? ` وصيدلياتهم في «${ph.name}»` : ''}${c.doctors ? ` ومعها ${c.doctors.map(g => `«${g.name}»`).join('، ')}` : ''}${rest.length ? '، وما لم تحدده في البطاقة عُدّ اسماً آخر' : ''}`;
       setToast(d.published ? { text: `${text} ونُشر في قاعدة الزبائن` } : { bad: true, text: `${text} في السيرفي، وتعذّر النشر في قاعدة الزبائن` });
     }, msg => {
       setEntries(list => [...list.filter(x => !ids.has(x.id)), ...touched].sort((a, b) => b.createdAt.localeCompare(a.createdAt)));
+      setApart(l => l.filter(k => !split.includes(k)));
       setToast({ bad: true, text: `لم يكتمل دمج «${c.name}»: ${msg}` });
       if (ph || c.doctors) load(); // قد يكون جزء منه دُمج قبل الخطأ
     });
@@ -1823,7 +1832,7 @@ export default function RepFieldSurveyPage() {
       {pageTab === 'similar' && canMerge && (
         <SurveyDuplicates entries={shown} links={areaLinks} loading={loading} saving={queued > 0} headers={H} scan={dupScan} doctorsOf={nearbyOf} onSaved={load} onRefresh={refreshQuietly}
           onlyRep={repFilter ? reps.find(r => r.userId === repFilter)?.name ?? 'مندوب واحد' : null} onAllReps={() => setRepFilter('')}
-          onMerge={setMergeIds} onRename={saveName} onView={setViewing} onEdit={openEdit} notify={setToast} />
+          onMerge={(ids, card) => { setMergeCard(card ?? []); setMergeIds(ids); }} apart={apart} onApartSaved={clearApart} onRename={saveName} onView={setViewing} onEdit={openEdit} notify={setToast} />
       )}
 
       {pageTab === 'confirmations' && !provinceRep && (
@@ -1991,7 +2000,7 @@ export default function RepFieldSurveyPage() {
                             ? s.nearPharmacies.length > 0 && <div className="rfs-muted">الصيدليات: {s.nearPharmacies.join('، ')}</div>
                             : nearbyOf(s.id).length > 0 && <div className="rfs-muted">أطباء قريبون: {nearbyOf(s.id).map(d => d.name).join('، ')}</div>}
                           <div className="rfs-muted">
-                            سجّله: {s.userId === user?.id ? 'أنت' : (s.repName ?? '—')} · <span dir="ltr">{fmtShortDate(s.createdAt)}</span>{baghdadDay(s.createdAt) === baghdadDay(new Date()) && <> (اليوم <span dir="ltr">{fmtShortTime(s.createdAt)}</span>)</>}
+                            {s.userId === user?.id ? 'سجّلته أنت' : 'سُجّل'} · <span dir="ltr">{fmtShortDate(s.createdAt)}</span>{baghdadDay(s.createdAt) === baghdadDay(new Date()) && <> (اليوم <span dir="ltr">{fmtShortTime(s.createdAt)}</span>)</>}
                             {s.userId !== user?.id && s.confirmedByMe && ' · وأكّدته أنت'}
                             {dist != null && <> · يبعد عنك {dist} م</>}
                             {' · '}<a href={mapsUrl(s.latitude, s.longitude)} target="_blank" rel="noreferrer">موقعه</a>
@@ -2117,7 +2126,6 @@ export default function RepFieldSurveyPage() {
                 {dup.matches.map(m => (
                   <li key={m.id}>
                     {m.name} · {m.areaName}
-                    {m.repName && <span className="rfs-muted"> · مسجَّل لدى {m.repName}</span>}
                     {m.nearPharmacies.length > 0 && <span className="rfs-muted"> · ص: {m.nearPharmacies.join('، ')}</span>}
                   </li>
                 ))}
@@ -2141,7 +2149,7 @@ export default function RepFieldSurveyPage() {
             <div className="rfs-confirm">
               <strong>تأكيد {confirming.kind === 'doctor' ? 'الطبيب' : 'الصيدلية'} الموجود «{confirming.name}» — بدون إدخال جديد</strong>
               <div className="rfs-muted">
-                {confirming.areaName} · سجّله {confirming.userId === user?.id ? 'أنت' : (confirming.repName ?? '—')}
+                {confirming.areaName}{confirming.userId === user?.id && ' · سجّلته أنت'}
                 {confirming.kind === 'pharmacy' && nearby.some(d => d.name.trim()) && <> · سيُضاف الأطباء: {nearby.filter(d => d.name.trim()).map(d => d.name).join('، ')}</>}
               </div>
               <div className="rfs-muted">
@@ -2550,7 +2558,7 @@ export default function RepFieldSurveyPage() {
           )}
         </div>, document.body)}
       {mergeRows.length > 1 && (
-        <SurveyMergeModal rows={mergeRows} doctorsOf={nearbyOf} pharmaciesOf={pharmaciesOf} onClose={() => setMergeIds([])} onMerge={mergeNow}
+        <SurveyMergeModal rows={mergeRows} doctorsOf={nearbyOf} pharmaciesOf={pharmaciesOf} onClose={closeMerge} onMerge={mergeNow}
           onRemove={id => { setMergeIds(l => l.filter(x => x !== id)); setPicked(p => { const n = new Set(p); n.delete(id); return n; }); }} />
       )}
 

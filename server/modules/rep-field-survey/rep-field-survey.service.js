@@ -2170,7 +2170,7 @@ export async function latestFor(groups) {
 /**
  * يجمع سجلات اسم واحد (لمندوب أو أكثر) في سجل واحد: الأطباء والصيدليات والملاحظات والهاتف والصورة،
  * والاسم والمنطقة والموقع كما اختارها المستخدم، وما لم يختره فالأحدث (survey-latest.js). أصحاب السجلات الأخرى يُسجَّلون «مؤكِّدين».
- * @param body { ids, keepId?, name?, areaName?, locationId?, specialty?, notes?, pharmacies? }
+ * @param body { ids, keepId?, name?, areaName?, locationId?, specialty?, notes?, pharmacies?, differentIds? }
  *   pharmacies (مع دمج الأطباء فقط) = { name, names, ids, areaName? }: صيدلياتهم التي هي صيدلية واحدة، تُدمج معهم
  *   doctors (مع دمج الصيدليات فقط) = [{ ids, keepId?, name?, areaName?, specialty? }]: أطباؤها المكررون، كل مجموعة طبيب واحد
  */
@@ -2240,6 +2240,14 @@ export async function mergeEntries(user, body, { allowed = null, run = null } = 
     }
   }
   const notSame = await inheritedNotSame(keep.id, drops.map(r => r.id));
+  // ما تركه الموظف في بطاقة المتشابهات بلا تحديد: اسم آخر، يُحفظ مع الدمج ويُلغى بالتراجع عنه
+  const different = [...new Set(intIds(body.differentIds))].filter(n => Number.isInteger(n) && n > 0 && !ids.includes(n)).slice(0, MERGE_MAX);
+  if (different.length) {
+    const others = await prisma.repFieldSurveyEntry.findMany({ where: { id: { in: different }, kind }, select: { id: true, userId: true } });
+    const saved = await prisma.repSurveyNotSame.findMany({ where: { OR: [{ a: keep.id }, { b: keep.id }] }, select: { a: true, b: true } });
+    const have = new Set([...saved, ...notSame].map(p => (p.a === keep.id ? p.b : p.a)));
+    for (const o of others) if (!have.has(o.id) && (!scope || scope.has(o.userId))) notSame.push({ a: Math.min(o.id, keep.id), b: Math.max(o.id, keep.id) });
+  }
   const entry = await prisma.$transaction(async tx => {
     if (notSame.length) await tx.repSurveyNotSame.createMany({ data: notSame.map(p => ({ ...p, userId: user?.id ?? null })), skipDuplicates: true });
     for (const d of doctorPatches) await tx.repFieldSurveyEntry.update({ where: { id: d.id }, data: d.data });

@@ -41,5 +41,11 @@ const [linked, ...more] = await byName('احمد علي');
 assert.equal(more.length, 0);
 assert.deepEqual([linked.nearPharmacies, linked.confirmedByIds, linked.areaName], [['النور'], [prov.id], 'بعقوبه']);
 assert.deepEqual((await prisma.repFieldSurveyEntry.findUnique({ where: { id: rana.id } })).nearPharmacies, []);
+
+// دمج اثنين من بطاقة فيها ثالث غير محدد: يُحفظ أنه اسم آخر، مرة واحدة، ولا يُقبل نوع آخر
+const m = []; for (const n of ['مثنى محسن', 'مثنى محسن', 'المياسين']) m.push((await entry(n, 'المنصور')).id);
+const shop = (await entry('المياسين', 'المنصور', 'pharmacy')).id;
+await S.mergeEntries({ id: 0, role: 'admin' }, { ids: [m[0], m[1]], keepId: m[1], differentIds: [m[2], m[2], m[0], shop, 999999] });
+assert.deepEqual((await prisma.repSurveyNotSame.findMany()).map(p => [p.a, p.b]), [[m[1], m[2]]]);
 console.log('✓ survey-scope');
 await prisma.$disconnect();

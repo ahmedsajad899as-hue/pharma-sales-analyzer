@@ -17,7 +17,8 @@ export interface DupToast { text: string; bad?: boolean; undo?: () => void }
 interface Props {
   entries: Entry[]; links: Record<string, DupAreaLink>; loading: boolean; saving: boolean; headers: () => Record<string, string>; scan: MutableRefObject<DupScan | null>;
   doctorsOf: (pharmacyId: number) => Entry[]; onSaved: () => void; onRefresh: () => Promise<unknown>; onlyRep: string | null; onAllReps: () => void;
-  onMerge: (ids: number[]) => void; onRename: (e: Entry, name: string) => void; onView: (e: Entry) => void; onEdit: (e: Entry) => void; notify: (t: DupToast | null) => void;
+  /** card: كل أسماء البطاقة، فما لا يُدمج منها يُحفظ مع الدمج اسماً آخر. apart: أزواجه قبل أن تُقرأ من الخادم */
+  onMerge: (ids: number[], card?: number[]) => void; apart: string[]; onApartSaved: () => void; onRename: (e: Entry, name: string) => void; onView: (e: Entry) => void; onEdit: (e: Entry) => void; notify: (t: DupToast | null) => void;
 }
 
 const LEVELS: [DupLevel, string, string][] = [['sure', 'شبه مؤكد', 'badge--green'], ['likely', 'محتمل', 'badge--blue'], ['weak', 'ضعيف', 'badge--gray']];
@@ -45,7 +46,7 @@ function reasons(g: Pick<DupGroup, 'pairs' | 'core'>): { text: string; warn?: bo
   ];
 }
 
-export default function SurveyDuplicates({ entries, links, loading, saving, headers, scan, doctorsOf, onSaved, onRefresh, onlyRep, onAllReps, onMerge, onRename, onView, onEdit, notify }: Props) {
+export default function SurveyDuplicates({ entries, links, loading, saving, headers, scan, doctorsOf, onSaved, onRefresh, onlyRep, onAllReps, onMerge, apart, onApartSaved, onRename, onView, onEdit, notify }: Props) {
   const [pairs, setPairs] = useState<DupPair[] | null>(scan.current?.pairs ?? null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -84,10 +85,10 @@ export default function SurveyDuplicates({ entries, links, loading, saving, head
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.success) throw new Error(j.message || 'لم يصل رد من الخادم');
       if (!alive) return;
-      if (before === edits.current) setIgnored(j.data.pairs); else setAttempt(n => n + 1); // تجاهل المستخدم غيرها أثناء القراءة
+      if (before === edits.current) { setIgnored(j.data.pairs); onApartSaved(); } else setAttempt(n => n + 1); // تجاهل المستخدم غيرها أثناء القراءة
     }).catch(e => { if (alive) setIgnoredError(e.message); });
     return () => { alive = false; };
-  }, [attempt, saving]);
+  }, [attempt, saving, onApartSaved]);
   const send = async (path: string, list: [number, number][]) => {
     const r = await fetch(`/api/rep-field-survey/not-same${path}`, { method: 'POST', headers: head.current(), body: JSON.stringify({ pairs: list }) });
     const j = await r.json().catch(() => ({}));
@@ -108,7 +109,7 @@ export default function SurveyDuplicates({ entries, links, loading, saving, head
 
   // ── البطاقات ──
   const byId = useMemo(() => new Map(entries.map(e => [e.id, e])), [entries]);
-  const off = useMemo(() => new Set((ignored ?? []).map(p => pairId(p.a, p.b))), [ignored]);
+  const off = useMemo(() => new Set([...(ignored ?? []).map(p => pairId(p.a, p.b)), ...apart]), [ignored, apart]);
   const live = useMemo(() => {
     if (!pairs || (!ignored && !ignoredError)) return null;
     // ما دُمج أو حُذف يختفي فوراً قبل انتهاء الحساب الجديد
@@ -186,7 +187,7 @@ export default function SurveyDuplicates({ entries, links, loading, saving, head
     const picked = (choice[g.key] ?? g.core).filter(id => g.ids.includes(id));
     const [, label, color] = levelOf(g.level);
     // الأكمل اسماً أولاً: هو المقترح في نافذة الدمج
-    const merge = () => onMerge([...picked].sort((a, b) => normName(byId.get(b)!.name).length - normName(byId.get(a)!.name).length));
+    const merge = () => onMerge([...picked].sort((a, b) => normName(byId.get(b)!.name).length - normName(byId.get(a)!.name).length), g.ids);
     return (
       <div key={g.key} className="rfs-dupe">
         <div className="rfs-dupe-head">
@@ -217,6 +218,7 @@ export default function SurveyDuplicates({ entries, links, loading, saving, head
         <SurveyDistances entries={g.ids.map(id => byId.get(id)!)} mapOnly />
         <div className="rfs-dupe-foot">
           <button type="button" className="btn btn--primary btn--sm" disabled={picked.length < 2} onClick={merge}>دمج المحدد ({picked.length})…</button>
+          {picked.length > 1 && picked.length < g.ids.length && <span className="rfs-muted">غير المحدد يُعدّ اسماً آخر</span>}
           <button type="button" className="btn btn--secondary btn--sm" onClick={() => ignore(g.pairs.map(p => [p.a, p.b]), `تُجوهلت «${g.ids.slice(0, 3).map(id => byId.get(id)!.name).join('»، «')}»`)}>
             {g.ids.length > 2 ? 'تجاهل: كلها أسماء مختلفة' : 'تجاهل: اسمان مختلفان'}</button>
         </div>
