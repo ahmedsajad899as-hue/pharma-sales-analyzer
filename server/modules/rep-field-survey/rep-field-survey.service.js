@@ -877,6 +877,19 @@ async function peerDoctorFinder(ownerId, wanted, areaName, coords) {
   }
 }
 
+/** السجلات التي اختارها المستخدم بمعرّفها: سجلاته، وما أكّده، وسجلات الزملاء في نطاقه فقط. */
+async function pickedDoctors(ownerId, ids) {
+  const out = new Map();
+  if (!ids.length) return out;
+  const rows = await prisma.repFieldSurveyEntry.findMany({ where: { id: { in: ids.slice(0, 100) }, kind: 'doctor' } });
+  const owner = await prisma.user.findUnique({ where: { id: ownerId }, select: { id: true, role: true } });
+  const scope = await resolveRepSharedScope(owner);
+  for (const r of rows) {
+    if (r.userId === ownerId || (r.confirmedByIds ?? []).includes(ownerId) || await inSharedScope(scope, r)) out.set(r.id, r);
+  }
+  return out;
+}
+
 /**
  * يربط/ينشئ أطباء قرب صيدلية تحت حساب ownerId (عند تسجيل صيدلية جديدة أو
  * تعديل صيدلية قائمة). طبيب مسجَّل لدى المالك بنفس الاسم تُضاف إليه الصيدلية
@@ -889,21 +902,27 @@ async function attachNearbyDoctors(ownerId, pharmacyName, areaName, coords, doct
   for (const d of Array.isArray(doctorsInput) ? doctorsInput : []) {
     const dName = stripDoctorPrefix(d?.name).slice(0, 200);
     if (!dName) continue;
-    const k = doctorKey(dName);
+    const entryId = Number.isInteger(d?.entryId) ? d.entryId : null;
+    const k = entryId ? `#${entryId}` : doctorKey(dName);
     if (seenKeys.has(k)) continue;
     seenKeys.add(k);
-    nearbyInput.push({ name: dName, specialty: await surveySpecialty(d?.specialty), className: optionalText(d?.className, 100) });
+    // اختصاص قديم جاء مع سجل مختار لا يُفشل الحفظ (السجل يبقى على ما هو)
+    const specialty = await surveySpecialty(d?.specialty).catch(err => { if (entryId) return null; throw err; });
+    nearbyInput.push({ entryId, name: dName, specialty, className: optionalText(d?.className, 100) });
   }
   const counts = { created: 0, linkedOwn: 0, linkedPeer: 0, failed: 0 };
   if (!nearbyInput.length) return { nearbyCount: 0, counts };
 
   const ownDoctors = await prisma.repFieldSurveyEntry.findMany({ where: { userId: ownerId, kind: 'doctor' } });
   const isOwn = (o, d) => doctorKey(o.name) === doctorKey(d.name) || surveyNameKey(o.name) === surveyNameKey(d.name);
-  const peerOf = await peerDoctorFinder(ownerId, nearbyInput.filter(d => !ownDoctors.some(o => isOwn(o, d))), areaName, coords);
+  const pickedOf = await pickedDoctors(ownerId, nearbyInput.map(d => d.entryId).filter(Boolean));
+  const peerOf = await peerDoctorFinder(ownerId, nearbyInput.filter(d => !pickedOf.has(d.entryId) && !ownDoctors.some(o => isOwn(o, d))), areaName, coords);
   for (const d of nearbyInput) {
     try {
-      const own = ownDoctors.find(o => isOwn(o, d));
-      const peer = own ? null : peerOf(d.name);
+      // ما اختاره بنفسه من الاقتراحات يُربط هو، وإلا فبالاسم
+      const picked = pickedOf.get(d.entryId);
+      const own = picked ? (picked.userId === ownerId ? picked : null) : ownDoctors.find(o => isOwn(o, d));
+      const peer = own ? null : picked ?? peerOf(d.name);
       if (peer) {
         const base = await migrateLegacyParent(peer);
         await prisma.repFieldSurveyEntry.update({

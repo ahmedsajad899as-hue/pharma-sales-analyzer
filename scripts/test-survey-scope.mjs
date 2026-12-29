@@ -29,5 +29,17 @@ assert.equal((await S.checkName(prov, { kind: 'pharmacy', name: 'صيدلية ا
 assert.deepEqual(await sees(city), ['سعد كريم']);
 assert.deepEqual(await sees(none), []);
 assert.deepEqual(await sees(alone), []);                            // الوضع المستقل كما هو
+
+// طبيب اختير من الاقتراحات مع صيدلية: يُربط السجل نفسه ولو في منطقة أخرى من مناطقه، ولا يُنشأ ثانٍ
+await prisma.area.create({ data: { name: 'الخالص', provinceId: diyala.id } });
+const byName = name => prisma.repFieldSurveyEntry.findMany({ where: { kind: 'doctor', name } });
+const [ahmed] = await byName('احمد علي'), [rana] = await byName('رنا خالد');
+const res = await S.createPharmacyEntry(prov, { name: 'النور', areaName: 'الخالص', latitude: 33, longitude: 44, accuracy: 5,
+  doctors: [{ name: 'احمد علي', entryId: ahmed.id, specialty: 'اختصاص قديم' }, { name: 'رنا خالد', entryId: rana.id }, { name: 'طبيب جديد' }] });
+assert.deepEqual(res.nearby, { created: 2, linkedOwn: 0, linkedPeer: 1, failed: 0 }); // رنا خارج نطاقه: لا يُمسّ سجلها
+const [linked, ...more] = await byName('احمد علي');
+assert.equal(more.length, 0);
+assert.deepEqual([linked.nearPharmacies, linked.confirmedByIds, linked.areaName], [['النور'], [prov.id], 'بعقوبه']);
+assert.deepEqual((await prisma.repFieldSurveyEntry.findUnique({ where: { id: rana.id } })).nearPharmacies, []);
 console.log('✓ survey-scope');
 await prisma.$disconnect();

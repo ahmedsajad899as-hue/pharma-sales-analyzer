@@ -20,6 +20,8 @@ import SurveyLocationPreview from '../components/SurveyLocationPreview';
 import { areaKey, areaLevel, compareAreaNames, groupByLevel, LEVEL_MANY, LEVEL_ONE, type AreaLevel, type ProvinceGroup } from '../lib/areaTree';
 import { fmtShortDate, fmtShortTime, mapsUrl, newestPlace, normName, reuseSame } from '../lib/surveyFormat';
 import { findKnown, surveyNameKey } from '../lib/surveyKnown';
+import { suggestScore } from '../lib/surveySuggest';
+import SurveyDoctorInput from '../components/SurveyDoctorInput';
 import {
   sendOrQueue, outboxList, outboxFlush, outboxRemove, outboxRetry, compressPhoto, uploadPhoto,
   type OutboxItem,
@@ -74,7 +76,8 @@ export interface Entry {
 }
 
 interface RepOption { userId: number; name: string; company: string | null; province?: string | null; role?: string | null }
-interface NearbyRow { name: string; specialty: string; className: string }
+/** entryId: سجل موجود اختاره المستخدم من الاقتراحات */
+interface NearbyRow { name: string; specialty: string; className: string; entryId?: number }
 interface Coords { latitude: number; longitude: number; accuracy: number }
 interface DupMatch { id: number; name: string; areaName: string; nearPharmacies: string[]; repName?: string | null; mine?: boolean }
 interface DupState { kind: Kind; endpoint: string; body: Record<string, unknown>; matches: DupMatch[] }
@@ -123,43 +126,6 @@ function mergeLocal(list: Entry[], c: MergeChoice): Entry[] {
     if (keep.kind !== 'pharmacy' || !x.pharmacyIds.some(id => ids.has(id))) return [x];
     return [{ ...x, pharmacyIds: uniq(x.pharmacyIds.map(id => (ids.has(id) ? keep.id : id))), nearPharmacies: uniq(x.nearPharmacies.map(p => (keys.has(normName(p)) ? c.name : p))) }];
   });
-}
-function lev(a: string, b: string): number {
-  if (a === b) return 0;
-  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
-  for (let i = 1; i <= a.length; i++) {
-    const cur = [i];
-    for (let j = 1; j <= b.length; j++) {
-      cur[j] = a[i - 1] === b[j - 1] ? prev[j - 1] : 1 + Math.min(prev[j], cur[j - 1], prev[j - 1]);
-    }
-    prev = cur;
-  }
-  return prev[b.length];
-}
-const wordSim = (a: string, b: string) => 1 - lev(a, b) / Math.max(a.length, b.length, 1);
-/** درجة 0..100 لمدى قرب الاسم المكتوب (q) من اسم مسجَّل (n) — كلاهما مطبَّع. */
-function suggestScore(q: string, n: string): number {
-  if (!q || !n) return 0;
-  if (q === n) return 100;
-  if (q.replace(/ /g, '') === n.replace(/ /g, '')) return 95;
-  if (n.startsWith(q)) return 85;
-  const qt = q.split(' '), nt = n.split(' ');
-  // كل كلمة مكتوبة بداية كلمة في الاسم (أو قريبة منها إملائياً)
-  const used = new Set<number>();
-  let hit = 0;
-  for (const t of qt) {
-    let best = -1, bestS = 0;
-    nt.forEach((w, i) => {
-      if (used.has(i)) return;
-      const s = w.startsWith(t) ? 1 : (t.length >= 3 ? wordSim(t, w.slice(0, Math.max(t.length, w.length))) : 0);
-      if (s > bestS) { bestS = s; best = i; }
-    });
-    if (best >= 0 && bestS >= 0.75) { hit++; used.add(best); }
-  }
-  if (hit === qt.length) return 60 + Math.round(20 * (hit / nt.length));
-  if (n.includes(q) && q.length >= 3) return 55;
-  if (q.length >= 4 && wordSim(q, n) >= 0.75) return 50;
-  return 0;
 }
 const SUGGEST_MAX = 5;
 
@@ -694,6 +660,7 @@ export default function RepFieldSurveyPage() {
   // أسماء الأطباء/الصيدليات المسجَّلة فعلاً — تُقترح أثناء الكتابة في أي حقل
   // اسم (مباشر أو "قريب من") لمنع اسم قريب إملائياً من إنشاء سجل مكرر بدل
   // الربط بالاسم الموجود فعلاً.
+  const knownDoctors = useMemo(() => entries.filter(e => e.kind === 'doctor'), [entries]);
   const knownDoctorNames = useMemo(
     () => [...new Set(entries.filter(e => e.kind === 'doctor').map(e => e.name))].sort((a, b) => a.localeCompare(b, 'ar')),
     [entries],
@@ -2095,8 +2062,9 @@ export default function RepFieldSurveyPage() {
               {nearby.map((d, i) => (
                 <Fragment key={i}>
                 <div className="rfs-nearby-row">
-                  <input className="form-input" list="rfs-doctor-names" placeholder="اسم الطبيب" value={d.name}
-                    onChange={e => setNearby(nearby.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} />
+                  <SurveyDoctorInput value={d.name} entryId={d.entryId} known={knownDoctors} area={form.areaName} userId={user?.id}
+                    onType={name => setNearby(nearby.map((x, j) => j === i ? { ...x, name, entryId: undefined } : x))}
+                    onPick={k => setNearby(nearby.map((x, j) => j === i ? { name: k.name, specialty: k.specialty || x.specialty, className: k.className || x.className, entryId: k.id } : x))} />
                   {specialtySelect(d.specialty, v => setNearby(nearby.map((x, j) => j === i ? { ...x, specialty: v } : x)), { placeholder: 'الاختصاص' })}
                   <select className="form-input" value={d.className}
                     onChange={e => setNearby(nearby.map((x, j) => j === i ? { ...x, className: e.target.value } : x))}>
@@ -2105,7 +2073,7 @@ export default function RepFieldSurveyPage() {
                   </select>
                   <button className="btn btn--secondary btn--sm" title="حذف" onClick={() => setNearby(nearby.filter((_, j) => j !== i))}>✕</button>
                 </div>
-                {nearbyKnown[i] && <div className="rfs-nearby-known" role="status">⚠ {nearbyKnown[i]!.e.userId === user?.id ? 'أنت سجّلته' : `سجّله ${nearbyKnown[i]!.e.repName ?? 'زميلك'}`} سابقاً ({nearbyKnown[i]!.e.areaName}). يُربط بهذه الصيدلية ولا يُكرَّر.</div>}
+                {!d.entryId && nearbyKnown[i] && <div className="rfs-nearby-known" role="status">⚠ {nearbyKnown[i]!.e.userId === user?.id ? 'أنت سجّلته' : `سجّله ${nearbyKnown[i]!.e.repName ?? 'زميلك'}`} سابقاً ({nearbyKnown[i]!.e.areaName}). يُربط بهذه الصيدلية ولا يُكرَّر.</div>}
                 </Fragment>
               ))}
               <button type="button" className="rfs-add-more" onClick={() => setNearby([...nearby, { name: '', specialty: '', className: '' }])}>
@@ -2838,8 +2806,9 @@ export default function RepFieldSurveyPage() {
                   </div>
                   {editAddDoctors.map((d, i) => (
                     <div className="rfs-nearby-row" key={i}>
-                      <input className="form-input" list="rfs-doctor-names" placeholder="اسم الطبيب" value={d.name}
-                        onChange={e => setEditAddDoctors(editAddDoctors.map((x, j) => j === i ? { ...x, name: e.target.value } : x))} />
+                      <SurveyDoctorInput value={d.name} entryId={d.entryId} known={knownDoctors} area={editForm.areaName} userId={user?.id}
+                    onType={name => setEditAddDoctors(editAddDoctors.map((x, j) => j === i ? { ...x, name, entryId: undefined } : x))}
+                    onPick={k => setEditAddDoctors(editAddDoctors.map((x, j) => j === i ? { name: k.name, specialty: k.specialty || x.specialty, className: k.className || x.className, entryId: k.id } : x))} />
                       {specialtySelect(d.specialty, v => setEditAddDoctors(editAddDoctors.map((x, j) => j === i ? { ...x, specialty: v } : x)), { placeholder: 'الاختصاص' })}
                       <select className="form-input" value={d.className}
                         onChange={e => setEditAddDoctors(editAddDoctors.map((x, j) => j === i ? { ...x, className: e.target.value } : x))}>

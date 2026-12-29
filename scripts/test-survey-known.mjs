@@ -23,4 +23,13 @@ assert.deepEqual(ids('سعد كريم', ''), ['4']);
 assert.deepEqual(ids('سعد كريم', 'الشعب', { coords: { latitude: 33.301, longitude: 44.4 } }), ['4']); // قريب منه
 assert.deepEqual(ids('رنا خالد', 'الشعب'), ['5م']);                // أكّده سابقاً = له
 assert.deepEqual(ids('احمد', 'المنصور'), []);                      // اسم لم يكتمل
+
+// اقتراح الأطباء داخل نموذج الصيدلية: جزء من الاسم وبأي إملاء، ومنطقة الصيدلية أولاً، وبلا المغلق
+const sb = await build({ entryPoints: ['src/lib/surveySuggest.ts'], bundle: true, write: false, format: 'esm', platform: 'node' });
+const { findDoctors } = await import(`data:text/javascript;base64,${Buffer.from(sb.outputFiles[0].contents).toString('base64')}`);
+const sug = (q, area) => findDoctors([...list, e(6, 9, 'احمد غالب', 'المنصور', { closedReason: 'مغلق' })], q, area).map(d => d.id);
+assert.deepEqual(sug('د. أحم', 'الشعب'), [2, 1]);
+assert.deepEqual(sug('أحمد', 'المنصور'), [1, 2]);
+assert.deepEqual(sug('كريم', 'الشعب'), [4]);
+assert.deepEqual(sug('ا', 'الشعب'), []);
 console.log('✓ survey-known');
