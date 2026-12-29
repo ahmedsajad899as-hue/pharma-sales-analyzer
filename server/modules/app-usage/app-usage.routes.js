@@ -8,7 +8,7 @@ import prisma from '../../lib/prisma.js';
 import { userFeatureOn } from '../../lib/userFeatures.js';
 import { IRAQ_PROVINCES } from '../../lib/provinces.js';
 import { requireMasterAdmin } from '../../middleware/superAdminMiddleware.js';
-import { buildSessions, summarizeSessions, deviceLabel, parseRange, provincesOf, surveyByUser, geoFixNotable, geoTried, mainCompanyOf } from './app-usage.logic.js';
+import { buildSessions, summarizeSessions, deviceLabel, parseRange, provincesOf, strayAreasOf, surveyByUser, geoFixNotable, geoTried, mainCompanyOf } from './app-usage.logic.js';
 import { geoByUser, geoOkByUser, lastSeenByUser } from './app-usage.service.js';
 
 export const FEATURE_KEY = 'app_usage';
@@ -18,8 +18,10 @@ const OWNER = {
   linkedRep: { select: { repKind: true } },
   office: { select: { name: true } },
   provinceAssignments: { select: { province: { select: { name: true } } } },
-  subProvinceAssignments: { select: { subProvince: { select: { province: { select: { name: true } } } } } },
-  areaAssignments: { select: { area: { select: { province: { select: { name: true } } } } } },
+  subProvinceAssignments: { select: { subProvince: { select: { province: { select: { name: true } }, _count: { select: { areas: true } } } } } },
+  areaAssignments: { select: { area: { select: { name: true, province: { select: { name: true } } } } } },
+  provinceTeamsLed: { where: { isActive: true }, select: { province: { select: { name: true } } } },
+  provinceRepAssignments: { where: { isActive: true, team: { isActive: true } }, select: { team: { select: { province: { select: { name: true } } } } } },
   companyAssignments: { select: { isPrimary: true, company: { select: { name: true } } } },
 };
 const nameOf = (u) => u.displayName || u.username;
@@ -117,7 +119,7 @@ async function detail(req, res) {
     success: true,
     data: {
       from: range.from, to: range.to,
-      owner: { ...ownerOf(user), managers: user.managersOfUser.map(m => nameOf(m.manager)) },
+      owner: { ...ownerOf(user), strayAreas: strayAreasOf(user), managers: user.managersOfUser.map(m => nameOf(m.manager)) },
       survey: survey.get(id) ?? null, confirmed, ...geoOf(user, geo, okAt, survey),
       sessions: buildSessions(logs),
       blocked: logs.filter(r => r.action === 'quick_login_blocked')

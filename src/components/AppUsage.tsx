@@ -30,7 +30,7 @@ interface Session {
   login: 'quick' | 'password' | null; loggedOut: boolean; device: string | null; ip: string | null;
 }
 interface Detail extends GeoUse {
-  owner: Owner & { managers: string[] };
+  owner: Owner & { managers: string[]; strayAreas: { name: string; province: string }[] };
   survey: Survey | null; confirmed: number;
   sessions: Session[];
   blocked: { at: string; device: string | null; ip: string | null }[];
@@ -265,6 +265,7 @@ function UserDetail({ url, token, onClose, onOpen }: { url: string; token: strin
               <div><dt>اسم الدخول</dt><dd><bdi>{o.username}</bdi></dd></div>
               <div><dt>الهاتف</dt><dd>{o.phone ? <a href={`tel:${o.phone}`}><bdi>{o.phone}</bdi></a> : 'غير مسجّل'}</dd></div>
               <div><dt>المحافظة</dt><dd>{o.provinces.length >= ALL_PROVINCES ? 'كل المحافظات' : o.provinces.join('، ') || '—'}</dd></div>
+              {o.strayAreas?.length > 0 && <div><dt>مناطق معيّنة له خارج محافظته ({o.strayAreas.length})</dt><dd>{o.strayAreas.slice(0, 10).map(a => `${a.name} (${a.province})`).join('، ')}{o.strayAreas.length > 10 && ` +${o.strayAreas.length - 10}`}</dd></div>}
               <div><dt>المكتب</dt><dd>{o.office ?? '—'}</dd></div>
               <div><dt>الشركات</dt><dd>{o.companies.join('، ') || '—'}</dd></div>
               <div><dt>المدير</dt><dd>{o.managers.join('، ') || '—'}</dd></div>

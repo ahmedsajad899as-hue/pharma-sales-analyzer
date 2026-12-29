@@ -6,6 +6,8 @@
 // ════════════════════════════════════════════════════════════════════════════
 import { isAllAreasRole, readAutoAllAreas } from '../../lib/areaScope.js';
 import { IRAQ_PROVINCES } from '../../lib/provinces.js';
+import { BAGHDAD_PROVINCE, marketerHomeProvinces } from '../../lib/pharmacyRep.js';
+const FIELD_ROLES = new Set(['scientific_rep', 'team_leader', 'commercial_rep', 'commercial_team_leader']);
 export const SESSION_GAP_MS = 30 * 60 * 1000;
 export const DAY_MS = 24 * 60 * 60 * 1000;
 export const MAX_DAYS = 92;
@@ -48,8 +50,8 @@ export function deviceLabel(ua) {
 
 /**
  * محافظات الحساب. راية «كل المناطق والمحافظات تلقائياً» = كلها، وتعييناته اليدوية القديمة لا تُعتمد معها.
- * حساب الإدارة: ما عُيّن له مع محافظات مناطقه. المندوب وقائد الفريق: المعيَّن صراحةً (محافظة أو قسم منها)،
- * وإلا فالمشتق من مناطقه — منطقة خارج محافظته لا تضيف محافظة.
+ * حساب الإدارة: ما عُيّن له مع محافظات مناطقه. المندوب وقائد الفريق: محافظات فريقه، ثم المعيَّن صراحةً
+ * (محافظة أو قسم منها)، وإلا أو عند اجتماع بغداد مع غيرها فأكثرية مناطقه — منطقة شاردة لا تضيف محافظة.
  */
 export function provincesOf(u) {
   if (readAutoAllAreas(u.permissions)) return IRAQ_PROVINCES.map(p => p.name);
@@ -58,9 +60,25 @@ export function provincesOf(u) {
     ...(u.provinceAssignments ?? []).map(p => p.province.name),
     ...(u.subProvinceAssignments ?? []).map(s => s.subProvince.province.name),
   ]);
-  const fromAreas = () => names((u.areaAssignments ?? []).map(a => a.area.province?.name));
-  if (isAllAreasRole(u.role)) return names([...set, ...fromAreas()]);
-  return set.length ? set : fromAreas();
+  const areaProvinces = (u.areaAssignments ?? []).map(a => a.area.province?.name).filter(Boolean);
+  if (!FIELD_ROLES.has(u.role)) return isAllAreasRole(u.role) || !set.length ? names([...set, ...areaProvinces]) : set;
+  const teams = names([...(u.provinceTeamsLed ?? []), ...(u.provinceRepAssignments ?? []).map(a => a.team)].map(t => t.province.name));
+  if (teams.length) return teams;
+  if (set.length === 1 || (set.length && !set.includes(BAGHDAD_PROVINCE))) return set;
+  const counts = new Map();
+  const add = (p, n) => counts.set(p, (counts.get(p) ?? 0) + n);
+  for (const p of areaProvinces) add(p, 1);
+  // قسم مُسنَد كاملاً يساوي كل مناطقه
+  for (const { subProvince: s } of u.subProvinceAssignments ?? []) add(s.province.name, Math.max(1, s._count?.areas ?? 1));
+  return marketerHomeProvinces((u.provinceAssignments ?? []).map(p => p.province.name), counts);
+}
+
+/** مناطق المندوب أو قائد الفريق المربوطة بمحافظة غير محافظاته: تعيين زائد أو منطقة محافظتها خطأ. */
+export function strayAreasOf(u) {
+  if (!FIELD_ROLES.has(u.role)) return [];
+  const own = new Set(provincesOf(u));
+  return (u.areaAssignments ?? []).filter(a => a.area.province && !own.has(a.area.province.name))
+    .map(a => ({ name: a.area.name, province: a.area.province.name }));
 }
 
 /** الشركة الرئيسية: المعلَّمة رئيسية، أو الوحيدة. */

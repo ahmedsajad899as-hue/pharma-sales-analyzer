@@ -1,6 +1,6 @@
 // سجل الدخول والاستخدام — npm run test:app-usage
 import assert from 'node:assert/strict';
-import { buildSessions, summarizeSessions, parseRange, deviceLabel, provincesOf, surveyByUser, geoStates, geoFixNotable, geoOkWorthSaving, geoTried, memberGeo, mainCompanyOf } from '../server/modules/app-usage/app-usage.logic.js';
+import { buildSessions, summarizeSessions, parseRange, deviceLabel, provincesOf, strayAreasOf, surveyByUser, geoStates, geoFixNotable, geoOkWorthSaving, geoTried, memberGeo, mainCompanyOf } from '../server/modules/app-usage/app-usage.logic.js';
 import { IRAQ_PROVINCES } from '../server/lib/provinces.js';
 import { searchUsers } from '../src/lib/appUsageSearch.ts';
 import { requestMeta } from '../server/lib/activityLogger.js';
@@ -52,6 +52,14 @@ assert.deepEqual(provincesOf({ areaAssignments: [area('بغداد'), area('بغ�
 const old = { role: 'company_manager', provinceAssignments: [{ province: { name: 'بغداد' } }, { province: { name: 'بابل' } }] };
 assert.equal(provincesOf({ ...old, permissions: '{"autoAllAreas":true}' }).length, IRAQ_PROVINCES.length);
 assert.deepEqual(provincesOf({ ...old, areaAssignments: [area('النجف'), area('بابل')] }), ['بغداد', 'بابل', 'النجف']);
+// مندوب بغداد بمنطقة شاردة في بابل يبقى بغداد، وتُذكر المنطقة في تفاصيله
+const at2 = (name, p) => ({ area: { name, province: { name: p } } });
+const bgd = { role: 'scientific_rep', areaAssignments: [at2('المنصور', 'بغداد'), at2('اليرموك', 'بغداد'), at2('المسيب', 'بابل')] };
+assert.deepEqual(provincesOf(bgd), ['بغداد']);
+assert.deepEqual(strayAreasOf(bgd), [{ name: 'المسيب', province: 'بابل' }]);
+assert.deepEqual(provincesOf({ ...bgd, role: 'team_leader', provinceAssignments: [{ province: { name: 'بابل' } }], subProvinceAssignments: [{ subProvince: { province: { name: 'بغداد' }, _count: { areas: 60 } } }] }), ['بغداد']);
+assert.deepEqual(provincesOf({ ...bgd, provinceRepAssignments: [{ team: { province: { name: 'بابل' } } }] }), ['بابل'], 'الفريق يغلب المناطق');
+assert.deepEqual(provincesOf({ role: 'team_leader', provinceAssignments: [{ province: { name: 'واسط' } }, { province: { name: 'ميسان' } }] }), ['واسط', 'ميسان']);
 const g = (userId, kind, n, d) => ({ userId, kind, _count: { _all: n }, _max: { createdAt: new Date(d) } });
 assert.deepEqual(surveyByUser([g(1, 'doctor', 5, '2026-12-01'), g(1, 'pharmacy', 3, '2026-12-05')], [g(1, 'pharmacy', 2, '2026-12-05')]).get(1),
   { doctors: 5, pharmacies: 3, newDoctors: 0, newPharmacies: 2, lastAt: new Date('2026-12-05') });
