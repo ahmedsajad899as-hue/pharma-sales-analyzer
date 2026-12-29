@@ -8,6 +8,7 @@ import { matchInvoiceCustomers } from '../../lib/invoiceCustomerMatch.js';
 import { consumePendingOrder, enrichRowsFromCatalog, attachScientificRepGuess, loadOrderOrigins, claimPendingOrders } from '../orders/orders.service.js';
 import { stampGroupProvinces } from '../orders/group-province.js';
 import { resolveConditionAreas } from '../../lib/conditionAreaGuard.js';
+import { resolveConditionItems, loadConditionItemContext, itemPickMessage } from '../../lib/conditionItemGuard.js';
 import { processUploadedFile, extractInvoiceRows, filterRowsToAssignedItems, insertManualSales,
   checkManualNames, buildWarehouseGapTemplateForUser, parseWarehouseGapFile, getWarehouseGapScope,
   resolveSharedConditionOwner, moveConditionFileToShared } from './sales.service.js';
@@ -284,6 +285,22 @@ export async function addManualSales(req, res, next) {
       .map(Number).filter(n => Number.isFinite(n) && n > 0))];
     const tgt = target || {};
 
+    // الايتم من ايتمات المندوب المعيّنة له، ولا يُنشأ ايتم من هذا المسار (conditionItemGuard.js).
+    const itemRes = await resolveConditionItems(rows, reviewerId);
+    const badItems = itemRes.map((x, i) => (x.status === 'need_pick' ? `الصف ${i + 1}: ${itemPickMessage(String(rows[i]?.item ?? '').trim(), x)}` : null)).filter(Boolean);
+    if (badItems.length) {
+      throw new AppError(`${badItems.slice(0, 4).join('، ')}${badItems.length > 4 ? ` … و${badItems.length - 4} غيرها` : ''}.`, 422, 'ITEM_PICK_REQUIRED');
+    }
+    itemRes.forEach((x, i) => {
+      if (x.status !== 'ok') return;
+      const written = String(rows[i].item ?? '').trim();
+      if (written && written !== x.item.name) rows[i].itemRaw = written;
+      rows[i].item = x.item.name;
+      rows[i].itemId = x.item.id;
+      rows[i].company = x.item.scientificCompany?.name || rows[i].company;
+    });
+    const itemsVerified = itemRes.every(x => x.status === 'ok');
+
     // لكوديشن: لا منطقة جديدة — منطقة موجودة أو اسم المحافظة، ومندوب بغداد بلا تطابق
     // يجب أن تُختار منطقته من مناطقه (conditionAreaGuard.js). يُفحص قبل أي حفظ.
     if (tgt.condition) {
@@ -339,6 +356,7 @@ export async function addManualSales(req, res, next) {
         target:     tgt,
         userId:     ownerId,
         actorId:    reviewerId,
+        itemsVerified,
         uploadedBy: req.user?.username || null,
         // قرارات التوحيد تُحفَظ مرة واحدة (قواعد بنطاق الشركة لا الحساب).
         rememberItems: firstPart && Array.isArray(rememberItems) ? rememberItems : [],
@@ -633,6 +651,34 @@ export async function getSalesDateRange(req, res, next) {
   } catch (err) { next(err); }
 }
 
+
+const itemOption = (i) => ({ id: i.id, name: i.name, price: i.price ?? null, warehousePrice: i.warehousePrice ?? null, scientificCompany: i.scientificCompany ?? null });
+
+/**
+ * POST /api/sales/manual/item-check — نفس فحص الايتم في الحفظ، للواجهة قبل الحفظ.
+ * Body: { rows: [{ item, itemId?, scientificRep?, source?, channel? }] }
+ * Response: { data: [{ status, item?, rep?, reason?, message?, options? }] }
+ */
+export async function checkManualItems(req, res, next) {
+  try {
+    const rows = Array.isArray(req.body?.rows) ? req.body.rows.slice(0, 2000) : [];
+    const out = await resolveConditionItems(rows, req.user?.id ?? null);
+    res.json({ success: true, data: out.map((x, i) => ({
+      status: x.status, rep: x.rep ?? null,
+      ...(x.item ? { item: itemOption(x.item) } : {}),
+      ...(x.status === 'need_pick' ? { reason: x.reason, message: itemPickMessage(String(rows[i]?.item ?? '').trim(), x), options: x.options.map(itemOption) } : {}),
+    })) });
+  } catch (e) { next(e); }
+}
+
+/** GET /api/sales/rep-items?rep=<الاسم> — ايتمات المندوب للاختيار (بلا مندوب معروف: كتالوج المكتب). */
+export async function listRepItems(req, res, next) {
+  try {
+    const ctx = await loadConditionItemContext(req.user?.id ?? null);
+    const { rep, items } = await ctx.scopeOf(String(req.query.rep ?? ''));
+    res.json({ success: true, data: { enabled: ctx.enabled, rep, items: items.map(itemOption) } });
+  } catch (e) { next(e); }
+}
 
 /**
  * POST /api/sales/manual/area-check — نفس فحص المنطقة في الحفظ، للواجهة قبل الحفظ.

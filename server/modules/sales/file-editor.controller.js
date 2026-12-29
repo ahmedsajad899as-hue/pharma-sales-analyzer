@@ -10,6 +10,8 @@
  * بأسماء مختلفة. ويُحدَّث rawData أيضاً لأن التصدير يقرأ منه.
  */
 
+import { resolveConditionItems, itemPickMessage } from '../../lib/conditionItemGuard.js';
+import { CONDITION_VARIANT } from '../../lib/saleFingerprint.js';
 import prisma from '../../lib/prisma.js';
 import { reapplyInactiveBatches } from '../../lib/cumulativeFile.js';
 import {
@@ -557,6 +559,17 @@ export async function saveFileRows(req, res) {
     try { if (sample?.rawData) sampleRaw = JSON.parse(sample.rawData); } catch { /* تجاهل */ }
     const keyMap = buildRawKeyMap(sampleRaw, guard.file.sourceSystem === 'mercato');
 
+    // ملف اللكوديشن: الايتم من ايتمات المندوب فقط ولا يُنشأ ايتم (conditionItemGuard.js).
+    const isCondition = String((await prisma.uploadedFile.findUnique({ where: { id: fileId }, select: { mergeGroup: true } }))?.mergeGroup ?? '').endsWith(`|${CONDITION_VARIANT}`);
+    const itemFor = async (name, repName) => {
+      if (isCondition) {
+        const [x] = await resolveConditionItems([{ item: name, scientificRep: repName }], userId);
+        if (x.status === 'need_pick') throw new Error(itemPickMessage(name || '—', x));
+        if (x.item) return x.item;
+      }
+      return findOrCreateItem(name || 'غير محدد', userId);
+    };
+
     // ── 1) تعديل الخلايا ────────────────────────────────────────────────────
     const byRow = new Map();
     for (const u of updates) {
@@ -570,7 +583,7 @@ export async function saveFileRows(req, res) {
       try {
         const sale = await prisma.sale.findFirst({
           where: { id: saleId, uploadedFileId: fileId },
-          select: { id: true, rawData: true, recordType: true, quantity: true, totalValue: true },
+          select: { id: true, rawData: true, recordType: true, quantity: true, totalValue: true, representative: { select: { name: true } } },
         });
         if (!sale) { summary.errors.push(`صف ${saleId} غير موجود في هذا الملف`); continue; }
 
@@ -589,7 +602,8 @@ export async function saveFileRows(req, res) {
             } else if (field === 'areaName') {
               data.areaId = (await existingArea(value, userId)).id;
             } else if (field === 'itemName') {
-              data.itemId = (await findOrCreateItem(String(value ?? '').trim() || 'غير محدد', userId)).id;
+              const repEdit = edits.find(x => x?.field === 'repName')?.value;
+              data.itemId = (await itemFor(String(value ?? '').trim(), repEdit || raw.scientificRep || sale.representative?.name)).id;
             } else if (field === 'customerName') {
               const name = String(value ?? '').trim();
               data.customerId = name ? (await findOrCreateCustomer(name, userId)).id : null;
@@ -685,7 +699,7 @@ export async function saveFileRows(req, res) {
         const [rep, area, item] = await Promise.all([
           resolveRep(nr.repName, userId),
           existingArea(nr.areaName, userId),
-          findOrCreateItem(String(nr.itemName ?? '').trim() || 'غير محدد', userId),
+          itemFor(String(nr.itemName ?? '').trim(), nr.repName),
         ]);
         const custName = String(nr.customerName ?? '').trim();
         const customer = custName ? await findOrCreateCustomer(custName, userId) : null;

@@ -4,7 +4,8 @@
  * Orchestrates repository calls — no direct DB access here.
  */
 
-import { setRowCompany } from '../../lib/conditionRowCompany.js';
+import { setRowCompany } from '../../lib/conditionRowText.js';
+import { resolveConditionItems, itemPickMessage } from '../../lib/conditionItemGuard.js';
 import { canRotate, rotateJpeg, cropJpeg, downscaleJpeg } from '../../lib/invoiceImage.js';
 import { loadInvoiceCards, matchCard, noteCardUse, CARD_BASE_PROMPT, parseCardReply } from '../../lib/invoiceCards.js';
 import { getAiMode, AI_MODELS, diagnoseInvoiceRows } from '../../lib/aiModelSettings.js';
@@ -2994,9 +2995,10 @@ export async function resolveMercatoHeaders(target, userId) {
  * @param {object}   opts.target { fileId?: number } | { newFileName?: string, sourceCurrency?: 'IQD'|'USD' }
  * @param {number|null} opts.userId
  * @param {string|null} opts.uploadedBy
+ * @param {boolean} opts.itemsVerified معرّفات الايتمات حسمها conditionItemGuard — تُعتمد كما هي
  * @param {number|null} opts.actorId من يُسأل عن المناطق غير المعروفة (userId هو مالك الملف وقد يكون حساب الكروب)
  */
-export async function insertManualSales({ rows, target = {}, userId = null, uploadedBy = null, rememberItems = [], batchName = null, actorId = null }) {
+export async function insertManualSales({ rows, target = {}, userId = null, uploadedBy = null, rememberItems = [], batchName = null, actorId = null, itemsVerified = false }) {
   const normalizeAr = s => String(s ?? '')
     .trim()
     .replace(/[أإآٱ]/g, 'ا')
@@ -3068,6 +3070,8 @@ export async function insertManualSales({ rows, target = {}, userId = null, uplo
       scientificRep: r.scientificRep ?? null,
       // نص المنطقة الأصلي حين استُبدل بمنطقة موجودة/اسم المحافظة (conditionAreaGuard.js).
       ...(r.areaRaw && String(r.areaRaw).trim() !== String(r.area ?? '').trim() ? { _areaBefore: String(r.areaRaw).trim() } : {}),
+      // الايتم كما كُتب في الطلبية حين رُبط بايتم باسم آخر (conditionItemGuard.js).
+      ...(r.itemRaw ? { _itemBefore: String(r.itemRaw).trim() } : {}),
       // محافظة الصف (كوديشن «مندوبين المحافظات») — التقارير تقرأ مفتاح province حين
       // لا محافظة لمنطقة الصف (resolveRawProvinceName / loadProvinceResolver).
       province:      String(r.province ?? '').trim() || null,
@@ -3119,7 +3123,7 @@ export async function insertManualSales({ rows, target = {}, userId = null, uplo
   // شركة أخرى، أو على ايتم خارج شركات الرافع فيُنشأ مؤقتاً ويسقط من المقارنة.
   // يُقبل فقط ايتم كتالوج حقيقي من شركات الرافع أو مكتبه.
   const pickedIds = [...new Set(validRows.map(r => r.itemId).filter(Boolean))];
-  if (pickedIds.length) {
+  if (pickedIds.length && !itemsVerified) {
     const officeId = userId ? (await prisma.user.findUnique({ where: { id: userId }, select: { officeId: true } }))?.officeId ?? null : null;
     const ok = new Set((await prisma.item.findMany({
       where: {
@@ -3528,11 +3532,11 @@ export async function updateConditionRow({ fileId, saleId, user, fields, area = 
   if (has('item')) {
     const name = str('item');
     if (!name) throw new AppError('اسم الايتم مطلوب.', 422, 'BAD_ITEM');
-    // شركات المالك والمُعدِّل معاً: حساب الكروب المالك قد لا تُسنَد له شركات.
-    const userCompanies = await prisma.userCompanyAssignment.findMany({ where: { userId: { in: [userId, user.id] } }, select: { companyId: true } });
-    const ids = [...new Set(userCompanies.map(c => c.companyId))];
-    const ctx = ids.length ? await loadResolutionContext({ scientificCompanyIds: ids, userId }) : null;
-    const item = await findOrCreateItem(name, userId, ids, ctx);
+    // من ايتمات مندوب الصف فقط، ولا يُنشأ ايتم (conditionItemGuard.js).
+    const rowRep = str('rep') || raw.scientificRep || (await prisma.medicalRepresentative.findUnique({ where: { id: sale.representativeId }, select: { name: true } }))?.name;
+    const [picked] = await resolveConditionItems([{ item: name, scientificRep: rowRep }], user.id);
+    if (picked.status === 'need_pick') throw new AppError(`${itemPickMessage(name, picked)}.`, 422, 'ITEM_PICK_REQUIRED');
+    const item = picked.item ?? await findOrCreateItem(name, userId);
     data.itemId = item.id;
     if (h) setRaw(h.item, item.name);
     const co = await prisma.item.findUnique({ where: { id: item.id }, select: { scientificCompany: { select: { name: true } }, company: { select: { name: true } } } });

@@ -152,7 +152,7 @@ function toConditionRow(s, provinceOf, rep) {
       province:  (s.area?.name !== 'غير محدد' && s.area?.province?.name) || provinceOf({ areaName: s.area?.name !== 'غير محدد' ? s.area?.name : '', raw }),
       warehouse: String(raw.warehouse ?? '').trim(),
       item:      s.item?.name ?? '',
-      company:   String(raw.company ?? '').trim(),
+      company:   String(raw.company ?? '').trim() || (s.item?.scientificCompany?.name ?? ''),
       quantity:  qty,
       bonus:     Number(raw.bonus) || 0,
       unitPrice: Number(raw.unitPrice) || (qty ? Math.round((total / qty) * 100) / 100 : 0),
@@ -174,7 +174,7 @@ export async function loadConditionSheets(fileId, { month = null, transit = null
     orderBy: [{ saleDate: 'asc' }, { id: 'asc' }],
     select: {
       id: true, quantity: true, totalValue: true, saleDate: true, rawData: true,
-      itemId: true, item: { select: { name: true, scientificCompanyId: true } }, area: { select: { name: true, province: { select: { name: true } } } },
+      itemId: true, item: { select: { name: true, scientificCompanyId: true, scientificCompany: { select: { name: true } } } }, area: { select: { name: true, province: { select: { name: true } } } },
       customer: { select: { name: true } }, representative: { select: { name: true } },
     },
   });
@@ -235,7 +235,7 @@ export async function loadConditionSheets(fileId, { month = null, transit = null
 
 const COND_ROW_SELECT = {
   id: true, quantity: true, totalValue: true, saleDate: true, rawData: true, uploadedFileId: true,
-  itemId: true, item: { select: { name: true, scientificCompanyId: true } }, area: { select: { name: true, province: { select: { name: true } } } },
+  itemId: true, item: { select: { name: true, scientificCompanyId: true, scientificCompany: { select: { name: true } } } }, area: { select: { name: true, province: { select: { name: true } } } },
   customer: { select: { name: true } }, representative: { select: { name: true } },
 };
 

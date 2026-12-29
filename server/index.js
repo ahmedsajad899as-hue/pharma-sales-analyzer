@@ -79,6 +79,7 @@ import representativesRoutes    from './modules/representatives/representatives.
 import reportsRoutes            from './modules/reports/reports.routes.js';
 import scientificRepsRoutes     from './modules/scientific-reps/scientific-reps.routes.js';
 import repFieldSurveyRoutes     from './modules/rep-field-survey/rep-field-survey.routes.js';
+import { withLinkedRowText } from './lib/conditionRowText.js';
 import { getRawSalesForExport, getGroupRawSalesForExport, expandOwnerIdsByCompany } from './modules/scientific-reps/scientific-reps.service.js';
 import doctorsRoutes            from './modules/doctors/doctors.routes.js';
 import monthlyPlansRoutes       from './modules/monthly-plans/monthly-plans.routes.js';
@@ -2065,7 +2066,7 @@ app.get('/api/export/raw-sales', async (req, res) => {
       orderBy: { saleDate: 'asc' },
     });
 
-    res.json({ success: true, data: sales });
+    res.json({ success: true, data: sales.map(withLinkedRowText) });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -3273,8 +3274,8 @@ app.get('/api/files/:id/export-user-sales', requireAuth, async (req, res) => {
       return v;
     };
 
-    const salesRows  = sales.filter(s => s.recordType !== 'return');
-    const returnRows = sales.filter(s => s.recordType === 'return');
+    const salesRows  = sales.filter(s => s.recordType !== 'return').map(withLinkedRowText);
+    const returnRows = sales.filter(s => s.recordType === 'return').map(withLinkedRowText);
 
     // Sheet helper
     const makeRows = (rows, negate = false) => rows.map(s => {

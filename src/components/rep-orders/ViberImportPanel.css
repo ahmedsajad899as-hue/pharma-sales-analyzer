@@ -236,3 +236,6 @@ button.vi-line__name:disabled { cursor: default; }
 .vi-f > span.vi-memwrap { display: block; font-size: inherit; font-weight: inherit; color: inherit; }
 .vi-mem { position: absolute; inset-inline-end: 8px; top: 50%; transform: translateY(-50%); font-size: 13px; line-height: 1; cursor: help; z-index: 2; }
 .vi-mem-inline { font-size: 11px; margin-inline-start: 2px; }
+
+/* سبب رفض صنف السطر (ليس من ايتمات المندوب) — سطر كامل تحت الخانات */
+.vi-line__bad { grid-column: 1 / -1; color: #b91c1c; font-size: 11.5px; font-weight: 600; }

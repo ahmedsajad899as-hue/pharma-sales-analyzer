@@ -9,6 +9,7 @@
 
 import { Fragment, memo, useDeferredValue, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { AutoText, ComboCell, type ComboOpt } from './ComboCell';
+import { useRepItems } from '../hooks/useRepItems';
 import DuplicateReviewModal, { resolveDuplicates, canShare, type DupPair } from './DuplicateReviewModal';
 
 /** الطلبية المطابقة بأعمدة الجدول نفسها — تُعرض تحت الصف المشتبه للمقارنة. */
@@ -752,10 +753,16 @@ export default function ConditionFileModal({ fileId, fileName, currency, token, 
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0], 'ar')).map(([value, area]) => ({ value, hint: area || undefined }));
   }, [allSheets]);
   const pharmacyArea = useMemo(() => new Map(pharmacyOpts.map(o => [o.value, o.hint || ''])), [pharmacyOpts]);
-  const optionsFor = (key: string): ComboOpt[] | undefined => ({
-    item: suggest.items, company: suggest.companies, area: suggest.areas, rep: suggest.reps,
+  // الايتم من ايتمات مندوب الصف فقط — الخادم يرفض غيرها (conditionItemGuard.js).
+  const repItems = useRepItems(canEdit ? token : null);
+  const itemOptions = (r: Row): ComboOpt[] => {
+    const l = repItems(r.rep && r.rep !== 'بلا مندوب' ? r.rep : '');
+    return l?.enabled ? l.items.map(i => ({ value: i.name, hint: i.scientificCompany?.name })) : suggest.items;
+  };
+  const optionsFor = (key: string, r: Row): ComboOpt[] | undefined => (key === 'item' ? itemOptions(r) : ({
+    company: suggest.companies, area: suggest.areas, rep: suggest.reps,
     warehouse: suggest.warehouses, pharmacy: pharmacyOpts,
-  } as Record<string, ComboOpt[]>)[key];
+  } as Record<string, ComboOpt[]>)[key]);
 
   const saveCell = async (row: Row, key: string, value: string) => {
     const body: Record<string, string | number> = { [key]: value };
@@ -1030,7 +1037,7 @@ ${row.item} — ${row.pharmacy || ''}`)) return;
                   {current.rows.map(r => (
                     <SheetRow key={r.id} r={r} cols={cols} template={template} sheetRep={current.all ? null : current.rep} canEdit={canEdit}
                       states={rowStates.get(r.id)} editCol={r.id === editId ? editCol : null}
-                      editOptions={r.id === editId && editCol ? optionsFor(editCol) : undefined}
+                      editOptions={r.id === editId && editCol ? optionsFor(editCol, r) : undefined}
                       open={compareOpen.has(r.id)} currency={currency} act={act} />
                   ))}
                   <div role="row" style={{ display: 'grid', gridTemplateColumns: template, background: '#f8fafc', borderTop: ROW_SEP }}>

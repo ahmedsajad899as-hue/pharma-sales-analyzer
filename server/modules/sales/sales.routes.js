@@ -5,7 +5,7 @@
 
 import { Router } from 'express';
 import multer from 'multer';
-import { uploadSales, previewUploadSales, autoUploadSales, extractInvoice, addManualSales, checkManualAreas, checkNames, checkDuplicates, conditionMatch, moveConditionToShared,
+import { uploadSales, previewUploadSales, autoUploadSales, extractInvoice, addManualSales, checkManualItems, listRepItems, checkManualAreas, checkNames, checkDuplicates, conditionMatch, moveConditionToShared,
   downloadWarehouseGapTemplate, parseWarehouseGapUpload, getWarehouseGapScopeJson,
   saveActiveFiles, getSalesMonths, getSalesDateRange } from './sales.controller.js';
 import {
@@ -83,6 +83,8 @@ router.post('/sales/extract-invoice', imageUpload.array('images', 10), extractIn
  * Persists reviewed rows as Sale records.
  */
 router.post('/sales/manual/area-check', checkManualAreas);
+router.post('/sales/manual/item-check', checkManualItems);
+router.get('/sales/rep-items', listRepItems);
 router.post('/sales/manual', addManualSales);
 
 /**

@@ -9,12 +9,11 @@
 // (الواجهة تعرض النتيجة وتطلب الاختيار).
 // ════════════════════════════════════════════════════════════════════════════
 import prisma from './prisma.js';
-import { normalizeArabic, normalizeAreaName } from './itemResolver.js';
+import { normalizeAreaName } from './itemResolver.js';
+import { makeUserFinder } from './userByName.js';
 import { loadProvinceAreaIndex, pickProvinceArea } from './provinceAreaMatch.js';
 import { provinceIdsByMember } from './provinceScope.js';
 import { BAGHDAD_PROVINCE } from './pharmacyRep.js';
-
-const nameKey = (s) => normalizeArabic(String(s ?? '')).toLowerCase().replace(/\s+/g, ' ').trim();
 
 /** سياق واحد لكل طلب: فهرس المناطق + مندوبو مكتب المستخدم (محافظاتهم ومناطقهم المعيّنة). */
 export async function loadConditionAreaContext(actorId) {
@@ -29,15 +28,6 @@ export async function loadConditionAreaContext(actorId) {
     }),
   ]);
   const provName = new Map(provinces.map(p => [p.id, p.name]));
-  const byName = new Map();
-  for (const u of users) {
-    for (const n of [u.displayName, u.username]) {
-      const k = nameKey(n);
-      if (!k) continue;
-      if (!byName.has(k)) byName.set(k, []);
-      if (!byName.get(k).includes(u.id)) byName.get(k).push(u.id);
-    }
-  }
   const areaCache = new Map();
   const assignedAreas = async (userId) => {
     if (!areaCache.has(userId)) {
@@ -52,16 +42,7 @@ export async function loadConditionAreaContext(actorId) {
     index,
     baghdadAreas: baghdad?.areas ?? [],
     /** مستخدم واحد بهذا الاسم (تام، وإلا بادئة كلمات فريدة) أو null. */
-    userOf(name) {
-      const k = nameKey(name);
-      if (!k) return null;
-      const exact = byName.get(k);
-      if (exact?.length === 1) return exact[0];
-      if (exact?.length) return null;
-      const hits = new Set();
-      for (const [n, ids] of byName) if (n.startsWith(k + ' ') || k.startsWith(n + ' ')) ids.forEach(i => hits.add(i));
-      return hits.size === 1 ? [...hits][0] : null;
-    },
+    userOf: makeUserFinder(users),
     provincesOf(userId) {
       return [...(members.get(userId) ?? [])].map(id => provName.get(id)).filter(Boolean);
     },

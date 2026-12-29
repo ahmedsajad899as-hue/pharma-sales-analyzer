@@ -2,6 +2,7 @@ import { useState, useRef, useEffect, useLayoutEffect, useCallback, Fragment } f
 import { AutoText, ComboCell, normQ, gCell, type ComboOpt } from './ComboCell';
 import { shrinkImage } from '../lib/shrinkImage';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { useRepItems, type RepItem } from '../hooks/useRepItems';
 
 /**
  * Modal for adding sales that don't appear in the uploaded Excel files —
@@ -318,7 +319,14 @@ export default function ManualSalesModal({ token, files, onClose, onSaved, initi
   // مناطق المندوب (server/lib/conditionAreaGuard.js). مفتاح = رقم الصف في rows.
   const [areaPick, setAreaPick] = useState<Record<number, string[]>>({});
   // حذف/إضافة صف يُزيح الأرقام — الفحص يُعاد عند الحفظ التالي.
-  useEffect(() => { setAreaPick({}); }, [rows.length]);
+  useEffect(() => { setAreaPick({}); setItemPick({}); }, [rows.length]);
+  // صفوف ايتمها ليس من ايتمات مندوبها — يُختار من قائمته (server/lib/conditionItemGuard.js).
+  const [itemPick, setItemPick] = useState<Record<number, { message: string; reason: string; options: RepItem[] }>>({});
+  // الاسم المكتوب ← الايتم المختار له: يُحفظ قاعدة توحيد فلا يُسأل عنه مرة أخرى.
+  const itemLinks = useRef(new Map<string, number>());
+  const fetchRepItems = useRepItems(token);
+  // اسم مندوب كامل فقط — لا طلب مع كل حرف أثناء كتابته.
+  const repItems = (r: Row) => fetchRepItems([...sciReps, ...r.repCandidates].some(x => x.name === r.scientificRep.trim()) ? r.scientificRep : '');
   const imgInputRef = useRef<HTMLInputElement>(null);
   const imagesRef = useRef<string[]>([]);
   imagesRef.current = images;
@@ -642,6 +650,36 @@ export default function ManualSalesModal({ token, files, onClose, onSaved, initi
     if (destMode === 'existing' && !destFileId) { setError('اختر ملفاً للدمج فيه.'); return; }
     if (destMode === 'new' && !newFileName.trim()) { setError('اكتب اسماً للملف الجديد.'); return; }
 
+    // ── الايتم من ايتمات المندوب المعيّنة له فقط (لا يُحفظ كما كُتب ولا يُنشأ ايتم) ──
+    let itemsVerified = false;
+    const savedIdx = rows.map((r, i) => (r.item.trim() && Number(r.quantity) > 0 ? i : -1)).filter(i => i >= 0);
+    try {
+      const res = await fetch(`${API}/api/sales/manual/item-check`, {
+        method: 'POST',
+        headers: { ...authH, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ rows: payloadRows.map(r => ({ item: r.item, scientificRep: r.scientificRep, source: r.source })) }),
+      });
+      const j = await res.json();
+      const out: { status: string; item?: RepItem; reason?: string; message?: string; options?: RepItem[] }[] = res.ok && Array.isArray(j.data) ? j.data : [];
+      if (out.length === payloadRows.length) {
+        const pick: typeof itemPick = {};
+        const names = new Map<number, { item: string; company: string }>();
+        out.forEach((x, k) => {
+          if (x.status === 'need_pick') pick[savedIdx[k]] = { message: x.message || '', reason: x.reason || '', options: x.options || [] };
+          else if (x.item) {
+            const company = x.item.scientificCompany?.name || payloadRows[k].company || '';
+            payloadRows[k].item = x.item.name; payloadRows[k].company = company || undefined;
+            names.set(savedIdx[k], { item: x.item.name, company });
+          }
+        });
+        if (names.size) setRows(rs => rs.map((r, i) => (names.has(i) ? { ...r, ...names.get(i)! } : r)));
+        setItemPick(pick);
+        const bad = Object.values(pick);
+        if (bad.length) { setError(`🔴 ${bad.length} صف يحتاج اختيار الايتم (الخانة الحمراء): ${bad[0].message}.`); return; }
+        itemsVerified = out.every(x => x.status === 'ok');
+      }
+    } catch { /* الخادم يفحص مرة ثانية عند الحفظ */ }
+
     // ── لكوديشن: المنطقة من المناطق الموجودة فقط (لا تُنشأ منطقة جديدة) ──
     // مندوب محافظة ← منطقة من مناطق محافظته أو اسم المحافظة؛ مندوب بغداد بلا تطابق ← اختيار.
     if (destMode === 'condition') {
@@ -683,6 +721,12 @@ export default function ManualSalesModal({ token, files, onClose, onSaved, initi
         `⚠️ ${stillDup.length} صف (في ${invs} فاتورة) محفوظ سابقاً${stillDup.some(r => r.mercato) ? ' (منها محسوب أصلاً في مبيع ميركاتو)' : ' في الملف'} — حفظه مرة ثانية يضاعف المبيع.\n\n`
         + 'موافق = احفظ كل الصفوف رغم ذلك\nإلغاء = ارجع للجدول (يمكنك «استبعاد المكرر»)');
       if (!ok) return;
+    }
+
+    // كل الايتمات محسومة من قوائم المندوبين (وشركاتها معها) — لا أسماء تحتاج توحيداً.
+    if (itemsVerified) {
+      await doSave(payloadRows, [...itemLinks.current].map(([from, toItemId]) => ({ from, toItemId })));
+      return;
     }
 
     // ── فحص الأسماء قبل الحفظ ──
@@ -1037,12 +1081,35 @@ export default function ManualSalesModal({ token, files, onClose, onSaved, initi
           : r.pharmacy}
         style={cs}
       />
+    ) : c.key === 'item' && itemPick[i] ? (
+      <select
+        value=""
+        onChange={e => {
+          const it = itemPick[i].options.find(o => String(o.id) === e.target.value);
+          if (!it) return;
+          // اسم غير معروف رُبط بايتم ⇒ يُتذكَّر؛ ايتم معروف لمندوب آخر ليس ربط اسم.
+          if (itemPick[i].reason === 'unknown') itemLinks.current.set(r.item.trim(), it.id);
+          const price = it.warehousePrice ?? it.price;
+          setRows(rs => rs.map((x, idx) => {
+            if (idx !== i) return x;
+            const unitPrice = x.unitPrice === '' && x.total === '' && price != null ? String(price) : x.unitPrice;
+            const total = x.total === '' && unitPrice !== '' && Number(x.quantity) ? String(Number(x.quantity) * Number(unitPrice)) : x.total;
+            return { ...x, item: it.name, company: it.scientificCompany?.name || x.company, unitPrice, total };
+          }));
+          setItemPick(p => { const n = { ...p }; delete n[i]; return n; });
+        }}
+        title={itemPick[i].message}
+        style={{ ...cs, width: '100%', border: '2px solid #dc2626', background: '#fef2f2' }}
+      >
+        <option value="">⚠ اختر الايتم ({r.item || '—'})</option>
+        {itemPick[i].options.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
+      </select>
     ) : c.key === 'item' ? (
       <ComboCell
         value={r.item}
         onChange={v => setCell(i, 'item', v)}
         onCommit={v => refreshRow(i, 'item', v)}
-        options={suggest.items.map(it => ({ value: it.name, hint: it.company || undefined }))}
+        options={(l => (l?.enabled ? l.items.map(it => ({ value: it.name, hint: it.scientificCompany?.name })) : suggest.items.map(it => ({ value: it.name, hint: it.company || undefined }))))(repItems(r))}
         title={r.item}
         style={{ ...cs, fontWeight: 600 }}
       />
@@ -1081,7 +1148,7 @@ export default function ManualSalesModal({ token, files, onClose, onSaved, initi
     ) : c.key === 'scientificRep' ? (
       <ComboCell
         value={r.scientificRep}
-        onChange={v => setCell(i, 'scientificRep', v)}
+        onChange={v => { setCell(i, 'scientificRep', v); setItemPick(p => { if (!p[i]) return p; const n = { ...p }; delete n[i]; return n; }); }}
         onPick={v => pickRep(i, v)}
         options={repOptionsFor(r)}
         placeholder={refreshing.has(i) ? '⏳ جاري التخمين…' : r.repCandidates?.length ? `اختر من ${r.repCandidates.length} مرشّحين ▾` : 'اختر مندوباً ▾'}

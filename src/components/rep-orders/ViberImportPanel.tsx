@@ -18,6 +18,7 @@ import { createPortal } from 'react-dom';
 import { X, ClipboardPaste, Image as ImageIcon, Trash2, Plus, Check, Send, Pencil, Users, Images, LayoutGrid, MessageSquareText, Clock3 } from 'lucide-react';
 import { compressImage } from '../../lib/localImage';
 import { normSearch } from '../OrderItemPicker';
+import { useRepItems } from '../../hooks/useRepItems';
 // أصناف ro-modal/ro-dialog — اللوحة تُفتح أيضاً من صفحة رفع الملفات (مراجعة طلبيات البوت)
 import '../../pages/RepOrdersPage.css';
 import './ViberImportPanel.css';
@@ -31,6 +32,7 @@ interface DraftLine {
   // ذاكرة التصحيحات: الصنف كما ربطه الخادم، ورقم السطر في القراءة الأصلية (السطر المضاف بلا رقم)،
   // وmemory = رُبط بقاعدة توحيد (تصحيح سابق)
   origItemId?: number | null; origIdx?: number; memory?: boolean;
+  picked?: boolean; // اختاره المستخدم من القائمة بيده ← يُحفظ ربط الاسم المكتوب به
 }
 interface MentionedWh { id: number | null; name: string; ready?: boolean }
 /** طلبية بوت معلَّقة (صفحة رفع الملفات) — نفس شكل PendingOrderDetail في ManualSalesModal. */
@@ -763,7 +765,18 @@ export default function ViberImportPanel({ api, token, warehouses, reps, canSend
   const patchLine = (key: string, i: number, p: Partial<DraftLine>) =>
     setDrafts(ds => ds.map(d => (d.key === key ? { ...d, lines: d.lines.map((l, j) => (j === i ? { ...l, ...p } : l)) } : d)));
   const pickItem = (key: string, i: number, it: CatItem) =>
-    patchLine(key, i, { itemId: it.id, itemName: it.name, matched: true, companyName: catCompany(it), unitPrice: catPrice(it), editing: false });
+    patchLine(key, i, { itemId: it.id, itemName: it.name, matched: true, companyName: catCompany(it), unitPrice: catPrice(it), editing: false, picked: true });
+
+  // اللكوديشن: الايتم من ايتمات المندوب المختار فقط (الخادم يرفض غيرها — conditionItemGuard.js)
+  const repItems = useRepItems(token);
+  const liqListOf = (d: Draft) => (mode === 'liq' ? repItems(allReps.find(r => r.id === d.repUserId)?.name ?? d.repName ?? '') : undefined);
+  const lineItemProblem = (d: Draft, l: DraftLine): string | null => {
+    const list = liqListOf(d);
+    if (mode !== 'liq' || !l.itemName.trim() || list?.enabled === false) return null;
+    if (!l.itemId) return `اختر الايتم من القائمة بدل «${l.itemName.trim()}»`;
+    if (!list || list.items.some(i => i.id === l.itemId || sKey(i.name) === sKey(l.itemName))) return null;
+    return `«${l.itemName}» ليس من ايتمات ${list.rep ?? 'المكتب'} — اختر من ايتماته أو غيّر المندوب`;
+  };
 
   const problemOf = (d: Draft): string | null => {
     if (!d.pharmacyName.trim()) return 'اسم الصيدلية مطلوب';
@@ -774,6 +787,7 @@ export default function ViberImportPanel({ api, token, warehouses, reps, canSend
     if (!d.lines.some(l => l.itemName.trim() && l.quantity > 0)) return 'لا أصناف بكمية';
     const noQty = d.lines.find(l => l.itemName.trim() && !(l.quantity > 0));
     if (noQty) return `أكمل كمية «${noQty.itemName}» أو احذف السطر`;
+    for (const l of d.lines) { const p = lineItemProblem(d, l); if (p) return p; }
     return null;
   };
 
@@ -977,8 +991,8 @@ export default function ViberImportPanel({ api, token, warehouses, reps, canSend
       const orderId = batch[0].bot?.orderId;
       // «اموكلافين شراب» اختار له المراجِع صنفاً ⇒ قاعدة توحيد، فتُربط الطلبية القادمة بنفس
       // الكتابة تلقائياً (نفس rememberItems في جدول المراجعة القديم).
-      const rememberItems = batch.filter(d => d.bot).flatMap(d => d.lines
-        .filter(l => l.itemId && l.quantity > 0 && l.writtenAs.trim() && sKey(l.writtenAs) !== sKey(l.itemName) && l.itemId !== l.origItemId)
+      const rememberItems = batch.flatMap(d => d.lines
+        .filter(l => (d.bot || l.picked) && l.itemId && l.quantity > 0 && l.writtenAs.trim() && sKey(l.writtenAs) !== sKey(l.itemName) && l.itemId !== l.origItemId)
         .map(l => ({ from: l.writtenAs.trim(), toItemId: l.itemId as number })));
       try {
         const r = await salesPost<{ addedCount?: number; skippedCount?: number; uploadedFile?: { id: number } }>('manual', {
@@ -1331,6 +1345,7 @@ export default function ViberImportPanel({ api, token, warehouses, reps, canSend
                         <div className="vi-line vi-line--head"><span>الصنف</span><span>الكمية</span><span /><span>بونص</span><span /></div>
                         {d.lines.map((l, i) => {
                           const meta = [l.companyName, fmtPrice(l.unitPrice)].filter(Boolean).join(' · ');
+                          const itemBad = !locked && !l.editing ? lineItemProblem(d, l) : null;
 
                           return (
                             <div key={i} className={`vi-line ${l.itemId && !l.editing ? 'is-matched' : 'is-free'}`}>
@@ -1345,7 +1360,7 @@ export default function ViberImportPanel({ api, token, warehouses, reps, canSend
                               ) : locked ? (
                                 <span className="vi-line__name is-free">{l.itemName}</span>
                               ) : (
-                                <ItemSearch catalog={catalog} value={l.itemName} autoFocus={l.editing}
+                                <ItemSearch catalog={liqListOf(d)?.items ?? catalog} value={l.itemName} autoFocus={l.editing}
                                   onText={v => patchLine(d.key, i, { itemName: v, itemId: null, matched: false, companyName: null, unitPrice: null })}
                                   onPick={it => pickItem(d.key, i, it)} />
                               )}
@@ -1357,6 +1372,7 @@ export default function ViberImportPanel({ api, token, warehouses, reps, canSend
                               {!locked
                                 ? <button className="vi-x" tabIndex={-1} title="حذف السطر" onClick={() => patch(d.key, { lines: d.lines.filter((_, j) => j !== i) })}><X size={12} /></button>
                                 : <span />}
+                              {itemBad && <small className="vi-line__bad">⚠️ {itemBad}</small>}
                             </div>
                           );
                         })}

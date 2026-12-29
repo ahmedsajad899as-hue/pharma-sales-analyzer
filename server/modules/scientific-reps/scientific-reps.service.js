@@ -21,7 +21,7 @@ import { normalizeAreaName } from '../../lib/itemResolver.js';
 import { loadRepLocations, provinceByAreaName } from '../../lib/repLocation.js';
 import { unknownAreaError } from '../../lib/areaResolver.js';
 import { dedupCrossFile } from '../../lib/crossFileDedup.js';
-import { needsCompany, withCompany } from '../../lib/conditionRowCompany.js';
+import { linkedRowText, withLinkedRowText } from '../../lib/conditionRowText.js';
 import { dateRangeWhere, dropConditionRowsFoundInMercato, assignProvince, isInDateRange, isLiquidationRow, isPureMercatoRow, widenDateRange } from '../../lib/repLiquidation.js';
 import { loadMarketersManagerScope } from '../../lib/marketersManagerScope.js';
 import { loadTransitInYazen } from '../../lib/yazenTransit.js';
@@ -3188,7 +3188,7 @@ export async function getGroupReport(repIds, label, query = {}, viewerId = null)
 
 // التصدير = أرقام الشاشة: ايتم ثانوي «خارج المجموع» (tierUncounted) لا يدخله.
 export async function getGroupRawSalesForExport(repIds, query = {}, viewerId = null) {
-  return (await resolveGroupSales(repIds, query, EXPORT_SALES_SELECT, viewerId)).rawSales.filter(s => !s.tierUncounted);
+  return (await resolveGroupSales(repIds, query, EXPORT_SALES_SELECT, viewerId)).rawSales.filter(s => !s.tierUncounted).map(withLinkedRowText);
 }
 
 /** صافي صفوف تقرير اللكوديشن لكل محافظة — الخريطة الجانبية تقرأه بدل توزيع byArea. */
@@ -3445,14 +3445,13 @@ async function buildReport(resolved, query) {
       if (typeof raw === 'string') { try { raw = JSON.parse(raw); } catch { raw = null; } }
       return { s, raw };
     });
-    // «الصنف» الفارغ في صف مُدخل من التطبيق: شركة الصف وإلا شركة ايتمه.
-    const lackIds = [...new Set(parsed.filter(p => needsCompany(p.raw) && !p.raw.company && p.s.itemId).map(p => p.s.itemId))];
-    const itemCompanies = new Map(lackIds.length
-      ? (await prisma.item.findMany({ where: { id: { in: lackIds } }, select: { id: true, scientificCompany: { select: { name: true } }, company: { select: { name: true } } } }))
-          .map(i => [i.id, i.scientificCompany?.name || i.company?.name || ''])
+    // الصف المُدخل من التطبيق يُعرض باسم ايتمه المرتبط الآن وشركته (conditionRowText.js).
+    const shapedIds = [...new Set(parsed.filter(p => p.raw?._mercatoShaped && p.s.itemId).map(p => p.s.itemId))];
+    const linkedItems = new Map(shapedIds.length
+      ? (await prisma.item.findMany({ where: { id: { in: shapedIds } }, select: { id: true, name: true, scientificCompany: { select: { name: true } }, company: { select: { name: true } } } })).map(i => [i.id, i])
       : []);
     const lines = parsed.map(({ s, raw: fileRaw }) => {
-      const raw = withCompany(fileRaw, itemCompanies.get(s.itemId));
+      const raw = linkedRowText(fileRaw, linkedItems.get(s.itemId));
       return {
         date: s.saleDate ? new Date(s.saleDate).toISOString().slice(0, 10) : null,
         type: String(s.recordType ?? '').trim().toLowerCase() === 'return' ? 'return' : 'sale',
@@ -3920,7 +3919,7 @@ export async function getRawSalesForExport(id, query = {}, viewerId = null) {
   const rows = await applySciExclusions(rawSales.filter(s => !s.tierUncounted), fileIds, query, viewerId);
   // نفس نطاق getReport: التصدير يطابق ما على الشاشة
   const onlyItems = await managerItemsForProvinceRep(id, viewerId);
-  return onlyItems ? rows.filter(s => onlyItems.has(s.itemId)) : rows;
+  return (onlyItems ? rows.filter(s => onlyItems.has(s.itemId)) : rows).map(withLinkedRowText);
 }
 
 /**
