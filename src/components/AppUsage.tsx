@@ -75,7 +75,8 @@ const dateTime = (iso: string) => new Date(iso).toLocaleString(LOC, { timeZone: 
 // في القائمة: السنة تظهر فقط إن لم تكن الحالية
 const shortTime = (iso: string) => (iso.slice(0, 4) !== day().slice(0, 4) ? dateTime(iso) : new Date(iso).toLocaleString(LOC, { timeZone: TZ, day: 'numeric', month: 'numeric', hour: 'numeric', minute: '2-digit' }));
 const dur = (m: number) => (m < 1 ? '< 1 د' : m < 60 ? `${m} د` : `${Math.floor(m / 60)} س${m % 60 ? ` ${m % 60} د` : ''}`);
-const provinceText = (p: string[]) => (!p.length ? '—' : p.length > 3 ? `${p.length} محافظات` : p.join('، '));
+const ALL_PROVINCES = 18;
+const provinceText = (p: string[]) => (!p.length ? '—' : p.length >= ALL_PROVINCES ? 'كل المحافظات' : p.length > 3 ? `${p.length} محافظات` : p.join('، '));
 const newText = (s: Survey) => [s.newDoctors && `${s.newDoctors} طبيب`, s.newPharmacies && `${s.newPharmacies} صيدلية`].filter(Boolean).join('، ');
 const isNow = (iso: string | null) => !!iso && Date.now() - new Date(iso).getTime() < 5 * 60_000;
 
@@ -263,7 +264,7 @@ function UserDetail({ url, token, onClose, onOpen }: { url: string; token: strin
             <dl className="apu-dt">
               <div><dt>اسم الدخول</dt><dd><bdi>{o.username}</bdi></dd></div>
               <div><dt>الهاتف</dt><dd>{o.phone ? <a href={`tel:${o.phone}`}><bdi>{o.phone}</bdi></a> : 'غير مسجّل'}</dd></div>
-              <div><dt>المحافظة</dt><dd>{o.provinces.join('، ') || '—'}</dd></div>
+              <div><dt>المحافظة</dt><dd>{o.provinces.length >= ALL_PROVINCES ? 'كل المحافظات' : o.provinces.join('، ') || '—'}</dd></div>
               <div><dt>المكتب</dt><dd>{o.office ?? '—'}</dd></div>
               <div><dt>الشركات</dt><dd>{o.companies.join('، ') || '—'}</dd></div>
               <div><dt>المدير</dt><dd>{o.managers.join('، ') || '—'}</dd></div>

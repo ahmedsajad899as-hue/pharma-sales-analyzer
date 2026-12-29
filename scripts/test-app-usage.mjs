@@ -48,6 +48,10 @@ assert.equal(deviceLabel(null), null);
 const area = n => ({ area: { province: n && { name: n } } });
 assert.deepEqual(provincesOf({ provinceAssignments: [{ province: { name: 'بابل' } }], areaAssignments: [area('بغداد')] }), ['بابل']);
 assert.deepEqual(provincesOf({ areaAssignments: [area('بغداد'), area('بغداد'), area(null)] }), ['بغداد']);
+// راية «كل المحافظات» تغلب التعيين اليدوي القديم؛ والمدير تُضم محافظات مناطقه
+const old = { role: 'company_manager', provinceAssignments: [{ province: { name: 'بغداد' } }, { province: { name: 'بابل' } }] };
+assert.equal(provincesOf({ ...old, permissions: '{"autoAllAreas":true}' }).length, IRAQ_PROVINCES.length);
+assert.deepEqual(provincesOf({ ...old, areaAssignments: [area('النجف'), area('بابل')] }), ['بغداد', 'بابل', 'النجف']);
 const g = (userId, kind, n, d) => ({ userId, kind, _count: { _all: n }, _max: { createdAt: new Date(d) } });
 assert.deepEqual(surveyByUser([g(1, 'doctor', 5, '2026-12-01'), g(1, 'pharmacy', 3, '2026-12-05')], [g(1, 'pharmacy', 2, '2026-12-05')]).get(1),
   { doctors: 5, pharmacies: 3, newDoctors: 0, newPharmacies: 2, lastAt: new Date('2026-12-05') });

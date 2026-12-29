@@ -4,6 +4,8 @@
 // الجلسة = نشاط متصل على جهاز واحد؛ انقطاع أكثر من 30 دقيقة يبدأ جلسة جديدة. لا نعتمد
 // على صف login وحده: التوكن لا ينتهي، فأغلب المستخدمين يفتحون التطبيق دون تسجيل دخول.
 // ════════════════════════════════════════════════════════════════════════════
+import { isAllAreasRole, readAutoAllAreas } from '../../lib/areaScope.js';
+import { IRAQ_PROVINCES } from '../../lib/provinces.js';
 export const SESSION_GAP_MS = 30 * 60 * 1000;
 export const DAY_MS = 24 * 60 * 60 * 1000;
 export const MAX_DAYS = 92;
@@ -44,14 +46,21 @@ export function deviceLabel(ua) {
   return br ? `${os} · ${br}` : os;
 }
 
-/** محافظات الحساب: المعيَّنة له صراحةً (محافظة أو قسم منها)، وإلا فالمشتقة من مناطقه. */
+/**
+ * محافظات الحساب. راية «كل المناطق والمحافظات تلقائياً» = كلها، وتعييناته اليدوية القديمة لا تُعتمد معها.
+ * حساب الإدارة: ما عُيّن له مع محافظات مناطقه. المندوب وقائد الفريق: المعيَّن صراحةً (محافظة أو قسم منها)،
+ * وإلا فالمشتق من مناطقه — منطقة خارج محافظته لا تضيف محافظة.
+ */
 export function provincesOf(u) {
+  if (readAutoAllAreas(u.permissions)) return IRAQ_PROVINCES.map(p => p.name);
   const names = (list) => [...new Set(list.filter(Boolean))];
   const set = names([
     ...(u.provinceAssignments ?? []).map(p => p.province.name),
     ...(u.subProvinceAssignments ?? []).map(s => s.subProvince.province.name),
   ]);
-  return set.length ? set : names((u.areaAssignments ?? []).map(a => a.area.province?.name));
+  const fromAreas = () => names((u.areaAssignments ?? []).map(a => a.area.province?.name));
+  if (isAllAreasRole(u.role)) return names([...set, ...fromAreas()]);
+  return set.length ? set : fromAreas();
 }
 
 /** الشركة الرئيسية: المعلَّمة رئيسية، أو الوحيدة. */
