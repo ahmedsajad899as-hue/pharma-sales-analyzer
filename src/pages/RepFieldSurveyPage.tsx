@@ -21,6 +21,7 @@ import { areaKey, areaLevel, compareAreaNames, groupByLevel, LEVEL_MANY, LEVEL_O
 import { fmtShortDate, fmtShortTime, mapsUrl, newestPlace, normName, reuseSame } from '../lib/surveyFormat';
 import { findKnown, surveyNameKey } from '../lib/surveyKnown';
 import { suggestScore } from '../lib/surveySuggest';
+import SurveyGeoCheck from '../components/SurveyGeoCheck';
 import SurveyDoctorInput from '../components/SurveyDoctorInput';
 import {
   sendOrQueue, outboxList, outboxFlush, outboxRemove, outboxRetry, compressPhoto, uploadPhoto,
@@ -253,9 +254,9 @@ async function reportGeoFailure(stage: string, err: any, ms: number) {
 }
 
 /** التقاط الموقع + إبلاغ «سجل الدخول» بالنتيجة: من تعطّل عنده ومتى تصلّح. */
-async function captureBestLocation(onLive: (acc: number) => void): Promise<Coords> {
+async function captureBestLocation(onLive: (acc: number) => void, target = TARGET_ACC_M): Promise<Coords> {
   try {
-    const c = await readBestLocation(onLive);
+    const c = await readBestLocation(onLive, target);
     sendEngagementPing('geo_ok', 'rep-field-survey');
     return c;
   } catch (e: any) {
@@ -266,9 +267,9 @@ async function captureBestLocation(onLive: (acc: number) => void): Promise<Coord
 const geoError = (message: string, geo: string) => Object.assign(new Error(message), { geo });
 
 // قراءة متواصلة للموقع حتى تبلغ الدقة الهدف (أو تنتهي المهلة فنأخذ الأفضل)
-function readBestLocation(onLive: (acc: number) => void): Promise<Coords> {
+function readBestLocation(onLive: (acc: number) => void, target = TARGET_ACC_M): Promise<Coords> {
   const t0 = Date.now();
-  return captureWatch(onLive).catch(async (e: any) => {
+  return captureWatch(onLive, target).catch(async (e: any) => {
     void reportGeoFailure('watch', e, Date.now() - t0);
     if (e?.code !== 1) throw e;
     // رفض الإذن: نجرّب طلباً مفرداً مرة واحدة قبل إظهار التعليمات
@@ -277,7 +278,7 @@ function readBestLocation(onLive: (acc: number) => void): Promise<Coords> {
       onLive(p.coords.accuracy);
       if (p.coords.accuracy > MAX_ACC_M) {
         // الإذن صار ممنوحاً — نعيد القراءة المتواصلة لتحسين الدقة
-        return await captureWatch(onLive);
+        return await captureWatch(onLive, target);
       }
       return { latitude: p.coords.latitude, longitude: p.coords.longitude, accuracy: p.coords.accuracy };
     } catch (e2: any) {
@@ -289,7 +290,7 @@ function readBestLocation(onLive: (acc: number) => void): Promise<Coords> {
   });
 }
 
-function captureWatch(onLive: (acc: number) => void): Promise<Coords> {
+function captureWatch(onLive: (acc: number) => void, target: number): Promise<Coords> {
   return new Promise((resolve, reject) => {
     if (!navigator.geolocation) {
       reject(geoError('المتصفح لا يدعم تحديد الموقع.', 'unsupported'));
@@ -325,7 +326,7 @@ function captureWatch(onLive: (acc: number) => void): Promise<Coords> {
         if (finished) return;
         onLive(p.coords.accuracy);
         if (!best || p.coords.accuracy < best.coords.accuracy) best = p;
-        if (p.coords.accuracy <= TARGET_ACC_M) finish();
+        if (p.coords.accuracy <= target) finish();
       },
       err => {
         if (finished) return;
@@ -1420,6 +1421,10 @@ export default function RepFieldSurveyPage() {
     setNotesOpen(false);
   };
 
+  // «تجربة الموقع» أعلى الصفحة: تكفيها دقة يقبلها الخادم. من لا يسجّل لا يدخل في إحصاء مشاكل الموقع
+  const testLocation = async (onLive: (acc: number) => void) =>
+    (await (canRecord ? captureBestLocation : readBestLocation)(onLive, MAX_ACC_M)).accuracy;
+
   const captureLocation = async () => {
     setLocState('loading');
     setLocError('');
@@ -1813,6 +1818,8 @@ export default function RepFieldSurveyPage() {
       </div>
 
       {loadError && <div className="alert alert--error">{loadError}</div>}
+
+      {user && <SurveyGeoCheck key={user.id} userId={user.id} capture={testLocation} located={!!coords} />}
 
       {campaign && canRecord && (
         <div className="alert rfs-campaign">

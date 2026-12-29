@@ -3695,6 +3695,13 @@ select.comm-input { cursor: pointer; }
 .rfs-location--ok { border-style: solid; border-color: var(--c-success-border); background: var(--c-success-bg); }
 .rfs-location--err { border-style: solid; border-color: var(--c-danger-border); background: var(--c-danger-bg); }
 .rfs-location-text { font-size: 13.5px; color: var(--c-text-primary); min-width: 0; }
+.rfs-geo { display: flex; align-items: center; justify-content: space-between; gap: 10px 12px; flex-wrap: wrap; margin-bottom: 14px; padding: 10px 14px; border: 1px solid var(--c-border); border-radius: var(--radius-md); background: var(--c-surface); }
+.rfs-geo--ok { border-color: var(--c-success-border); background: var(--c-success-bg); }
+.rfs-geo--err { border-color: var(--c-danger-border); background: var(--c-danger-bg); }
+.rfs-geo-text { flex: 1 1 220px; min-width: 0; font-size: 13.5px; color: var(--c-text-primary); }
+.rfs-geo-steps { margin-top: 4px; white-space: pre-line; font-size: 13px; line-height: 1.7; overflow-wrap: anywhere; }
+.rfs-geo-actions { display: flex; gap: 8px; }
+.rfs-geo-chip { display: inline-block; margin-bottom: 10px; padding: 6px 12px; border: 1px solid var(--c-border); border-radius: 999px; background: var(--c-surface); color: var(--c-accent); font-size: 12.5px; font-weight: 600; cursor: pointer; }
 .rfs-submit { margin-top: 16px; display: flex; justify-content: flex-start; }
 .rfs-total-row td { font-weight: 700; background: var(--c-accent-light); }
 .rfs-child-row td { background: #fafbfe; }
