@@ -663,11 +663,12 @@ async function linkPeerPharmacies(userId, names, areaName) {
   return linked;
 }
 
-async function ensureOwnPharmacies(userId, names, areaName, coords) {
+async function ensureOwnPharmacies(userId, names, areaName, coords, { doctorOwnerId = userId, at } = {}) {
   if (!names.length) return 0;
+  const holders = [...new Set([userId, doctorOwnerId])];
   const own = await prisma.repFieldSurveyEntry.findMany({
-    // + صيدليته التي دُمجت في سجل زميل: لا تُنشأ ثانيةً
-    where: { kind: 'pharmacy', OR: [{ userId }, { confirmedByIds: { has: userId } }] },
+    // + صيدليته التي دُمجت في سجل زميل: لا تُنشأ ثانيةً، ولا صيدلية صاحب الطبيب إن كان الكاتب زميله
+    where: { kind: 'pharmacy', OR: [{ userId: { in: holders } }, { confirmedByIds: { hasSome: holders } }] },
     select: { name: true },
   });
   const ownKeys = new Set(own.map(p => plainKey(p.name)));
@@ -679,7 +680,7 @@ async function ensureOwnPharmacies(userId, names, areaName, coords) {
     ownKeys.add(k);
     try {
       await prisma.repFieldSurveyEntry.create({
-        data: { userId, kind: 'pharmacy', name, areaName, notes: null, ...coords },
+        data: { userId, kind: 'pharmacy', name, areaName, notes: null, createdAt: at ?? undefined, ...coords },
       });
       created++;
     } catch (err) {
@@ -687,6 +688,12 @@ async function ensureOwnPharmacies(userId, names, areaName, coords) {
     }
   }
   return created;
+}
+
+/** زميل أضاف أسماء إلى سجل غيره: يُذكر في confirmedByIds، وبه يرتبط ما كتبه بهذا السجل في listEntries. */
+async function creditWriter(entry, writerId) {
+  if (writerId === entry.userId || (entry.confirmedByIds ?? []).includes(writerId)) return entry;
+  return prisma.repFieldSurveyEntry.update({ where: { id: entry.id }, data: { confirmedByIds: { push: writerId } } });
 }
 
 /**
@@ -778,7 +785,7 @@ export async function createDoctorEntry(user, body) {
       throw new AppError('الطبيب المراد الدمج معه غير موجود', 404, 'NOT_FOUND');
     }
     const base = await migrateLegacyParent(target);
-    const entry = await prisma.repFieldSurveyEntry.update({
+    let entry = await prisma.repFieldSurveyEntry.update({
       where: { id: mergeIntoId },
       data: {
         nearPharmacies: cleanNearPharmacies([...base.nearPharmacies, ...nearPharmacies]),
@@ -787,11 +794,12 @@ export async function createDoctorEntry(user, body) {
         editedById: user.id,
       },
     });
-    // الصيدليات تُنشأ تحت مالك السجل لا تحت المُدمِج، حتى يبقى الربط بالاسم
-    // (pharmaIdsByKey في listEntries) متسقاً داخل حساب المالك.
-    const pharmaciesCreated = await ensureOwnPharmacies(target.userId, entry.nearPharmacies, entry.areaName, {
+    // الصيدلية الجديدة باسم من كتبها لا باسم صاحب الطبيب (2026-12-29)
+    const before = new Set(target.userId === user.id ? [] : base.nearPharmacies.map(plainKey));
+    const pharmaciesCreated = await ensureOwnPharmacies(user.id, entry.nearPharmacies.filter(p => !before.has(plainKey(p))), entry.areaName, {
       latitude: entry.latitude, longitude: entry.longitude, accuracy: entry.accuracy,
-    });
+    }, { doctorOwnerId: target.userId, at: clientTime(body?.capturedAt) });
+    entry = await creditWriter(entry, user.id);
     return { entry, merged: true, pharmaciesCreated };
   }
 
@@ -816,7 +824,7 @@ export async function createDoctorEntry(user, body) {
       ...coords,
     },
   });
-  const pharmaciesCreated = await ensureOwnPharmacies(user.id, nearPharmacies, areaName, coords);
+  const pharmaciesCreated = await ensureOwnPharmacies(user.id, nearPharmacies, areaName, coords, { at: clientTime(body?.capturedAt) });
   return { entry, merged: false, pharmaciesCreated };
 }
 
@@ -845,7 +853,7 @@ export async function createPharmacyEntry(user, body) {
       createdAt: clientTime(body?.capturedAt), ...coords,
     },
   });
-  const { nearbyCount, counts } = await attachNearbyDoctors(user.id, name, areaName, coords, body?.doctors);
+  const { nearbyCount, counts } = await attachNearbyDoctors(user.id, name, areaName, coords, body?.doctors, { at: clientTime(body?.capturedAt) });
   return { entry: pharmacy, nearbyCount, nearby: counts };
 }
 
@@ -898,8 +906,11 @@ async function pickedDoctors(ownerId, ids) {
  * تعديل صيدلية قائمة). طبيب مسجَّل لدى المالك بنفس الاسم تُضاف إليه الصيدلية
  * (بلا تغيير موقعه) بدل التكرار، وكذلك المسجَّل لدى زميل في منطقة الصيدلية نفسها
  * (طلب المستخدم 2026-12-28)؛ الطبيب الجديد يرث منطقة الصيدلية وموقعها.
+ * ownerId = كاتب الأطباء: لو كانت الصيدلية لزميله (pharmacyOwnerId) فالجدد باسمه هو
+ * لا باسم الزميل (2026-12-29)، وطبيب الزميل بنفس الاسم يُربط ولا يُكرَّر.
+ * at = وقت الكتابة على الهاتف (الإرسال المؤجَّل قد يصل بعد ساعات).
  */
-async function attachNearbyDoctors(ownerId, pharmacyName, areaName, coords, doctorsInput) {
+async function attachNearbyDoctors(ownerId, pharmacyName, areaName, coords, doctorsInput, { pharmacyOwnerId = ownerId, at } = {}) {
   const nearbyInput = [];
   const seenKeys = new Set();
   for (const d of Array.isArray(doctorsInput) ? doctorsInput : []) {
@@ -917,6 +928,7 @@ async function attachNearbyDoctors(ownerId, pharmacyName, areaName, coords, doct
   if (!nearbyInput.length) return { nearbyCount: 0, counts };
 
   const ownDoctors = await prisma.repFieldSurveyEntry.findMany({ where: { userId: ownerId, kind: 'doctor' } });
+  const hostDoctors = pharmacyOwnerId === ownerId ? [] : await prisma.repFieldSurveyEntry.findMany({ where: { userId: pharmacyOwnerId, kind: 'doctor' } });
   const isOwn = (o, d) => doctorKey(o.name) === doctorKey(d.name) || surveyNameKey(o.name) === surveyNameKey(d.name);
   const pickedOf = await pickedDoctors(ownerId, nearbyInput.map(d => d.entryId).filter(Boolean));
   const peerOf = await peerDoctorFinder(ownerId, nearbyInput.filter(d => !pickedOf.has(d.entryId) && !ownDoctors.some(o => isOwn(o, d))), areaName, coords);
@@ -925,7 +937,7 @@ async function attachNearbyDoctors(ownerId, pharmacyName, areaName, coords, doct
       // ما اختاره بنفسه من الاقتراحات يُربط هو، وإلا فبالاسم
       const picked = pickedOf.get(d.entryId);
       const own = picked ? (picked.userId === ownerId ? picked : null) : ownDoctors.find(o => isOwn(o, d));
-      const peer = own ? null : picked ?? peerOf(d.name);
+      const peer = own ? null : picked ?? hostDoctors.find(o => isOwn(o, d)) ?? peerOf(d.name);
       if (peer) {
         const base = await migrateLegacyParent(peer);
         await prisma.repFieldSurveyEntry.update({
@@ -955,6 +967,7 @@ async function attachNearbyDoctors(ownerId, pharmacyName, areaName, coords, doct
             className: d.className,
             areaName,
             nearPharmacies: [pharmacyName],
+            createdAt: at ?? undefined,
             ...coords,
           },
         });
@@ -1057,10 +1070,11 @@ export async function updateEntry(user, entryId, body, { skipLog = false, at = n
       throw new AppError('السجل غير موجود أو لا تملك صلاحية تعديله', 404, 'NOT_FOUND');
     }
   }
-  // كل العمليات التابعة تجري تحت مالك السجل لا تحت المُعدِّل: الطبيب الذي
-  // يذكر صيدليةً، والصيدليات التي تُنشأ تلقائياً، كلها تخص حساب المالك —
-  // وإلا انقسم السجل الواحد بين حسابين عند أول تعديل من زميل.
+  // السجل نفسه يبقى لمالكه، أما الأسماء **الجديدة** المكتوبة معه (أطباء الصيدلية،
+  // صيدليات الطبيب) فباسم المندوب الذي كتبها: كانت تُسجَّل للمالك فيظهر مندوب مجاز
+  // كأنه سجّلها (2026-12-29). تعديل الإدارة يبقى تحت المالك (المدير لا يملك سجلات).
   const ownerId = current.userId;
+  const writerId = user.id && FIELD_CREATOR_ROLES.has(user.role) ? user.id : ownerId;
 
   const data = { editedAt: new Date(), editedById: user.id };
   if (body?.name !== undefined) {
@@ -1095,7 +1109,7 @@ export async function updateEntry(user, entryId, body, { skipLog = false, at = n
   const dated = Object.keys(changes).filter(k => k !== 'nearPharmacies' && k !== 'closedReason');
   if (dated.length) data.fieldDates = { ...current.fieldDates, ...Object.fromEntries(dated.map(k => [k, (at ?? new Date()).toISOString()])) };
 
-  const row = await prisma.$transaction(async tx => {
+  let row = await prisma.$transaction(async tx => {
     const updated = await tx.repFieldSurveyEntry.update({ where: { id: entryId }, data });
     if (current.kind === 'pharmacy') {
       // الأطباء المرتبطون بالطريقة القديمة (parentId) يتبعون الصيدلية في منطقتها وموقعها
@@ -1111,7 +1125,8 @@ export async function updateEntry(user, entryId, body, { skipLog = false, at = n
       // تغيير الاسم يُحدِّث الأطباء الذين يذكرون الصيدلية بالاسم القديم
       if (data.name !== undefined && plainKey(data.name) !== plainKey(current.name)) {
         const owned = await tx.repFieldSurveyEntry.findMany({
-          where: { userId: ownerId, kind: 'doctor' },
+          // + أطباء الزملاء الذين أكّدوا الصيدلية وأضافوا أطباءها في المنطقة نفسها
+          where: { kind: 'doctor', OR: [{ userId: ownerId }, { userId: { in: current.confirmedByIds ?? [] }, areaName: current.areaName }] },
           select: { id: true, nearPharmacies: true },
         });
         for (const d of owned) {
@@ -1126,17 +1141,21 @@ export async function updateEntry(user, entryId, body, { skipLog = false, at = n
 
   let pharmaciesCreated = 0;
   if (current.kind === 'doctor' && data.nearPharmacies !== undefined) {
-    pharmaciesCreated = await ensureOwnPharmacies(ownerId, row.nearPharmacies, row.areaName, {
+    const before = new Set(writerId === ownerId ? [] : current.nearPharmacies.map(plainKey));
+    const added = row.nearPharmacies.filter(p => !before.has(plainKey(p)));
+    pharmaciesCreated = await ensureOwnPharmacies(writerId, added, row.areaName, {
       latitude: row.latitude, longitude: row.longitude, accuracy: row.accuracy,
-    });
+    }, { doctorOwnerId: ownerId, at });
+    if (added.length) row = await creditWriter(row, writerId);
   }
   // إضافة أطباء قرب صيدلية قائمة من نافذة التعديل — بالاسم والمنطقة والموقع
   // بعد التعديل (لو غُيّر اسم الصيدلية في نفس الحفظ يُربط الطبيب بالاسم الجديد)
   let nearby = null;
   if (current.kind === 'pharmacy' && Array.isArray(body?.addDoctors) && body.addDoctors.length) {
-    nearby = (await attachNearbyDoctors(ownerId, row.name, row.areaName, {
+    nearby = (await attachNearbyDoctors(writerId, row.name, row.areaName, {
       latitude: row.latitude, longitude: row.longitude, accuracy: row.accuracy,
-    }, body.addDoctors)).counts;
+    }, body.addDoctors, { pharmacyOwnerId: ownerId, at })).counts;
+    row = await creditWriter(row, writerId);
   }
   if (nearby?.created || nearby?.linkedOwn || nearby?.linkedPeer) {
     changes.addedDoctors = { from: null, to: (body.addDoctors ?? []).map(d => String(d?.name ?? '').trim()).filter(Boolean) };

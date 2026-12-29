@@ -59,5 +59,34 @@ assert.deepEqual((await S.mySurveyAreas(wahab)).assigned, ['حي جامعه']);
 assert.equal((await S.checkName(wahab, { kind: 'pharmacy', name: 'دار المعروف', areaName: 'حي جامعه' })).matches.length, 1);
 assert.ok((await rowsOf({ id: 0, role: 'admin' })).filter(e => /جامع/.test(e.areaName)).every(e => e.areaName === 'حي جامعه'));
 assert.equal(await prisma.repFieldSurveyEntry.count({ where: { areaName: 'حي الجامعة' } }), 1);
+
+// تأكيد صيدلية زميل مع أطباء جدد: الجدد باسم من كتبهم وبوقت كتابتهم، مرتبطون بالصيدلية نفسها
+const at = new Date(Date.now() - 3 * 3600e3).toISOString(), gps = { latitude: 33, longitude: 44, accuracy: 5 };
+const zikra = await entry('ذكره شفاء', 'المنصور', 'pharmacy');
+await entry('منى سالم', 'المنصور');
+const ok = await S.confirmEntry(city, zikra.id, { confirmer: gps, capturedAt: at, doctors: [{ name: 'غسان التميمي' }, { name: 'منى سالم' }] });
+assert.deepEqual(ok.nearby, { created: 1, linkedOwn: 0, linkedPeer: 1, failed: 0 });
+assert.deepEqual([ok.entry.userId, ok.entry.confirmedByIds], [old.id, [city.id]]);
+const [ghassan, ...dup1] = await byName('غسان التميمي');
+assert.deepEqual([ghassan.userId, ghassan.createdAt.toISOString(), dup1.length], [city.id, at, 0]);
+assert.equal((await byName('منى سالم')).length, 1);
+const linkOf = async (u, id) => (await rowsOf(u)).find(e => e.id === id).pharmacyIds;
+assert.deepEqual(await linkOf(city, ghassan.id), [zikra.id]);
+// إعادة التأكيد لا تكرّر، وتغيير اسم الصيدلية من صاحبها يصل إلى طبيب الزميل
+await S.confirmEntry(city, zikra.id, { confirmer: gps, doctors: [{ name: 'غسان التميمي' }] });
+assert.equal((await byName('غسان التميمي')).length, 1);
+await S.updateEntry(old, zikra.id, { name: 'ذكرى الشفاء' });
+assert.deepEqual((await byName('غسان التميمي'))[0].nearPharmacies, ['ذكرى الشفاء']);
+// والعكس: صيدلية جديدة كُتبت مع طبيب زميل
+const saad = (await byName('سعد كريم'))[0];
+await S.confirmEntry(city, saad.id, { confirmer: gps, nearPharmacies: ['الربيع'] });
+const rabee = await prisma.repFieldSurveyEntry.findMany({ where: { name: 'الربيع' } });
+assert.deepEqual(rabee.map(p => p.userId), [city.id]);
+assert.deepEqual(await linkOf(city, saad.id), [rabee[0].id]);
+// تعديل بلا تأكيد من زميل مثله، أما الإدارة فتحت المالك
+await S.updateEntry(city, zikra.id, { addDoctors: [{ name: 'نجم الخالدي' }] });
+assert.equal((await byName('نجم الخالدي'))[0].userId, city.id);
+await S.updateEntry({ id: 0, role: 'admin' }, zikra.id, { addDoctors: [{ name: 'لطيف عيسى' }] });
+assert.equal((await byName('لطيف عيسى'))[0].userId, old.id);
 console.log('✓ survey-scope');
 await prisma.$disconnect();
