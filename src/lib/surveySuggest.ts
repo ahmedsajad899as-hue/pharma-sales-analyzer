@@ -39,7 +39,7 @@ export function suggestScore(q: string, n: string): number {
   if (q.length >= 4 && wordSim(q, n) >= 0.75) return 50;
   return 0;
 }
-export interface SuggestDoctor { id: number; userId: number; kind: string; name: string; areaName: string; specialty: string | null; className: string | null; repName?: string | null; closedReason?: string | null }
+export interface SuggestDoctor { id: number; userId: number; kind: string; name: string; areaName: string; specialty: string | null; className: string | null; nearPharmacies: string[]; closedReason?: string | null }
 
 /** الأطباء الأقرب للاسم المكتوب: منطقة الصيدلية أولاً، وبلا المغلق */
 export function findDoctors<T extends SuggestDoctor>(list: T[], typed: string, area: string, max = 8): T[] {

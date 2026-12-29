@@ -2062,7 +2062,7 @@ export default function RepFieldSurveyPage() {
               {nearby.map((d, i) => (
                 <Fragment key={i}>
                 <div className="rfs-nearby-row">
-                  <SurveyDoctorInput value={d.name} entryId={d.entryId} known={knownDoctors} area={form.areaName} userId={user?.id}
+                  <SurveyDoctorInput value={d.name} entryId={d.entryId} known={knownDoctors} area={form.areaName}
                     onType={name => setNearby(nearby.map((x, j) => j === i ? { ...x, name, entryId: undefined } : x))}
                     onPick={k => setNearby(nearby.map((x, j) => j === i ? { name: k.name, specialty: k.specialty || x.specialty, className: k.className || x.className, entryId: k.id } : x))} />
                   {specialtySelect(d.specialty, v => setNearby(nearby.map((x, j) => j === i ? { ...x, specialty: v } : x)), { placeholder: 'الاختصاص' })}
@@ -2073,7 +2073,7 @@ export default function RepFieldSurveyPage() {
                   </select>
                   <button className="btn btn--secondary btn--sm" title="حذف" onClick={() => setNearby(nearby.filter((_, j) => j !== i))}>✕</button>
                 </div>
-                {!d.entryId && nearbyKnown[i] && <div className="rfs-nearby-known" role="status">⚠ {nearbyKnown[i]!.e.userId === user?.id ? 'أنت سجّلته' : `سجّله ${nearbyKnown[i]!.e.repName ?? 'زميلك'}`} سابقاً ({nearbyKnown[i]!.e.areaName}). يُربط بهذه الصيدلية ولا يُكرَّر.</div>}
+                {!d.entryId && nearbyKnown[i] && <div className="rfs-nearby-known" role="status">⚠ مسجَّل سابقاً ({nearbyKnown[i]!.e.areaName}). يُربط بهذه الصيدلية ولا يُكرَّر.</div>}
                 </Fragment>
               ))}
               <button type="button" className="rfs-add-more" onClick={() => setNearby([...nearby, { name: '', specialty: '', className: '' }])}>
@@ -2806,7 +2806,7 @@ export default function RepFieldSurveyPage() {
                   </div>
                   {editAddDoctors.map((d, i) => (
                     <div className="rfs-nearby-row" key={i}>
-                      <SurveyDoctorInput value={d.name} entryId={d.entryId} known={knownDoctors} area={editForm.areaName} userId={user?.id}
+                      <SurveyDoctorInput value={d.name} entryId={d.entryId} known={knownDoctors} area={editForm.areaName}
                     onType={name => setEditAddDoctors(editAddDoctors.map((x, j) => j === i ? { ...x, name, entryId: undefined } : x))}
                     onPick={k => setEditAddDoctors(editAddDoctors.map((x, j) => j === i ? { name: k.name, specialty: k.specialty || x.specialty, className: k.className || x.className, entryId: k.id } : x))} />
                       {specialtySelect(d.specialty, v => setEditAddDoctors(editAddDoctors.map((x, j) => j === i ? { ...x, specialty: v } : x)), { placeholder: 'الاختصاص' })}

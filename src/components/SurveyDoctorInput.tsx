@@ -3,11 +3,14 @@ import { usePopupBack } from '../hooks/useBackHandler';
 import { surveyNameKey } from '../lib/surveyKnown';
 import { findDoctors, type SuggestDoctor } from '../lib/surveySuggest';
 
+/** صيدليات الطبيب المسجَّلة: أول اثنتين ثم عدد الباقي */
+const pharmacies = (l: string[]) => (l.length ? `صيدلية ${l.slice(0, 2).join('، ')}${l.length > 2 ? ` +${l.length - 2}` : ''}` : '');
+
 /**
  * اسم طبيب قرب صيدلية: يقترح المسجَّل أثناء الكتابة (منطقة الصيدلية أولاً). الاختيار يربط السجل نفسه (entryId) فلا يتكرر الطبيب.
  */
-export default function SurveyDoctorInput<T extends SuggestDoctor>({ value, entryId, known, area, userId, onType, onPick }: {
-  value: string; entryId?: number; known: T[]; area: string; userId?: number; onType: (name: string) => void; onPick: (d: T) => void;
+export default function SurveyDoctorInput<T extends SuggestDoctor>({ value, entryId, known, area, onType, onPick }: {
+  value: string; entryId?: number; known: T[]; area: string; onType: (name: string) => void; onPick: (d: T) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [at, setAt] = useState(-1);
@@ -36,7 +39,7 @@ export default function SurveyDoctorInput<T extends SuggestDoctor>({ value, entr
           {found.map((d, i) => (
             <div key={d.id} role="option" aria-selected={i === at} className="spick-row" onClick={() => pick(d)} onMouseMove={() => { if (i !== at) setAt(i); }}>
               <span>{d.name}</span>
-              <small>{[d.specialty, d.areaName, d.userId === userId ? 'سجّلته أنت' : d.repName].filter(Boolean).join(' · ')}</small>
+              <small>{[d.specialty, d.areaName, pharmacies(d.nearPharmacies)].filter(Boolean).join(' · ')}</small>
             </div>
           ))}
         </div>
