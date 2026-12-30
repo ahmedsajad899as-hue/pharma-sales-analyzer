@@ -12,7 +12,7 @@ const API = import.meta.env.VITE_API_URL || '';
 
 export type ExtSource = 'dofied' | 'mercato';
 export interface ExtLinkInfo {
-  dofied: { linked: boolean; names: string[]; visits?: number };
+  dofied: { linked: boolean; names: string[]; visits?: number; ref?: { id: string | null; name: string | null } };
   mercato: { linked: boolean; names: string[] };
 }
 interface Sources { dofied: { names: number; evidenceReps: number }; mercato: { names: number } }

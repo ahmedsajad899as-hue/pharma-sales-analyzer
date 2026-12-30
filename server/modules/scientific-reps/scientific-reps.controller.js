@@ -665,7 +665,7 @@ export async function getExternalLinks(req, res, next) {
     const ctx = await loadExternalContext();
     const map = await externalLinksForReps([...repIds, ...users.map(u => u.linkedRepId).filter(Boolean)], ctx);
     const slim = (v) => v && ({
-      dofied: { linked: v.dofied.linked, names: v.dofied.names.map(n => n.name), visits: v.dofied.visits },
+      dofied: { linked: v.dofied.linked, names: v.dofied.names.map(n => n.name), visits: v.dofied.visits, ref: v.dofied.ref },
       mercato: { linked: v.mercato.linked, names: v.mercato.names.map(n => n.name) },
     });
     const reps = {};

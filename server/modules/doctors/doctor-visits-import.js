@@ -39,6 +39,7 @@ import { BAGHDAD_PROVINCE } from '../../lib/pharmacyRep.js';
 import { provinceIdsByMember } from '../../lib/provinceScope.js';
 import { ensureLinkedRepId } from '../../lib/areaScope.js';
 import { recordExternalRepNames, DOFIED } from '../../lib/externalRepNames.js';
+import { linkVisitDofiedIds, pairsFromTaskRows } from '../../lib/marketerDofiedIds.js';
 
 const ROLE_LABEL = {
   scientific_rep: 'مندوب', team_leader: 'تيم ليدر', commercial_rep: 'مندوب تجاري', company_manager: 'مدير شركة',
@@ -1769,6 +1770,11 @@ async function extractVisitsFromExcelRaw(file, user) {
     repClassification.reps = out;
   }
 
+  // أرقام دوفايد للمندوبين المحسومين بالاسم تُحفظ على حساباتهم (طلب 2026-12-31)
+  const dofiedIdNotes = isCrm && dofiedRepIdCol(headers)
+    ? await linkVisitDofiedIds(pairsFromTaskRows(rows, findCol(headers, ['task-to']), dofiedRepIdCol(headers)), repClassification.resolved, user.id)
+    : [];
+
   // رقم دوفايد (User.dofiedRepId) يحسم أسماء الملف قبل أي سؤال — مقصوراً على مندوبي نطاق الرافع.
   let repByDofiedId = null;
   if (isCrm && dofiedRepIdCol(headers)) {
@@ -1797,7 +1803,7 @@ async function extractVisitsFromExcelRaw(file, user) {
     markProvinceRows(doctorRows, provinceCtx);
     markProvinceRows(pharmacyRows, provinceCtx);
     const { doctorNames } = await classifyNonProvince(doctorRows);
-    return { doctorRows, pharmacyRows, repNames: repClassification, doctorNames, itemOptions, provinceRepIds, format: 'crm', columnsDetected: {} };
+    return { doctorRows, pharmacyRows, repNames: repClassification, doctorNames, itemOptions, provinceRepIds, dofiedIdNotes, format: 'crm', columnsDetected: {} };
   }
 
   const doctorRows = rows.map((row, i) => {

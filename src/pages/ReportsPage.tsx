@@ -16,6 +16,8 @@ import WarehouseGapImportModal from '../components/WarehouseGapImportModal';
 import SourceLinesModal from '../components/SourceLinesModal';
 import { useExternalRepLinks, ExternalLinkMark } from '../components/ExternalLinkMark';
 import RepLinkPrompt from '../components/RepLinkPrompt';
+import DofiedLink from '../components/DofiedLink';
+import { dofiedPeriod } from '../utils/dofiedLink';
 import { useRepPeriods, periodName, startsAfter, RepPeriodNote, type RepPeriod } from '../components/RepPeriods';
 import SalesCoverageStrip from '../components/SalesCoverageStrip';
 import { lastGet, lastSet, slimRows } from '../lib/lastPage';
@@ -4986,6 +4988,19 @@ export default function ReportsPage({ activeFileIds: activeFileIdsProp, onNaviga
                   </div>
                 );
               })}
+            </div>
+          );
+        })()}
+        {/* المندوب/المسوّق المختار ← صفحته في دوفايد لنفس الفترة (طلب 2026-12-31) */}
+        {mode === 'scientific' && (() => {
+          const rep = sciReps.find(r => String(r.id) === sciRepId);
+          if (!rep) return null;
+          const p = { info: mercatoLinks.byId[rep.id]?.dofied.ref, label: rep.name, period: dofiedPeriod(selMonth, fromDate, toDate), text: true };
+          return (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, fontSize: 12.5, color: '#475569' }}>
+              <span>{rep.name}:</span>
+              {marketersView && <DofiedLink kind="orders" {...p} />}
+              <DofiedLink kind="reports" {...p} />
             </div>
           );
         })()}

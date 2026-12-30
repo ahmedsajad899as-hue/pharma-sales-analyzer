@@ -39,7 +39,9 @@ import LoadingTrack from './LoadingTrack';
 import MarketerFileNameLinkModal from './MarketerFileNameLinkModal';
 import MarketerSalesModal from './MarketerSalesModal';
 import { useIsMobile } from '../hooks/useIsMobile';
-import { dofiedOrdersUrl, dofiedPeriod, type DofiedRef } from '../utils/dofiedLink';
+import { dofiedPeriod, type DofiedKind, type DofiedRef } from '../utils/dofiedLink';
+import DofiedLink from './DofiedLink';
+import { useExternalRepLinks } from './ExternalLinkMark';
 import { BAGHDAD_SIDE_SHAPES, BAGHDAD_MAP_VIEWBOX } from '../data/baghdadSides';
 // Leaflet + صورة القمر الصناعي تُحمَّل فقط عند فتح بغداد
 const BaghdadSalesMap = lazy(() => import('./BaghdadSalesMap'));
@@ -976,6 +978,8 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
   }, [cells, teams, repKind, marketers, repData, companyOf, reps]);
 
   // صفوف الجدول: محافظة فيها مبيع/لكوديشن/أسماء — ومحافظة لها فريق بلا مبيع تأتي آخراً
+  // رقم/اسم كل مندوب في دوفايد (القادة أيضاً) — لزرَّي D و R
+  const dofiedInfo = useExternalRepLinks('repIds', useMemo(() => [...nameRows.values()].flatMap(n => n.reps.map(r => r.id ?? 0)), [nameRows]), view === 'names');
   const nameList = useMemo(() => {
     const rows = [...list];
     for (const t of teams) {
@@ -1383,18 +1387,15 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     if (link) return () => setLinkRep({ id: id!, name: label, province });
     return null;
   };
-  // زر دوفايد أمام المسوّق: طلبياته المكتملة هناك لنفس فترة التقرير. من لا اسم له في الملف
-  // ولا رقم على حسابه يُبحث عنه باسمه في التطبيق بلا لاحقة المنطقة («محمد احمد - سامراء»).
-  const dofiedLink = (ref: DofiedRef | undefined, label: string) => {
-    const known = !!(ref?.id || ref?.name);
-    const url = dofiedOrdersUrl(known ? ref! : { name: label.split(/\s+[-–/]\s+/)[0] }, dofiedPeriod(monthKey, fromDate, toDate));
-    if (!url) return null;
-    return (
-      <a href={url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()}
-        aria-label={`مبيعات ${label} في دوفايد`}
-        title={`فتح مبيعات ${label} في دوفايد لنفس الفترة${known ? '' : ' — غير مربوط، البحث باسمه في التطبيق'}`}
-        style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: isMobile ? 24 : 19, height: isMobile ? 24 : 19, marginInlineStart: 6, borderRadius: 5, background: known ? '#16a34a' : '#fff', border: `1px solid ${known ? '#16a34a' : '#94a3b8'}`, color: known ? '#fff' : '#64748b', fontSize: 11, fontWeight: 900, lineHeight: 1, textDecoration: 'none', verticalAlign: 'middle' }}>D</a>
-    );
+  // أزرار دوفايد أمام الاسم (DofiedLink): D طلبيات المسوّق المكتملة، R تقارير الزيارات (علمي ومسوّق)
+  const dofiedPer = dofiedPeriod(monthKey, fromDate, toDate);
+  const dofiedBtn = (kind: DofiedKind, ref: DofiedRef | null | undefined, label: string) => (
+    <DofiedLink kind={kind} info={ref} label={label} period={dofiedPer} size={isMobile ? 24 : 19} />
+  );
+  const dofiedRefOf = (id: number | null): DofiedRef | null => {
+    if (id == null) return null;
+    const file = coverage?.dofied[id], acc = dofiedInfo.byId[id]?.dofied.ref;
+    return { id: file?.id || acc?.id, name: file?.name || acc?.name };
   };
   const nameBtn = (id: number | null, label: string, province: string, opts: { leader?: boolean; active?: boolean; u?: number | null } = {}) => {
     const { leader = false, active: isActive = true, u = null } = opts;
@@ -1538,7 +1539,8 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                             <td style={{ ...cell, textAlign: 'left' }}>{noteCell(r.key)}</td>
                             <td style={cell}>
                               {nameBtn(r.id, r.name, c.name, { active: r.active, u: r.u })}
-                              {marketers && coverage && r.id != null && dofiedLink(coverage.dofied[r.id], r.name)}
+                              {marketers && r.id != null && dofiedBtn('orders', dofiedRefOf(r.id), r.name)}
+                              {dofiedBtn('reports', dofiedRefOf(r.id), r.name)}
                               {marketers && coverage && r.id != null && !coverage.linked.has(r.id) && (
                                 <button type="button" title={`${r.name} غير مربوط بأي اسم في ملفات المسوقين المرفوعة — اضغط للربط`}
                                   onClick={e => { e.stopPropagation(); setLinkRep({ id: r.id!, name: r.name, province: c.name }); }}
@@ -1558,7 +1560,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                         <tr key={`um-${u.key}`} title="اسم مندوب في ملف المسوقين المرفوع لا يطابق أي مسوّق في التطبيق — صفوفه لا تُحسب لأحد. اربطه من زر 🔗 / «غير مربوط» بجانب المسوّق الصحيح">
                           <td style={td} />
                           <td colSpan={showCompany ? 2 : 1} style={{ ...td, color: '#b45309', fontWeight: 500 }}>
-                            {u.name} <span style={{ fontSize: 11, color: '#94a3b8' }}>· غير مربوط</span>{dofiedLink({ name: (u as { dofiedName?: string | null }).dofiedName || u.name }, u.name)}
+                            {u.name} <span style={{ fontSize: 11, color: '#94a3b8' }}>· غير مربوط</span>{dofiedBtn('orders', { name: (u as { dofiedName?: string | null }).dofiedName || u.name }, u.name)}
                           </td>
                           <td style={num}>{dash}</td>
                           {hasCond && <td style={{ ...num, color: '#b45309' }}>{fmtVal(u.value)}</td>}

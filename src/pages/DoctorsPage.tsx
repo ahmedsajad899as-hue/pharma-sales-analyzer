@@ -13,6 +13,8 @@ import type { RepProvince } from '../components/ProvinceRepsToggle';
 import { usePageActive } from '../context/PageActiveContext';
 import { useExternalRepLinks, ExternalLinkMark, ExternalLinkLegend } from '../components/ExternalLinkMark';
 import RepLinkPrompt from '../components/RepLinkPrompt';
+import DofiedLink from '../components/DofiedLink';
+import { dofiedPeriod } from '../utils/dofiedLink';
 
 const API = import.meta.env.VITE_API_URL || '';
 
@@ -481,6 +483,15 @@ export default function DoctorsPage() {
   const visitRepFilter = onlyProvince
     ? (visitRepCandidates.some(r => r.userId === visitRepChoice) ? visitRepChoice : visitRepCandidates[0]?.userId ?? null)
     : visitRepChoice;
+
+  // فترة زر R (تقارير المندوب في دوفايد): اليوم المختار، وإلا الشهر المختار
+  const dofiedPer = useMemo<[string, string] | null>(() => {
+    if (!visitMonthFilter) return null;
+    const ym = `${visitMonthFilter.year}-${String(visitMonthFilter.month).padStart(2, '0')}`;
+    if (!visitDayFilter) return dofiedPeriod(ym);
+    const d = `${ym}-${String(visitDayFilter).padStart(2, '0')}`;
+    return [d, d];
+  }, [visitMonthFilter, visitDayFilter]);
 
   // ── ملخص كل المندوبين دفعة واحدة (زر «كل المندوبين» — نظير زر «كل المندوبين
   // العلميين» في خانة التقارير لكن لبيانات الزيارات لا المبيعات) ──────────────
@@ -2478,8 +2489,8 @@ export default function DoctorsPage() {
                 const chip = (rep: ManagerRep, isLeader = false) => {
                   const active = visitRepFilter === rep.userId;
                   return (
+                    <span key={rep.userId} style={{ display: 'inline-flex', alignItems: 'center' }}>
                     <button
-                      key={rep.userId}
                       onClick={() => setVisitRepFilter(rep.userId)}
                       title={isLeader ? 'قائد الفريق' : undefined}
                       style={{
@@ -2497,6 +2508,8 @@ export default function DoctorsPage() {
                           </span>
                         )}
                       </button>
+                      <DofiedLink kind="reports" info={dofiedLinks.byId[rep.userId]?.dofied.ref} label={rep.name} period={dofiedPer} />
+                    </span>
                   );
                 };
                 const groups = new Map<number, { leader: ManagerRep | null; members: ManagerRep[] }>();

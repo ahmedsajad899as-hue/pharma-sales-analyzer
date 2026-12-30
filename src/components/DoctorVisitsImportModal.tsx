@@ -107,6 +107,7 @@ export default function DoctorVisitsImportModal({ token, onClose, onSaved, initi
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
   const [info, setInfo] = useState('');
+  const [idNotes, setIdNotes] = useState<string[]>([]); // أرقام دوفايد التي رُبطت من الملف / تحتاج مراجعة
 
   const [docRows, setDocRows] = useState<DoctorRow[]>([]);
   const [pharmRows, setPharmRows] = useState<PharmacyRow[]>([]);
@@ -259,6 +260,7 @@ export default function DoctorVisitsImportModal({ token, onClose, onSaved, initi
     setPendingDoctorNames(data.doctorNames?.pending ?? []);
     setItemOptions(Array.isArray(data.itemOptions) ? data.itemOptions : []);
     setProvinceRepIds(Array.isArray(data.provinceRepIds) ? data.provinceRepIds : []);
+    setIdNotes(Array.isArray(data.dofiedIdNotes) ? data.dofiedIdNotes : []);
     // زيارات موجودة أصلاً في رفعة سابقة (لأي حساب، لنفس المندوب) أُسقطت بالخادم قبل العرض
     const already = Number(data.alreadyImported) || 0;
     const alreadyNote = already > 0 ? ` — وأُسقطت ${already} زيارة مرفوعة سابقاً (لن تتكرّر).` : '';
@@ -653,6 +655,12 @@ export default function DoctorVisitsImportModal({ token, onClose, onSaved, initi
 
         {error && <div style={errBox}>⚠️ {error}</div>}
         {info && <div style={infoBox}>{info}</div>}
+        {idNotes.map((n, i) => (
+          <details key={i} style={infoBox}>
+            <summary style={{ cursor: 'pointer' }}>{n.split(':')[0]}</summary>
+            <div style={{ marginTop: 4, lineHeight: 1.8 }}>{n.slice(n.indexOf(':') + 1)}</div>
+          </details>
+        ))}
 
         {totalRows > 0 && !nameApplied && needsDecision.length > 0 && (
           <div style={{ marginTop: 10 }}>

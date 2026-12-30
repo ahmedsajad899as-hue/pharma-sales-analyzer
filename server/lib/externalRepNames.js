@@ -195,7 +195,7 @@ export async function externalLinksForReps(repIds, ctxArg = null) {
 
     const ev = ctx.evidence.get(rep.id) || null;
     out.set(rep.id, {
-      dofied: { linked: dNames.size > 0 || !!ev || dofiedIdByRep.has(rep.id), dofiedRepId: dofiedIdByRep.get(rep.id) ?? null, names: [...dNames.values()], visits: ev?.visits ?? 0, lastVisit: ev?.lastVisit ?? null },
+      dofied: { ref: { id: dofiedIdByRep.get(rep.id) ?? null, name: [...dNames.values()][0]?.name ?? null }, linked: dNames.size > 0 || !!ev || dofiedIdByRep.has(rep.id), dofiedRepId: dofiedIdByRep.get(rep.id) ?? null, names: [...dNames.values()], visits: ev?.visits ?? 0, lastVisit: ev?.lastVisit ?? null },
       mercato: { linked: mNames.size > 0, names: [...mNames.values()] },
       other,
     });
