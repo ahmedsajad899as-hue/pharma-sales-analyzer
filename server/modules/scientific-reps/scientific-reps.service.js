@@ -1717,7 +1717,7 @@ export async function removeRepNameLink(userId, fromKey) {
 // ويؤكّد. الربط = SciRepNameLink نفسه الذي تقرؤه نسبة المبيعات (resolveSciRepSales).
 
 /** من يُنسب له كل اسم الآن: الاسم الكامل لمسوّق، ثم رابط محفوظ، ثم نواة اسم فريدة. */
-async function fileNameHolders(keys) {
+export async function fileNameHolders(keys) {
   const [links, marketers] = await Promise.all([
     prisma.sciRepNameLink.findMany({ where: { fromKey: { in: keys }, scientificRepId: { not: null } }, select: { fromKey: true, scientificRepId: true } }),
     prisma.scientificRepresentative.findMany({ where: { repKind: PHARMACY_KIND, isActive: true }, select: { id: true, name: true } }),

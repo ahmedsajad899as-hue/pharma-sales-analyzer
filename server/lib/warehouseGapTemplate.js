@@ -13,6 +13,7 @@
 
 import ExcelJS from 'exceljs';
 import * as XLSX from 'xlsx';
+import { taskRepIds } from './marketerDofiedIds.js';
 
 export const DATA_SHEET = 'البيانات';
 const INSTR_SHEET = 'تعليمات';
@@ -253,9 +254,9 @@ export function parseWarehouseGapWorkbook(buffer) {
   if (raw.length < 1) return { rows: [], warnings: ['الملف فارغ.'] };
 
   const orders = parseTaskOrdersExport(raw);
-  if (orders) return orders;
+  if (orders) return { ...orders, repIds: taskRepIds(raw) };
   const tasks = parseTaskExport(raw);
-  if (tasks) return tasks;
+  if (tasks) return { ...tasks, repIds: taskRepIds(raw) };
 
   const headerRowRaw = raw[0];
   const headerRow = headerRowRaw.map(headerKey);

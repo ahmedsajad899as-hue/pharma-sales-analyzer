@@ -62,7 +62,10 @@ export const personPart = (name) => String(name ?? '').split(/\s*[-–/\\]\s*/)[
  * واحدة) وبحث دوفايد حرفي، فكان «… - الديوانيه» يُرجع صفر سجلات. الأدق: التهجئة الأصلية من
  * السجلّ؛ وإلا اسم الشخص بلا لاحقة الفريق والمحافظة (موضع أغلب الفروق).
  */
-export const dofiedSearchName = (name, rawByKey) => (name ? rawByKey.get(normalizeRepName(name)) || personPart(name) || null : null);
+export const dofiedSearchName = (name, rawByKey) => (name
+  // استيراد الزيارات يسجّل اسم الشخص وحده، وملف المسوقين الاسم كاملاً — نجرّب المفتاحين
+  ? rawByKey.get(normalizeRepName(name)) || rawByKey.get(normalizeRepName(personPart(name))) || personPart(name) || null
+  : null);
 
 /** مفتاح الاسم ← تهجئته الأصلية في دوفايد. */
 export async function loadDofiedRawNames() {
