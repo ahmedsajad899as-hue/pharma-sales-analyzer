@@ -9,12 +9,15 @@ import { useAuth } from '../context/AuthContext';
 
 const API = import.meta.env.VITE_API_URL || '';
 
+type PeriodSold = { totalQuantity: number; totalValue: number; orderCount: number };
+
 export interface RepPeriod {
   start: string | null;               // YYYY-MM-DD
   source: 'manual' | 'account' | 'handover' | 'all' | null;
-  names: { name: string; until: string; endsAt: string }[];
+  /** sold: مبيع صاحب الحساب السابق داخل المدى المعروض. */
+  names: { name: string; until: string; endsAt: string; sold?: PeriodSold }[];
   /** استلم الحساب داخل المدى المعروض: مبيعه من يوم مباشرته (المعروض = الشهر كاملاً). */
-  since?: { totalQuantity: number; totalValue: number; orderCount: number };
+  since?: PeriodSold;
 }
 
 export type RenameChoice = { mode: 'same' | 'new'; from: string };
@@ -68,22 +71,25 @@ const noteExpired = (p: RepPeriod) => p.source !== 'manual' && !!p.start
   && Date.parse(todayYmd()) - Date.parse(p.start) >= NOTE_DAYS * 86400000;
 
 /** سطر توضيحي تحت تقرير المندوب. */
-export function RepPeriodNote({ period, name, returned = 0, fmtValue }: {
+export function RepPeriodNote({ period, name, returns, fmtValue }: {
   period: (RepPeriod & { formerNames?: string[] }) | null | undefined; name: string;
-  /** إرجاع المندوب من يوم مباشرته — يُطرح من since (المبيع والإرجاع تقريران). */
-  returned?: number; fmtValue?: (n: number) => string;
+  /** نفس الفترات من تقرير الإرجاع — تُطرح قيمها (المبيع والإرجاع تقريران). */
+  returns?: RepPeriod | null; fmtValue?: (n: number) => string;
 }) {
   if (!period) return null;
   const parts: string[] = [];
+  const net = (sold: PeriodSold, ret?: PeriodSold) => {
+    const v = sold.totalValue - (ret?.totalValue ?? 0);
+    return `${fmtValue ? fmtValue(v) : Math.round(v).toLocaleString('en-US')} (${sold.orderCount} طلبية)`;
+  };
   if (period.start && period.since) {
-    const net = period.since.totalValue - returned;
-    parts.push(`${name} باشر يوم ${fmtDay(period.start)}. الأرقام المعروضة تشمل ما قبل مباشرته، وصافي المبيع من هذا التاريخ: ${fmtValue ? fmtValue(net) : Math.round(net).toLocaleString('en-US')} (${period.since.orderCount} طلبية).`);
+    parts.push(`${name} باشر يوم ${fmtDay(period.start)}. الأرقام المعروضة تشمل ما قبل مباشرته، وصافي المبيع من هذا التاريخ: ${net(period.since, returns?.since)}.`);
   } else if (period.start && !noteExpired(period) && (period.source === 'account' || period.source === 'manual' || period.source === 'handover')) {
     parts.push(`مبيعات ${name} تُحتسب من ${fmtDay(period.start)}${period.source === 'account' ? ' (تاريخ إنشاء الحساب)' : period.source === 'handover' ? ' (تاريخ المباشرة)' : ''}${period.source === 'handover' ? '.' : ' — ما قبله لا يُحسب له.'}`);
   }
-  for (const h of period.names ?? []) {
+  for (const [i, h] of (period.names ?? []).entries()) {
     if (h.name === name) continue;
-    parts.push(`الحساب كان باسم «${h.name}» حتى ${fmtDay(h.until)}.`);
+    parts.push(`الحساب كان باسم «${h.name}» حتى ${fmtDay(h.until)}${h.sold ? `، وصافي مبيعه في الفترة المعروضة: ${net(h.sold, returns?.names?.[i]?.sold)}` : ''}.`);
   }
   if (!parts.length) return null;
   return (

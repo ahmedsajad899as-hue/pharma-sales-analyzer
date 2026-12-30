@@ -3403,14 +3403,23 @@ async function buildReport(resolved, query) {
   const { totals, byArea, byItem, byRep } = aggregated;
 
   // استلم الحساب داخل المدى المعروض: كم من هذا المبيع من يوم مباشرته.
+  const soldIn = (inside) => {
+    const { totalQuantity, totalValue } = aggregateSalesWithReps(salesForAggregation.filter(inside)).totals;
+    return { totalQuantity, totalValue, orderCount: countDistinctOrders(rawSales.filter(s => inside(s) && String(s.recordType ?? '').trim().toLowerCase() !== 'return')) };
+  };
   if (period?.source === 'handover' && !(query.startDate && new Date(query.startDate) >= repPeriod.start)
     && !(query.endDate && new Date(query.endDate) < repPeriod.start)) {
-    const isSince = s => s.saleDate && new Date(s.saleDate) >= repPeriod.start;
-    const own = aggregateSalesWithReps(salesForAggregation.filter(isSince)).totals;
-    period.since = {
-      totalQuantity: own.totalQuantity, totalValue: own.totalValue,
-      orderCount: countDistinctOrders(rawSales.filter(s => isSince(s) && String(s.recordType ?? '').trim().toLowerCase() !== 'return')),
-    };
+    period.since = soldIn(s => s.saleDate && new Date(s.saleDate) >= repPeriod.start);
+  }
+  // ومبيع كل صاحب سابق للحساب في فترته داخل المعروض (names بترتيب endsAt كالتاريخ نفسه).
+  if (period?.names?.length) {
+    let from = null;
+    repPeriod.history.filter(h => !h.isAlias).forEach((h, i) => {
+      const lo = from, hi = new Date(h.endsAt);
+      from = hi;
+      if ((query.startDate && new Date(query.startDate) >= hi) || (lo && query.endDate && new Date(query.endDate) < lo)) return;
+      period.names[i].sold = soldIn(s => s.saleDate && new Date(s.saleDate) < hi && (!lo || new Date(s.saleDate) >= lo));
+    });
   }
 
   // عدد الطلبيات الفعلي (لا عدد أسطر المبيعات) — يستثني صفوف الإرجاع دائماً، فهي
