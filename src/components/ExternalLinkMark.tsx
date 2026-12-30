@@ -62,7 +62,7 @@ export function ExternalLinkMark({ source, info, known, quiet = false }: {
   if (quiet) {
     if (linked) return null;
     const t = `غير مربوط بأي اسم في ${name}`;
-    return <span title={t} aria-label={t} style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', background: '#ef4444', marginInlineStart: 5, verticalAlign: 'middle', flexShrink: 0 }} />;
+    return <span title={t} aria-label={t} style={{ display: 'inline-block', width: 9, height: 9, borderRadius: '50%', background: '#ef4444', marginInlineStart: 5, verticalAlign: 'middle', flexShrink: 0 }} />;
   }
   const title = linked
     ? (s!.names.length ? `مربوط باسم في ${name}: ${s!.names.join('، ')}` : `مربوط بـ${name} (زياراته نازلة من ملفات ${name})`)

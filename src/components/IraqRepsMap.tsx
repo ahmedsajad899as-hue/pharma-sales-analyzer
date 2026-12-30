@@ -1548,7 +1548,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                                   onClick={e => { e.stopPropagation(); setLinkRep({ id: r.id!, name: r.name, province: c.name }); }}
                                   aria-label={`${r.name} غير مربوط — اضغط للربط`}
                                   style={{ border: 'none', background: 'none', padding: isMobile ? 8 : 5, lineHeight: 0, cursor: 'pointer', verticalAlign: 'middle' }}>
-                                  <span style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', background: '#ef4444' }} />
+                                  <span style={{ display: 'inline-block', width: 9, height: 9, borderRadius: '50%', background: '#ef4444' }} />
                                 </button>
                               )}
                             </td>
