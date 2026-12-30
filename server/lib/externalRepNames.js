@@ -54,6 +54,22 @@ export async function recordExternalRepNames(source, names) {
   return uniq.size;
 }
 
+/** اسم الشخص وحده: «ساهر عبود هادي - مسوقين - الديوانيه» ← «ساهر عبود هادي». نقيّ. */
+export const personPart = (name) => String(name ?? '').split(/\s*[-–/\\]\s*/)[0].trim();
+
+/**
+ * نص البحث عن مندوب في دوفايد (2026-12-31). أسماء ملفات المبيعات تُحفظ مطبَّعة (ة←ه، أ←ا، مسافة
+ * واحدة) وبحث دوفايد حرفي، فكان «… - الديوانيه» يُرجع صفر سجلات. الأدق: التهجئة الأصلية من
+ * السجلّ؛ وإلا اسم الشخص بلا لاحقة الفريق والمحافظة (موضع أغلب الفروق).
+ */
+export const dofiedSearchName = (name, rawByKey) => (name ? rawByKey.get(normalizeRepName(name)) || personPart(name) || null : null);
+
+/** مفتاح الاسم ← تهجئته الأصلية في دوفايد. */
+export async function loadDofiedRawNames() {
+  const rows = await prisma.externalRepName.findMany({ where: { source: DOFIED }, select: { nameKey: true, name: true } });
+  return new Map(rows.map(r => [r.nameKey, r.name]));
+}
+
 const pushTo = (map, key, v) => {
   if (!key) return;
   if (!map.has(key)) map.set(key, []);

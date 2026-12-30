@@ -1558,7 +1558,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                         <tr key={`um-${u.key}`} title="اسم مندوب في ملف المسوقين المرفوع لا يطابق أي مسوّق في التطبيق — صفوفه لا تُحسب لأحد. اربطه من زر 🔗 / «غير مربوط» بجانب المسوّق الصحيح">
                           <td style={td} />
                           <td colSpan={showCompany ? 2 : 1} style={{ ...td, color: '#b45309', fontWeight: 500 }}>
-                            {u.name} <span style={{ fontSize: 11, color: '#94a3b8' }}>· غير مربوط</span>{dofiedLink({ name: u.name }, u.name)}
+                            {u.name} <span style={{ fontSize: 11, color: '#94a3b8' }}>· غير مربوط</span>{dofiedLink({ name: (u as { dofiedName?: string | null }).dofiedName || u.name }, u.name)}
                           </td>
                           <td style={num}>{dash}</td>
                           {hasCond && <td style={{ ...num, color: '#b45309' }}>{fmtVal(u.value)}</td>}

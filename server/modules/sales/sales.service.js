@@ -16,6 +16,7 @@ import { aiCallScope } from '../../lib/geminiAi.js';
 import { saveInvoiceReadLog } from '../../lib/invoiceReadLog.js';
 import { randomUUID } from 'node:crypto';
 import { customerKnownScore } from '../../lib/invoiceCustomerMatch.js';
+import { recordExternalRepNames, DOFIED } from '../../lib/externalRepNames.js';
 import { repCoreName, buildRepIndex, matchRepName, isNamePrefixOf } from '../../lib/repNameMatch.js';
 import XLSX from 'xlsx';
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'fs';
@@ -2811,7 +2812,11 @@ export async function buildWarehouseGapTemplateForUser(user, { withProvince = fa
 export async function parseWarehouseGapFile(buffer, userId = null) {
   const parsed = parseWarehouseGapWorkbook(buffer);
   const { warnings, format = 'template' } = parsed;
-  if (format === 'tasks' && parsed.rows.length) await attachTaskProvinces(parsed.rows, warnings);
+  if (format === 'tasks' && parsed.rows.length) {
+    // تهجئة المسوقين الأصلية في دوفايد — زر «D» في مسوقي المحافظات يبحث بها (لا يرمي)
+    await recordExternalRepNames(DOFIED, parsed.rows.map(r => r.repName));
+    await attachTaskProvinces(parsed.rows, warnings);
+  }
   if (parsed.rows.length === 0 || !userId) return { rows: parsed.rows, warnings, format };
   // أسماء اعتمدها المستخدم بالتعديل من «لكوديشن المسوق» (صفوف المحافظات فقط)
   const ruled = applyRulesToRows(parsed.rows, await loadMarketerRules(userId));

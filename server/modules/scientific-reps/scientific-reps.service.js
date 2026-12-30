@@ -13,6 +13,7 @@ import { loadSplitPlansForReps } from '../../lib/provinceSplit.js';
 import { attributeLine } from '../province-teams/province-teams.rules.js';
 import { countDistinctOrders, groupOrdersByWarehouse, isWarehouseSaleRow } from '../../lib/orderKey.js';
 import { CONDITION_VARIANT } from '../../lib/saleFingerprint.js';
+import { dofiedSearchName, loadDofiedRawNames } from '../../lib/externalRepNames.js';
 import { loadTransitSales, parseTransitRow, officeFileIdsOf } from '../../lib/transitOrders.js';
 import { pickProvinceTransitOwner, loadPharmacyOwners, loadNoTransitRepIds } from '../../lib/provinceMarketerTransit.js';
 import { PHARMACY_KIND, repSideOf, marketerHomeProvinces, pickMarketerLeaders, isPharmacyRep, parseCustomerInfoLabels, serializeCustomerInfoLabels, customerInfoLabelsWhere, normalizeOfficeSource, isOfficeWarehouseRow, OFFICE_SOURCE_WAREHOUSE, IGNORE_YAZEN_FOR_SCIENTIFIC, officeWarehouseMonths, monthRangesWhere, monthKeyUTC, looksLikePharmacyInfo, looksLikeCommercialInfo, customerInfoClassOf } from '../../lib/pharmacyRep.js';
@@ -1901,19 +1902,22 @@ export async function getMarketerFileCoverage(query = {}) {
   for (const n of [...byKey.values()].sort((a, b) => b.rows - a.rows)) {
     for (const h of holders.get(n.key) ?? []) if (!fileName.has(h.id)) fileName.set(h.id, n.name);
   }
-  return { unmatched, linkedRepIds: [...linked], dofied: await marketerDofiedRefs(fileName), files: condFiles.length };
+  const rawNames = await loadDofiedRawNames();
+  for (const u of unmatched) u.dofiedName = dofiedSearchName(u.name, rawNames);
+  return { unmatched, linkedRepIds: [...linked], dofied: await marketerDofiedRefs(fileName, rawNames), files: condFiles.length };
 }
 
 /** { [repId]: { id, name } } — رقم دوفايد من الحساب، والاسم من الملف ثم من الحساب. */
-async function marketerDofiedRefs(fileName = new Map()) {
+async function marketerDofiedRefs(fileName = new Map(), rawNames = null) {
+  const raw = rawNames ?? await loadDofiedRawNames();
   const users = await prisma.user.findMany({
     where: { linkedRep: { repKind: PHARMACY_KIND }, OR: [{ dofiedRepId: { not: null } }, { dofiedName: { not: null } }] },
     select: { linkedRepId: true, dofiedRepId: true, dofiedName: true },
   });
   const out = {};
-  for (const [id, name] of fileName) out[id] = { id: null, name };
+  for (const [id, name] of fileName) out[id] = { id: null, name: dofiedSearchName(name, raw) };
   for (const u of users) {
-    out[u.linkedRepId] = { id: u.dofiedRepId || out[u.linkedRepId]?.id || null, name: out[u.linkedRepId]?.name || u.dofiedName || null };
+    out[u.linkedRepId] = { id: u.dofiedRepId || out[u.linkedRepId]?.id || null, name: out[u.linkedRepId]?.name || dofiedSearchName(u.dofiedName, raw) };
   }
   return out;
 }
