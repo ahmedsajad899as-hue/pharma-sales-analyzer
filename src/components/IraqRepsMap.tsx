@@ -39,6 +39,7 @@ import LoadingTrack from './LoadingTrack';
 import MarketerFileNameLinkModal from './MarketerFileNameLinkModal';
 import MarketerSalesModal from './MarketerSalesModal';
 import { useIsMobile } from '../hooks/useIsMobile';
+import { dofiedOrdersUrl, dofiedPeriod, type DofiedRef } from '../utils/dofiedLink';
 import { BAGHDAD_SIDE_SHAPES, BAGHDAD_MAP_VIEWBOX } from '../data/baghdadSides';
 // Leaflet + صورة القمر الصناعي تُحمَّل فقط عند فتح بغداد
 const BaghdadSalesMap = lazy(() => import('./BaghdadSalesMap'));
@@ -816,12 +817,12 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
   };
 
   // ── تغطية أسماء ملف المسوقين (طلب 2026-12-14): أسماء الملف بلا مسوّق + من لم يُربط باسم ──
-  const [coverage, setCoverage] = useState<{ unmatched: { name: string; key: string; rows: number; value: number; province: string | null }[]; linked: Set<number> } | null>(null);
+  const [coverage, setCoverage] = useState<{ unmatched: { name: string; key: string; rows: number; value: number; province: string | null }[]; linked: Set<number>; dofied: Record<number, DofiedRef> } | null>(null);
   useEffect(() => {
     if (!marketers || view !== 'names') { setCoverage(null); return; }
     const key = `cov|${uid}|${showMonth}`;
     const hit = monthKey !== 'custom' ? cacheGet(key) : undefined;
-    setCoverage(hit ? { unmatched: hit.v.unmatched, linked: new Set<number>(hit.v.linked) } : null);
+    setCoverage(hit ? { unmatched: hit.v.unmatched, linked: new Set<number>(hit.v.linked), dofied: hit.v.dofied ?? {} } : null);
     if (!ready || !fileIds.length) return;
     let dead = false;
     const ac = new AbortController();
@@ -829,9 +830,9 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
       .then(r => (r.ok ? r.json() : null))
       .then(j => {
         if (dead || !j?.data) return;
-        const v = { unmatched: j.data.unmatched ?? [], linked: j.data.linkedRepIds ?? [] };
+        const v = { unmatched: j.data.unmatched ?? [], linked: j.data.linkedRepIds ?? [], dofied: j.data.dofied ?? {} };
         if (monthKey !== 'custom') cacheSet(key, v, fileKey);
-        setCoverage({ unmatched: v.unmatched, linked: new Set<number>(v.linked) });
+        setCoverage({ unmatched: v.unmatched, linked: new Set<number>(v.linked), dofied: v.dofied });
       })
       .catch(() => { /* تكميلي */ });
     return () => { dead = true; ac.abort(); };
@@ -1382,6 +1383,19 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     if (link) return () => setLinkRep({ id: id!, name: label, province });
     return null;
   };
+  // زر دوفايد أمام المسوّق: طلبياته المكتملة هناك لنفس فترة التقرير. من لا اسم له في الملف
+  // ولا رقم على حسابه يُبحث عنه باسمه في التطبيق بلا لاحقة المنطقة («محمد احمد - سامراء»).
+  const dofiedLink = (ref: DofiedRef | undefined, label: string) => {
+    const known = !!(ref?.id || ref?.name);
+    const url = dofiedOrdersUrl(known ? ref! : { name: label.split(/\s+[-–/]\s+/)[0] }, dofiedPeriod(monthKey, fromDate, toDate));
+    if (!url) return null;
+    return (
+      <a href={url} target="_blank" rel="noopener noreferrer" onClick={e => e.stopPropagation()}
+        aria-label={`مبيعات ${label} في دوفايد`}
+        title={`فتح مبيعات ${label} في دوفايد لنفس الفترة${known ? '' : ' — غير مربوط، البحث باسمه في التطبيق'}`}
+        style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: isMobile ? 24 : 19, height: isMobile ? 24 : 19, marginInlineStart: 6, borderRadius: 5, background: known ? '#16a34a' : '#fff', border: `1px solid ${known ? '#16a34a' : '#94a3b8'}`, color: known ? '#fff' : '#64748b', fontSize: 11, fontWeight: 900, lineHeight: 1, textDecoration: 'none', verticalAlign: 'middle' }}>D</a>
+    );
+  };
   const nameBtn = (id: number | null, label: string, province: string, opts: { leader?: boolean; active?: boolean; u?: number | null } = {}) => {
     const { leader = false, active: isActive = true, u = null } = opts;
     // مندوب في فريق المحافظة: الضغط يفتح جدول ايتماته (نافذة الفرق). غيره: تقريره كما كان.
@@ -1524,6 +1538,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                             <td style={{ ...cell, textAlign: 'left' }}>{noteCell(r.key)}</td>
                             <td style={cell}>
                               {nameBtn(r.id, r.name, c.name, { active: r.active, u: r.u })}
+                              {marketers && coverage && r.id != null && dofiedLink(coverage.dofied[r.id], r.name)}
                               {marketers && coverage && r.id != null && !coverage.linked.has(r.id) && (
                                 <button type="button" title={`${r.name} غير مربوط بأي اسم في ملفات المسوقين المرفوعة — اضغط للربط`}
                                   onClick={e => { e.stopPropagation(); setLinkRep({ id: r.id!, name: r.name, province: c.name }); }}
@@ -1543,7 +1558,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                         <tr key={`um-${u.key}`} title="اسم مندوب في ملف المسوقين المرفوع لا يطابق أي مسوّق في التطبيق — صفوفه لا تُحسب لأحد. اربطه من زر 🔗 / «غير مربوط» بجانب المسوّق الصحيح">
                           <td style={td} />
                           <td colSpan={showCompany ? 2 : 1} style={{ ...td, color: '#b45309', fontWeight: 500 }}>
-                            {u.name} <span style={{ fontSize: 11, color: '#94a3b8' }}>· غير مربوط</span>
+                            {u.name} <span style={{ fontSize: 11, color: '#94a3b8' }}>· غير مربوط</span>{dofiedLink({ name: u.name }, u.name)}
                           </td>
                           <td style={num}>{dash}</td>
                           {hasCond && <td style={{ ...num, color: '#b45309' }}>{fmtVal(u.value)}</td>}

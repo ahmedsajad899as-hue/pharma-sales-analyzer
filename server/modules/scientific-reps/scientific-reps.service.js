@@ -1841,6 +1841,7 @@ export async function getMarketerFileNames(id, query = {}) {
  * باسم مندوب لا يُطابق أي مسوّق في التطبيق لا تُنسب لأحد. يُرجع:
  *   unmatched — أسماء الملف (صفوف مسوقي المحافظات فقط) بلا مسوّق، بمحافظتها وقيمتها (دولار) في الفترة؛
  *   linkedRepIds — المسوقون الذين يُنسب لهم اسم واحد على الأقل من الملف (أي فترة).
+ *   dofied — لكل مسوّق رقمه و/أو اسمه في دوفايد، لزر فتح طلبياته هناك (طلب 2026-12-31).
  * @param {{fileIds?:number[], startDate?:string, endDate?:string}} query
  */
 export async function getMarketerFileCoverage(query = {}) {
@@ -1851,7 +1852,7 @@ export async function getMarketerFileCoverage(query = {}) {
         select: { id: true, detectedCurrency: true, exchangeRate: true },
       })
     : [];
-  if (!condFiles.length) return { unmatched: [], linkedRepIds: [], files: 0 };
+  if (!condFiles.length) return { unmatched: [], linkedRepIds: [], dofied: await marketerDofiedRefs(), files: 0 };
   const fileOf = new Map(condFiles.map(f => [f.id, f]));
   const { isProvinceUploadRow } = await import('../../lib/provinceConditionPurge.js');
   const range = dateRangeWhere({ startDate: query.startDate, endDate: query.endDate });
@@ -1895,7 +1896,26 @@ export async function getMarketerFileCoverage(query = {}) {
       return { name: n.name, key: n.key, rows: n.rows, value: +n.value.toFixed(2), province };
     })
     .sort((a, b) => b.value - a.value);
-  return { unmatched, linkedRepIds: [...linked], files: condFiles.length };
+  // ملف المسوقين هو تصدير دوفايد نفسه، فاسم الملف = اسمه هناك؛ عند تعدد الأسماء: الأكثر صفوفاً في الفترة
+  const fileName = new Map();
+  for (const n of [...byKey.values()].sort((a, b) => b.rows - a.rows)) {
+    for (const h of holders.get(n.key) ?? []) if (!fileName.has(h.id)) fileName.set(h.id, n.name);
+  }
+  return { unmatched, linkedRepIds: [...linked], dofied: await marketerDofiedRefs(fileName), files: condFiles.length };
+}
+
+/** { [repId]: { id, name } } — رقم دوفايد من الحساب، والاسم من الملف ثم من الحساب. */
+async function marketerDofiedRefs(fileName = new Map()) {
+  const users = await prisma.user.findMany({
+    where: { linkedRep: { repKind: PHARMACY_KIND }, OR: [{ dofiedRepId: { not: null } }, { dofiedName: { not: null } }] },
+    select: { linkedRepId: true, dofiedRepId: true, dofiedName: true },
+  });
+  const out = {};
+  for (const [id, name] of fileName) out[id] = { id: null, name };
+  for (const u of users) {
+    out[u.linkedRepId] = { id: u.dofiedRepId || out[u.linkedRepId]?.id || null, name: out[u.linkedRepId]?.name || u.dofiedName || null };
+  }
+  return out;
 }
 
 /**
