@@ -2,7 +2,7 @@ import { dofiedUrl, type DofiedKind, type DofiedRef } from '../utils/dofiedLink'
 
 /**
  * زر يفتح صفحة المندوب في دوفايد بتبويب جديد لنفس فترة التقرير (طلب 2026-12-31):
- *   D أخضر = طلبياته المكتملة (Order)، R أزرق = تقارير زياراته (Report).
+ *   D أخضر = طلبياته المكتملة (Order)، R أزرق = تقارير زياراته المكتملة (Report).
  * مفرّغ = لا رقم ولا اسم دوفايد معروف له، فالبحث باسمه في التطبيق بلا لاحقة المنطقة.
  */
 const STYLE: Record<DofiedKind, { letter: string; color: string; what: string }> = {

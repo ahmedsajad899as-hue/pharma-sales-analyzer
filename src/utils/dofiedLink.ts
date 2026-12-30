@@ -1,7 +1,7 @@
 /**
- * رابط صفحة المهام في دوفايد مفلترة على مندوب واحد في فترة التقرير: طلبياته المكتملة أو تقاريره (طلب 2026-12-31).
+ * رابط صفحة المهام في دوفايد مفلترة على مندوب واحد في فترة التقرير: طلبياته أو تقاريره المكتملة (طلب 2026-12-31).
  * يُفتح في متصفح المستخدم وبحسابه هو — لا طلب من سيرفرنا. الفلاتر نفسها التي تبنيها صفحتهم:
- * s/type/val (بحث بالرقم أو الاسم)، d/sdate/edate/datetype، f/status=1 (مكتمل — للطلبيات فقط)، tt/tasktype (1 = Order، 8 = Report).
+ * s/type/val (بحث بالرقم أو الاسم)، d/sdate/edate/datetype، f/status=1 (مكتمل فقط، للطلبيات والتقارير)، tt/tasktype (1 = Order، 8 = Report).
  */
 export type DofiedKind = 'orders' | 'reports';
 export interface DofiedRef { id?: string | null; name?: string | null }
@@ -24,7 +24,7 @@ export function dofiedUrl(kind: DofiedKind, ref: DofiedRef, period: [string, str
   if (!val) return null;
   const q: [string, string][] = [['page', 'tasks'], ['s', 'yes'], ['type', type], ['val', val]];
   if (period) q.push(['d', 'yes'], ['sdate', period[0]], ['edate', period[1]], ['datetype', 'created']);
-  if (kind === 'orders') q.push(['f', 'yes'], ['status', '1']);
+  q.push(['f', 'yes'], ['status', '1']);
   q.push(['tt', 'yes'], ['tasktype', kind === 'orders' ? '1' : '8']);
   // encodeURIComponent (%20) كما في روابطهم، لا «+»
   return `https://dofied.com/dashboard/index.php?${q.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')}`;
