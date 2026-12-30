@@ -1539,15 +1539,16 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                             <td style={{ ...cell, textAlign: 'left' }}>{noteCell(r.key)}</td>
                             <td style={cell}>
                               {nameBtn(r.id, r.name, c.name, { active: r.active, u: r.u })}
-                              {/* المسوّق غير المربوط له شارته «غير مربوط» */}
+                              {/* المسوّق غير المربوط باسم في ملف المسوقين له نقطته أدناه (تُضغط للربط) */}
                               {!marketers && r.id != null && <ExternalLinkMark source="dofied" info={dofiedInfo.byId[r.id]} known={dofiedInfo.known('dofied')} quiet />}
                               {marketers && r.id != null && dofiedBtn('orders', dofiedRefOf(r.id), r.name)}
                               {dofiedBtn('reports', dofiedRefOf(r.id), r.name)}
                               {marketers && coverage && r.id != null && !coverage.linked.has(r.id) && (
                                 <button type="button" title={`${r.name} غير مربوط بأي اسم في ملفات المسوقين المرفوعة — اضغط للربط`}
                                   onClick={e => { e.stopPropagation(); setLinkRep({ id: r.id!, name: r.name, province: c.name }); }}
-                                  style={{ marginInlineStart: 6, border: 'none', borderRadius: 999, background: '#dc2626', color: '#fff', fontSize: 10, fontWeight: 800, padding: '1px 7px', cursor: 'pointer', verticalAlign: 'middle' }}>
-                                  غير مربوط
+                                  aria-label={`${r.name} غير مربوط — اضغط للربط`}
+                                  style={{ border: 'none', background: 'none', padding: isMobile ? 8 : 5, lineHeight: 0, cursor: 'pointer', verticalAlign: 'middle' }}>
+                                  <span style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', background: '#ef4444' }} />
                                 </button>
                               )}
                             </td>
@@ -1559,7 +1560,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                         );
                       })}
                       {marketers && (unmatchedByProv.get(k) ?? []).map(u => (
-                        <tr key={`um-${u.key}`} title="اسم مندوب في ملف المسوقين المرفوع لا يطابق أي مسوّق في التطبيق — صفوفه لا تُحسب لأحد. اربطه من زر 🔗 / «غير مربوط» بجانب المسوّق الصحيح">
+                        <tr key={`um-${u.key}`} title="اسم مندوب في ملف المسوقين المرفوع لا يطابق أي مسوّق في التطبيق — صفوفه لا تُحسب لأحد. اربطه من زر 🔗 أو النقطة الحمراء بجانب المسوّق الصحيح">
                           <td style={td} />
                           <td colSpan={showCompany ? 2 : 1} style={{ ...td, color: '#b45309', fontWeight: 500 }}>
                             {u.name} <span style={{ fontSize: 11, color: '#94a3b8' }}>· غير مربوط</span>{dofiedBtn('orders', { name: (u as { dofiedName?: string | null }).dofiedName || u.name }, u.name)}
