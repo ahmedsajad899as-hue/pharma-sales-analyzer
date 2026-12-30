@@ -4994,12 +4994,12 @@ export default function ReportsPage({ activeFileIds: activeFileIdsProp, onNaviga
         {/* المندوب/المسوّق المختار ← صفحته في دوفايد لنفس الفترة (طلب 2026-12-31) */}
         {mode === 'scientific' && (() => {
           const rep = sciReps.find(r => String(r.id) === sciRepId);
-          if (!rep) return null;
+          if (!rep || !marketersView) return null; // العلمي بلا زر هنا: تقاريره في «تحليل الكولات»
           const p = { info: mercatoLinks.byId[rep.id]?.dofied.ref, label: rep.name, period: dofiedPeriod(selMonth, fromDate, toDate), text: true };
           return (
             <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 8, fontSize: 12.5, color: '#475569' }}>
               <span>{rep.name}:</span>
-              {marketersView && <DofiedLink kind="orders" {...p} />}
+              <DofiedLink kind="orders" {...p} />
               <DofiedLink kind="reports" {...p} />
             </div>
           );

@@ -1387,7 +1387,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     if (link) return () => setLinkRep({ id: id!, name: label, province });
     return null;
   };
-  // أزرار دوفايد أمام الاسم (DofiedLink): طلبيات المسوّق، وتقارير الزيارات (علمي ومسوّق) — المكتملة
+  // أزرار دوفايد أمام الاسم (DofiedLink): طلبيات المسوّق، وتقارير زياراته — المكتملة. العلمي بلا زر هنا (2026-12-31)، تقاريره في «تحليل الكولات»
   const dofiedPer = dofiedPeriod(monthKey, fromDate, toDate);
   const dofiedBtn = (kind: DofiedKind, ref: DofiedRef | null | undefined, label: string) => (
     <DofiedLink kind={kind} info={ref} label={label} period={dofiedPer} size={isMobile ? 18 : 14} />
@@ -1542,7 +1542,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                               {/* المسوّق غير المربوط باسم في ملف المسوقين له نقطته أدناه (تُضغط للربط) */}
                               {!marketers && r.id != null && <ExternalLinkMark source="dofied" info={dofiedInfo.byId[r.id]} known={dofiedInfo.known('dofied')} quiet />}
                               {marketers && r.id != null && dofiedBtn('orders', dofiedRefOf(r.id), r.name)}
-                              {dofiedBtn('reports', dofiedRefOf(r.id), r.name)}
+                              {marketers && dofiedBtn('reports', dofiedRefOf(r.id), r.name)}
                               {marketers && coverage && r.id != null && !coverage.linked.has(r.id) && (
                                 <button type="button" title={`${r.name} غير مربوط بأي اسم في ملفات المسوقين المرفوعة — اضغط للربط`}
                                   onClick={e => { e.stopPropagation(); setLinkRep({ id: r.id!, name: r.name, province: c.name }); }}
