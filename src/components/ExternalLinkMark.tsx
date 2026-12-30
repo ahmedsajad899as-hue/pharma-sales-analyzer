@@ -52,7 +52,7 @@ export function useExternalRepLinks(kind: 'userIds' | 'repIds', ids: number[], e
 
 export function ExternalLinkMark({ source, info, known, quiet = false }: {
   source: ExtSource; info: ExtLinkInfo | null | undefined; known: boolean;
-  /** هادئ: لا شيء للمربوط، ونقطة حمراء صغيرة فقط لغير المربوط (صفحة المبيعات — طلب 2026-11-27) */
+  /** هادئ: لا شيء للمربوط، ونقطة حمراء صغيرة فقط لغير المربوط (المبيعات 2026-11-27، ثم الكولات والمحافظات 2026-12-31) */
   quiet?: boolean;
 }) {
   if (!known || info === undefined) return null;
@@ -62,7 +62,7 @@ export function ExternalLinkMark({ source, info, known, quiet = false }: {
   if (quiet) {
     if (linked) return null;
     const t = `غير مربوط بأي اسم في ${name}`;
-    return <span title={t} aria-label={t} style={{ display: 'inline-block', width: 5, height: 5, borderRadius: '50%', background: '#f87171', marginInlineStart: 4, verticalAlign: 'middle', opacity: .85 }} />;
+    return <span title={t} aria-label={t} style={{ display: 'inline-block', width: 6, height: 6, borderRadius: '50%', background: '#ef4444', marginInlineStart: 5, verticalAlign: 'middle', flexShrink: 0 }} />;
   }
   const title = linked
     ? (s!.names.length ? `مربوط باسم في ${name}: ${s!.names.join('، ')}` : `مربوط بـ${name} (زياراته نازلة من ملفات ${name})`)
@@ -86,14 +86,11 @@ export function ExternalLinkMark({ source, info, known, quiet = false }: {
 /** سطر شرح صغير تحت الشرائح. */
 export function ExternalLinkLegend({ source }: { source: ExtSource }) {
   const { name } = LABEL[source];
-  const yes = { linked: true, names: [] };
   const no = { linked: false, names: [] };
-  const info = (v: typeof yes): ExtLinkInfo => ({ dofied: v, mercato: v });
+  const info = (v: typeof no): ExtLinkInfo => ({ dofied: v, mercato: v });
   return (
     <div style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 10.5, color: 'var(--c-text-muted, #94a3b8)', marginTop: 6 }}>
-      <ExternalLinkMark source={source} info={info(yes)} known /> مربوط باسم في {name}
-      <span style={{ width: 8 }} />
-      <ExternalLinkMark source={source} info={info(no)} known /> غير مربوط
+      <ExternalLinkMark source={source} info={info(no)} known quiet /> غير مربوط بـ{name}
     </div>
   );
 }

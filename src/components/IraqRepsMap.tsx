@@ -41,7 +41,7 @@ import MarketerSalesModal from './MarketerSalesModal';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { dofiedPeriod, type DofiedKind, type DofiedRef } from '../utils/dofiedLink';
 import DofiedLink from './DofiedLink';
-import { useExternalRepLinks } from './ExternalLinkMark';
+import { useExternalRepLinks, ExternalLinkMark } from './ExternalLinkMark';
 import { BAGHDAD_SIDE_SHAPES, BAGHDAD_MAP_VIEWBOX } from '../data/baghdadSides';
 // Leaflet + صورة القمر الصناعي تُحمَّل فقط عند فتح بغداد
 const BaghdadSalesMap = lazy(() => import('./BaghdadSalesMap'));
@@ -1387,10 +1387,10 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
     if (link) return () => setLinkRep({ id: id!, name: label, province });
     return null;
   };
-  // أزرار دوفايد أمام الاسم (DofiedLink): D طلبيات المسوّق المكتملة، R تقارير الزيارات (علمي ومسوّق)
+  // أزرار دوفايد أمام الاسم (DofiedLink): طلبيات المسوّق، وتقارير الزيارات (علمي ومسوّق) — المكتملة
   const dofiedPer = dofiedPeriod(monthKey, fromDate, toDate);
   const dofiedBtn = (kind: DofiedKind, ref: DofiedRef | null | undefined, label: string) => (
-    <DofiedLink kind={kind} info={ref} label={label} period={dofiedPer} size={isMobile ? 24 : 19} />
+    <DofiedLink kind={kind} info={ref} label={label} period={dofiedPer} size={isMobile ? 18 : 14} />
   );
   const dofiedRefOf = (id: number | null): DofiedRef | null => {
     if (id == null) return null;
@@ -1539,6 +1539,8 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                             <td style={{ ...cell, textAlign: 'left' }}>{noteCell(r.key)}</td>
                             <td style={cell}>
                               {nameBtn(r.id, r.name, c.name, { active: r.active, u: r.u })}
+                              {/* المسوّق غير المربوط له شارته «غير مربوط» */}
+                              {!marketers && r.id != null && <ExternalLinkMark source="dofied" info={dofiedInfo.byId[r.id]} known={dofiedInfo.known('dofied')} quiet />}
                               {marketers && r.id != null && dofiedBtn('orders', dofiedRefOf(r.id), r.name)}
                               {dofiedBtn('reports', dofiedRefOf(r.id), r.name)}
                               {marketers && coverage && r.id != null && !coverage.linked.has(r.id) && (

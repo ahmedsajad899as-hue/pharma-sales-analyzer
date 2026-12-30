@@ -2500,7 +2500,7 @@ export default function DoctorsPage() {
                         color: active ? 'var(--c-accent)' : isLeader ? 'var(--c-text-primary)' : 'var(--c-text-secondary)',
                       }}>
                         {isLeader && '★ '}{rep.name}
-                        <ExternalLinkMark source="dofied" info={dofiedLinks.byId[rep.userId]} known={dofiedLinks.known('dofied')} />
+                        <ExternalLinkMark source="dofied" info={dofiedLinks.byId[rep.userId]} known={dofiedLinks.known('dofied')} quiet />
                         {/* وسم خفيف بما لا يظهر في الشريحة أعلاها: شركته في عرض المحافظة، ومحافظته في عرض الشركة */}
                         {onlyProvince && (byProvinceView ? rep.company?.name : rep.provinces?.map(p => p.name).join('، ')) && (
                           <span style={{ marginInlineStart: 6, fontSize: 10.5, fontWeight: 500, opacity: .6 }}>
