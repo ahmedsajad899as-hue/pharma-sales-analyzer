@@ -26,7 +26,7 @@ import { dateRangeWhere, dropConditionRowsFoundInMercato, assignProvince, isInDa
 import { loadMarketersManagerScope } from '../../lib/marketersManagerScope.js';
 import { loadTransitInYazen } from '../../lib/yazenTransit.js';
 import { ensureYazenMatches, matchedOfficeSaleIds } from '../../lib/yazenOfficeMatch.js';
-import { loadRepPeriod, loadRepPeriods, clampQueryStart, historyNameWindows, nameForRange, periodJson } from '../../lib/repPeriods.js';
+import { loadRepPeriod, loadRepPeriods, clampQueryStart, countFrom, historyNameWindows, nameForRange, periodJson } from '../../lib/repPeriods.js';
 import { versionMemo, primeMemo, idsKey } from '../../lib/versionMemo.js';
 import { getDataVersion } from '../../lib/dataVersion.js';
 import { refUsers, usersOfRep, refNameLinks, refRepNames } from '../../lib/repRefs.js';
@@ -2068,8 +2068,8 @@ async function blockOwnerIds(fileOwners, viewerId) {
  * المسوقين المرفوع هو سجلّه هو (12-03: «علي ماجد» حسابه 11-21 وكل صفوفه قبلها فظهر «–»).
  * التاريخ اليدوي (activeFrom) يبقى نافذاً.
  */
-async function repCountStart(id, period) {
-  if (!period?.start || period.source !== 'account') return period?.start ?? null;
+async function repCountStart(id, period, query = {}) {
+  if (!period?.start || period.source !== 'account') return countFrom(period, query);
   const index = await loadProvinceMarketerIndex().catch(() => null);
   return index?.repIds?.has(Number(id)) ? null : period.start;
 }
@@ -2083,7 +2083,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   // بداية احتساب المندوب (حساب جديد) + أسماء أصحاب الحساب السابقين — lib/repPeriods.js.
   // ignoreRepStart: مسارات الاستبعاد (صفوف تُطرح من غيره) واللكوديشن الذي يقصّ المدى بنفسه.
   const repPeriod = await loadRepPeriod(id);
-  if (!query.ignoreRepStart) query = clampQueryStart(query, await repCountStart(id, repPeriod));
+  if (!query.ignoreRepStart) query = clampQueryStart(query, await repCountStart(id, repPeriod, query));
   const pharmacyMode = isPharmacyRep(rep);
   const pharmacyMembers = pharmacyMode ? await resolvePharmacyMembers(rep) : [];
   // مسوق المحافظة (قاعدة 2026-12-03، lib/provinceMarketerTransit.js): لا مبيع مكتب مباشر له،
@@ -2140,6 +2140,8 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   // وغير مُمسوسة هنا). التبعية عبر UserManagerAssignment (managerId = حساب قائد
   // التيم نفسه، لا rep.userId — ذاك مالك السجل/المدير، لا حساب دخول قائد التيم).
   const teamNameKeys = new Set();
+  // أصحاب حسابات فريقه السابقون: تغيير اسم المندوب لا يُنقص مبيع التيم ليدر (12-30).
+  const teamHistory = [];
   if (mercatoFileIds.length > 0) {
     const linkedUserRow = (await usersOfRep(id))[0];
     if (linkedUserRow?.role === 'team_leader') {
@@ -2147,6 +2149,7 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
       for (const subRepId of new Set((subsOf.get(linkedUserRow.id) ?? []).map(u => u.linkedRepId).filter(Boolean))) {
         if (repNames.has(subRepId)) teamNameKeys.add(_normalizeAr(repNames.get(subRepId)));
         for (const key of nameLinks.byRep.get(subRepId) ?? []) teamNameKeys.add(key);
+        teamHistory.push(...historyNameWindows((await loadRepPeriod(subRepId)).history));
       }
     }
   }
@@ -2193,8 +2196,8 @@ async function resolveSciRepSales(id, query = {}, select, viewerId = null) {
   // للحساب داخل فترة ذلك الاسم وحدها.
   const historyMercatoConds = [];
   if (mercatoFileIds.length > 0) {
-    for (const w of historyNameWindows(repPeriod.history)) {
-      if (acceptedNameKeys.has(w.nameKey)) continue;
+    for (const w of [...historyNameWindows(repPeriod.history), ...teamHistory]) {
+      if (mercatoAcceptedNameKeys.has(w.nameKey)) continue;
       const ids = allMedReps.filter(r => r.key === w.nameKey).map(r => r.id);
       if (ids.length) historyMercatoConds.push({ representativeId: { in: ids }, saleDate: { ...(w.from ? { gte: w.from } : {}), lt: w.to } });
     }
@@ -2860,7 +2863,7 @@ async function resolveLiquidationSales(id, query, select, viewerId) {
   let tLap = Date.now();
   const lap = (k) => { if (prof) { const n = Date.now(); prof[k] = (prof[k] || 0) + n - tLap; tLap = n; } };
   // حساب جديد: المدى المعروض يبدأ من بداية احتسابه؛ نافذة المطابقة الأوسع تبقى بلا قيد.
-  query = clampQueryStart(query, await repCountStart(id, await loadRepPeriod(id)));
+  query = clampQueryStart(query, await repCountStart(id, await loadRepPeriod(id), query));
   const range = { startDate: query.startDate, endDate: query.endDate };
   const wantsSales = query.recordType !== 'return';
   const wide = wantsSales ? widenDateRange(range) : {};
@@ -3152,7 +3155,7 @@ async function resolveGroupSales(repIds, query, select, viewerId) {
   // ثلاثة مندوبين بالتوازي — أسرع لشركة كاملة دون ضغط ذاكرة يُذكر.
   for (let i = 0; i < repIds.length; i += 3) {
     const batch = await Promise.all(repIds.slice(i, i + 3).map(repId =>
-      resolveSciRepSales(repId, query, exclusionSelect(select), viewerId).catch(() => null)));
+      resolveSciRepSales(repId, { ...query, keepHandover: true }, exclusionSelect(select), viewerId).catch(() => null)));
     for (const r of batch) {
       if (!r) continue;
       fileIds = r.fileIds;
@@ -3398,6 +3401,17 @@ async function buildReport(resolved, query) {
   const aggregated = aggregateSalesWithReps(salesForAggregation);
   console.log('[SciRep.getReport] aggregated totals:', JSON.stringify(aggregated.totals), 'rows:', rawSales.length);
   const { totals, byArea, byItem, byRep } = aggregated;
+
+  // استلم الحساب داخل المدى المعروض: كم من هذا المبيع من يوم مباشرته.
+  if (period?.source === 'handover' && !(query.startDate && new Date(query.startDate) >= repPeriod.start)
+    && !(query.endDate && new Date(query.endDate) < repPeriod.start)) {
+    const isSince = s => s.saleDate && new Date(s.saleDate) >= repPeriod.start;
+    const own = aggregateSalesWithReps(salesForAggregation.filter(isSince)).totals;
+    period.since = {
+      totalQuantity: own.totalQuantity, totalValue: own.totalValue,
+      orderCount: countDistinctOrders(rawSales.filter(s => isSince(s) && String(s.recordType ?? '').trim().toLowerCase() !== 'return')),
+    };
+  }
 
   // عدد الطلبيات الفعلي (لا عدد أسطر المبيعات) — يستثني صفوف الإرجاع دائماً، فهي
   // ليست طلبيات جديدة. راجع lib/orderKey.js لتفصيل بناء المفتاح.

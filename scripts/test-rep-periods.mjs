@@ -1,7 +1,7 @@
 // اختبار قواعد فترات المندوب الصرفة (server/lib/repPeriods.js) — بلا قاعدة بيانات.
 import assert from 'node:assert/strict';
 import {
-  effectiveStart, nameForRange, historyNameWindows, clampQueryStart,
+  effectiveStart, nameForRange, historyNameWindows, clampQueryStart, countFrom,
   baghdadDayStart, parseBaghdadDate, baghdadYmd, ALL_SALES, renameModeFor,
 } from '../server/lib/repPeriods.js';
 import { firstFreeLoginName, loginBaseName } from '../server/lib/loginName.js';
@@ -50,6 +50,18 @@ t('رفع بداية المدى فقط حين تكون أقدم من بداية 
   assert.equal(clampQueryStart(later, start), later);
   const q = { startDate: '2026-11-01' };
   assert.equal(clampQueryStart(q, null), q);
+});
+
+t('استلام الحساب: شهر الاستلام كاملاً للمندوب، وبلا قصّ في مجموع الشركة', () => {
+  const p = { start: parseBaghdadDate('2026-12-29'), source: 'handover' };
+  assert.equal(countFrom(p).toISOString(), '2026-12-01T00:00:00.000Z');
+  assert.equal(countFrom(p, { keepHandover: true }), null);
+  // أول يوم بالشهر ببغداد يقع في الشهر السابق بـ UTC
+  assert.equal(countFrom({ start: parseBaghdadDate('2026-12-01'), source: 'handover' }).toISOString(), '2026-12-01T00:00:00.000Z');
+  // حساب جديد أو تاريخ يدوي: القصّ كما هو
+  const acc = { start: parseBaghdadDate('2026-12-10'), source: 'account' };
+  assert.equal(countFrom(acc, { keepHandover: true }), acc.start);
+  assert.equal(countFrom(null), null);
 });
 
 // أحمد سجاد حتى نهاية أكتوبر، ثم علي أحمد من 2026-11-01.

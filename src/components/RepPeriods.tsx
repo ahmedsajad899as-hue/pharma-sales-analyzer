@@ -13,6 +13,8 @@ export interface RepPeriod {
   start: string | null;               // YYYY-MM-DD
   source: 'manual' | 'account' | 'handover' | 'all' | null;
   names: { name: string; until: string; endsAt: string }[];
+  /** استلم الحساب داخل المدى المعروض: مبيعه من يوم مباشرته (المعروض = الشهر كاملاً). */
+  since?: { totalQuantity: number; totalValue: number; orderCount: number };
 }
 
 export type RenameChoice = { mode: 'same' | 'new'; from: string };
@@ -66,13 +68,18 @@ const noteExpired = (p: RepPeriod) => p.source !== 'manual' && !!p.start
   && Date.parse(todayYmd()) - Date.parse(p.start) >= NOTE_DAYS * 86400000;
 
 /** سطر توضيحي تحت تقرير المندوب. */
-export function RepPeriodNote({ period, name }: {
+export function RepPeriodNote({ period, name, returned = 0, fmtValue }: {
   period: (RepPeriod & { formerNames?: string[] }) | null | undefined; name: string;
+  /** إرجاع المندوب من يوم مباشرته — يُطرح من since (المبيع والإرجاع تقريران). */
+  returned?: number; fmtValue?: (n: number) => string;
 }) {
   if (!period) return null;
   const parts: string[] = [];
-  if (period.start && !noteExpired(period) && (period.source === 'account' || period.source === 'manual' || period.source === 'handover')) {
-    parts.push(`مبيعات ${name} تُحتسب من ${fmtDay(period.start)}${period.source === 'account' ? ' (تاريخ إنشاء الحساب)' : period.source === 'handover' ? ' (تاريخ تغيير الاسم)' : ''} — ما قبله لا يُحسب له.`);
+  if (period.start && period.since) {
+    const net = period.since.totalValue - returned;
+    parts.push(`${name} باشر يوم ${fmtDay(period.start)}. الأرقام المعروضة تشمل ما قبل مباشرته، وصافي المبيع من هذا التاريخ: ${fmtValue ? fmtValue(net) : Math.round(net).toLocaleString('en-US')} (${period.since.orderCount} طلبية).`);
+  } else if (period.start && !noteExpired(period) && (period.source === 'account' || period.source === 'manual' || period.source === 'handover')) {
+    parts.push(`مبيعات ${name} تُحتسب من ${fmtDay(period.start)}${period.source === 'account' ? ' (تاريخ إنشاء الحساب)' : period.source === 'handover' ? ' (تاريخ المباشرة)' : ''}${period.source === 'handover' ? '.' : ' — ما قبله لا يُحسب له.'}`);
   }
   for (const h of period.names ?? []) {
     if (h.name === name) continue;
@@ -115,7 +122,7 @@ export function RenameModeDialog({ oldName, newName, onCancel, onConfirm }: {
             من <b>«{oldName}»</b> إلى <b>«{newName}»</b>
           </div>
           {opt('same', '✏️ نفس المندوب — تصحيح أو تعديل الاسم', 'كل المبيعات السابقة والحالية تظهر بالاسم الجديد، والاسم القديم يبقى مربوطاً به في الملفات.')}
-          {opt('new', '🆕 مندوب جديد استلم هذا الحساب', 'الأشهر السابقة تبقى باسم المندوب القديم، والاسم الجديد يظهر من تاريخ الاستلام. يُفصل ربط دوفايد وميركاتو القديم ويُبحث عن ربط يناسب الاسم الجديد.')}
+          {opt('new', '🆕 مندوب جديد استلم هذا الحساب', 'شهر الاستلام يظهر كاملاً مع بيان المبيع من تاريخ المباشرة، ومبيع المندوب القديم يبقى محسوباً للتيم ليدر والشركة. يُفصل ربط دوفايد وميركاتو القديم ويُبحث عن ربط يناسب الاسم الجديد.')}
           <div style={{ fontSize: 12, color: '#b45309' }}>🔑 اسم الدخول يتغيّر أيضاً إلى الاسم الجديد — أبلغ صاحب الحساب.</div>
           {mode === 'new' && (
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#334155' }}>
@@ -184,10 +191,10 @@ export function SalesStartField({ userId, value, onChange, onLoaded, url, token:
       )}
       <small style={{ display: 'block', color: '#64748b', fontSize: 11.5, marginTop: 4, lineHeight: 1.6 }}>
         {kind === 'auto' && (<>
-          <b>تلقائي</b> = يُحسب المبيع من تاريخ إنشاء الحساب، أو من تاريخ تغيير الاسم إن استلم الحساب مندوب جديد (الأحدث منهما).
+          <b>تلقائي</b> = يُحسب المبيع من تاريخ إنشاء الحساب، وإن استلم الحساب مندوب جديد يُعرض شهر الاستلام كاملاً مع بيان المبيع من تاريخ المباشرة.
           <br />
           {info.auto
-            ? `هذا الحساب: يُحسب مبيعه من ${fmtDay(info.auto)} (${info.autoSource === 'handover' ? 'تاريخ تغيير الاسم' : 'تاريخ إنشاء الحساب'}).`
+            ? (info.autoSource === 'handover' ? `هذا الحساب: باشر المندوب يوم ${fmtDay(info.auto)}.` : `هذا الحساب: يُحسب مبيعه من ${fmtDay(info.auto)} (تاريخ إنشاء الحساب).`)
             : 'هذا الحساب: قديم (قبل 2026-11-01) ولم يُغيَّر اسمه لمندوب جديد — كل مبيعاته تُحسب.'}
         </>)}
         {kind === 'date' && 'المبيع قبل هذا التاريخ لا يُحسب لهذا المندوب.'}

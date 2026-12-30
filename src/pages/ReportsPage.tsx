@@ -6251,7 +6251,8 @@ export default function ReportsPage({ activeFileIds: activeFileIdsProp, onNaviga
       {srcLines && <SourceLinesModal url={srcLines.url} title={srcLines.title} headers={authH()} onClose={() => setSrcLines(null)} />}
       {/* ─── Scientific Rep Report ─── */}
       {repMode === 'scientific' && sciReport?.period && !isGroupId(sciRepId) && (
-        <RepPeriodNote period={sciReport.period} name={sciReport.repName} />
+        <RepPeriodNote period={sciReport.period} name={sciReport.repName} returned={sciReturnsReport?.period?.since?.totalValue ?? 0}
+          fmtValue={n => `${fmtValSigned(n)} ${fileCurrencyMode === 'USD' ? 'دولار' : 'دينار'}`} />
       )}
       {repMode === 'scientific' && sciReport && (() => {
         const viewData    = reportView === 'returns' ? sciReturnsReport! : sciReport;

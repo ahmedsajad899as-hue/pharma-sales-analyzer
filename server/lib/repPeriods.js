@@ -7,7 +7,9 @@
 //              أو يوم استلام الحساب بتغيير الاسم إلى «مندوب جديد» (آخر SciRepNameHistory) إن كان أحدث.
 //    - 1970-01-01 (ALL_SALES) = كل المبيعات بلا قيد، يضبطه المدير يدوياً.
 //    - غير ذلك = تاريخ صريح.
-//    المبيع قبل هذا اليوم لا يُنسب للمندوب (resolveSciRepSales يرفع startDate إليه).
+//    المبيع قبل هذا اليوم لا يُنسب للمندوب (resolveSciRepSales يرفع startDate إليه)، إلا استلام
+//    الحساب بتغيير الاسم: يُعرض شهر الاستلام كاملاً مع بيان المبيع من يوم المباشرة (countFrom،
+//    طلب 2026-12-30). ومبيع الاسم السابق يبقى دائماً للتيم ليدر وتقرير الشركة.
 //
 // 2) أسماء أصحاب الحساب السابقين (SciRepNameHistory): عند تغيير الاسم إلى «مندوب جديد»
 //    يُحفظ الاسم القديم حتى يوم الاستلام. تقرير شهر قديم يعرض الاسم القديم، وصفوف ميركاتو
@@ -90,6 +92,15 @@ export function nameForRange(currentName, history, from, to) {
     prevEnd = end;
   }
   return { name, formerNames };
+}
+
+/**
+ * أول يوم يُعرض مبيعه للمندوب. استلام حساب ← أول شهر الاستلام (UTC كفلتر الأشهر، لا يوم الاستلام)؛
+ * وفي تقرير المجموعة (keepHandover) بلا قصّ: مجموع الشركة لا ينقص بتغيير اسم مندوب.
+ */
+export function countFrom(period, { keepHandover = false } = {}) {
+  if (!period?.start || period.source !== 'handover') return period?.start ?? null;
+  return keepHandover ? null : new Date(`${baghdadYmd(period.start).slice(0, 7)}-01T00:00:00Z`);
 }
 
 /** يرفع query.startDate إلى بداية الاحتساب إن كانت أحدث (أو كان بلا بداية). */
