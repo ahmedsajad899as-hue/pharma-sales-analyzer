@@ -71,6 +71,20 @@ assert.equal((await pairs(P('النور'), P('النور', 'الدورة', { lat
 const clinic = { specialty: 'باطنية', nearPharmacies: ['صيدلية الشفاء'] };
 assert.ok(await level(D('احمد علي', 'الدورة', clinic), D('احمد الربيعي', 'الدورة', { ...clinic, nearPharmacies: ['الشفاء'] })));
 
+// 4ب) البعيد أو المختلف المنطقة اسمان مختلفان تلقائياً، إلا بدليل قوي
+{
+  const apart = async (a, b) => { const p = (await pairs(a, b))[0]; assert.ok(p, `${a.name} / ${b.name}`); return p.apart; };
+  const M500 = { latitude: 33.2545 }, M50 = { latitude: 33.2504 };
+  assert.equal(await apart(P('النور'), P('النور', 'الدورة', KM)), true, 'أكثر من كيلومتر');
+  assert.equal(await apart(P('النور'), P('النور', 'الدورة', M500)), false, 'قريب في المنطقة نفسها');
+  assert.equal(await apart(P('النور'), P('النور', 'المنصور', M500)), true, 'منطقتان مختلفتان');
+  assert.equal(await apart(P('النور'), P('النور', 'الطعمة', M500)), false, 'المنطقة الرئيسية وفرعيتها');
+  assert.equal(await apart(P('النور'), P('النور', 'المنصور', M50)), false, 'المكان نفسه');
+  assert.equal(await apart(P('النور', 'الدورة', { phone: '07701234567' }), P('النور', 'المنصور', { phone: '07701234567', ...FAR })), false, 'الهاتف نفسه');
+  assert.equal(await apart(D('احمد حبيب سيف'), D('احمد حبيب سيف', 'المنصور', FAR)), false, 'الاسم الثلاثي نفسه');
+  assert.equal(await apart(D('احمد علي'), D('احمد علي', 'المنصور', FAR)), true);
+}
+
 // 5) البطاقات: لا يضيع زوج، ولا تُجمع أسماء لا تتشابه، والأضعف لا يكون في core
 {
   const list = [D('احمد علي'), D('أحمد علي'), D('د احمد علي'), D('احمد علي حسن'), D('احمد علي كاظم'), D('سعد كريم'), D('سعد كرم'), D('رائد')];

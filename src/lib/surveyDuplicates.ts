@@ -21,6 +21,8 @@ export interface DupPair {
   safe: boolean;
   /** الاسم الصريح نفسه ومعه قرينة أضعف: يُعرض في «إلغاء التكرار الذكي» بلا تحديد */
   named: boolean;
+  /** اسمان مختلفان بلا سؤال: بينهما أكثر من كيلومتر أو في منطقتين مختلفتين (isApart) */
+  apart: boolean;
   /** أحدهما «مغلق» والآخر لا */
   closedDiffers: boolean;
 }
@@ -268,6 +270,15 @@ function isSafe(a: Row, b: Row, f: { same: boolean; phone: boolean; pharmacy: bo
   return size > 1 && (f.phone || f.pharmacy || f.meters <= 150 || (f.sameArea && (f.specFits || size > 2)) || (size > 2 && f.specFits && f.meters <= 3000));
 }
 
+const APART_M = 1000, SAME_SPOT_M = 150;
+/**
+ * قرار المستخدم 2026-12-30: ما بينهما أكثر من كيلومتر أو في منطقتين مختلفتين اسمان مختلفان، لا يُعرضان للدمج.
+ * يبقى للمراجعة ما معه دليل قوي: الهاتف نفسه، أو المكان نفسه (المنطقة كُتبت خطأً)، أو اسم الطبيب الثلاثي نفسه.
+ * المنطقة الرئيسية وفرعيتها منطقة واحدة.
+ */
+const isApart = (f: { sameArea: boolean; meters: number; phone: boolean; fullName: boolean }) =>
+  (f.meters > APART_M || !f.sameArea) && !f.phone && f.meters > SAME_SPOT_M && !f.fullName;
+
 function compare(a: Row, b: Row): DupPair | null {
   const doctor = a.e.kind === 'doctor';
   const sameArea = a.area === b.area || (a.root === b.root && (a.area === a.root || b.area === b.root)); // «الدورة» وفرعيتها
@@ -312,6 +323,7 @@ function compare(a: Row, b: Row): DupPair | null {
     exact: a.norm === b.norm, phone, pharmacy, specialtyClash, areaDiffers: a.area !== b.area,
     safe: isSafe(a, b, { same, phone, pharmacy, specFits, specialtyClash, sameArea, meters }),
     named: same && (doctor ? size > 2 || (size > 1 && (specFits || meters <= 500)) : size > 1 || meters <= 500),
+    apart: isApart({ sameArea, meters, phone, fullName: doctor && same && size > 2 }),
     closedDiffers: !a.e.closedReason !== !b.e.closedReason,
   };
 }

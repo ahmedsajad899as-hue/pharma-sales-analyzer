@@ -109,7 +109,10 @@ export default function SurveyDuplicates({ entries, links, loading, saving, head
 
   // ── البطاقات ──
   const byId = useMemo(() => new Map(entries.map(e => [e.id, e])), [entries]);
-  const off = useMemo(() => new Set([...(ignored ?? []).map(p => pairId(p.a, p.b)), ...apart]), [ignored, apart]);
+  const decided = useMemo(() => new Set([...(ignored ?? []).map(p => pairId(p.a, p.b)), ...apart]), [ignored, apart]);
+  // البعيد أو المختلف المنطقة يُعدّ اسماً آخر تلقائياً. يُحسب ولا يُحفظ: يعود للمراجعة إن صُحح الموقع أو المنطقة
+  const auto = useMemo(() => (pairs ?? []).filter(p => p.apart && byId.has(p.a) && byId.has(p.b) && !decided.has(pairId(p.a, p.b))).sort((x, y) => y.score - x.score), [pairs, byId, decided]);
+  const off = useMemo(() => new Set([...decided, ...auto.map(p => pairId(p.a, p.b))]), [decided, auto]);
   const live = useMemo(() => {
     if (!pairs || (!ignored && !ignoredError)) return null;
     // ما دُمج أو حُذف يختفي فوراً قبل انتهاء الحساب الجديد
@@ -150,7 +153,8 @@ export default function SurveyDuplicates({ entries, links, loading, saving, head
   };
   const newest = (g: DupGroup) => Math.max(...g.ids.map(id => Date.parse(byId.get(id)!.createdAt)));
 
-  const [level, setLevel] = useState<DupLevel | 'all' | 'ignored'>('all');
+  const [level, setLevel] = useState<DupLevel | 'all' | 'ignored' | 'auto'>('all');
+  const listed = level === 'ignored' || level === 'auto'; // قائمة أزواج لا بطاقات، ولا تتبع اليوم
   const [kind, setKind] = useState<'all' | Entry['kind']>('all');
   const [area, setArea] = useState('');
   const [search, setSearch] = useState('');
@@ -169,6 +173,7 @@ export default function SurveyDuplicates({ entries, links, loading, saving, head
   const inFilter = period === 'all' ? fitting : ofPeriod(period).map(g => ({ g, at: newest(g) })).sort((x, y) => y.at - x.at).map(x => x.g);
   const shown = inFilter.filter(g => level === 'all' || g.level === level);
   const ignoredShown = (ignored ?? []).filter(p => byId.has(p.a) && byId.has(p.b) && fits([p.a, p.b]));
+  const autoShown = auto.filter(p => fits([p.a, p.b]));
   const areas = useMemo(() => {
     const m = new Map<string, { name: string; n: number }>();
     for (const g of groups ?? []) if (smart || g.ids.some(id => inPeriod(byId.get(id)!.createdAt, period))) for (const k of new Map(g.ids.map(id => [areaKey(byId.get(id)!.areaName), byId.get(id)!.areaName]))) {
@@ -226,12 +231,13 @@ export default function SurveyDuplicates({ entries, links, loading, saving, head
     );
   };
 
-  const total = level === 'ignored' ? ignoredShown.length : shown.length;
+  const total = level === 'ignored' ? ignoredShown.length : level === 'auto' ? autoShown.length : shown.length;
   return (
     <section className="card rfs-card">
       <div className="section-title">الأسماء المتشابهة</div>
       <div className="rfs-muted rfs-list-hint">
         كل مجموعة قد تكون لطبيب أو صيدلية واحدة: ادمجها، أو اضغط الاسم لتعديله، أو تجاهلها إن كانت أسماء مختلفة فلا تظهر مجدداً.
+        ما بينهما أكثر من 1 كم أو في منطقتين مختلفتين يُعدّ اسمين مختلفين تلقائياً، إلا إذا كان الهاتف نفسه أو المكان نفسه (حتى 150 م) أو اسم الطبيب الثلاثي نفسه.
       </div>
       {onlyRep && <div className="rfs-merge-warn rfs-dupe-note">المقارنة الآن بين أسماء {onlyRep} فقط. <button type="button" className="btn btn--secondary btn--sm" onClick={onAllReps}>قارن كل المندوبين</button></div>}
       {ignoredError && <div className="alert alert--error rfs-dupe-note">تعذّر تحميل المتجاهَل، فقد تظهر أسماء سبق تجاهلها: {ignoredError} <button type="button" className="btn btn--secondary btn--sm" onClick={() => setAttempt(n => n + 1)}>إعادة المحاولة</button></div>}
@@ -242,15 +248,15 @@ export default function SurveyDuplicates({ entries, links, loading, saving, head
       {!smart && <div className="rfs-dupe-when">
         <div className="tabs" role="group" aria-label="وقت التسجيل">
           {PERIODS.map(([k, l]) => (
-            <button key={k} type="button" className={`tab ${period === k && level !== 'ignored' ? 'tab--active' : ''}`} aria-pressed={period === k && level !== 'ignored'}
-              onClick={() => { setPeriod(k); if (level === 'ignored') setLevel('all'); }}>{l}{groups ? ` (${ofPeriod(k).length})` : ''}</button>
+            <button key={k} type="button" className={`tab ${period === k && !listed ? 'tab--active' : ''}`} aria-pressed={period === k && !listed}
+              onClick={() => { setPeriod(k); if (listed) setLevel('all'); }}>{l}{groups ? ` (${ofPeriod(k).length})` : ''}</button>
           ))}
         </div>
         <span className="rfs-muted" role="status">{stale ? '⚠ تعذّر التحديث التلقائي، ستُعاد المحاولة' : <>يتحدث تلقائياً كل دقيقتين · آخر تحديث <span dir="ltr">{fmtShortTime(new Date(checked).toISOString())}</span></>}</span>
       </div>}
       <div className="rfs-filters rfs-dupe-filters">
         {!smart && <div className="tabs" role="group" aria-label="درجة التشابه">
-          {([['all', 'الكل', inFilter.length], ...LEVELS.map(([k, l]) => [k, l, inFilter.filter(g => g.level === k).length]), ['ignored', 'المتجاهَلة', ignoredShown.length]] as [typeof level, string, number][]).map(([k, l, n]) => (
+          {([['all', 'الكل', inFilter.length], ...LEVELS.map(([k, l]) => [k, l, inFilter.filter(g => g.level === k).length]), ['ignored', 'المتجاهَلة', ignoredShown.length], ['auto', 'مختلفة تلقائياً', autoShown.length]] as [typeof level, string, number][]).map(([k, l, n]) => (
             <button key={k} type="button" className={`tab ${level === k ? 'tab--active' : ''}`} aria-pressed={level === k} onClick={() => setLevel(k)}>{l} ({n})</button>
           ))}
         </div>}
@@ -281,8 +287,17 @@ export default function SurveyDuplicates({ entries, links, loading, saving, head
               <button type="button" className="btn btn--secondary btn--sm" onClick={() => restore([[p.a, p.b]])}>إلغاء التجاهل</button>
             </div>
           ))
+          : level === 'auto' ? autoShown.slice(0, limit).map(p => (
+            <div key={pairId(p.a, p.b)} className="rfs-merge-row rfs-dupe-ignored">
+              <div className="rfs-dupe-name">
+                <b>{byId.get(p.a)!.name}</b> <span className="rfs-muted">({place(byId.get(p.a)!)})</span> ≠ <b>{byId.get(p.b)!.name}</b> <span className="rfs-muted">({place(byId.get(p.b)!)})</span>
+                <small>{reasons({ core: [p.a, p.b], pairs: [p] }).map(r => r.text).join(' · ')}</small>
+              </div>
+              <button type="button" className="btn btn--secondary btn--sm" onClick={() => onMerge([p.a, p.b])}>هما واحد: دمج…</button>
+            </div>
+          ))
           : shown.slice(0, limit).map(card)}
-        {total === 0 && !busy && <div className="empty-row">{level === 'ignored' ? 'لا توجد أسماء متجاهَلة.' : period === 'today' && !fitting.some(g => g.ids.some(id => inPeriod(byId.get(id)!.createdAt, 'today'))) ? 'لا توجد أسماء متشابهة سُجّلت اليوم. ما يُسجَّل الآن يظهر هنا وحده.' : groups.length ? 'لا توجد نتائج بهذا الفلتر.' : 'لا توجد أسماء متشابهة.'}</div>}
+        {total === 0 && !busy && <div className="empty-row">{level === 'ignored' ? 'لا توجد أسماء متجاهَلة.' : level === 'auto' ? 'لا توجد أسماء مختلفة تلقائياً.' : period === 'today' && !fitting.some(g => g.ids.some(id => inPeriod(byId.get(id)!.createdAt, 'today'))) ? 'لا توجد أسماء متشابهة سُجّلت اليوم. ما يُسجَّل الآن يظهر هنا وحده.' : groups.length ? 'لا توجد نتائج بهذا الفلتر.' : 'لا توجد أسماء متشابهة.'}</div>}
         {total > limit && <button type="button" className="btn btn--secondary rfs-dupe-more" onClick={() => setLimit(n => n + STEP)}>عرض المزيد (بقي {total - limit})</button>}
         </>}
       </>}
