@@ -724,7 +724,7 @@ export default function UsersPage() {
         {canCreateUsers && (
           <button onClick={() => setCreateOpen(true)} style={{ fontSize: 11.5, fontWeight: 700, padding: '4px 10px', background: '#0f172a', color: '#fff', border: 'none', borderRadius: 7, cursor: 'pointer', whiteSpace: 'nowrap' }}>{isMobile ? '＋ إضافة' : canManageMarketers ? '＋ إضافة مسوّق' : '＋ إضافة مستخدم'}</button>
         )}
-        <button onClick={load} title="تحديث" aria-label="تحديث" style={{ fontSize: 11.5, padding: '4px 10px', background: '#f1f5f9', border: '1px solid #e2e8f0', borderRadius: 7, cursor: 'pointer' }}>{isMobile ? '🔄' : '🔄 تحديث'}</button>
+        <button onClick={load} title="تحديث" aria-label="تحديث" style={{ fontSize: isMobile ? 11.5 : 11, padding: isMobile ? '4px 10px' : '2px 8px', background: '#f1f5f9', border: '1px solid #e2e8f0', borderRadius: 7, cursor: 'pointer' }}>{isMobile ? '🔄' : '🔄 تحديث'}</button>
       </>
     );
     // مدير الشركة: صفّه هو. المكتب: كل مدراء الشركات (قائمتهم مطوية، لا يظهرون بين المندوبين)
@@ -759,8 +759,8 @@ export default function UsersPage() {
       </div>
     );
     return (
-      <div className="page">
-        {!isMobile && <div className="page-header" style={{ justifyContent: 'flex-end', gap: 6 }}>{headerButtons}</div>}
+      <div className="page" style={isMobile ? undefined : { paddingTop: 8 }}>
+        {!isMobile && <div className="page-header" style={{ justifyContent: 'flex-end', gap: 6, marginBottom: 6 }}>{headerButtons}</div>}
 
         {createOpen && (
           <Suspense fallback={null}>
