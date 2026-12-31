@@ -978,8 +978,8 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
   }, [cells, teams, repKind, marketers, repData, companyOf, reps]);
 
   // صفوف الجدول: محافظة فيها مبيع/لكوديشن/أسماء — ومحافظة لها فريق بلا مبيع تأتي آخراً
-  // رقم/اسم كل مندوب في دوفايد (القادة أيضاً) — لزرَّي D و R
-  const dofiedInfo = useExternalRepLinks('repIds', useMemo(() => [...nameRows.values()].flatMap(n => n.reps.map(r => r.id ?? 0)), [nameRows]), view === 'names');
+  // ربط كل مندوب: ميركاتو للنقطة الحمراء (صفحة المبيعات = ميركاتو، الكولات = دوفايد)، ودوفايد لزرَّي D و R
+  const extLinks = useExternalRepLinks('repIds', useMemo(() => [...nameRows.values()].flatMap(n => n.reps.map(r => r.id ?? 0)), [nameRows]), view === 'names');
   const nameList = useMemo(() => {
     const rows = [...list];
     for (const t of teams) {
@@ -1394,7 +1394,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
   );
   const dofiedRefOf = (id: number | null): DofiedRef | null => {
     if (id == null) return null;
-    const file = coverage?.dofied[id], acc = dofiedInfo.byId[id]?.dofied.ref;
+    const file = coverage?.dofied[id], acc = extLinks.byId[id]?.dofied.ref;
     return { id: file?.id || acc?.id, name: file?.name || acc?.name };
   };
   const nameBtn = (id: number | null, label: string, province: string, opts: { leader?: boolean; active?: boolean; u?: number | null } = {}) => {
@@ -1540,7 +1540,7 @@ export default function IraqRepsMap({ reps, token, fileIds, applyMonth, months =
                             <td style={cell}>
                               {nameBtn(r.id, r.name, c.name, { active: r.active, u: r.u })}
                               {/* المسوّق غير المربوط باسم في ملف المسوقين له نقطته أدناه (تُضغط للربط) */}
-                              {!marketers && r.id != null && <ExternalLinkMark source="dofied" info={dofiedInfo.byId[r.id]} known={dofiedInfo.known('dofied')} quiet />}
+                              {!marketers && r.id != null && <ExternalLinkMark source="mercato" info={extLinks.byId[r.id]} known={extLinks.known('mercato')} quiet />}
                               {marketers && r.id != null && dofiedBtn('orders', dofiedRefOf(r.id), r.name)}
                               {marketers && dofiedBtn('reports', dofiedRefOf(r.id), r.name)}
                               {marketers && coverage && r.id != null && !coverage.linked.has(r.id) && (

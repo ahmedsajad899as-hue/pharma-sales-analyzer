@@ -52,7 +52,7 @@ export function useExternalRepLinks(kind: 'userIds' | 'repIds', ids: number[], e
 
 export function ExternalLinkMark({ source, info, known, quiet = false }: {
   source: ExtSource; info: ExtLinkInfo | null | undefined; known: boolean;
-  /** هادئ: لا شيء للمربوط، ونقطة حمراء صغيرة فقط لغير المربوط (المبيعات 2026-11-27، ثم الكولات والمحافظات 2026-12-31) */
+  /** هادئ: لا شيء للمربوط، ونقطة حمراء صغيرة فقط لغير المربوط. قاعدة المستخدم 2026-12-31: صفحة المبيعات كلها (والمحافظات) = ميركاتو، والكولات = دوفايد */
   quiet?: boolean;
 }) {
   if (!known || info === undefined) return null;
