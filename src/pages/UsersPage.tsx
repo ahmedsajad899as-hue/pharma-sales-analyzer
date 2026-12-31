@@ -1,7 +1,8 @@
 import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } from 'react';
 import { useBackHandler } from '../hooks/useBackHandler';
 import { useIsMobile } from '../hooks/useIsMobile';
-import { areaTreeInfo, expandAreaIds, orderAreaTree, toggleAreaIds } from '../lib/areaTree';
+import { areaTreeInfo, expandAreaIds, toggleAreaIds } from '../lib/areaTree';
+import { FoldArrow, foldedMark, useAreaFold } from '../components/AreaFold';
 import { AlsoHeld, AreaCoverageBar, uncoveredAreaIds, uncoveredStyle, useAreaCoverage } from '../components/AreaCoverage';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -408,6 +409,7 @@ export default function UsersPage() {
   // مناطق داخلة عبر تعيين محافظة/قسم — محدَّدة وقابلة للتعديل، تُعلَّم بـ🗺️
   const [provinceAreaIds, setProvinceAreaIds]     = useState<Set<number>>(new Set());
   const areaTree = useMemo(() => areaTreeInfo(allAreas), [allAreas]);
+  const areaFold = useAreaFold(areasModalMember?.id);
   // المؤشَّر عند الفتح — تنبيه «عند مندوب آخر» لما يُضاف بعده فقط
   const [initialAreaIds, setInitialAreaIds]       = useState<Set<number>>(new Set());
   const areaCov = useAreaCoverage(areasModalMember ? `/api/company-members/${areasModalMember.id}/area-coverage` : null, authH);
@@ -1291,14 +1293,15 @@ export default function UsersPage() {
                           {isOpen && (() => {
                             const grid = (list: AreaItem[]) => (
                               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))', gap: 4, padding: 8 }}>
-                                {orderAreaTree(list).map(area => {
+                                {areaFold.rows(list, !!areaSearch.trim()).map(row => {
+                                  const area = row.area;
                                   const kids = areaTree.kidIds(area.id);
                                   const parentName = areaTree.parentName(area);
                                   const on = selectedAreaIds.has(area.id);
                                   return (
                                     <label key={area.id} style={{
                                       display: 'flex', alignItems: 'center', gap: 6, padding: '5px 8px', borderRadius: 6, cursor: 'pointer',
-                                      background: on ? '#eef2ff' : 'transparent', fontSize: 13, color: '#1e293b', ...uncoveredStyle(uncoveredAreas.has(area.id)),
+                                      background: on ? '#eef2ff' : 'transparent', fontSize: 13, color: '#1e293b', ...uncoveredStyle(foldedMark(row, uncoveredAreas)),
                                     }}>
                                       <input
                                         type="checkbox"
@@ -1317,6 +1320,7 @@ export default function UsersPage() {
                                         {parentName && <small style={{ display: 'block', color: '#64748b' }}>↳ {parentName}</small>}
                                         <AlsoHeld cov={areaCov} id={area.id} on={on} />
                                       </span>
+                                      <FoldArrow row={row} onToggle={areaFold.toggle} />
                                     </label>
                                   );
                                 })}

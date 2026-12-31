@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { areaTreeInfo, expandAreaIds, orderAreaTree, toggleAreaIds } from '../../lib/areaTree';
 import { AlsoHeld, AreaCoverageBar, uncoveredAreaIds, uncoveredStyle, useAreaCoverage } from '../../components/AreaCoverage';
+import { FoldArrow, foldedMark, useAreaFold } from '../../components/AreaFold';
 import { TabPill, Note, PickerBar, GroupCard, ChipGrid, Chip, Empty, setMany, iconBtn, ACCENT } from './AssignUI';
 
 // تعيين المستخدم الجديد: تبويبات (الشركات، الايتمات، المناطق، المدراء، التابعون) بنفس
@@ -250,6 +251,8 @@ export default function NewUserAssignments({ form, setForm, role, companies, off
   const allPicked = useMemo(() => new Set([...pickedAreaIds, ...provinceAreaIds, ...subAreaIds]), [pickedAreaIds, provinceAreaIds, subAreaIds]);
   const uncovered = useMemo(() => uncoveredAreaIds(cov, areas, allPicked), [cov, areas, allPicked]);
 
+  const areaFold = useAreaFold(null);
+
   const toggleArea = (a: AreaRow, on: boolean) => {
     // إلغاء منطقة من قسم مؤشَّر كاملاً: يتحوّل القسم إلى مناطق مفردة ما عداها.
     if (!on && a.subProvinceId != null && subProvinceIds.includes(a.subProvinceId)) {
@@ -481,17 +484,18 @@ export default function NewUserAssignments({ form, setForm, role, companies, off
                   badge={viaProvince ? <GroupBadge>عبر المحافظة</GroupBadge> : wholeSub ? <GroupBadge>القسم كامل</GroupBadge> : undefined}
                   forceOpen={searching('areas')} defaultOpen={areaGroups.length <= 4 || areaGroups.findIndex(x => x.key === g.key) < 2}>
                   <ChipGrid min={150}>
-                    {g.shown.map(a => (
+                    {areaFold.rows(g.shown, searching('areas')).map(row => { const a = row.area; return (
                       <Chip key={a.id} wrap disabled={provinceAreaIds.has(a.id)}
-                        label={tree.parentName(a) ? `↳ ${a.name} (${tree.parentName(a)})` : tree.kidIds(a.id).length ? `${a.name} — مع ${tree.kidIds(a.id).length} فرعية` : a.name}
-                        checked={allPicked.has(a.id)} style={uncoveredStyle(uncovered.has(a.id))}
+                        label={tree.parentName(a) ? `↳ ${a.name} (${tree.parentName(a)})` : tree.kidIds(a.id).length ? <>{a.name} <small style={{ fontSize: 11, color: '#15803d', whiteSpace: 'nowrap' }}>{allPicked.has(a.id) ? `كاملة (${tree.kidIds(a.id).length})` : `${tree.kidIds(a.id).filter(id => allPicked.has(id)).length}/${tree.kidIds(a.id).length} فرعية`}</small></> : a.name}
+                        checked={allPicked.has(a.id)} style={uncoveredStyle(foldedMark(row, uncovered))}
                         sub={cov?.isRep && allPicked.has(a.id) && cov.holders[a.id] ? <AlsoHeld cov={cov} id={a.id} on /> : undefined}
                         onChange={on => {
                           toggleArea(a, on);
                           // بعد اختيار نتيجة بحث: تُمسح الخانة ويعود التركيز إليها للبحث عن المنطقة التالية.
                           if (on && q.areas.trim()) { setQ(p => ({ ...p, areas: '' })); areaSearchRef.current?.focus(); }
-                        }} />
-                    ))}
+                        }}
+                        trailing={row.kids.length ? <FoldArrow row={row} onToggle={areaFold.toggle} /> : undefined} />
+                    ); })}
                   </ChipGrid>
                 </GroupCard>
               );

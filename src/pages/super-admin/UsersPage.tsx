@@ -1,7 +1,8 @@
 import ExternalIdentityFields, { externalIdentityDiff } from '../../components/ExternalIdentityFields';
 import { useState, useEffect, useRef } from 'react';
 import { useSuperAdmin } from '../../context/SuperAdminContext';
-import { areaTreeInfo, expandAreaIds, orderAreaTree, toggleAreaIds } from '../../lib/areaTree';
+import { areaTreeInfo, expandAreaIds, toggleAreaIds } from '../../lib/areaTree';
+import { FoldArrow, foldedMark, useAreaFold } from '../../components/AreaFold';
 import { AlsoHeld, AreaCoverageBar, uncoveredAreaIds, uncoveredStyle, useAreaCoverage } from '../../components/AreaCoverage';
 import { Spinner, ErrBox, Modal, Field, btnStyle } from './OfficesPage';
 import { getVisiblePageNodes, STANDALONE_FEATURES, FEATURE_PAGE_MAP, effectiveDisabledFeatures, enabledOptInFeatures } from '../../config/featureConfig';
@@ -1006,6 +1007,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
     }
   };
 
+  const areaFold = useAreaFold(detail?.id);
   // من يغطي كل منطقة من تيم هذا الحساب (تبويب «المناطق»)
   const areaCov = useAreaCoverage(detail && tab === 'areas' ? `/api/sa/users/${detail.id}/area-coverage` : null, H);
 
@@ -2050,7 +2052,8 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
                                     {sg.areas.length === 0 && (
                                       <div style={{ fontSize: 11, color: '#94a3b8', padding: '3px 6px' }}>لا توجد مناطق في هذا القسم بعد.</div>
                                     )}
-                                    {orderAreaTree(sg.areas).map(a => {
+                                    {areaFold.rows(sg.areas, !!areaSearch.trim()).map(row => {
+                            const a = row.area;
                             const implied = autoAllAreas || impliedAreaIds.has(a.id);
                             const checked = implied || draftEffective.has(a.id);
                             const kids = tree.kidIds(a.id);
@@ -2058,7 +2061,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
                             const parentName = tree.parentName(a);
                             const pickerOpen = openProvincePicker === a.id;
                             return (
-                              <div key={a.id} className="sa-area-chip" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '2px 4px', padding: '4px 6px 4px 4px', background: implied ? '#f0fdf4' : checked ? '#eef2ff' : 'transparent', border: `1px solid ${implied ? '#bbf7d0' : checked ? '#c7d2fe' : 'transparent'}`, borderRadius: 8, fontSize: 13.5, ...uncoveredStyle(uncoveredAreas.has(a.id)) }}>
+                              <div key={a.id} className="sa-area-chip" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '2px 4px', padding: '4px 6px 4px 4px', background: implied ? '#f0fdf4' : checked ? '#eef2ff' : 'transparent', border: `1px solid ${implied ? '#bbf7d0' : checked ? '#c7d2fe' : 'transparent'}`, borderRadius: 8, fontSize: 13.5, ...uncoveredStyle(foldedMark(row, uncoveredAreas)) }}>
                                 {editingAreaId === a.id ? (
                                   <>
                                     <input
@@ -2100,6 +2103,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
                                       )}
                                       {(a as any)._extra && <span title="منطقة معيّنة للمستخدم لكنها غير موجودة في السيرفي الحالي" style={{ fontSize: 10, fontWeight: 700, color: '#b45309', background: '#fef3c7', border: '1px solid #fcd34d', borderRadius: 6, padding: '1px 6px' }}>خارج السيرفي</span>}
                                     </label>
+                                    <FoldArrow row={row} onToggle={areaFold.toggle} />
                                     {pickerOpen ? (
                                       <>
                                         <select
