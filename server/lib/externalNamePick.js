@@ -7,6 +7,8 @@
 import { repNameScore, repCoreKey } from './repNameMatch.js';
 
 const MIN_SCORE = 0.85;
+// «جاسم حيدر \ اوسيل بغداد» و«حيدر صباح.» ← اسم الشخص وحده
+const person = n => String(n ?? '').split(/\s*[-–/\\]\s*/)[0].replace(/[.،,]+/g, ' ').trim();
 
 /**
  * @param {string} repName
@@ -16,7 +18,7 @@ const MIN_SCORE = 0.85;
 export function pickSourceName(repName, names) {
   const scored = (names ?? []).map(n => ({
     name: n.name, weight: Number(n.weight) || 0,
-    score: n.via === 'exact' ? 1 : Math.max(repNameScore(repName, n.name), repNameScore(repCoreKey(repName), repCoreKey(n.name))),
+    score: n.via === 'exact' ? 1 : Math.max(repNameScore(repName, n.name), repNameScore(repCoreKey(repName), repCoreKey(n.name)), repNameScore(person(repName), person(n.name))),
   }));
   const sure = scored.filter(n => n.score >= MIN_SCORE).sort((a, b) => b.weight - a.weight || b.score - a.score);
   return { name: sure[0]?.name ?? null, also: sure.slice(1).map(n => n.name), differs: scored.filter(n => n.score < MIN_SCORE).map(n => n.name) };

@@ -8,6 +8,9 @@ assert.deepEqual(pickSourceName('مصطفى ثائر', [L('مصطفى ثائر',
 // اسم مختلف وحيد لا يُملأ، ولو كان الأكثر صفوفاً
 assert.deepEqual(pickSourceName('حسين قحطان', [L('حسين الشمري', 900)]), { name: null, also: [], differs: ['حسين الشمري'] });
 assert.deepEqual(pickSourceName('حيدر صباح/ كرخ', [L('حيدر صباح', 3)]).name, 'حيدر صباح');
+assert.equal(pickSourceName('جاسم حيدر', [L('جاسم حيدر \\ اوسيل بغداد + ديالى', 1)]).name, 'جاسم حيدر \\ اوسيل بغداد + ديالى');
+assert.equal(pickSourceName('حيدر صباح', [L('حيدر صباح', 18, 'exact'), L('حيدر صباح.', 68)]).name, 'حيدر صباح.');
+assert.equal(pickSourceName('حسن كريم', [L('حسن', 9)]).name, null);
 assert.deepEqual(pickSourceName('علي', []), { name: null, also: [], differs: [] });
 // دوفايد: الأحدث ظهوراً
 const links = { dofied: { names: [{ name: 'علي احمد', key: 'a', via: 'exact' }, { name: 'علي احمد كريم', key: 'b', via: 'link' }] }, mercato: { names: [] } };
