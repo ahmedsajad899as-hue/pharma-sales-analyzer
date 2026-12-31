@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import { ClipboardList, ShoppingCart } from 'lucide-react';
-import { dofiedSessionLikely, dofiedUrl, markDofiedOpened, type DofiedKind, type DofiedRef } from '../utils/dofiedLink';
-import DofiedLoginSheet from './DofiedLoginSheet';
+import { dofiedUrl, type DofiedKind, type DofiedRef } from '../utils/dofiedLink';
 
 /**
  * زر يفتح صفحة المندوب في دوفايد بتبويب جديد لنفس فترة التقرير (طلب 2026-12-31):
@@ -21,18 +20,13 @@ export default function DofiedLink({ kind, info, label, period, size = 14, text 
   text?: boolean;
 }) {
   const [hover, setHover] = useState(false);
-  const [askLogin, setAskLogin] = useState(false);
   const known = !!(info?.id || info?.name);
   const url = dofiedUrl(kind, known ? info! : { name: label.split(/\s*[-–/\\]\s*/)[0] }, period);
   if (!url) return null;
   const { Icon, color, what } = STYLE[kind];
   const title = `فتح ${what} ${label} في دوفايد لنفس الفترة${known ? '' : ' — غير مربوط، البحث باسمه في التطبيق'}`;
-  return (<>
-    <a href={url} target="_blank" rel="noopener noreferrer" title={title} aria-label={title} onClick={e => {
-        e.stopPropagation();
-        if (dofiedSessionLikely()) markDofiedOpened();
-        else { e.preventDefault(); setAskLogin(true); }
-      }}
+  return (
+    <a href={url} target="_blank" rel="noopener noreferrer" title={title} aria-label={title} onClick={e => e.stopPropagation()}
       onMouseEnter={() => setHover(true)} onMouseLeave={() => setHover(false)}
       style={{
         display: 'inline-flex', alignItems: 'center', gap: 4, flexShrink: 0, verticalAlign: 'middle',
@@ -41,6 +35,5 @@ export default function DofiedLink({ kind, info, label, period, size = 14, text 
       }}>
       <Icon size={size} strokeWidth={1.8} />{text && `${what} دوفايد`}
     </a>
-    {askLogin && <DofiedLoginSheet url={url} what={what} label={label} onClose={() => setAskLogin(false)} />}
-  </>);
+  );
 }

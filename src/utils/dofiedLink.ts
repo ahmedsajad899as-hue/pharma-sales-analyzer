@@ -29,20 +29,3 @@ export function dofiedUrl(kind: DofiedKind, ref: DofiedRef, period: [string, str
   // encodeURIComponent (%20) كما في روابطهم، لا «+»
   return `https://dofied.com/dashboard/index.php?${q.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join('&')}`;
 }
-
-export const DOFIED_LOGIN_URL = 'https://dofied.com/login/';
-
-/** جلسة دوفايد 30 دقيقة، ولا نستطيع قراءتها من موقعنا: نقدّرها من آخر فتح لتفاصيله من هذا الجهاز. */
-const OPENED_KEY = 'dofied-opened-at';
-const SESSION_MS = 25 * 60_000;
-
-export function dofiedSessionLikely(now = Date.now()): boolean {
-  try {
-    const age = now - Number(localStorage.getItem(OPENED_KEY) || 0);
-    return age >= 0 && age < SESSION_MS;
-  } catch { return false; }
-}
-
-export function markDofiedOpened(now = Date.now()): void {
-  try { localStorage.setItem(OPENED_KEY, String(now)); } catch { /* تخزين محجوب: تظهر النافذة كل مرة */ }
-}
