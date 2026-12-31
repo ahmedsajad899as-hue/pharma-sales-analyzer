@@ -12,7 +12,7 @@ import { syncOfficeScopedCompanies } from '../../lib/officeScope.js';
 import { loadSeatManagers } from '../../lib/provinceSeats.js';
 import { PHARMACY_KIND } from '../../lib/pharmacyRep.js';
 import { managesProvinceMarketersPosition } from '../../lib/marketersManagerScope.js';
-import { pickExternalIdentity, applyExternalIdentity, dofiedIdConflict } from '../../lib/externalRepIdentity.js';
+import { pickExternalIdentity, pickExternalShown, applyExternalIdentity, dofiedIdConflict } from '../../lib/externalRepIdentity.js';
 import { invalidateQuickLoginCache } from '../auth/quickLogin.js';
 import { membersUsage } from '../app-usage/app-usage.service.js';
 import { repTeamCompany } from '../province-teams/province-teams.rules.js';
@@ -760,7 +760,7 @@ export async function updateMember(req, res, next) {
       }
       // مع تغيير الاسم تُطبَّق بعد recordRepRename (أدناه): فصل روابط المندوب السابق كان سيشملها.
       if (data.displayName === undefined) {
-        try { await applyExternalIdentity(targetUserId, externalIdentity); }
+        try { await applyExternalIdentity(targetUserId, externalIdentity, pickExternalShown(req.body)); }
         catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
       }
       if (!Object.keys(data).length && req.body?.requestDelete !== true) return res.json({ success: true, data: before });
@@ -784,7 +784,7 @@ export async function updateMember(req, res, next) {
         mode: req.body?.renameMode, effectiveFrom: req.body?.renameFrom, actorId: req.user.id,
       });
       if (Object.keys(externalIdentity).length) {
-        try { await applyExternalIdentity(targetUserId, externalIdentity); }
+        try { await applyExternalIdentity(targetUserId, externalIdentity, pickExternalShown(req.body)); }
         catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
       }
       user = await prisma.user.findUnique({

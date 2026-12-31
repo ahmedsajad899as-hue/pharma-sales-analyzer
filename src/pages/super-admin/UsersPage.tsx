@@ -1,4 +1,4 @@
-import ExternalIdentityFields, { externalIdentityDiff } from '../../components/ExternalIdentityFields';
+import ExternalIdentityFields, { externalIdentityDiff, fillFromAuto } from '../../components/ExternalIdentityFields';
 import { useState, useEffect, useRef } from 'react';
 import { useSuperAdmin } from '../../context/SuperAdminContext';
 import { areaTreeInfo, expandAreaIds, toggleAreaIds } from '../../lib/areaTree';
@@ -542,7 +542,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
     if (realRole in PHARMACY_ROLE_OF) payload.repKind = PHARMACY_FORM_ROLES[form.role] ? 'pharmacy' : 'scientific';
     if (form.password) payload.password = form.password;
     // رقم/اسما دوفايد وميركاتو: الإنشاء يرسل المملوء، التعديل يرسل المتغيّر فقط
-    Object.assign(payload, externalIdentityDiff(form, isEdit ? form._extOrig : null));
+    Object.assign(payload, externalIdentityDiff(form, isEdit ? form._extOrig : null, isEdit ? form._extAuto : null));
     if (choice) { payload.renameMode = choice.mode; payload.renameFrom = choice.from; }
     if (isEdit && form.salesFrom != null && form.salesFrom !== form._salesFromOrig) payload.salesFrom = form.salesFrom;
     const res = await fetch(isEdit ? `/api/sa/users/${form.id}` : '/api/sa/users', {
@@ -3071,7 +3071,9 @@ function UserFormFields({ form, setForm, offices, companies, provinces = [], use
       <Field label="الهاتف" value={form.phone || ''} onChange={v => setForm((f: any) => ({ ...f, phone: v }))} />
       <div style={{ marginBottom: 14, background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: '10px 12px' }}>
         <div style={{ fontSize: 13, fontWeight: 700, color: '#374151', marginBottom: 8 }}>🔗 الربط مع دوفايد وميركاتو</div>
-        <ExternalIdentityFields compact value={form} onChange={p => setForm((f: any) => ({ ...f, ...p }))} />
+        <ExternalIdentityFields compact value={form} onChange={p => setForm((f: any) => ({ ...f, ...p }))}
+          autoUrl={form.id ? `/api/sa/rep-external-links/auto/${form.id}` : undefined} autoToken={token}
+          onAuto={a => setForm((f: any) => f && ({ ...fillFromAuto(f, a), _extAuto: a }))} />
       </div>
       <div style={{ marginBottom: 14 }}>
         <label style={{ display: 'block', fontSize: 13, fontWeight: 600, color: '#374151', marginBottom: 5 }}>الدور</label>

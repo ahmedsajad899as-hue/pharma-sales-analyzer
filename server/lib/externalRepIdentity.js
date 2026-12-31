@@ -41,6 +41,15 @@ export function pickExternalIdentity(body) {
   return out;
 }
 
+/**
+ * الأسماء التي عُبّئت في النافذة تلقائياً من الملفات (externalNamePick.js) ولم تُحفظ على الحساب.
+ * تغييرها يعني فكّ رابطها القديم، تماماً كتغيير اسم محفوظ.
+ */
+export function pickExternalShown(body) {
+  const s = body?.externalShown;
+  return { dofiedName: cleanName(s?.dofiedName), mercatoName: cleanName(s?.mercatoName) };
+}
+
 /** حساب آخر يحمل نفس رقم دوفايد → رسالة تسمّيه، وإلا null. */
 export async function dofiedIdConflict(dofiedRepId, excludeUserId = null) {
   if (!dofiedRepId) return null;
@@ -55,8 +64,9 @@ export async function dofiedIdConflict(dofiedRepId, excludeUserId = null) {
  * يكتب الحقول على الحساب ويحدّث روابط الأسماء. يرمي خطأ status=409/400 عند التعارض.
  * @param {number} userId
  * @param {{dofiedRepId?:string|null, dofiedName?:string|null, mercatoName?:string|null}} fields من pickExternalIdentity
+ * @param {{dofiedName?:string|null, mercatoName?:string|null}} [shown] من pickExternalShown
  */
-export async function applyExternalIdentity(userId, fields) {
+export async function applyExternalIdentity(userId, fields, shown = {}) {
   const keys = Object.keys(fields ?? {}).filter(k => EXTERNAL_IDENTITY_FIELDS.includes(k));
   if (!userId || !keys.length) return null;
   const before = await prisma.user.findUnique({
@@ -69,10 +79,13 @@ export async function applyExternalIdentity(userId, fields) {
   }
   const data = {};
   for (const k of keys) if ((before[k] ?? null) !== (fields[k] ?? null)) data[k] = fields[k] ?? null;
-  if (!Object.keys(data).length) return before;
+  // ما كان ظاهراً للمستخدم: المحفوظ، وإلا المعبّأ تلقائياً من الملفات
+  const was = { dofiedName: before.dofiedName ?? shown.dofiedName ?? null, mercatoName: before.mercatoName ?? shown.mercatoName ?? null };
+  const nameKeys = ['dofiedName', 'mercatoName'].filter(k => keys.includes(k) && was[k] !== (fields[k] ?? null));
+  if (!Object.keys(data).length && !nameKeys.length) return before;
 
   try {
-    await prisma.user.update({ where: { id: userId }, data });
+    if (Object.keys(data).length) await prisma.user.update({ where: { id: userId }, data });
   } catch (err) {
     if (err.code === 'P2002') { const e = new Error(`رقم دوفايد ${fields.dofiedRepId} مسجَّل مسبقاً لحساب آخر`); e.status = 409; throw e; }
     throw err;
@@ -83,16 +96,16 @@ export async function applyExternalIdentity(userId, fields) {
   const repId = before.linkedRepId ?? (anyFilled ? await ensureLinkedRepId(userId) : null);
   if (repId) {
     for (const k of ['dofiedName', 'mercatoName']) {
-      if (!(k in data)) continue;
+      if (!(k in data) && !nameKeys.includes(k)) continue;
       // الاسم القديم الذي كتبناه نحن لهذا المندوب يُفكّ — وإلا بقي الاسم الخاطئ منسوباً له.
-      const oldKey = before[k] ? normalizeRepName(before[k]) : '';
-      const newKey = data[k] ? normalizeRepName(data[k]) : '';
+      const oldKey = was[k] ? normalizeRepName(was[k]) : '';
+      const newKey = fields[k] ? normalizeRepName(fields[k]) : '';
       const otherField = k === 'dofiedName' ? 'mercatoName' : 'dofiedName';
-      const otherVal = otherField in data ? data[otherField] : before[otherField];
+      const otherVal = keys.includes(otherField) ? fields[otherField] : was[otherField];
       if (oldKey && oldKey !== newKey && (otherVal ? normalizeRepName(otherVal) : '') !== oldKey) {
         await prisma.sciRepNameLink.deleteMany({ where: { fromKey: oldKey, scientificRepId: repId } });
       }
-      if (newKey) await saveRepNameLinks(userId, [{ fromName: data[k], scientificRepId: repId }], { confirmed: true });
+      if (newKey) await saveRepNameLinks(userId, [{ fromName: fields[k], scientificRepId: repId }], { confirmed: true });
     }
   }
   invalidateExternalNames();

@@ -149,8 +149,8 @@ export default function RepExternalLinksPage() {
 
       <Bar end={<>
         <button style={ghost('#0f766e')} disabled={!!busy} onClick={() => send('refresh', '/api/sa/rep-external-links/refresh-dofied', { method: 'POST', body: JSON.stringify({ days: 7 }) })}
-          title="دخول واحد لدوفايد وتصدير آخر 7 أيام لقراءة أسماء المندوبين فقط — لا يُنشئ ملف مراجعة ولا يغيّر السحب اليومي">
-          {busy === 'refresh' ? '…' : 'تحديث أسماء دوفايد'}
+          title="دخول واحد لدوفايد وتصدير آخر 7 أيام لقراءة أسماء المندوبين وأرقامهم فقط — لا يُنشئ ملف مراجعة ولا يغيّر السحب اليومي">
+          {busy === 'refresh' ? '…' : 'تحديث أسماء وأرقام دوفايد'}
         </button>
         <button style={ghost()} disabled={!!busy} onClick={() => { setBusy('reload'); load().finally(() => setBusy('')); }}>{busy === 'reload' ? '…' : 'تحديث'}</button>
       </>}>

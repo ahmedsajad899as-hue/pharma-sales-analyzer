@@ -10,7 +10,7 @@ import { ProvinceScopeSwitch, useProvinceRepScope } from '../components/Province
 import { RenameModeDialog, SalesStartField, type RenameChoice } from '../components/RepPeriods';
 import { GeoDetail, UsageFilterBar, UsageLine, matchUsage, useTeamUsage, type UsageFilter } from '../components/TeamUsage';
 import './UsersPage.css';
-import ExternalIdentityFields, { externalIdentityDiff, type ExternalIdentity } from '../components/ExternalIdentityFields';
+import ExternalIdentityFields, { externalIdentityDiff, fillFromAuto, type AutoIdentity, type ExternalIdentity } from '../components/ExternalIdentityFields';
 
 // «إضافة مستخدم» لإدارة المكتب — تُحمَّل عند الفتح فقط (تسحب مكوّنات نموذج السوبر أدمن)
 const OfficeNewUserModal = lazy(() => import('../components/OfficeNewUserModal'));
@@ -383,6 +383,7 @@ export default function UsersPage() {
   const [accountMember, setAccountMember]         = useState<CompanyMember | null>(null);
   const [accName, setAccName]                     = useState('');
   const [accExt, setAccExt]                       = useState<ExternalIdentity>({});
+  const [accAuto, setAccAuto]                     = useState<AutoIdentity | null>(null); // أسماؤه في الملفات
   const [accActive, setAccActive]                 = useState(true);
   const [accSaving, setAccSaving]                 = useState(false);
   // مع التعطيل: إعلام السوبر أدمن بطلب حذف الحساب نهائياً
@@ -639,6 +640,7 @@ export default function UsersPage() {
   };
 
   const openAccountModal = (member: CompanyMember) => {
+    setAccAuto(null);
     setAccountMember(member);
     setAccName(member.displayName || member.username);
     setAccExt({ dofiedRepId: member.dofiedRepId ?? '', dofiedName: member.dofiedName ?? '', mercatoName: member.mercatoName ?? '' });
@@ -658,6 +660,7 @@ export default function UsersPage() {
     if (!accActive && accountMember.isActive &&
         !confirm(`تعطيل حساب «${name}»؟\nلن يستطيع تسجيل الدخول، ويُسجَّل خروجه خلال دقيقة إن كان متصلاً.`)) return;
     setAccSaving(true);
+    const { externalShown, ...extChanged } = canEditExternal ? externalIdentityDiff(accExt, accountMember, accAuto) : {};
     try {
       const r = await fetch(`/api/company-members/${accountMember.id}`, {
         method: 'PATCH',
@@ -667,14 +670,14 @@ export default function UsersPage() {
           ...(!accActive && accDeleteReq ? { requestDelete: true } : {}),
           ...(choice ? { renameMode: choice.mode, renameFrom: choice.from } : {}),
           ...(accSalesFrom !== null && accSalesFrom !== accSalesFromOrig ? { salesFrom: accSalesFrom } : {}),
-          ...(canEditExternal ? externalIdentityDiff(accExt, accountMember) : {}),
+          ...extChanged, ...(externalShown ? { externalShown } : {}),
         }),
       });
       const j = await r.json();
       if (!r.ok) throw new Error(j.error || 'فشل حفظ الحساب');
       setCompanyMembers(prev => prev.map(m =>
         m.id === accountMember.id
-          ? { ...m, displayName: j.data?.displayName ?? name, isActive: j.data?.isActive ?? accActive, username: j.data?.username ?? m.username, ...(j.data?.dofiedName !== undefined ? { dofiedRepId: j.data.dofiedRepId, dofiedName: j.data.dofiedName, mercatoName: j.data.mercatoName } : canEditExternal ? { dofiedRepId: accExt.dofiedRepId || null, dofiedName: accExt.dofiedName?.trim() || null, mercatoName: accExt.mercatoName?.trim() || null } : {}) }
+          ? { ...m, displayName: j.data?.displayName ?? name, isActive: j.data?.isActive ?? accActive, username: j.data?.username ?? m.username, ...(j.data?.dofiedName !== undefined ? { dofiedRepId: j.data.dofiedRepId, dofiedName: j.data.dofiedName, mercatoName: j.data.mercatoName } : Object.fromEntries(Object.entries(extChanged).map(([k, v]) => [k, v || null]))) }
           : m
       ));
       if (j.data?.username && j.data.username !== accountMember.username) alert(`تم الحفظ. اسم الدخول صار «${j.data.username}» وكلمة المرور لم تتغيّر.`);
@@ -1156,7 +1159,9 @@ export default function UsersPage() {
                   <small className="ua-hint">اسم الدخول الحالي: {accountMember.username}</small>
                 </div>
                 {canEditExternal && (
-                  <ExternalIdentityFields brief token={token} value={accExt} onChange={p => setAccExt(v => ({ ...v, ...p }))} />
+                  <ExternalIdentityFields brief token={token} value={accExt} onChange={p => setAccExt(v => ({ ...v, ...p }))}
+                    autoUrl={`/api/scientific-reps/external-identity?userId=${accountMember.id}`}
+                    onAuto={a => { setAccAuto(a); setAccExt(v => fillFromAuto(v, a)); }} />
                 )}
                 <SalesStartField briefLabel="احتساب المبيعات" userId={accountMember.id} value={accSalesFrom} onChange={setAccSalesFrom}
                   onLoaded={v => { setAccSalesFrom(v); setAccSalesFromOrig(v); }} />

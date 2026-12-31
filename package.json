@@ -35,6 +35,7 @@
     "test:dofied": "node scripts/test-dofied.mjs",
     "test:dofied-link": "node scripts/test-dofied-link.mjs",
     "test:marketer-dofied-ids": "node scripts/test-marketer-dofied-ids.mjs",
+    "test:external-name-pick": "node scripts/test-external-name-pick.mjs",
     "test:dofied-rep-id": "node scripts/test-dofied-rep-id.mjs",
     "postinstall": "prisma generate --schema prisma/schema.postgresql.prisma",
     "db:push": "prisma db push",

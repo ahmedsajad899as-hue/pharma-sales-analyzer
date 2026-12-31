@@ -21,6 +21,8 @@ import { extractVisitsFromExcel } from '../doctors/doctor-visits-import.js';
 import { login, exportRange, SUSPICIOUS_CODES } from './dofied.client.js';
 import XLSX from 'xlsx';
 import { recordExternalRepNames, DOFIED } from '../../lib/externalRepNames.js';
+import { linkVisitDofiedIds, taskRepIds } from '../../lib/marketerDofiedIds.js';
+import { classifyRepNamesForUser } from '../scientific-reps/scientific-reps.service.js';
 
 const TZ = 'Asia/Baghdad';
 const FIRST_RUN_DAYS = 1; // أول سحب: أمس فقط — ما قبله رُفع يدوياً
@@ -226,7 +228,27 @@ export function taskToNamesFromWorkbook(buffer) {
 }
 
 /**
- * تحديث سجلّ أسماء دوفايد فقط (لا ملف مراجعة ولا تقدّم في السحب اليومي): تصدير آخر
+ * أرقام المندوبين (rep-id) من نفس التصدير إلى حساباتهم — بقواعد ملف الكولات نفسها
+ * (marketerDofiedIds.js: لا يُكتب رقم مشكوك فيه ولا يُستبدل رقم موجود). لا يرمي.
+ */
+async function linkIdsFromWorkbook(buffer, names, userId) {
+  try {
+    const user = userId ? await prisma.user.findUnique({ where: { id: userId } }) : null;
+    if (!user?.isActive) return ['الأرقام لم تُربط: لم يُختر حساب مستلِم في صفحة ربط دوفايد'];
+    const wb = XLSX.read(buffer);
+    const pairs = taskRepIds(XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '' }));
+    if (!pairs.length) return ['ملف دوفايد بلا عمود rep-id — لم تُربط أرقام'];
+    const { resolved } = await classifyRepNamesForUser(names, user);
+    const notes = await linkVisitDofiedIds(pairs, resolved, user.id);
+    return notes.length ? notes : ['لا أرقام جديدة للربط'];
+  } catch (e) {
+    console.error('[dofied] ربط الأرقام:', e?.message);
+    return ['تعذّر ربط الأرقام من هذا التصدير'];
+  }
+}
+
+/**
+ * تحديث سجلّ أسماء دوفايد وأرقام المندوبين فقط (لا ملف مراجعة ولا تقدّم في السحب اليومي): تصدير آخر
  * `days` أيام وقراءة أسماء المندوبين منه — لزر «تحديث أسماء دوفايد» في السوبر أدمن.
  */
 export function refreshDofiedRepNames({ days = 7 } = {}) {
@@ -240,7 +262,8 @@ export function refreshDofiedRepNames({ days = 7 } = {}) {
     const { buffer, taskRows } = await exportRange(jar, from, to);
     const names = taskRows ? taskToNamesFromWorkbook(buffer) : [];
     await recordExternalRepNames(DOFIED, names);
-    return { from, to, taskRows, names: names.length };
+    const idNotes = taskRows ? await linkIdsFromWorkbook(buffer, names, c.userId) : [];
+    return { from, to, taskRows, names: names.length, idNotes };
   });
 }
 

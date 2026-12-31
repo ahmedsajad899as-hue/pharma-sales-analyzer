@@ -6,6 +6,7 @@ import { loadMarketersManagerScope } from '../../lib/marketersManagerScope.js';
 import { canResolveRepNames } from '../../lib/repNameResolver.js';
 import prisma from '../../lib/prisma.js';
 import { externalLinksForReps, loadExternalContext, sourceSummary } from '../../lib/externalRepNames.js';
+import { autoIdentity } from '../../lib/externalNamePick.js';
 import { canLinkRepIdentity } from '../company-members/company-members.controller.js';
 import { resolveIdentityTarget, identitySuggestions, pickExternalIdentity, applyExternalIdentity } from '../../lib/externalRepIdentity.js';
 import { repNameScore, repCoreName, normalizeRepName } from '../../lib/repNameMatch.js';
@@ -581,6 +582,7 @@ export async function getExternalIdentity(req, res, next) {
       dofiedRepId: target.dofiedRepId, dofiedName: target.dofiedName, mercatoName: target.mercatoName,
       linked: { dofied: !!v?.dofied.linked, mercato: !!v?.mercato.linked },
       names: { dofied: v?.dofied.names.map(n => n.name) ?? [], mercato: v?.mercato.names.map(n => n.name) ?? [] },
+      auto: autoIdentity(repName, v, ctx.dofied), // تعبئة خانات نافذة الحساب
       suggestions, canEdit,
     } });
   } catch (err) { next(err); }

@@ -7,6 +7,7 @@ import { Router } from 'express';
 import prisma from '../../lib/prisma.js';
 import { requireMasterAdmin } from '../../middleware/superAdminMiddleware.js';
 import { externalLinksForReps, loadExternalContext, sourceSummary, invalidateExternalNames } from '../../lib/externalRepNames.js';
+import { autoIdentity } from '../../lib/externalNamePick.js';
 import { normalizeRepName } from '../../lib/repNameMatch.js';
 import { saveRepNameLinks } from './scientific-reps.service.js';
 import { refreshDofiedRepNames } from '../dofied/dofied.sync.js';
@@ -115,11 +116,22 @@ router.delete('/link', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+// GET /auto/:userId — أسماء الحساب في الملفات لتعبئة نموذج التعديل (lib/externalNamePick.js)
+router.get('/auto/:userId', async (req, res, next) => {
+  try {
+    const u = await prisma.user.findUnique({ where: { id: Number(req.params.userId) || 0 }, select: { displayName: true, username: true, linkedRepId: true } });
+    if (!u) return res.status(404).json({ success: false, error: 'المستخدم غير موجود' });
+    const ctx = await loadExternalContext();
+    const v = u.linkedRepId ? (await externalLinksForReps([u.linkedRepId], ctx)).get(u.linkedRepId) : undefined;
+    res.json({ success: true, data: { auto: autoIdentity(u.displayName || u.username, v, ctx.dofied) } });
+  } catch (err) { next(err); }
+});
+
 // POST /refresh-dofied { days } — تحديث سجلّ أسماء دوفايد من تصدير آخر أيام (دخول واحد لدوفايد)
 router.post('/refresh-dofied', async (req, res) => {
   try {
     const r = await refreshDofiedRepNames({ days: req.body?.days });
-    res.json({ success: true, data: r, message: `قُرئ ${r.names} اسم مندوب من دوفايد (${r.from} ← ${r.to})` });
+    res.json({ success: true, data: r, message: [`قُرئ ${r.names} اسم مندوب من دوفايد (${r.from} ← ${r.to})`, ...r.idNotes].join('\n') });
   } catch (e) {
     res.status(e?.status || 400).json({ success: false, error: e?.message || 'فشل التحديث' });
   }

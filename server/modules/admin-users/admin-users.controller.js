@@ -24,7 +24,7 @@ import { repSeatIds, removedProvinceIds, REP_ONLY_ROLES } from '../province-team
 import { resolveUserItemTiers, SECONDARY_MODES, TIER_MAIN, TIER_SECONDARY, DEFAULT_SECONDARY_MODE } from '../../lib/itemTiers.js';
 import { clearMarketersTeamCache } from '../scientific-reps/scientific-reps.service.js';
 import { linkPrimaryCompanyManager } from '../../lib/companyManagerLink.js';
-import { pickExternalIdentity, applyExternalIdentity, dofiedIdConflict } from '../../lib/externalRepIdentity.js';
+import { pickExternalIdentity, pickExternalShown, applyExternalIdentity, dofiedIdConflict } from '../../lib/externalRepIdentity.js';
 
 const userSelect = {
   id: true, username: true, displayName: true, role: true,
@@ -450,7 +450,7 @@ export async function updateUser(req, res) {
     }
 
     if (Object.keys(externalIdentity).length) {
-      await applyExternalIdentity(id, externalIdentity);
+      await applyExternalIdentity(id, externalIdentity, pickExternalShown(req.body));
       user = await prisma.user.findUnique({ where: { id }, select: userSelect });
     }
 
