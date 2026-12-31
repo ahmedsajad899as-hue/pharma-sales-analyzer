@@ -43,7 +43,7 @@ const nameOf = (u) => u.displayName || u.username;
 const isMarketerRow = (u) => u.linkedRep?.repKind === PHARMACY_KIND;
 
 /** المُنشئ: دور مكتبي، مربوط بمكتب، والميزة مفعّلة له من السوبر أدمن (اشتراك). */
-async function loadCreator(req) {
+export async function loadCreator(req) {
   // مدير مسوقي المحافظات: صلاحية المنصب نفسه، لا ميزة اشتراك.
   const isMarketersManager = req.user?.role === 'company_manager' && await managesProvinceMarketersPosition(req.user.id);
   if (!isMarketersManager && !CREATOR_ROLES.has(req.user?.role)) {

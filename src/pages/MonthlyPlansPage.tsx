@@ -6,7 +6,7 @@ import * as XLSX from 'xlsx';
 import voiceStartSrc from '../assets/voice-start.mp3';
 import voiceStopSrc  from '../assets/voice-stop.mp3';
 import { Icon } from '../config/icons';
-import { AlsoHeld, SharedAreasNotice, UncoveredLegend, uncoveredAreaIds, uncoveredStyle, useAreaCoverage } from '../components/AreaCoverage';
+import { AlsoHeld, AreaCoverageBar, uncoveredAreaIds, uncoveredStyle, useAreaCoverage } from '../components/AreaCoverage';
 import SmartMonthlyPlanPage from './smart-monthly-plan/SmartMonthlyPlanPage';
 import ProvinceRepsToggle, { useProvinceRepScope, filterByProvinceScope } from '../components/ProvinceRepsToggle';
 
@@ -4791,7 +4791,7 @@ export default function MonthlyPlansPage() {
               <div style={{ textAlign: 'center', padding: 20, color: '#94a3b8' }}>لا توجد مناطق متاحة</div>
             ) : (
               <>
-              <UncoveredLegend cov={repAreaCov} count={repUncovered.size} />
+              <AreaCoverageBar cov={repAreaCov} areas={repAllAreas} picked={repSelectedAreaIds} initial={repInitialAreaIds} uncovered={repUncovered.size} />
               <div style={{ maxHeight: 320, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {repAllAreas.map(area => (
                   <label key={area.id} style={{
@@ -4816,7 +4816,6 @@ export default function MonthlyPlansPage() {
                   </label>
                 ))}
               </div>
-              <SharedAreasNotice cov={repAreaCov} areas={repAllAreas} picked={repSelectedAreaIds} initial={repInitialAreaIds} />
               </>
             )}
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 20 }}>

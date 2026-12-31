@@ -2,7 +2,7 @@ import { Router } from 'express';
 import { listCompanyMembers, getMemberAreas, setMemberAreas, getRepAreas, setRepAreas, updateMember, setMemberTeamLeader, listMembersUsage } from './company-members.controller.js';
 import { newUserOptions, newUserCompanyItems, createMemberUser, getMemberWork, setMemberWork } from './company-members.create.js';
 import { getMemberScope, setMemberScope, previewBroadcast, runBroadcast } from './company-members.scope.js';
-import { getMemberAreaCoverage } from './area-coverage.js';
+import { getMemberAreaCoverage, newUserAreaCoverage } from './area-coverage.js';
 import { requireAuth } from '../../middleware/authMiddleware.js';
 
 const router = Router();
@@ -30,6 +30,7 @@ router.get('/',                     listCompanyMembers);
 // إضافة مستخدم من إدارة المكتب (company-members.create.js — يتحقق من الدور والميزة بنفسه)
 router.get('/new-user/options',       newUserOptions);
 router.get('/new-user/company-items', newUserCompanyItems);
+router.get('/new-user/area-coverage', newUserAreaCoverage);
 router.post('/new-user',              createMemberUser);
 router.get('/by-rep/:repId/areas',  getRepAreas);
 router.put('/by-rep/:repId/areas',  setRepAreas);

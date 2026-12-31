@@ -12,7 +12,7 @@ import {
 import { previewUsersImport, commitUsersImport } from './admin-users-import.js';
 import { createProvinceSeats, createProvinceMarketers, saveProvinceRepSeats, saveProvinceSeatSplit, provinceSeatOptions } from './province-seats.js';
 import { saQuickLogin, saQuickLoginSetting, saGetQuickPin } from '../auth/quickLogin.js';
-import { saGetAreaCoverage } from '../company-members/area-coverage.js';
+import { saGetAreaCoverage, saNewUserAreaCoverage } from '../company-members/area-coverage.js';
 import { requireSuperAdmin } from '../../middleware/superAdminMiddleware.js';
 import { userSalesStart } from '../../lib/repPeriods.js';
 import { mergeUsers } from '../../lib/mergeUsers.js';
@@ -45,6 +45,7 @@ router.put('/marketers/office-source', setMarketersOfficeSource); // «مبيع 
 router.get('/:id/sales-start', async (req, res, next) => {
   try { res.json({ success: true, data: await userSalesStart(Number(req.params.id)) }); } catch (err) { next(err); }
 }); // بداية احتساب المبيعات — lib/repPeriods.js
+router.get('/new/area-coverage', saNewUserAreaCoverage); // نموذج مستخدم جديد — قبل '/:id/…'
 router.get('/:id/area-coverage', saGetAreaCoverage); // من يغطي كل منطقة من تيمه
 router.get('/:id/quick-pin',   saGetQuickPin); // عرض رمز الدخول السريع
 router.put('/:id/quick-login', saQuickLogin); // فك حجز الدخول السريع / مسح الرمز / تعطيله

@@ -1,7 +1,7 @@
 // تغطية المناطق في شاشات تعديل مناطق المندوب (المدير والسوبر أدمن):
-//   • منطقة مضافة وهي عند مندوب آخر ← تنبيه بالأسماء، والحفظ غير ممنوع.
+//   • منطقة مضافة وهي عند مندوب آخر ← سطر خفيف أعلى القائمة، والحفظ غير ممنوع.
 //   • منطقة بلا أي مندوب ← إطار متقطع خفيف.
-import { useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties } from 'react';
 import type { TreeArea } from '../lib/areaTree';
 
 interface Coverage { known: boolean; isRep: boolean; marketer: boolean; holders: Record<number, string[]> }
@@ -39,55 +39,44 @@ export const uncoveredStyle = (on: boolean): CSSProperties =>
 
 const repWord = (cov: Coverage) => (cov.marketer ? 'مسوّق' : 'مندوب');
 
-export function UncoveredLegend({ cov, count }: { cov: Coverage | null; count: number }) {
-  if (!cov || !count) return null;
-  return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: '#64748b', marginBottom: 8 }}>
-      <span style={{ width: 22, height: 13, flexShrink: 0, ...uncoveredStyle(true), borderRadius: 4 }} />
-      بلا {repWord(cov)}: {count} منطقة
-    </div>
-  );
-}
-
-/** اسم المندوب الآخر تحت المنطقة المؤشَّرة. */
+/** اسم المندوب الآخر وحده، خفيفاً تحت المنطقة المؤشَّرة. سطر واحد كي تبقى الخانات متساوية. */
 export function AlsoHeld({ cov, id, on }: { cov: Coverage | null; id: number; on: boolean }) {
   const names = cov?.isRep && on ? cov.holders[id] : undefined;
   if (!names) return null;
   return (
-    <small title={names.join('، ')} style={{ display: 'block', fontSize: 11, color: '#b45309', fontWeight: 500 }}>
-      أيضاً عند {names[0]}{names.length > 1 ? ` +${names.length - 1}` : ''}
+    <small title={`عند: ${names.join('، ')}`} style={{ display: 'block', fontSize: 10.5, lineHeight: 1.5, color: '#8a94a6', fontWeight: 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+      {names[0]}{names.length > 1 ? ` +${names.length - 1}` : ''}
     </small>
   );
 }
 
-/** initial = المؤشَّر قبل التعديل: التنبيه لما أُضيف الآن فقط. */
-export function SharedAreasNotice({ cov, areas, picked, initial }: {
-  cov: Coverage | null; areas: TreeArea[]; picked: Set<number>; initial: Set<number>;
+/**
+ * سطر واحد فوق القائمة: عدد «بلا مندوب» + تنبيه ما أُضيف الآن وهو عند مندوب آخر.
+ * ارتفاعه محجوز دائماً كي لا تتحرك القائمة تحت الإصبع لحظة ظهور التنبيه.
+ * initial = المؤشَّر قبل التعديل (فارغ لمستخدم جديد).
+ */
+export function AreaCoverageBar({ cov, areas, picked, initial, uncovered }: {
+  cov: Coverage | null; areas: TreeArea[]; picked: Set<number>; initial?: Set<number>; uncovered: number;
 }) {
-  const byRep = useMemo(() => {
-    const out = new Map<string, TreeArea[]>();
-    if (!cov?.isRep) return out;
-    for (const a of areas) {
-      if (!picked.has(a.id) || initial.has(a.id)) continue;
-      for (const n of cov.holders[a.id] ?? []) out.set(n, [...(out.get(n) ?? []), a]);
-    }
-    // الرئيسية تكفي عن ذكر فرعياتها
-    for (const [n, list] of out) {
-      const ids = new Set(list.map(a => a.id));
-      out.set(n, list.filter(a => !(a.parentId && ids.has(a.parentId))));
-    }
-    return out;
-  }, [cov, areas, picked, initial]);
-  if (!cov || !byRep.size) return null;
+  if (!cov) return null;
+  const added = cov.isRep ? areas.filter(a => picked.has(a.id) && !initial?.has(a.id) && cov.holders[a.id]) : [];
+  const names = [...new Set(added.flatMap(a => cov.holders[a.id]))];
+  const who = names.slice(0, 2).join('، ') + (names.length > 2 ? ` +${names.length - 2}` : '');
+  const text = added.length === 1 ? `${added[0].name} موجودة أيضاً عند ${who}` : `${added.length} مناطق موجودة أيضاً عند ${who}`;
   return (
-    <div role="status" style={{ marginTop: 10, maxHeight: 130, overflowY: 'auto', padding: '9px 12px', borderRadius: 10, background: '#fffbeb', border: '1px solid #fcd34d', color: '#92400e', fontSize: 12.5, lineHeight: 1.8 }}>
-      <b>⚠️ مناطق أضفتها وهي معيّنة مسبقاً ل{repWord(cov)} آخر:</b>
-      {[...byRep].map(([name, list]) => (
-        <div key={name}>
-          <b>{name}</b>: {list.slice(0, 6).map(a => a.name).join('، ')}{list.length > 6 ? ` و${list.length - 6} غيرها` : ''}
-        </div>
-      ))}
-      <div style={{ color: '#a16207' }}>يمكنك الحفظ، وتبقى المنطقة عند الاثنين.</div>
+    <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: '4px 12px', minHeight: 26, marginBottom: 6, fontSize: 12, color: '#64748b' }}>
+      {uncovered > 0 && (
+        <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          <span style={{ width: 20, height: 12, flexShrink: 0, ...uncoveredStyle(true), borderRadius: 4 }} />
+          بلا {repWord(cov)}: {uncovered}
+        </span>
+      )}
+      {added.length > 0 && (
+        <span role="status" title={added.map(a => `${a.name}: ${cov.holders[a.id].join('، ')}`).join('\n')}
+          style={{ padding: '2px 10px', borderRadius: 12, background: '#fffaf0', color: '#a16207' }}>
+          {text}
+        </span>
+      )}
     </div>
   );
 }

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { areaTreeInfo, expandAreaIds, orderAreaTree, toggleAreaIds } from '../../lib/areaTree';
+import { AlsoHeld, AreaCoverageBar, uncoveredAreaIds, uncoveredStyle, useAreaCoverage } from '../../components/AreaCoverage';
 import { TabPill, Note, PickerBar, GroupCard, ChipGrid, Chip, Empty, setMany, iconBtn, ACCENT } from './AssignUI';
 
 // تعيين المستخدم الجديد: تبويبات (الشركات، الايتمات، المناطق، المدراء، التابعون) بنفس
@@ -97,7 +98,7 @@ function UserGroups({ list, selected, onChange, forceOpen, roles, emptyText, bul
   );
 }
 
-export default function NewUserAssignments({ form, setForm, role, companies, offices, users, roles, token, isOfficeRole, isMarketer, geo, companyItemsUrl, hideSubs, onlyTabs, loadManagerTemplate }: {
+export default function NewUserAssignments({ form, setForm, role, companies, offices, users, roles, token, isOfficeRole, isMarketer, geo, companyItemsUrl, hideSubs, onlyTabs, loadManagerTemplate, coverageUrl }: {
   form: any; setForm: any;
   role: string;            // الدور الفعلي (بعد تحويل خيارات الفارمسي)
   companies: (Named & { officeId: number })[];
@@ -117,6 +118,8 @@ export default function NewUserAssignments({ form, setForm, role, companies, off
   onlyTabs?: Key[];
   /** يُحمّل شركات وايتمات مدير الشركة؛ وجوده يُظهر شريط «الشركات الرئيسية» أعلى الشركات */
   loadManagerTemplate?: (managerId: number) => Promise<ManagerTemplate | null>;
+  /** من يغطي كل منطقة من تيم المدير/الشركة المختارة (components/AreaCoverage.tsx) */
+  coverageUrl?: string;
 }) {
   const [tab, setTab] = useState<Key>('companies');
   const [q, setQ] = useState<Record<Key, string>>({ companies: '', items: '', areas: '', managers: '', subs: '' });
@@ -238,6 +241,14 @@ export default function NewUserAssignments({ form, setForm, role, companies, off
   const pickedAreaIds = useMemo(() => expandAreaIds(areaIds, areas), [areaIds, areas]);
   const tree = useMemo(() => areaTreeInfo(areas), [areas]);
   const effectiveAreaCount = new Set([...pickedAreaIds, ...provinceAreaIds, ...subAreaIds]).size;
+
+  // التيم يُعرف من المدراء المختارين أو مدير الشركة الرئيسية؛ قبل اختيارهما لا علامات.
+  const primaryId = isMarketer ? null : form.primaryCompanyId ?? null;
+  const cov = useAreaCoverage(coverageUrl && tab === 'areas'
+    ? `${coverageUrl}?managerIds=${managerIds.join(',')}&companyId=${primaryId ?? ''}&marketer=${isMarketer ? 1 : 0}&isRep=${role === 'scientific_rep' ? 1 : 0}`
+    : null, () => H);
+  const allPicked = useMemo(() => new Set([...pickedAreaIds, ...provinceAreaIds, ...subAreaIds]), [pickedAreaIds, provinceAreaIds, subAreaIds]);
+  const uncovered = useMemo(() => uncoveredAreaIds(cov, areas, allPicked), [cov, areas, allPicked]);
 
   const toggleArea = (a: AreaRow, on: boolean) => {
     // إلغاء منطقة من قسم مؤشَّر كاملاً: يتحوّل القسم إلى مناطق مفردة ما عداها.
@@ -454,6 +465,7 @@ export default function NewUserAssignments({ form, setForm, role, companies, off
           {...searchProps('areas', 'بحث عن منطقة...')} />
         {subProvinces.length > 0 && hint('مربع القسم (الكرخ / الرصافة) يعيّن القسم كاملاً، بما يُضاف إليه من مناطق لاحقاً.')}
         <SelectedTray tags={areaTags} />
+        <AreaCoverageBar cov={cov} areas={areas} picked={allPicked} uncovered={uncovered.size} />
         <div className="m-nu-scroll" style={listStyle}>
           {areasLoad === 'loading' ? <Empty>جاري تحميل المناطق...</Empty>
             : areasLoad === 'error' ? <Empty>تعذّر تحميل المناطق. أعد فتح النافذة وحاول مرة أخرى.</Empty>
@@ -472,7 +484,8 @@ export default function NewUserAssignments({ form, setForm, role, companies, off
                     {g.shown.map(a => (
                       <Chip key={a.id} wrap disabled={provinceAreaIds.has(a.id)}
                         label={tree.parentName(a) ? `↳ ${a.name} (${tree.parentName(a)})` : tree.kidIds(a.id).length ? `${a.name} — مع ${tree.kidIds(a.id).length} فرعية` : a.name}
-                        checked={pickedAreaIds.has(a.id) || provinceAreaIds.has(a.id) || subAreaIds.has(a.id)}
+                        checked={allPicked.has(a.id)} style={uncoveredStyle(uncovered.has(a.id))}
+                        sub={cov?.isRep && allPicked.has(a.id) && cov.holders[a.id] ? <AlsoHeld cov={cov} id={a.id} on /> : undefined}
                         onChange={on => {
                           toggleArea(a, on);
                           // بعد اختيار نتيجة بحث: تُمسح الخانة ويعود التركيز إليها للبحث عن المنطقة التالية.

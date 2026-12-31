@@ -300,7 +300,7 @@ export default function OfficeNewUserModal({ token, onClose, onCreated }: {
             companies={opts.companies} offices={opts.office ? [opts.office] : []}
             users={managers} roles={roleLabels} token={token ?? undefined}
             isOfficeRole={false} isMarketer={isMarketer}
-            geo={geo} companyItemsUrl={ITEMS_URL} hideSubs
+            geo={geo} companyItemsUrl={ITEMS_URL} hideSubs coverageUrl="/api/company-members/new-user/area-coverage"
             loadManagerTemplate={opts.self ? undefined : loadManagerTemplate} />
         </div>
       </div>

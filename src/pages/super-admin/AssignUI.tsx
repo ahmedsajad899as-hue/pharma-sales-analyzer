@@ -150,15 +150,15 @@ export function ChipGrid({ children, min = 170, style }: { children: ReactNode; 
   );
 }
 
-export function Chip({ checked, onChange, label, sub, trailing, highlight, disabled, title, wrap }: {
+export function Chip({ checked, onChange, label, sub, trailing, highlight, disabled, title, wrap, style }: {
   checked: boolean; onChange: (on: boolean) => void; label: ReactNode; sub?: ReactNode;
-  trailing?: ReactNode; highlight?: string; disabled?: boolean; title?: string; wrap?: boolean;
+  trailing?: ReactNode; highlight?: string; disabled?: boolean; title?: string; wrap?: boolean; style?: CSSProperties;
 }) {
   const bg = highlight ?? (checked ? ACCENT_SOFT : 'transparent');
   return (
     <div title={title} style={{
       display: 'flex', alignItems: 'center', gap: 6, borderRadius: 8, background: bg,
-      border: `1px solid ${checked ? '#c7d2fe' : 'transparent'}`, transition: 'background .12s',
+      border: `1px solid ${checked ? '#c7d2fe' : 'transparent'}`, transition: 'background .12s', ...style,
     }}>
       <label style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 8, padding: '6px 9px', cursor: disabled ? 'default' : 'pointer', opacity: disabled ? 0.7 : 1 }}>
         <input

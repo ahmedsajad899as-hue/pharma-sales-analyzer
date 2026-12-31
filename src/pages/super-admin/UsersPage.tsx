@@ -2,7 +2,7 @@ import ExternalIdentityFields, { externalIdentityDiff } from '../../components/E
 import { useState, useEffect, useRef } from 'react';
 import { useSuperAdmin } from '../../context/SuperAdminContext';
 import { areaTreeInfo, expandAreaIds, orderAreaTree, toggleAreaIds } from '../../lib/areaTree';
-import { AlsoHeld, SharedAreasNotice, UncoveredLegend, uncoveredAreaIds, uncoveredStyle, useAreaCoverage } from '../../components/AreaCoverage';
+import { AlsoHeld, AreaCoverageBar, uncoveredAreaIds, uncoveredStyle, useAreaCoverage } from '../../components/AreaCoverage';
 import { Spinner, ErrBox, Modal, Field, btnStyle } from './OfficesPage';
 import { getVisiblePageNodes, STANDALONE_FEATURES, FEATURE_PAGE_MAP, effectiveDisabledFeatures, enabledOptInFeatures } from '../../config/featureConfig';
 import type { FeatureNode } from '../../config/featureConfig';
@@ -1799,7 +1799,6 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
                 <div style={{ textAlign: 'center', padding: '24px', color: '#94a3b8', fontSize: 14 }}>⏳ جاري تحميل قائمة المناطق...</div>
               ) : (
               <>
-              <UncoveredLegend cov={areaCov} count={uncoveredAreas.size} />
               {!autoAllAreas && (
               <div style={{ display: 'flex', gap: 8, marginBottom: 10, alignItems: 'center' }}>
                 <span style={{ fontSize: 12.5, color: ACCENT, fontWeight: 800 }}>المحدد: {effectiveAreaCount} من {displayAreas.length}</span>
@@ -1854,6 +1853,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
                   >◀ طيّ الكل</button>
                 </div>
               </div>
+              <AreaCoverageBar cov={areaCov} areas={displayAreas} picked={pickedAreaIds} initial={savedAreaIds} uncovered={uncoveredAreas.size} />
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8, maxHeight: 460, overflowY: 'auto', paddingInlineEnd: 2 }}>
                 {areaGroups.length === 0 && (
                   <div style={{ textAlign: 'center', padding: 20, color: '#94a3b8', fontSize: 13 }}>لا توجد مناطق مطابقة</div>
@@ -2089,7 +2089,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
                                         }}
                                         style={{ width: 15, height: 15, accentColor: implied ? '#16a34a' : ACCENT, flexShrink: 0 }}
                                       />
-                                      <span>{a.name}
+                                      <span style={{ minWidth: 0 }}>{a.name}
                                         {kids.length > 0 && <small title={checked ? 'كل المناطق الفرعية مشمولة، وما يُضاف لاحقاً' : 'أشّرها لتشمل كل مناطقها الفرعية، أو أشّر بعض الفرعيات فقط'} style={{ marginInlineStart: 6, fontSize: 11, color: '#15803d', fontWeight: 600, whiteSpace: 'nowrap' }}>{checked ? `كاملة (${kids.length})` : `${kidsOn}/${kids.length} فرعية`}</small>}
                                         {parentName && <small style={{ display: 'block', fontSize: 11, color: '#64748b', fontWeight: 500 }}>↳ {parentName}</small>}
                                         <AlsoHeld cov={areaCov} id={a.id} on={checked} />
@@ -2144,7 +2144,6 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
                   );
                 })}
               </div>
-              <SharedAreasNotice cov={areaCov} areas={displayAreas} picked={pickedAreaIds} initial={savedAreaIds} />
               </>
               )}
               <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid #e2e8f0', display: 'flex', justifyContent: 'flex-end' }}>
@@ -3029,7 +3028,7 @@ function UserFormFields({ form, setForm, offices, companies, provinces = [], use
         <div style={sec}>التعيين (اختياري — يمكن إكماله لاحقاً)</div>
         <NewUserAssignments form={form} setForm={setForm} role={realRole} companies={companies} offices={offices} users={users} roles={ROLES} token={token}
           isOfficeRole={OFFICE_SCOPED_ROLES.has(realRole)} isMarketer={!!PHARMACY_FORM_ROLES[form.role]}
-          loadManagerTemplate={loadManagerTemplate} />
+          loadManagerTemplate={loadManagerTemplate} coverageUrl="/api/sa/users/new/area-coverage" />
       </div>
       </div>
     );

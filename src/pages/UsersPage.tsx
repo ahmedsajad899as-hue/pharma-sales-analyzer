@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } fro
 import { useBackHandler } from '../hooks/useBackHandler';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { areaTreeInfo, expandAreaIds, orderAreaTree, toggleAreaIds } from '../lib/areaTree';
-import { AlsoHeld, SharedAreasNotice, UncoveredLegend, uncoveredAreaIds, uncoveredStyle, useAreaCoverage } from '../components/AreaCoverage';
+import { AlsoHeld, AreaCoverageBar, uncoveredAreaIds, uncoveredStyle, useAreaCoverage } from '../components/AreaCoverage';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { ProvinceScopeSwitch, useProvinceRepScope } from '../components/ProvinceRepsToggle';
@@ -1236,7 +1236,6 @@ export default function UsersPage() {
                     المحدد: {selectedAreaIds.size} من {allAreas.length}
                   </div>
                 )}
-                {!areasLoading && <UncoveredLegend cov={areaCov} count={uncoveredAreas.size} />}
                 {!areasLoading && provinceAreaIds.size > 0 && (
                   <div style={{ fontSize: 11.5, color: '#0f766e', background: '#f0fdfa', border: '1px solid #99f6e4', borderRadius: 8, padding: '6px 10px', marginBottom: 8 }}>
                     🗺️ {provinceAreaIds.size} منطقة آتية من تعيين محافظة كاملة. إبقاؤها كلها يُبقي التعيين كما هو (تصله المناطق الجديدة تلقائياً)؛
@@ -1252,6 +1251,7 @@ export default function UsersPage() {
                     style={{ width: '100%', padding: '7px 10px', marginBottom: 8, border: '1px solid #e2e8f0', borderRadius: 8, fontSize: 13, boxSizing: 'border-box' }}
                   />
                 )}
+                {!areasLoading && <AreaCoverageBar cov={areaCov} areas={allAreas} picked={selectedAreaIds} initial={initialAreaIds} uncovered={uncoveredAreas.size} />}
                 {areasLoading ? (
                   <div style={{ textAlign: 'center', padding: 20, color: '#94a3b8' }}>⏳ جاري التحميل...</div>
                 ) : scopeIsEmpty ? (
@@ -1312,7 +1312,7 @@ export default function UsersPage() {
                                         style={{ width: 14, height: 14, accentColor: '#6366f1' }}
                                       />
                                       {provinceAreaIds.has(area.id) && <span title="عبر تعيين محافظة" style={{ fontSize: 11 }}>🗺️</span>}
-                                      <span>{area.name}
+                                      <span style={{ minWidth: 0 }}>{area.name}
                                         {kids.length > 0 && <small style={{ marginInlineStart: 5, color: '#15803d', whiteSpace: 'nowrap' }}>{on ? `كاملة (${kids.length})` : `${kids.filter(id => selectedAreaIds.has(id)).length}/${kids.length} فرعية`}</small>}
                                         {parentName && <small style={{ display: 'block', color: '#64748b' }}>↳ {parentName}</small>}
                                         <AlsoHeld cov={areaCov} id={area.id} on={on} />
@@ -1357,7 +1357,6 @@ export default function UsersPage() {
                     })}
                   </div>
                 )}
-                {!areasLoading && <SharedAreasNotice cov={areaCov} areas={allAreas} picked={selectedAreaIds} initial={initialAreaIds} />}
               </div>
               <div className="modal-footer">
                 <button className="btn btn--secondary" onClick={() => setAreasModalMember(null)}>إلغاء</button>

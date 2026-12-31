@@ -25,7 +25,7 @@ export async function detachScientificFromMarketerManagers() {
 }
 
 /** مدراء الشركة (company_manager نشطون) لشركة: من شركتهم الرئيسية هي، وإلا من لهم أي تعيين عليها. */
-async function companyManagersOf(companyId) {
+export async function companyManagersOf(companyId) {
   const rows = await prisma.userCompanyAssignment.findMany({
     // مدير المسوقين company_manager وكل الشركات «رئيسية» له: بلا هذا الاستثناء صار مديراً
     // لكل مندوب علمي تُحفظ شركته (12-16: رفاه مزاحم ظهر موظفاً عند مدير مسوقي المحافظات).
