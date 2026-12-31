@@ -152,10 +152,12 @@ export function RenameModeDialog({ oldName, newName, onCancel, onConfirm }: {
  * بداية احتساب المبيعات في نموذج تعديل الحساب. value: '' تلقائي | 'all' | 'YYYY-MM-DD'.
  * onLoaded يمرّر القيمة الأصلية كي يرسل الأب salesFrom فقط إن تغيّرت.
  */
-export function SalesStartField({ userId, value, onChange, onLoaded, url, token: tokenProp }: {
+export function SalesStartField({ userId, value, onChange, onLoaded, url, token: tokenProp, briefLabel }: {
   userId: number; value: string | null; onChange: (v: string) => void; onLoaded: (v: string | null) => void;
   /** السوبر أدمن: رمزه ومساره الخاصان (/api/sa/users/:id/sales-start). */
   url?: string; token?: string | null;
+  /** نافذة الحساب المختصرة: العنوان بجانب الأزرار، وتحته ما يخص هذا الحساب فقط. يختفي العنوان إن لم يكن حساب مندوب. */
+  briefLabel?: string;
 }) {
   const auth = useAuth();
   const token = tokenProp ?? auth.token;
@@ -186,7 +188,8 @@ export function SalesStartField({ userId, value, onChange, onLoaded, url, token:
   );
   return (
     <div>
-      <div style={{ display: 'flex', gap: 6 }}>
+      <div className={briefLabel ? 'ua-line' : undefined} style={briefLabel ? undefined : { display: 'flex', gap: 6 }}>
+        {briefLabel && <span className="ua-label">{briefLabel}</span>}
         {btn('auto', 'تلقائي', '')}
         {btn('date', 'من تاريخ', kind === 'date' ? value : (info.auto || todayYmd()))}
         {btn('all', 'كل المبيعات', 'all')}
@@ -196,7 +199,10 @@ export function SalesStartField({ userId, value, onChange, onLoaded, url, token:
           style={{ marginTop: 6, padding: '6px 8px', border: '1px solid #cbd5e1', borderRadius: 8, fontSize: 13 }} />
       )}
       <small style={{ display: 'block', color: '#64748b', fontSize: 11.5, marginTop: 4, lineHeight: 1.6 }}>
-        {kind === 'auto' && (<>
+        {kind === 'auto' && briefLabel && (info.auto
+          ? (info.autoSource === 'handover' ? `من يوم مباشرته ${fmtDay(info.auto)}، وشهر الاستلام يظهر كاملاً.` : `من تاريخ إنشاء الحساب ${fmtDay(info.auto)}.`)
+          : 'حساب قديم: كل مبيعاته تُحسب.')}
+        {kind === 'auto' && !briefLabel && (<>
           <b>تلقائي</b> = يُحسب المبيع من تاريخ إنشاء الحساب، وإن استلم الحساب مندوب جديد يُعرض شهر الاستلام كاملاً مع بيان المبيع من تاريخ المباشرة.
           <br />
           {info.auto

@@ -20,7 +20,7 @@ export function externalIdentityDiff(form: ExternalIdentity, orig: ExternalIdent
   return out;
 }
 
-export default function ExternalIdentityFields({ value, onChange, inputStyle, labelStyle, compact = false, token }: {
+export default function ExternalIdentityFields({ value, onChange, inputStyle, labelStyle, compact = false, brief = false, token }: {
   /** توكن حساب التطبيق — يفعّل اقتراح الأسماء من الملفات المرفوعة (بدونه خانة نصية عادية) */
   token?: string | null;
   value: ExternalIdentity;
@@ -28,29 +28,32 @@ export default function ExternalIdentityFields({ value, onChange, inputStyle, la
   inputStyle?: React.CSSProperties;
   labelStyle?: React.CSSProperties;
   compact?: boolean;
+  /** نافذة الحساب: الخانات الثلاث في سطر واحد (.ext-brief في UsersPage.css) والشرح عند المرور فقط */
+  brief?: boolean;
 }) {
   const inp: React.CSSProperties = inputStyle ?? { width: '100%', padding: '8px 11px', border: '1px solid #d8dee8', borderRadius: 8, fontSize: 13.5, boxSizing: 'border-box', fontFamily: 'inherit' };
   const lbl: React.CSSProperties = labelStyle ?? { display: 'block', fontSize: 12, fontWeight: 600, color: '#475569', marginBottom: 4 };
   const hint: React.CSSProperties = { fontSize: 11, color: '#94a3b8', marginTop: 3, lineHeight: 1.6 };
+  const idHint = 'عمود rep-id في ملف دوفايد — يربط زياراته مباشرة ولو اختلف الاسم';
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: compact ? '1fr' : 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
+    <div className={brief ? 'ext-brief' : undefined} style={brief ? undefined : { display: 'grid', gridTemplateColumns: compact ? '1fr' : 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10 }}>
       <div>
-        <label style={lbl}>رقم المستخدم في دوفايد</label>
+        <label style={lbl} title={idHint}>{brief ? 'رقمه في دوفايد' : 'رقم المستخدم في دوفايد'}</label>
         <input style={{ ...inp, fontFamily: 'monospace', direction: 'ltr', textAlign: 'right' }} inputMode="numeric" placeholder="مثل 17678"
           value={value.dofiedRepId ?? ''} onChange={e => onChange({ dofiedRepId: e.target.value.replace(/[^\d٠-٩]/g, '') })}
           autoComplete="off" name="ext-dofied-id" />
-        <div style={hint}>عمود rep-id في ملف دوفايد — يربط زياراته مباشرة ولو اختلف الاسم</div>
+        {!brief && <div style={hint}>{idHint}</div>}
       </div>
       <div>
         <label style={lbl}>اسمه في دوفايد</label>
-        <ExternalNameInput source="dofied" token={token} style={inp} placeholder="كما يُكتب في دوفايد" value={value.dofiedName ?? ''}
+        <ExternalNameInput source="dofied" token={token} style={inp} placeholder={brief ? '' : 'كما يُكتب في دوفايد'} value={value.dofiedName ?? ''}
           onChange={v => onChange({ dofiedName: v })} name="ext-dofied-name" />
       </div>
       <div>
         <label style={lbl}>اسمه في ميركاتو</label>
-        <ExternalNameInput source="mercato" token={token} style={inp} placeholder="كما يُكتب في ميركاتو" value={value.mercatoName ?? ''}
+        <ExternalNameInput source="mercato" token={token} style={inp} placeholder={brief ? '' : 'كما يُكتب في ميركاتو'} value={value.mercatoName ?? ''}
           onChange={v => onChange({ mercatoName: v })} name="ext-mercato-name" />
-        {token && <div style={hint}>اكتب الاسم فتظهر الأسماء الموجودة في الملفات؛ اسم غير موجود بعد يُربط تلقائياً عند رفع ملف يحتويه</div>}
+        {token && !brief && <div style={hint}>اكتب الاسم فتظهر الأسماء الموجودة في الملفات؛ اسم غير موجود بعد يُربط تلقائياً عند رفع ملف يحتويه</div>}
       </div>
     </div>
   );
