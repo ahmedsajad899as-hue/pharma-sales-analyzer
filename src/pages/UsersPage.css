@@ -11,6 +11,18 @@
 .m-user-name .um-place { margin-inline-start: 6px; }
 .um-row .tu-line { flex: none; font-size: 10.5px; }
 .um-row .tu-line > span:first-child { min-width: 118px; }
+/* مربوط بدوفايد/ميركاتو؟ */
+.xl-pills { display: inline-flex; flex-wrap: wrap; gap: 5px; }
+.xl-pills > * { display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px; border: 1px solid #e2e8f0; border-radius: 999px; background: #fff; color: #475569; font: inherit; font-size: 10.5px; font-weight: 600; line-height: 1.7; white-space: nowrap; }
+.xl-pills > *::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: #10b981; }
+.xl-pills > .is-off { border-style: dashed; border-color: #fca5a5; color: #b91c1c; }
+.xl-pills > .is-off::before { background: #ef4444; }
+.xl-pills > button:not(:disabled) { cursor: pointer; }
+.xl-pills > button:not(:disabled):hover { border-color: #4f46e5; }
+.xl-filter { margin-bottom: 10px; }
+.xl-filter > * { padding: 3px 11px; font-size: 11.5px; }
+.xl-filter > [aria-pressed=true] { border: 1px solid #4f46e5; background: #eef2ff; }
+.m-user-txt .xl-pills { margin-top: 2px; }
 .um-acts { margin-inline-start: auto; }
 .um-acts, .um-btns { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
 .um-btns button { padding: 2px 8px; border: 1px solid #e2e8f0; border-radius: 6px; background: #fff; color: #475569; font: inherit; font-size: 10.5px; font-weight: 600; line-height: 1.6; white-space: nowrap; cursor: pointer; }

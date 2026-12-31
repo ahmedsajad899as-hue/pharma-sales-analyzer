@@ -83,6 +83,43 @@ export function ExternalLinkMark({ source, info, known, quiet = false }: {
   );
 }
 
+type RepLinks = ReturnType<typeof useExternalRepLinks>;
+const SOURCES: ExtSource[] = ['dofied', 'mercato'];
+
+/** صف المندوب عند مدير الشركة: زرّا دوفايد وميركاتو — نقطة خضراء مربوط، حمراء غير مربوط. الضغط يفتح الحساب. */
+export function ExternalLinkPills({ links, id, onOpen }: { links: RepLinks; id: number; onOpen?: () => void }) {
+  const info = links.byId[id];
+  if (info === undefined) return null;
+  const Tag = onOpen ? 'button' : 'span'; // على الهاتف داخل زر الصف نفسه
+  return (
+    <span className="xl-pills">
+      {SOURCES.filter(links.known).map(s => {
+        const { name } = LABEL[s], on = !!info?.[s].linked, names = info?.[s].names ?? [];
+        const title = on ? `مربوط بـ${name}${names.length ? `: ${names.join('، ')}` : ''}` : `غير مربوط بـ${name}`;
+        return <Tag key={s} {...(onOpen ? { type: 'button' as const, onClick: onOpen } : {})} className={on ? 'is-on' : 'is-off'} title={title} aria-label={title}>{name}</Tag>;
+      })}
+    </span>
+  );
+}
+
+/** أعلى القائمة: كم غير مربوط بكل مصدر، والضغط يعرضهم وحدهم. */
+export function ExternalLinkFilter({ links, ids, value, onChange }: { links: RepLinks; ids: number[]; value: ExtSource | null; onChange: (v: ExtSource | null) => void }) {
+  const loaded = ids.filter(id => links.byId[id] !== undefined);
+  if (!loaded.length) return null;
+  return (
+    <div className="xl-pills xl-filter" role="group" aria-label="الربط بدوفايد وميركاتو">
+      {SOURCES.filter(links.known).map(s => {
+        const off = loaded.filter(id => !links.byId[id]?.[s].linked).length;
+        return (
+          <button key={s} type="button" className={off ? 'is-off' : 'is-on'} aria-pressed={value === s} disabled={!off && value !== s} onClick={() => onChange(value === s ? null : s)}>
+            {LABEL[s].name}: {off ? `${off} غير مربوط` : 'الكل مربوط'}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 /** سطر شرح صغير تحت الشرائح. */
 export function ExternalLinkLegend({ source }: { source: ExtSource }) {
   const { name } = LABEL[source];

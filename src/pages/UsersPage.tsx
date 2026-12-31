@@ -8,6 +8,7 @@ import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { ProvinceScopeSwitch, useProvinceRepScope } from '../components/ProvinceRepsToggle';
 import { RenameModeDialog, SalesStartField, type RenameChoice } from '../components/RepPeriods';
+import { ExternalLinkFilter, ExternalLinkPills, useExternalRepLinks, type ExtSource } from '../components/ExternalLinkMark';
 import { GeoDetail, UsageFilterBar, UsageLine, matchUsage, useTeamUsage, type UsageFilter } from '../components/TeamUsage';
 import './UsersPage.css';
 import ExternalIdentityFields, { externalIdentityDiff, fillFromAuto, type AutoIdentity, type ExternalIdentity } from '../components/ExternalIdentityFields';
@@ -334,8 +335,13 @@ export default function UsersPage() {
   // التيم ليدر: مندوبوه فقط بتفاصيلهم، بلا تعديل
   const isTeamLeadView = currentUser?.role === 'team_leader';
   // حالة الدخول والموقع لكل عضو
-  const showUsage = isTeamLeadView || currentUser?.role === 'company_manager';
+  // (أُخفيت عن مدير الشركة 2026-12-31 بطلب المستخدم، ومكانها زرّا دوفايد/ميركاتو)
+  const showUsage = isTeamLeadView;
+  const showLinks = currentUser?.role === 'company_manager';
+  const denseRows = showUsage || showLinks;
+  const isLinkable = (m: CompanyMember) => m.isActive && (m.role === 'scientific_rep' || m.role === 'team_leader');
   const { usage: teamUsage, failed: teamUsageFailed } = useTeamUsage(token, showUsage);
+  const [unlinkedOnly, setUnlinkedOnly] = useState<ExtSource | null>(null);
   const [usageFilter, setUsageFilter] = useState<UsageFilter | null>(null);
   const isCompanyManager = currentUser?.role === 'company_manager' || isOfficeView || isTeamLeadView;
   // رقم/اسما دوفايد وميركاتو: موظفو المكتب، ومدير الشركة لمندوبيه (الخادم يفرض النطاق — canLinkRepIdentity)
@@ -362,6 +368,8 @@ export default function UsersPage() {
 
   // Company manager: company members view
   const [companyMembers, setCompanyMembers]       = useState<CompanyMember[]>([]);
+  const linkableIds = useMemo(() => (showLinks ? companyMembers.filter(isLinkable).map(m => m.id) : []), [companyMembers, showLinks]); // eslint-disable-line react-hooks/exhaustive-deps
+  const extLinks = useExternalRepLinks('userIds', linkableIds, showLinks);
   const [membersLoading, setMembersLoading]       = useState(true);
   const [membersError, setMembersError]           = useState('');
   const [canEditMembers, setCanEditMembers]       = useState(true);
@@ -681,6 +689,7 @@ export default function UsersPage() {
           : m
       ));
       if (j.data?.username && j.data.username !== accountMember.username) alert(`تم الحفظ. اسم الدخول صار «${j.data.username}» وكلمة المرور لم تتغيّر.`);
+      if (showLinks) extLinks.reload();
       setAccountMember(null);
     } catch (err: any) { alert(err.message || 'فشل حفظ الحساب'); }
     finally { setAccSaving(false); }
@@ -827,6 +836,7 @@ export default function UsersPage() {
               {!(isMobile && isOfficeView) && <span style={{ fontSize: 12, color: '#64748b' }}>{visibleMembers.filter(m => m.isActive).length} موظف</span>}
             </div>
             {showUsage && teamUsage && <UsageFilterBar usage={teamUsage} ids={companyMembers.filter(m => m.isActive).map(m => m.id)} value={usageFilter} onChange={setUsageFilter} />}
+            {showLinks && <ExternalLinkFilter links={extLinks} ids={linkableIds} value={unlinkedOnly} onChange={setUnlinkedOnly} />}
             {teamUsageFailed && <p className="tu-note">تعذّر جلب حالة الدخول والموقع، تُعاد المحاولة تلقائياً.</p>}
             {(() => {
               const q = memberSearch.trim();
@@ -853,7 +863,7 @@ export default function UsersPage() {
                             || ROLE_LABELS[member.role] || member.role;
                 // «مندوب علمي» هو الأصل عند التيم ليدر ومدير الشركة: لا نكرره في كل سطر
                 const place = member.isActive ? null : <span className="um-place">{workPlace(member)}</span>;
-                const plainRep = showUsage && member.role === 'scientific_rep' && !isMarketerMember(member) && !isLead;
+                const plainRep = denseRows && member.role === 'scientific_rep' && !isMarketerMember(member) && !isLead;
                 const noLeader = canAssignTL(member) && !member.teamLeader && !teamLeaders.some(t => member.managerIds?.includes(t.id));
                 // ملخّص: عدد المناطق + توزيعها على المحافظات
                 const summary = (
@@ -949,7 +959,7 @@ export default function UsersPage() {
 
                 const phoneInfo = <span><small>الهاتف</small>{member.phone ? <a href={`tel:${member.phone}`} dir="ltr">{member.phone}</a> : <i>غير مسجّل</i>}</span>;
                 // مدير الشركة: الهاتف وحالة الموقع (التيم ليدر يراهما ضمن details)
-                const contactInfo = showUsage && <div className="tl-info">{phoneInfo}{canAssignTL(member) && member.teamLeader && <span><small>التيم ليدر</small><b>{member.teamLeader.name}</b></span>}<GeoDetail u={teamUsage?.get(member.id)} /></div>;
+                const contactInfo = denseRows && <div className="tl-info">{phoneInfo}{canAssignTL(member) && member.teamLeader && <span><small>التيم ليدر</small><b>{member.teamLeader.name}</b></span>}<GeoDetail u={teamUsage?.get(member.id)} /></div>;
                 const details = isTeamLeadView && (
                   <div className="tl-info">
                     {phoneInfo}
@@ -963,7 +973,7 @@ export default function UsersPage() {
                 // الهاتف: سطر واحد لكل موظف، والضغط عليه يفتح المناطق وأزرار التعديل
                 if (isMobile) return (
                   <div key={member.id} style={{ borderTop: idx ? '1px solid #f1f5f9' : 'none', background: expanded ? '#f8fafc' : isLead ? '#f5f6ff' : undefined }}>
-                    <button type="button" className={`m-user-row${showUsage ? ' is-dense' : ''}`} aria-expanded={expanded} onClick={toggle} style={{ paddingInlineStart: 10 + depth * 14 }}>
+                    <button type="button" className={`m-user-row${denseRows ? ' is-dense' : ''}`} aria-expanded={expanded} onClick={toggle} style={{ paddingInlineStart: 10 + depth * 14 }}>
                       <span className="m-user-ava" style={{ background: isLead ? '#4f46e5' : '#eef2ff', color: isLead ? '#fff' : '#4f46e5' }}>{name[0]?.toUpperCase()}</span>
                       <span className="m-user-txt">
                         <span className="m-user-name" style={{ fontWeight: isLead ? 800 : 600, color: member.isActive ? '#1e293b' : '#64748b' }}>{name}{place}</span>
@@ -973,6 +983,7 @@ export default function UsersPage() {
                           {noLeader && <b style={{ color: '#b91c1c' }}> · بلا تيم ليدر</b>}
                         </span>}
                         {showUsage && <UsageLine u={teamUsage?.get(member.id)} />}
+                        {showLinks && isLinkable(member) && <ExternalLinkPills links={extLinks} id={member.id} />}
                       </span>
                       <span className="m-user-n">{member.areas.length ? `${member.areas.length} منطقة` : 'بلا مناطق'}</span>
                       <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="#94a3b8" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" style={{ flexShrink: 0, transform: expanded ? 'rotate(180deg)' : undefined }}><path d="M2 3.5 5 6.5 8 3.5" /></svg>
@@ -1010,6 +1021,7 @@ export default function UsersPage() {
                         )}
                       </div>
                       {showUsage && <UsageLine u={teamUsage?.get(member.id)} />}
+                      {showLinks && isLinkable(member) && <ExternalLinkPills links={extLinks} id={member.id} onOpen={() => openAccountModal(member)} />}
                       {actions}
                     </div>
                     {expanded && (
@@ -1096,7 +1108,8 @@ export default function UsersPage() {
                 });
               }
 
-              const byUsage = filtered.filter(m => matchUsage(teamUsage?.get(m.id), usageFilter));
+              const byUsage = filtered.filter(m => matchUsage(teamUsage?.get(m.id), usageFilter)
+                && (!unlinkedOnly || (isLinkable(m) && extLinks.byId[m.id] !== undefined && !extLinks.byId[m.id]?.[unlinkedOnly].linked)));
               // ── عرض التيم ليدر: قائمة واحدة بمندوبيه ──
               if (isTeamLeadView) {
                 if (!byUsage.length) return <div style={{ textAlign: 'center', padding: '30px 20px', color: '#64748b', fontSize: 13 }}>{usageFilter && filtered.length ? 'لا أحد بهذه الحالة' : 'لا توجد نتائج مطابقة للبحث'}</div>;
@@ -1110,7 +1123,7 @@ export default function UsersPage() {
               }
 
               // ── عرض مدير الشركة: حسب منطقة العمل (المندوب بلا تيم ليدر في مكانه مع قائمة «تعيين تيم ليدر») ──
-              if (usageFilter && !byUsage.length) return <div style={{ textAlign: 'center', padding: '30px 20px', color: '#64748b', fontSize: 13 }}>لا أحد بهذه الحالة</div>;
+              if ((usageFilter || unlinkedOnly) && !byUsage.length) return <div style={{ textAlign: 'center', padding: '30px 20px', color: '#64748b', fontSize: 13 }}>لا أحد بهذه الحالة</div>;
               return memberSections(byUsage).map(section => (
                 <div key={section.key} style={{ marginBottom: 12 }}>
                   {sectionHeader(section.province === NO_AREAS_SECTION ? '⚪' : '🗺️', regionLabel(section), section.members.length)}
