@@ -20,6 +20,7 @@
 
 import prisma from './prisma.js';
 import { normalizeRepName, repCoreKey, repTightKey } from './repNameMatch.js';
+import { evidenceOfHolder } from './externalNamePick.js';
 
 export const DOFIED = 'dofied';
 export const MERCATO = 'mercato';
@@ -161,13 +162,15 @@ export async function externalLinksForReps(repIds, ctxArg = null) {
   const out = new Map();
   if (ids.length === 0) return out;
   const ctx = ctxArg || await loadExternalContext();
-  const [reps, links, idUsers] = await Promise.all([
+  const [reps, links, idUsers, handovers] = await Promise.all([
     prisma.scientificRepresentative.findMany({ where: { id: { in: ids } }, select: { id: true, name: true } }),
     prisma.sciRepNameLink.findMany({ where: { scientificRepId: { in: ids } }, select: { id: true, fromKey: true, fromName: true, scientificRepId: true } }),
     // رقم المستخدم في دوفايد على الحساب (lib/externalRepIdentity.js) = ربط بدوفايد ولو لم يرد اسمه بعد
     prisma.user.findMany({ where: { linkedRepId: { in: ids }, dofiedRepId: { not: null } }, select: { linkedRepId: true, dofiedRepId: true } }),
+    prisma.sciRepNameHistory.groupBy({ by: ['scientificRepId'], where: { scientificRepId: { in: ids }, isAlias: false }, _max: { endsAt: true } }),
   ]);
   const dofiedIdByRep = new Map(idUsers.map(u => [u.linkedRepId, u.dofiedRepId]));
+  const handoverOf = new Map(handovers.map(h => [h.scientificRepId, h._max.endsAt]));
   const linksByRep = new Map();
   for (const l of links) pushTo(linksByRep, l.scientificRepId, l);
 
@@ -193,7 +196,7 @@ export async function externalLinksForReps(repIds, ctxArg = null) {
       if (!used && l.fromKey !== full) other.push({ key: l.fromKey, name: l.fromName, linkId: l.id });
     }
 
-    const ev = ctx.evidence.get(rep.id) || null;
+    const ev = evidenceOfHolder(ctx.evidence.get(rep.id), handoverOf.get(rep.id));
     out.set(rep.id, {
       dofied: { ref: { id: dofiedIdByRep.get(rep.id) ?? null, name: [...dNames.values()][0]?.name ?? null }, linked: dNames.size > 0 || !!ev || dofiedIdByRep.has(rep.id), dofiedRepId: dofiedIdByRep.get(rep.id) ?? null, names: [...dNames.values()], visits: ev?.visits ?? 0, lastVisit: ev?.lastVisit ?? null },
       mercato: { linked: mNames.size > 0, names: [...mNames.values()] },

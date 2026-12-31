@@ -24,6 +24,17 @@ export function pickSourceName(repName, names) {
   return { name: sure[0]?.name ?? null, also: sure.slice(1).map(n => n.name), differs: scored.filter(n => n.score < MIN_SCORE).map(n => n.name) };
 }
 
+/**
+ * زيارات الملفات دليل ربط لصاحب الحساب الحالي فقط: حساب استلمه مندوب جديد وكل زياراته قبل يوم
+ * الاستلام تعود لمن سبقه (عمر قيس، 2026-12-31).
+ * @param {{lastVisit:Date|null}|null|undefined} ev
+ * @param {Date|null|undefined} handover آخر يوم استلام (SciRepNameHistory.endsAt)
+ */
+export function evidenceOfHolder(ev, handover) {
+  if (!ev) return null;
+  return handover && (!ev.lastVisit || new Date(ev.lastVisit) < new Date(handover)) ? null : ev;
+}
+
 /** من ناتج externalLinksForReps لمندوب واحد + سجلّ أسماء دوفايد (key → {lastSeenAt}). */
 export function autoIdentity(repName, links, dofiedByKey) {
   const d = pickSourceName(repName, (links?.dofied.names ?? []).map(n => ({ ...n, weight: +new Date(dofiedByKey?.get(n.key)?.lastSeenAt ?? 0) })));
