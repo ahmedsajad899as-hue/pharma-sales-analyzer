@@ -39,13 +39,13 @@ export const uncoveredStyle = (on: boolean): CSSProperties =>
 
 const repWord = (cov: Coverage) => (cov.marketer ? 'مسوّق' : 'مندوب');
 
-/** اسم المندوب الآخر وحده، خفيفاً تحت المنطقة المؤشَّرة. سطر واحد كي تبقى الخانات متساوية. */
+/** أسماء المناديب الآخرين وحدها، خفيفة تحت المنطقة المؤشَّرة: كل اسم في سطر. */
 export function AlsoHeld({ cov, id, on }: { cov: Coverage | null; id: number; on: boolean }) {
   const names = cov?.isRep && on ? cov.holders[id] : undefined;
   if (!names) return null;
   return (
-    <small title={`عند: ${names.join('، ')}`} style={{ display: 'block', fontSize: 10.5, lineHeight: 1.5, color: '#8a94a6', fontWeight: 400, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-      {names[0]}{names.length > 1 ? ` +${names.length - 1}` : ''}
+    <small title={`عند: ${names.join('، ')}`} style={{ display: 'block', fontSize: 10.5, lineHeight: 1.5, color: '#8a94a6', fontWeight: 400 }}>
+      {names.map(n => <span key={n} style={{ display: 'block', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{n}</span>)}
     </small>
   );
 }
