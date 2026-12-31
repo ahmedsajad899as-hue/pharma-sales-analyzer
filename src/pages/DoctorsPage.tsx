@@ -1,3 +1,4 @@
+import { Star } from 'lucide-react';
 import { useState, useEffect, useCallback, useRef, useMemo, Fragment } from 'react';
 import { useBackHandler, usePopupBack } from '../hooks/useBackHandler';
 import { useAuth, isMarketerUser } from '../context/AuthContext';
@@ -221,6 +222,28 @@ function OtherProvinceNote({ rows }: { rows: OtherProvinceVisit[] }) {
   );
 }
 
+/** أشهر التيم ليدر: شريط واحد بعرض الشاشة — «الكل» ثم آخر أربعة أشهر، بلا أيام. */
+type MonthPick = { month: number; year: number };
+function MonthBar({ options, value, onChange }: { options: (MonthPick & { label: string })[]; value: MonthPick | null; onChange: (v: MonthPick | null) => void }) {
+  // شهر أقدم مختار تلقائياً (آخر شهر فيه بيانات) يبقى ظاهراً في الشريط
+  const listed = !value || options.some(o => o.month === value.month && o.year === value.year);
+  const all = [{ key: 'all', label: 'الكل', pick: null as MonthPick | null },
+    ...options.map(o => ({ key: `${o.month}-${o.year}`, label: o.label, pick: { month: o.month, year: o.year } })),
+    ...(listed || !value ? [] : [{ key: `${value.month}-${value.year}`, label: `${value.month}/${String(value.year).slice(2)}`, pick: value }])];
+  return (
+    <div role="group" aria-label="الشهر" style={{ display: 'flex', gap: 2, padding: 2, marginBottom: 12, borderRadius: 10, border: '1px solid var(--c-border)', background: '#fff', maxWidth: 520 }}>
+      {all.map(o => {
+        const active = o.pick ? o.pick.month === value?.month && o.pick.year === value?.year : !value;
+        return (
+          <button key={o.key} type="button" aria-pressed={active} onClick={() => onChange(o.pick)}
+            style={{ flex: o.pick ? '1 1 0' : '0 0 auto', padding: '5px 6px', border: 'none', borderRadius: 8, whiteSpace: 'nowrap', cursor: 'pointer', fontFamily: 'inherit',
+              fontSize: 11, fontWeight: active ? 700 : 500, background: active ? 'var(--c-accent-light)' : 'transparent', color: active ? 'var(--c-accent)' : 'var(--c-text-secondary)' }}>{o.label}</button>
+        );
+      })}
+    </div>
+  );
+}
+
 export default function DoctorsPage() {
   const { token, user, hasFeature } = useAuth();
   const isCommercialRep = user?.role === 'commercial_rep';
@@ -234,11 +257,13 @@ export default function DoctorsPage() {
   const isMarketer = isMarketerUser(user);
   const canSeeWishlist = !isMarketer && ['team_leader', 'company_manager', 'product_manager'].includes(user?.role ?? '');
   const showDoctorFields    = hasFeature('doctor_fields');
-  const showVisitAnalysis   = hasFeature('visit_analysis_tab') || (isMarketer && (hasFeature('doctors_list_tab') || hasFeature('archive_tab')));
-  const showDoctorsList     = !isMarketer && hasFeature('doctors_list_tab');
+  // التيم ليدر: الزيارات وحدها وبشكل مبسّط — بلا الأطباء والأرشيف وأيام الشهر وفلاتر القائمة وطلبات المندوبين (طلب 2026-12-31).
+  const isTL                = user?.role === 'team_leader';
+  const showVisitAnalysis   = hasFeature('visit_analysis_tab') || ((isMarketer || isTL) && (hasFeature('doctors_list_tab') || hasFeature('archive_tab')));
+  const showDoctorsList     = !isMarketer && !isTL && hasFeature('doctors_list_tab');
   const showMyVisits        = hasFeature('my_visits_tab');
   const showPharmacies      = hasFeature('pharmacies_tab');
-  const showArchiveTab      = !isMarketer && hasFeature('archive_tab');
+  const showArchiveTab      = !isMarketer && !isTL && hasFeature('archive_tab');
   const showVisitsImport    = !isMarketer && hasFeature('visits_import');
   const [showVisitsImportModal, setShowVisitsImportModal] = useState(false);
   const [visitsImportMsg, setVisitsImportMsg] = useState('');
@@ -1329,7 +1354,7 @@ export default function DoctorsPage() {
 
   // Auto-load + auto-refresh team wishlists for managers (no clicks needed)
   useEffect(() => {
-    if (activeTab !== 'visits' || !canSeeWishlist) return;
+    if (activeTab !== 'visits' || !canSeeWishlist || isTL) return;
     // Initial load
     loadTeamWishlists();
     // Refresh every 30 seconds while user is on visits tab
@@ -2103,7 +2128,7 @@ export default function DoctorsPage() {
   return (
     <div className="page-container" dir="rtl">
       {/* Header — التبويبات وأزرار التبويب الحالي في صف واحد مضغوط (كانا صفّين يأكلان أعلى الصفحة) */}
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12, borderBottom: '2px solid var(--c-border)', flexWrap: 'wrap' }}>
+      {!isTL && <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12, borderBottom: '2px solid var(--c-border)', flexWrap: 'wrap' }}>
       {/* Tab bar */}
       <div style={{ display: 'flex', gap: 0, flex: '1 1 200px', minWidth: 0 }}>
         {([
@@ -2172,7 +2197,7 @@ export default function DoctorsPage() {
           </div>
         )}
       </div>
-      </div>
+      </div>}
 
       {/* ── LIST TAB ─────────────────────────────────────── */}
       {activeTab === 'list' && showDoctorsList && (<>
@@ -2589,6 +2614,15 @@ export default function DoctorsPage() {
                 }}
               ><Icon name="menu" size={12} /> كل المندوبين</button>
             )}
+            {isTL && (() => {
+              const busy = visitAnalysisType === 'doctors' ? visitLoading : pharmVisitLoading;
+              return (
+                <button onClick={() => (visitAnalysisType === 'doctors' ? loadVisits(true) : loadPharmVisits(true))} disabled={busy} title="تحديث" aria-label="تحديث"
+                  style={{ width: 28, height: 28, padding: 0, borderRadius: '50%', border: '1px solid var(--c-border)', background: '#fff', color: 'var(--c-accent)', cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', opacity: busy ? 0.7 : 1 }}>
+                  <Icon name="refresh" size={13} className={busy ? 'icon-spin' : undefined} />
+                </button>
+              );
+            })()}
           </div>}
 
           {/* ─── DOCTORS ANALYSIS ───────────────────────────── */}
@@ -2606,6 +2640,7 @@ export default function DoctorsPage() {
               ? (options.find(o => o.month === visitMonthFilter.month && o.year === visitMonthFilter.year)?.label
                   ?? `${MONTHS[visitMonthFilter.month - 1]} ${String(visitMonthFilter.year).slice(2)}`)
               : 'الكل';
+            if (isTL) return <MonthBar options={options} value={visitMonthFilter} onChange={setVisitMonthFilter} />;
             // يظهر في الوضعين (الشهر المختار مطويّاً أو قائمة الأشهر مفتوحة)
             const dayStrip = visitMonthFilter && (() => {
                     // شريط أيام الشهر: كل يوم رُفعت له زيارة يُلوَّن بلون واحد (للدلالة فقط).
@@ -3072,8 +3107,9 @@ export default function DoctorsPage() {
               onChange={v => { setVisitSearch(v); sendSearchPingDebounced('doctors', 'doctors-visit'); }}
               placeholder="بحث..."
               suggestions={visitAreas.flatMap(a => a.doctors.map((d: any) => d.name))}
-              style={{ maxWidth: 260, minWidth: 180 }}
+              style={isTL ? { flex: '1 1 180px', minWidth: 0 } : { maxWidth: 260, minWidth: 180 }}
             />
+            {!isTL && <>
             <select value={visitItemFilter} onChange={e => setVisitItemFilter(e.target.value)}
               title="اعرض فقط الأطباء الذين لهم زيارة تخص هذا الايتم"
               style={{
@@ -3107,12 +3143,13 @@ export default function DoctorsPage() {
             }}>
               {expandedAreas.size > 0 ? '▲ طي الكل' : '▼ فتح الكل'}
             </button>
+            </>}
             {canSeeWishlist && wishedDoctors.size > 0 && (
               <button onClick={() => setShowWishPanel(v => !v)} style={{
-                padding: '7px 14px', borderRadius: 8,
-                border: `1.5px solid ${showWishPanel ? 'var(--c-accent)' : 'var(--c-border)'}`,
+                padding: '4px 10px', borderRadius: 8,
+                border: `1px solid ${showWishPanel ? 'var(--c-accent)' : 'var(--c-border)'}`,
                 background: showWishPanel ? 'var(--c-accent-light)' : 'var(--c-bg)',
-                color: 'var(--c-accent)', cursor: 'pointer', fontSize: 13, fontWeight: 700,
+                color: 'var(--c-accent)', cursor: 'pointer', fontSize: 12, fontWeight: 700,
               }}>
                 ⭐ قائمة الطلبات ({wishedDoctors.size})
               </button>
@@ -3316,7 +3353,7 @@ export default function DoctorsPage() {
           })()}
 
           {/* ── Manager: wishlists of assigned reps (collapsible panel) ── */}
-          {canSeeWishlist && (
+          {canSeeWishlist && !isTL && (
             <div style={{ marginBottom: 18, border: '2px solid var(--c-accent)', borderRadius: 14, overflow: 'hidden', direction: 'rtl' }}>
               {/* Panel header — always visible, click to open/close */}
               <div
@@ -3475,33 +3512,23 @@ export default function DoctorsPage() {
               }}>
                 {/* Area header */}
                 <button onClick={() => toggleArea(key)} style={{
-                  width: '100%', display: 'flex', alignItems: 'center', gap: 14,
+                  width: '100%', display: 'flex', alignItems: 'center', gap: 10,
                   padding: '9px 12px', background: 'none', border: 'none', cursor: 'pointer',
                   textAlign: 'right', direction: 'rtl',
                 }}>
-                  <div style={{
-                    width: 42, height: 42, borderRadius: '50%', flexShrink: 0,
-                    background: 'var(--c-accent-light)', display: 'flex', alignItems: 'center',
-                    justifyContent: 'center', fontSize: 18,
-                  }}><Icon name="doctor" size={18} style={{ color: 'var(--c-accent)' }} /></div>
+                  <div style={{ width: 30, height: 30, borderRadius: '50%', flexShrink: 0, background: 'var(--c-accent-light)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="doctor" size={14} style={{ color: 'var(--c-accent)' }} /></div>
                   <div style={{ flex: 1, textAlign: 'right' }}>
-                    <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--c-text-primary)' }}>{area.name}</div>
-                    <div style={{ display: 'flex', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
-                      <span style={{ fontSize: 12, color: 'var(--c-accent)', background: 'var(--c-accent-light)', borderRadius: 20, padding: '2px 9px', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                        <Icon name="doctor" size={11} /> {area.totalDoctors} طبيب
-                      </span>
-                      <span style={{ fontSize: 12, color: 'var(--c-success)', background: 'var(--c-success-bg)', borderRadius: 20, padding: '2px 9px', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                        <Icon name="checkCircle" size={11} /> {area.visitedCount} تمت زيارتهم
-                      </span>
-                      <span style={{ fontSize: 11, fontWeight: 600, color: pctColor, background: `color-mix(in srgb, ${pctColor} 10%, transparent)`, borderRadius: 20, padding: '2px 8px', display: 'inline-flex', alignItems: 'center' }}>
-                        {pct}%
-                      </span>
+                    <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--c-text-primary)' }}>{area.name}</div>
+                    <div style={{ display: 'flex', gap: 8, marginTop: 1, flexWrap: 'wrap', fontSize: 11, fontWeight: 600 }}>
+                      <span style={{ color: 'var(--c-text-muted)' }}>{area.totalDoctors} طبيب</span>
+                      <span style={{ color: 'var(--c-success)' }}>زُير {area.visitedCount}</span>
+                      <span style={{ color: pctColor }}>{pct}%</span>
                     </div>
                   </div>
                   {area.id !== UNKNOWN_AREA_ID && <button onClick={e => { e.stopPropagation(); openAddDoctorToArea(key, area.name); }}
                     title="إضافة طبيب جديد لهذه المنطقة"
-                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28, borderRadius: 8, border: '1.5px solid var(--c-accent)', background: 'var(--c-accent-light)', color: 'var(--c-accent)', cursor: 'pointer', flexShrink: 0 }}>
-                    <Icon name="add" size={14} />
+                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', width: 26, height: 26, padding: 0, borderRadius: 7, border: '1px solid var(--c-accent)', background: 'var(--c-accent-light)', color: 'var(--c-accent)', cursor: 'pointer', flexShrink: 0 }}>
+                    <Icon name="add" size={13} />
                   </button>}
                   {canSeePharmNet && (() => {
                     const stats = visitAreaStatsMap.get(area.name);
@@ -3540,8 +3567,8 @@ export default function DoctorsPage() {
                           <div
                             onClick={() => doc.visits.length > 0 && toggleVisitExpand(doc.id)}
                             style={{
-                              display: 'flex', alignItems: 'center', gap: 10,
-                              padding: '10px 18px', direction: 'rtl',
+                              display: 'flex', alignItems: 'center', gap: 8,
+                              padding: '6px 12px', direction: 'rtl',
                               cursor: doc.visits.length > 0 ? 'pointer' : 'default',
                             }}
                           >
@@ -3551,42 +3578,57 @@ export default function DoctorsPage() {
                               background: doc.isWriting ? 'var(--c-accent)' : doc.visited ? 'var(--c-text-muted)' : 'var(--c-border)',
                             }} />
 
-                            {/* Name + specialty */}
+                            {/* الاسم، وتحته سطر واحد: الاختصاص · الصيدلية · صاحب آخر زيارة (حين تُعرض زيارات أكثر من مندوب) */}
                             <div style={{ flex: 1, minWidth: 0 }}>
-                              <div style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
-                                <span style={{ fontSize: 14, fontWeight: 600, color: 'var(--c-text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                  {doc.name}
-                                </span>
-                              </div>
-                              {area.id === UNKNOWN_AREA_ID && <div style={{ fontSize: 11, color: 'var(--c-warning)', marginTop: 1 }}>المنطقة في الملف: {doc.rawArea || 'فارغة'}</div>}
-                              {doc.specialty && <div style={{ fontSize: 11, color: 'var(--c-text-muted)', marginTop: 1 }}>{doc.specialty}</div>}
-                              {doc.pharmacyName && (
-                                <div style={{ fontSize: 11, color: 'var(--c-text-muted)', marginTop: 1, display: 'flex', alignItems: 'center', gap: 4 }}>
-                                  <span>{doc.pharmacyName}</span>
-                                  {canSeePharmNet && (() => {
-                                    const { exact, similar } = findNetMatchesFast(doc.pharmacyName!, doc.area?.name);
-                                    if (!exact && similar.length === 0) return null;
-                                    const c = exact ? (exact.totalValue > 0 ? 'var(--c-success)' : 'var(--c-warning)') : 'var(--c-accent)';
-                                    return (
-                                      <button onClick={e => { e.stopPropagation(); setPharmComparePopup({ docName: doc.name, pharmName: doc.pharmacyName!, areaName: doc.area?.name ?? null, exact, similar }); }}
-                                        title="مقارنة بيانات المبيع" style={{ background: `color-mix(in srgb, ${c} 15%, transparent)`, border: `2px solid ${c}`, borderRadius: 7, padding: '2px 7px', fontSize: 11, color: c, cursor: 'pointer', flexShrink: 0, lineHeight: 1.4, fontWeight: 700, display: 'inline-flex' }}>
-                                        <Icon name="navSalesData" size={12} />
-                                      </button>
-                                    );
-                                  })()}
-                                </div>
-                              )}
+                              <div style={{ fontSize: 12.5, fontWeight: 600, lineHeight: 1.5, color: 'var(--c-text-primary)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{doc.name}</div>
+                              {(() => {
+                                const sub = [doc.specialty, doc.pharmacyName, visitRepFilter === null ? lastVisit?.repName : null].filter(Boolean).join(' · ');
+                                return sub && <div title={sub} style={{ fontSize: 10.5, lineHeight: 1.5, color: 'var(--c-text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{sub}</div>;
+                              })()}
+                              {area.id === UNKNOWN_AREA_ID && <div style={{ fontSize: 10.5, color: 'var(--c-warning)' }}>المنطقة في الملف: {doc.rawArea || 'فارغة'}</div>}
                             </div>
 
+                            {/* Visit count with expand toggle */}
+                            {doc.visits.length > 0 ? (
+                              <button onClick={e => { e.stopPropagation(); toggleVisitExpand(doc.id); }} title={doc.visits.some(v => v.geoCorrect === false) ? 'إحدى الزيارات مسجَّلة بعيداً عن موقع الطبيب' : undefined} style={{
+                                display: 'flex', alignItems: 'center', gap: 4,
+                                fontSize: 11, color: 'var(--c-accent)', fontWeight: 600, whiteSpace: 'nowrap',
+                                background: isVisitOpen ? 'var(--c-accent-light)' : 'var(--c-accent-light)',
+                                padding: '2px 8px', borderRadius: 10, flexShrink: 0,
+                                border: doc.visits.some(v => v.geoCorrect === false) ? '1.5px solid var(--c-danger)' : 'none',
+                                cursor: 'pointer', transition: 'background 0.12s',
+                              }}>
+                                {doc.visits.length} زيارة
+                                <span style={{ fontSize: 10, transition: 'transform 0.2s', display: 'inline-block', transform: isVisitOpen ? 'rotate(180deg)' : 'rotate(0deg)' }}>▾</span>
+                              </button>
+                            ) : null}
+
+                            {/* Last visit date */}
+                            {!isTL && lastVisit && (
+                              <span className="doc-row-date" style={{ fontSize: 11.5, color: 'var(--c-text-secondary)', flexShrink: 0 }}>{fmt(lastVisit.visitDate)}</span>
+                            )}
+
+                            {/* الأزرار آخر الصف (يساراً) بمقاس واحد فتصطفّ عمودياً بين الأطباء */}
+                            {canSeePharmNet && doc.pharmacyName && (() => {
+                              const { exact, similar } = findNetMatchesFast(doc.pharmacyName!, doc.area?.name);
+                              if (!exact && similar.length === 0) return null;
+                              const c = exact ? (exact.totalValue > 0 ? 'var(--c-success)' : 'var(--c-warning)') : 'var(--c-accent)';
+                              return (
+                                <button onClick={e => { e.stopPropagation(); setPharmComparePopup({ docName: doc.name, pharmName: doc.pharmacyName!, areaName: doc.area?.name ?? null, exact, similar }); }}
+                                  title="مقارنة بيانات المبيع" style={{ background: `color-mix(in srgb, ${c} 10%, transparent)`, border: `1px solid ${c}`, borderRadius: 7, padding: 0, width: 24, height: 24, color: c, cursor: 'pointer', flexShrink: 0, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                                  <Icon name="navSalesData" size={12} />
+                                </button>
+                              );
+                            })()}
                             {/* Wish button */}
                             {canSeeWishlist && doc.id > 0 && (
                               <button onClick={e => { e.stopPropagation(); toggleWish(doc.id, doc.name, { specialty: doc.specialty, pharmacyName: doc.pharmacyName, areaName: doc.area?.name }); }} title={isWished ? 'إزالة من القائمة' : 'أضف للبلان'} style={{
-                                background: isWished ? 'var(--c-accent-light)' : 'transparent', border: `1.5px solid ${isWished ? 'var(--c-accent)' : 'var(--c-border)'}`,
-                                borderRadius: 8, width: 30, height: 30, cursor: 'pointer', fontSize: 15,
+                                background: isWished ? 'var(--c-accent-light)' : 'transparent', border: `1px solid ${isWished ? 'var(--c-accent)' : 'var(--c-border)'}`,
+                                borderRadius: 7, width: 24, height: 24, padding: 0, cursor: 'pointer',
+                                color: isWished ? '#f59e0b' : 'var(--c-text-muted)',
                                 display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
-                                opacity: isWished ? 1 : 0.45,
                                 transition: 'all 0.15s',
-                              }}>{'⭐'}</button>
+                              }}><Star size={12} fill={isWished ? 'currentColor' : 'none'} /></button>
                             )}
 
                             {/* Edit button — مدراء فقط. تعديل من هنا يمس طبيب السيرفي الموحّد
@@ -3599,44 +3641,13 @@ export default function DoctorsPage() {
                                 specialty: doc.specialty ?? null, areaName: doc.area?.name ?? doc.rawArea ?? null,
                                 pharmacyName: doc.pharmacyName ?? null, className: doc.className ?? null,
                               }); }} title="تعديل بيانات الطبيب" style={{
-                                background: 'transparent', border: '1.5px solid var(--c-border)',
-                                borderRadius: 8, width: 30, height: 30, cursor: 'pointer',
+                                background: 'transparent', border: '1px solid var(--c-border)',
+                                borderRadius: 7, width: 24, height: 24, padding: 0, cursor: 'pointer',
                                 display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0,
                                 color: 'var(--c-text-muted)', transition: 'all 0.15s',
-                              }}><Icon name="edit" size={13} /></button>
+                              }}><Icon name="edit" size={11} /></button>
                             )}
-
-                            {/* Visit count with expand toggle */}
-                            {doc.visits.length > 0 ? (
-                              <button onClick={e => { e.stopPropagation(); toggleVisitExpand(doc.id); }} title={doc.visits.some(v => v.geoCorrect === false) ? 'إحدى الزيارات مسجَّلة بعيداً عن موقع الطبيب' : undefined} style={{
-                                display: 'flex', alignItems: 'center', gap: 4,
-                                fontSize: 12, color: 'var(--c-accent)', fontWeight: 600,
-                                background: isVisitOpen ? 'var(--c-accent-light)' : 'var(--c-accent-light)',
-                                padding: '3px 8px', borderRadius: 10, flexShrink: 0,
-                                border: doc.visits.some(v => v.geoCorrect === false) ? '1.5px solid var(--c-danger)' : 'none',
-                                cursor: 'pointer', transition: 'background 0.12s',
-                              }}>
-                                {doc.visits.length} زيارة
-                                <span style={{ fontSize: 10, transition: 'transform 0.2s', display: 'inline-block', transform: isVisitOpen ? 'rotate(180deg)' : 'rotate(0deg)' }}>▾</span>
-                              </button>
-                            ) : (
-                              <span style={{ fontSize: 12, color: 'var(--c-text-muted)', flexShrink: 0, minWidth: 58 }}>—</span>
-                            )}
-
-                            {/* Last visit date */}
-                            <span className="doc-row-date" style={{ fontSize: 12, color: 'var(--c-text-secondary)', flexShrink: 0, minWidth: 72, textAlign: 'center' }}>
-                              {lastVisit ? fmt(lastVisit.visitDate) : '—'}
-                            </span>
                           </div>
-
-                          {/* Rep/user who logged the last visit — full-width line under the main
-                              row (not inside the name column, which only spans part of the row) so
-                              it lands at the true left edge, matching where it was asked to sit. */}
-                          {lastVisit?.repName && (
-                            <div style={{ padding: '0 18px 8px', marginTop: -6, fontSize: 10, color: 'var(--c-text-muted)', textAlign: 'left', direction: 'rtl' }}>
-                              {lastVisit.repName}
-                            </div>
-                          )}
 
                           {/* Expanded visits */}
                           {isVisitOpen && doc.visits.length > 0 && (
@@ -3752,6 +3763,7 @@ export default function DoctorsPage() {
                   ? (options.find(o => o.month === pharmVisitMonthFilter.month && o.year === pharmVisitMonthFilter.year)?.label
                       ?? `${MONTHS[pharmVisitMonthFilter.month - 1]} ${String(pharmVisitMonthFilter.year).slice(2)}`)
                   : 'الكل';
+                if (isTL) return <MonthBar options={options} value={pharmVisitMonthFilter} onChange={setPharmVisitMonthFilter} />;
                 return (
                   !showPharmMonthPicker ? (
                     <div style={{ display: 'flex', alignItems: 'center', gap: 5, marginBottom: 14, direction: 'rtl' }}>
@@ -3828,16 +3840,16 @@ export default function DoctorsPage() {
                   onChange={v => { setPharmSearch(v); sendSearchPingDebounced('doctors', 'doctors-pharm'); }}
                   placeholder="بحث..."
                   suggestions={pharmVisitAreas.flatMap(a => a.pharmacies.map((p: any) => p.name))}
-                  style={{ maxWidth: 260, minWidth: 180 }}
+                  style={isTL ? { flex: '1 1 180px', minWidth: 0 } : { maxWidth: 260, minWidth: 180 }}
                 />
-                <button onClick={() => setPharmExpandedAreas(
+                {!isTL && <button onClick={() => setPharmExpandedAreas(
                   pharmExpandedAreas.size > 0 ? new Set() : new Set(pharmVisitAreas.map((a, i) => a.id != null ? String(a.id) : `name-${i}-${a.name}`))
                 )} style={{
                   padding: '4px 10px', borderRadius: 8, border: '1px solid var(--c-border)',
                   background: '#fff', color: 'var(--c-text-secondary)', cursor: 'pointer', fontSize: 12, fontWeight: 600,
                 }}>
                   {pharmExpandedAreas.size > 0 ? '▲ طي الكل' : '▼ فتح الكل'}
-                </button>
+                </button>}
               </div>
 
               {/* Loading — first load only */}
@@ -3877,24 +3889,16 @@ export default function DoctorsPage() {
                       next.has(key) ? next.delete(key) : next.add(key);
                       return next;
                     })} style={{
-                      width: '100%', display: 'flex', alignItems: 'center', gap: 14,
+                      width: '100%', display: 'flex', alignItems: 'center', gap: 10,
                       padding: '9px 12px', background: 'none', border: 'none', cursor: 'pointer',
                       textAlign: 'right', direction: 'rtl',
                     }}>
-                      <div style={{
-                        width: 42, height: 42, borderRadius: '50%', flexShrink: 0,
-                        background: 'var(--c-accent-light)', display: 'flex', alignItems: 'center',
-                        justifyContent: 'center', fontSize: 18,
-                      }}><Icon name="pharmacy" size={18} style={{ color: 'var(--c-accent)' }} /></div>
+                      <div style={{ width: 30, height: 30, borderRadius: '50%', flexShrink: 0, background: 'var(--c-accent-light)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Icon name="pharmacy" size={14} style={{ color: 'var(--c-accent)' }} /></div>
                       <div style={{ flex: 1, textAlign: 'right' }}>
-                        <div style={{ fontSize: 15, fontWeight: 700, color: 'var(--c-text-primary)' }}>{area.name}</div>
-                        <div style={{ display: 'flex', gap: 8, marginTop: 4, flexWrap: 'wrap' }}>
-                          <span style={{ fontSize: 12, color: 'var(--c-accent)', background: 'var(--c-accent-light)', borderRadius: 20, padding: '2px 9px', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                            <Icon name="pharmacy" size={11} /> {area.totalPharmacies} صيدلية
-                          </span>
-                          <span style={{ fontSize: 12, color: 'var(--c-success)', background: 'var(--c-success-bg)', borderRadius: 20, padding: '2px 9px', display: 'inline-flex', alignItems: 'center', gap: 3 }}>
-                            <Icon name="location" size={11} /> {area.totalVisits} زيارة
-                          </span>
+                        <div style={{ fontSize: 13.5, fontWeight: 700, color: 'var(--c-text-primary)' }}>{area.name}</div>
+                        <div style={{ display: 'flex', gap: 8, marginTop: 1, flexWrap: 'wrap', fontSize: 11, fontWeight: 600 }}>
+                          <span style={{ color: 'var(--c-text-muted)' }}>{area.totalPharmacies} صيدلية</span>
+                          <span style={{ color: 'var(--c-success)' }}>{area.totalVisits} زيارة</span>
                         </div>
                       </div>
                       <span style={{ fontSize: 18, color: 'var(--c-text-muted)', transition: 'transform 0.2s', transform: isOpen ? 'rotate(180deg)' : 'rotate(0deg)' }}>▾</span>
@@ -3909,11 +3913,11 @@ export default function DoctorsPage() {
                           return (
                             <div key={pharmKey} style={{ borderBottom: '1px solid var(--c-border-light)' }}>
                               <div style={{
-                                display: 'flex', alignItems: 'center', gap: 10,
-                                padding: '10px 18px', direction: 'rtl',
+                                display: 'flex', alignItems: 'center', gap: 8,
+                                padding: '7px 12px', direction: 'rtl',
                               }}>
                                 <span style={{ width: 8, height: 8, borderRadius: '50%', flexShrink: 0, background: 'var(--c-accent)' }} />
-                                <div style={{ flex: 1, fontSize: 13, fontWeight: 600, color: 'var(--c-text-primary)' }}>
+                                <div style={{ flex: 1, minWidth: 0, fontSize: 12.5, fontWeight: 600, color: 'var(--c-text-primary)' }}>
                                   {pharm.name}
                                   {area.id === UNKNOWN_AREA_ID && <div style={{ fontSize: 11, fontWeight: 400, color: 'var(--c-warning)', marginTop: 1 }}>المنطقة في الملف: {pharm.rawArea || 'فارغة'}</div>}
                                 </div>
@@ -3934,9 +3938,9 @@ export default function DoctorsPage() {
                                 ) : (
                                   <span style={{ fontSize: 12, color: 'var(--c-text-muted)', minWidth: 58 }}>—</span>
                                 )}
-                                <span style={{ fontSize: 12, color: 'var(--c-text-secondary)', minWidth: 72, textAlign: 'center' }}>
+                                {!isTL && <span style={{ fontSize: 11.5, color: 'var(--c-text-secondary)', minWidth: 72, textAlign: 'center' }}>
                                   {pharm.visits[0] ? fmt(pharm.visits[0].visitDate) : '—'}
-                                </span>
+                                </span>}
                               </div>
                               {isExpanded && pharm.visits.length > 0 && (
                                 <div className="m-xscroll" style={{ background: 'var(--c-bg)', borderTop: '1px solid var(--c-border-light)', padding: '8px 18px' }}>
