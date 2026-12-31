@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { listCompanyMembers, getMemberAreas, setMemberAreas, getRepAreas, setRepAreas, updateMember, setMemberTeamLeader, listMembersUsage } from './company-members.controller.js';
 import { newUserOptions, newUserCompanyItems, createMemberUser, getMemberWork, setMemberWork } from './company-members.create.js';
 import { getMemberScope, setMemberScope, previewBroadcast, runBroadcast } from './company-members.scope.js';
+import { getMemberAreaCoverage } from './area-coverage.js';
 import { requireAuth } from '../../middleware/authMiddleware.js';
 
 const router = Router();
@@ -34,6 +35,7 @@ router.get('/by-rep/:repId/areas',  getRepAreas);
 router.put('/by-rep/:repId/areas',  setRepAreas);
 router.get('/:userId/areas',        getMemberAreas);
 router.put('/:userId/areas',        setMemberAreas);
+router.get('/:userId/area-coverage', getMemberAreaCoverage); // من يغطي كل منطقة من التيم
 // مدير مسوقي المحافظات: شركات وايتمات وهاتف مسوّقه
 router.get('/:userId/work',         getMemberWork);
 router.put('/:userId/work',         setMemberWork);

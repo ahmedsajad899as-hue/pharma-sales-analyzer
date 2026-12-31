@@ -6,6 +6,7 @@ import * as XLSX from 'xlsx';
 import voiceStartSrc from '../assets/voice-start.mp3';
 import voiceStopSrc  from '../assets/voice-stop.mp3';
 import { Icon } from '../config/icons';
+import { AlsoHeld, SharedAreasNotice, UncoveredLegend, uncoveredAreaIds, uncoveredStyle, useAreaCoverage } from '../components/AreaCoverage';
 import SmartMonthlyPlanPage from './smart-monthly-plan/SmartMonthlyPlanPage';
 import ProvinceRepsToggle, { useProvinceRepScope, filterByProvinceScope } from '../components/ProvinceRepsToggle';
 
@@ -283,6 +284,11 @@ export default function MonthlyPlansPage() {
   const [repSelectedAreaIds, setRepSelectedAreaIds] = useState<Set<number>>(new Set());
   const [repAreasLoading, setRepAreasLoading]     = useState(false);
   const [repAreasSaving, setRepAreasSaving]       = useState(false);
+  // تغطية المناطق: تنبيه «عند مندوب آخر» وتمييز «بلا مندوب» (components/AreaCoverage.tsx)
+  const [repAreasUserId, setRepAreasUserId]       = useState<number | null>(null);
+  const [repInitialAreaIds, setRepInitialAreaIds] = useState<Set<number>>(new Set());
+  const repAreaCov = useAreaCoverage(repAreasModal && repAreasUserId ? `/api/company-members/${repAreasUserId}/area-coverage` : null, H);
+  const repUncovered = useMemo(() => uncoveredAreaIds(repAreaCov, repAllAreas, repSelectedAreaIds), [repAreaCov, repAllAreas, repSelectedAreaIds]);
 
   // Like & Comment on visits
   const [likingVisit, setLikingVisit]           = useState<number | null>(null); // visitId being liked
@@ -645,6 +651,7 @@ export default function MonthlyPlansPage() {
   const openRepAreasModal = async (repId: number, repName: string) => {
     setRepAreasModal({ repId, repName });
     setRepSelectedAreaIds(new Set());
+    setRepAreasUserId(null);
     setRepAreasLoading(true);
     try {
       const r = await fetch(`/api/company-members/by-rep/${repId}/areas`, { headers: H() });
@@ -652,6 +659,8 @@ export default function MonthlyPlansPage() {
       if (r.ok) {
         setRepAllAreas(j.allAreas ?? []);
         setRepSelectedAreaIds(new Set(j.assignedAreaIds ?? []));
+        setRepInitialAreaIds(new Set(j.assignedAreaIds ?? []));
+        setRepAreasUserId(j.userId ?? null);
       }
     } catch { /* ignore */ }
     finally { setRepAreasLoading(false); }
@@ -4781,6 +4790,8 @@ export default function MonthlyPlansPage() {
             ) : repAllAreas.length === 0 ? (
               <div style={{ textAlign: 'center', padding: 20, color: '#94a3b8' }}>لا توجد مناطق متاحة</div>
             ) : (
+              <>
+              <UncoveredLegend cov={repAreaCov} count={repUncovered.size} />
               <div style={{ maxHeight: 320, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
                 {repAllAreas.map(area => (
                   <label key={area.id} style={{
@@ -4788,6 +4799,7 @@ export default function MonthlyPlansPage() {
                     borderRadius: 8, cursor: 'pointer',
                     background: repSelectedAreaIds.has(area.id) ? '#eef2ff' : '#f8fafc',
                     border: `1px solid ${repSelectedAreaIds.has(area.id) ? '#c7d2fe' : '#e2e8f0'}`,
+                    ...uncoveredStyle(repUncovered.has(area.id)),
                   }}>
                     <input type="checkbox" checked={repSelectedAreaIds.has(area.id)}
                       onChange={e => {
@@ -4800,9 +4812,12 @@ export default function MonthlyPlansPage() {
                       style={{ width: 16, height: 16, accentColor: 'var(--c-accent)' }}
                     />
                     <span style={{ fontSize: 14, display: 'inline-flex', alignItems: 'center', gap: 5 }}><Icon name="location" size={13} /> {area.name}</span>
+                    <AlsoHeld cov={repAreaCov} id={area.id} on={repSelectedAreaIds.has(area.id)} />
                   </label>
                 ))}
               </div>
+              <SharedAreasNotice cov={repAreaCov} areas={repAllAreas} picked={repSelectedAreaIds} initial={repInitialAreaIds} />
+              </>
             )}
             <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 20 }}>
               <button onClick={() => setRepAreasModal(null)} style={btnStyle('var(--c-text-secondary)')}>إلغاء</button>

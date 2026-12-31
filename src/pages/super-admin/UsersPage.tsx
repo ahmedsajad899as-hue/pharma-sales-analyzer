@@ -2,6 +2,7 @@ import ExternalIdentityFields, { externalIdentityDiff } from '../../components/E
 import { useState, useEffect, useRef } from 'react';
 import { useSuperAdmin } from '../../context/SuperAdminContext';
 import { areaTreeInfo, expandAreaIds, orderAreaTree, toggleAreaIds } from '../../lib/areaTree';
+import { AlsoHeld, SharedAreasNotice, UncoveredLegend, uncoveredAreaIds, uncoveredStyle, useAreaCoverage } from '../../components/AreaCoverage';
 import { Spinner, ErrBox, Modal, Field, btnStyle } from './OfficesPage';
 import { getVisiblePageNodes, STANDALONE_FEATURES, FEATURE_PAGE_MAP, effectiveDisabledFeatures, enabledOptInFeatures } from '../../config/featureConfig';
 import type { FeatureNode } from '../../config/featureConfig';
@@ -1005,6 +1006,9 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
     }
   };
 
+  // من يغطي كل منطقة من تيم هذا الحساب (تبويب «المناطق»)
+  const areaCov = useAreaCoverage(detail && tab === 'areas' ? `/api/sa/users/${detail.id}/area-coverage` : null, H);
+
   // ── DETAIL VIEW ────────────────────────────────────────────
   if (detail) {
     const selCompanyIds = draftCompanyIds;
@@ -1149,6 +1153,15 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
       ? (detail.totalAreaCount ?? displayAreas.length)
       : new Set([...draftEffective, ...impliedAreaIds]).size;
     const conflictCount = displayAreas.filter(a => a.provinceConflict).length;
+    // تنبيه «عند مندوب آخر» لما أُضيف منذ آخر حفظ فقط، و«بلا مندوب» لكل ما لا يغطيه أحد
+    const pickedAreaIds = new Set([...draftEffective, ...impliedAreaIds]);
+    const savedProvIds = new Set((detail.provinceAssignments ?? []).map(p => p.provinceId));
+    const savedSubProvIds = new Set((detail.subProvinceAssignments ?? []).map(s => s.subProvinceId));
+    const savedAreaIds = expandAreaIds([
+      ...detail.areaAssignments.map(a => a.areaId),
+      ...displayAreas.filter(a => (a.provinceId != null && savedProvIds.has(a.provinceId)) || (a.subProvinceId != null && savedSubProvIds.has(a.subProvinceId))).map(a => a.id),
+    ], displayAreas);
+    const uncoveredAreas = uncoveredAreaIds(areaCov, displayAreas, pickedAreaIds);
 
 
     // ايتمات كتالوج شركات المستخدم، مفلترة بالبحث ومجمّعة حسب الشركة (لتبويب «الايتمات»).
@@ -1786,6 +1799,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
                 <div style={{ textAlign: 'center', padding: '24px', color: '#94a3b8', fontSize: 14 }}>⏳ جاري تحميل قائمة المناطق...</div>
               ) : (
               <>
+              <UncoveredLegend cov={areaCov} count={uncoveredAreas.size} />
               {!autoAllAreas && (
               <div style={{ display: 'flex', gap: 8, marginBottom: 10, alignItems: 'center' }}>
                 <span style={{ fontSize: 12.5, color: ACCENT, fontWeight: 800 }}>المحدد: {effectiveAreaCount} من {displayAreas.length}</span>
@@ -2044,7 +2058,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
                             const parentName = tree.parentName(a);
                             const pickerOpen = openProvincePicker === a.id;
                             return (
-                              <div key={a.id} className="sa-area-chip" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '2px 4px', padding: '4px 6px 4px 4px', background: implied ? '#f0fdf4' : checked ? '#eef2ff' : 'transparent', border: `1px solid ${implied ? '#bbf7d0' : checked ? '#c7d2fe' : 'transparent'}`, borderRadius: 8, fontSize: 13.5 }}>
+                              <div key={a.id} className="sa-area-chip" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '2px 4px', padding: '4px 6px 4px 4px', background: implied ? '#f0fdf4' : checked ? '#eef2ff' : 'transparent', border: `1px solid ${implied ? '#bbf7d0' : checked ? '#c7d2fe' : 'transparent'}`, borderRadius: 8, fontSize: 13.5, ...uncoveredStyle(uncoveredAreas.has(a.id)) }}>
                                 {editingAreaId === a.id ? (
                                   <>
                                     <input
@@ -2078,6 +2092,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
                                       <span>{a.name}
                                         {kids.length > 0 && <small title={checked ? 'كل المناطق الفرعية مشمولة، وما يُضاف لاحقاً' : 'أشّرها لتشمل كل مناطقها الفرعية، أو أشّر بعض الفرعيات فقط'} style={{ marginInlineStart: 6, fontSize: 11, color: '#15803d', fontWeight: 600, whiteSpace: 'nowrap' }}>{checked ? `كاملة (${kids.length})` : `${kidsOn}/${kids.length} فرعية`}</small>}
                                         {parentName && <small style={{ display: 'block', fontSize: 11, color: '#64748b', fontWeight: 500 }}>↳ {parentName}</small>}
+                                        <AlsoHeld cov={areaCov} id={a.id} on={checked} />
                                       </span>
                                       {implied && <span title={autoAllAreas ? 'تلقائي' : 'عبر المحافظة/القسم'} style={{ fontSize: 10 }}>{autoAllAreas ? '🌍' : '🗺️'}</span>}
                                       {a.provinceConflict && (
@@ -2129,6 +2144,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
                   );
                 })}
               </div>
+              <SharedAreasNotice cov={areaCov} areas={displayAreas} picked={pickedAreaIds} initial={savedAreaIds} />
               </>
               )}
               <div style={{ marginTop: 16, paddingTop: 14, borderTop: '1px solid #e2e8f0', display: 'flex', justifyContent: 'flex-end' }}>

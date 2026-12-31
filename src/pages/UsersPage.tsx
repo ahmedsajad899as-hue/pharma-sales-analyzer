@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } fro
 import { useBackHandler } from '../hooks/useBackHandler';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { areaTreeInfo, expandAreaIds, orderAreaTree, toggleAreaIds } from '../lib/areaTree';
+import { AlsoHeld, SharedAreasNotice, UncoveredLegend, uncoveredAreaIds, uncoveredStyle, useAreaCoverage } from '../components/AreaCoverage';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { ProvinceScopeSwitch, useProvinceRepScope } from '../components/ProvinceRepsToggle';
@@ -407,6 +408,10 @@ export default function UsersPage() {
   // مناطق داخلة عبر تعيين محافظة/قسم — محدَّدة وقابلة للتعديل، تُعلَّم بـ🗺️
   const [provinceAreaIds, setProvinceAreaIds]     = useState<Set<number>>(new Set());
   const areaTree = useMemo(() => areaTreeInfo(allAreas), [allAreas]);
+  // المؤشَّر عند الفتح — تنبيه «عند مندوب آخر» لما يُضاف بعده فقط
+  const [initialAreaIds, setInitialAreaIds]       = useState<Set<number>>(new Set());
+  const areaCov = useAreaCoverage(areasModalMember ? `/api/company-members/${areasModalMember.id}/area-coverage` : null, authH);
+  const uncoveredAreas = useMemo(() => uncoveredAreaIds(areaCov, allAreas, selectedAreaIds), [areaCov, allAreas, selectedAreaIds]);
   const [scopeIsEmpty, setScopeIsEmpty]           = useState(false);
   const [areaSearch, setAreaSearch]               = useState('');
   const areaSearchRef = useRef<HTMLInputElement>(null);
@@ -593,6 +598,7 @@ export default function UsersPage() {
         const sel = expandAreaIds(j.assignedAreaIds ?? [], opts);
         setAllAreas(opts);
         setSelectedAreaIds(sel);
+        setInitialAreaIds(sel);
         // افتح فقط المحافظات التي فيها مناطق محددة؛ إن كانت محافظة واحدة افتحها
         const groups = groupByProvince(opts);
         const open = new Set(groups.filter(g => g.areas.some(a => sel.has(a.id))).map(g => g.province));
@@ -1230,6 +1236,7 @@ export default function UsersPage() {
                     المحدد: {selectedAreaIds.size} من {allAreas.length}
                   </div>
                 )}
+                {!areasLoading && <UncoveredLegend cov={areaCov} count={uncoveredAreas.size} />}
                 {!areasLoading && provinceAreaIds.size > 0 && (
                   <div style={{ fontSize: 11.5, color: '#0f766e', background: '#f0fdfa', border: '1px solid #99f6e4', borderRadius: 8, padding: '6px 10px', marginBottom: 8 }}>
                     🗺️ {provinceAreaIds.size} منطقة آتية من تعيين محافظة كاملة. إبقاؤها كلها يُبقي التعيين كما هو (تصله المناطق الجديدة تلقائياً)؛
@@ -1291,7 +1298,7 @@ export default function UsersPage() {
                                   return (
                                     <label key={area.id} style={{
                                       display: 'flex', alignItems: 'center', gap: 6, padding: '5px 8px', borderRadius: 6, cursor: 'pointer',
-                                      background: on ? '#eef2ff' : 'transparent', fontSize: 13, color: '#1e293b',
+                                      background: on ? '#eef2ff' : 'transparent', fontSize: 13, color: '#1e293b', ...uncoveredStyle(uncoveredAreas.has(area.id)),
                                     }}>
                                       <input
                                         type="checkbox"
@@ -1308,6 +1315,7 @@ export default function UsersPage() {
                                       <span>{area.name}
                                         {kids.length > 0 && <small style={{ marginInlineStart: 5, color: '#15803d', whiteSpace: 'nowrap' }}>{on ? `كاملة (${kids.length})` : `${kids.filter(id => selectedAreaIds.has(id)).length}/${kids.length} فرعية`}</small>}
                                         {parentName && <small style={{ display: 'block', color: '#64748b' }}>↳ {parentName}</small>}
+                                        <AlsoHeld cov={areaCov} id={area.id} on={on} />
                                       </span>
                                     </label>
                                   );
@@ -1349,6 +1357,7 @@ export default function UsersPage() {
                     })}
                   </div>
                 )}
+                {!areasLoading && <SharedAreasNotice cov={areaCov} areas={allAreas} picked={selectedAreaIds} initial={initialAreaIds} />}
               </div>
               <div className="modal-footer">
                 <button className="btn btn--secondary" onClick={() => setAreasModalMember(null)}>إلغاء</button>
