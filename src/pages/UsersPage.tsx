@@ -1234,8 +1234,12 @@ export default function UsersPage() {
                   </div>
                 )}
                 {!areasLoading && allAreas.length > 0 && (
-                  <div style={{ fontSize: 12, color: '#4f46e5', fontWeight: 700, marginBottom: 6 }}>
-                    المحدد: {selectedAreaIds.size} من {allAreas.length}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'auto minmax(0, 1fr) auto', alignItems: 'center', gap: 10, fontSize: 12, color: '#4f46e5', fontWeight: 700, marginBottom: 6 }}>
+                    <span>المحدد: {selectedAreaIds.size} من {allAreas.length}</span>
+                    {/* عنوان النافذة يختفي عند التمرير، فيبقى اسم المندوب قرب القائمة */}
+                    <span style={{ justifySelf: 'center', maxWidth: '100%', boxSizing: 'border-box', padding: '4px 16px', borderRadius: 16, background: '#eef2ff', color: '#312e81', fontSize: 15, textAlign: 'center', overflowWrap: 'anywhere' }}>
+                      {areasModalMember.displayName || areasModalMember.username}
+                    </span>
                   </div>
                 )}
                 {!areasLoading && provinceAreaIds.size > 0 && (
