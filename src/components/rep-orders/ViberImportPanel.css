@@ -73,7 +73,7 @@
 .vi-form { order: 1; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
 
 /* الحقول: الصيدلية سطر كامل، ثم المنطقة والمندوب جنباً لجنب */
-.vi-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+.vi-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px 12px; }
 .vi-f { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .vi-f > span { font-size: 11.5px; font-weight: 600; color: var(--c-text-secondary); }
 .vi-f--ph { grid-column: 1 / -1; }
@@ -191,7 +191,7 @@
      بلا عناوين حقول (العنوان في placeholder)، المذاخر شرائح بسطر، ومسافات أضيق */
   .vi-head strong { font-size: 13px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .vi-card__head { padding: 4px 8px; }
-  .vi-card__body { grid-template-columns: 1fr; gap: 6px; padding: 6px; }
+  .vi-card__body { grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 6px; }
   .vi-src { order: 0; padding: 4px 8px; }
   .vi-src__head { margin-bottom: 2px; }
   /* الرسالة كاملة بلا طيّ (طلب صاحب المشروع 2026-11-24 — بدل الأسطر الثلاثة المطويّة) */
@@ -239,3 +239,10 @@ button.vi-line__name:disabled { cursor: default; }
 
 /* سبب رفض صنف السطر (ليس من ايتمات المندوب) — سطر كامل تحت الخانات */
 .vi-line__bad { grid-column: 1 / -1; color: #b91c1c; font-size: 11.5px; font-weight: 600; }
+
+/* تاريخ الطلبية: شهر (يُحسب على يوم 30) أو يوم محدد */
+.vi-datebar { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+.vi-datebar > b, .vi-f--date > b { font-size: 12px; color: var(--c-text-secondary); white-space: nowrap; }
+.vi-f--date { grid-column: 1 / -1; flex-direction: row; align-items: center; gap: 8px; }
+.vi-date, .vi-f > span.vi-date { display: flex; gap: 6px; flex: 1; min-width: 0; max-width: 340px; }
+.vi-date > .form-input { flex: 1 1 0; min-width: 0; }

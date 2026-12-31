@@ -238,6 +238,38 @@ function fmtMsgTime(iso?: string | null): { short: string; full: string } | null
   return { short: `${day} · ${time}`, full: `${days[d.getDay()]} ${date}/${d.getFullYear()} — ${time}` };
 }
 const dayStr = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+/** تاريخ الشهر المختار: يوم 30 منه (شباط آخر يومه)، والشهر الحالي = اليوم كي لا يُسجَّل مبيع بتاريخ قادم. */
+const monthToDay = (ym: string) => {
+  const today = dayStr(new Date());
+  if (ym === today.slice(0, 7)) return today;
+  const [y, m] = ym.split('-').map(Number);
+  return `${ym}-${String(Math.min(30, new Date(y, m, 0).getDate())).padStart(2, '0')}`;
+};
+const dateProblem = (date?: string): string | null => {
+  if (!date) return null;
+  if (date > dayStr(new Date())) return 'تاريخ الطلبية قادم — صحّح التاريخ';
+  return date < '2020-01-01' ? 'تاريخ الطلبية غير صحيح' : null;
+};
+
+/** تاريخ طلبية اللكوديشن: اختيار شهر (يُحسب على يوم 30 منه) أو يوم محدد. فارغ = اليوم. */
+function DateMonthField({ value, disabled, onChange }: { value?: string; disabled?: boolean; onChange: (date: string | undefined) => void }) {
+  const now = new Date();
+  const shown = value || dayStr(now);
+  const ym = shown.slice(0, 7);
+  const months = Array.from({ length: 12 }, (_, i) => dayStr(new Date(now.getFullYear(), now.getMonth() - i, 1)).slice(0, 7));
+  if (!months.includes(ym)) months.push(ym);
+  return (
+    <span className="vi-date">
+      <select className="form-input" aria-label="الشهر" title="اختيار الشهر يحسب الطلبية على يوم 30 منه" value={ym} disabled={disabled}
+        onChange={e => onChange(monthToDay(e.target.value))}>
+        {months.map(m => <option key={m} value={m}>شهر {Number(m.slice(5))} / {m.slice(0, 4)}</option>)}
+      </select>
+      <input className="form-input" type="date" aria-label="التاريخ" value={shown} max={dayStr(now)} disabled={disabled}
+        onChange={e => onChange(e.target.value || undefined)} />
+    </span>
+  );
+}
 const IS_TOUCH = typeof window !== 'undefined' && !!window.matchMedia?.('(pointer: coarse)').matches;
 const fmtPrice = (n?: number | null) => (n != null && Number.isFinite(Number(n)) ? Math.round(Number(n)).toLocaleString('en-US') : null);
 const catCompany = (i: CatItem) => i.scientificCompany?.name ?? i.company?.name ?? null;
@@ -454,6 +486,14 @@ export default function ViberImportPanel({ api, token, warehouses, reps, canSend
   repKindRef.current = marketers.length ? repKind : 'auto';
   const [catalog, setCatalog] = useState<CatItem[]>([]);
   const [reading, setReading] = useState(0);
+  // تاريخ كل الطلبيات (اللكوديشن): يسري على البطاقات الظاهرة وما يُلصق بعدها؛ ولكل بطاقة تاريخها. فارغ = اليوم
+  const [allDate, setAllDateState] = useState<string | undefined>();
+  const allDateRef = useRef<string | undefined>(undefined);
+  const setAllDate = (date: string | undefined) => {
+    allDateRef.current = date;
+    setAllDateState(date);
+    setDrafts(ds => ds.map(d => (d.bot || d.state === 'done' || d.state === 'warn' || d.state === 'saving' ? d : { ...d, date })));
+  };
   const [err, setErr] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [dragOver, setDragOver] = useState(false);
@@ -654,7 +694,7 @@ export default function ViberImportPanel({ api, token, warehouses, reps, canSend
         // «مسوقين»: الخادم اختار علمياً عند القراءة ⇒ يُمسح، ثم يُختار المسوق صاحب المنطقة (أدناه)
         const noRep = repKindRef.current === 'mkt' ? { repUserId: null, repName: null, repWhy: null } : {};
         return {
-          ...d, ...noRep, mentionedWarehouses: d.mentionedWarehouses ?? [], dupInBatch, include: !dupInBatch && !d.duplicateOf,
+          ...d, ...noRep, date: allDateRef.current, mentionedWarehouses: d.mentionedWarehouses ?? [], dupInBatch, include: !dupInBatch && !d.duplicateOf,
           whText: d.whText ?? d.writtenWarehouses?.[0] ?? d.warehouseName ?? '',
         };
       });
@@ -702,7 +742,7 @@ export default function ViberImportPanel({ api, token, warehouses, reps, canSend
       writtenWarehouses: [], whText: '', notes: '',
       lines: [{ itemId: null, itemName: '', writtenAs: '', quantity: 0, bonusQty: 0, matched: false, suggestions: [] }],
       repUserId: null, repName: null, repWhy: null, repNote: null, repCandidates: [], sourceHash: null,
-      duplicateOf: null, dupInBatch: false, warnings: [], include: true,
+      duplicateOf: null, dupInBatch: false, warnings: [], include: true, date: allDateRef.current,
     }, ...ds]);
   };
 
@@ -783,6 +823,7 @@ export default function ViberImportPanel({ api, token, warehouses, reps, canSend
     // اللكوديشن: المبيع يُحسب للمندوب العلمي، فهو الشرط؛ المذخر اختياري
     // (طلبية البوت بلا مندوب تبقى مقبولة كما كانت بالجدول القديم ← شيت «بلا مندوب»)
     if (mode === 'liq' && !d.bot && !d.repUserId) return repKindRef.current === 'mkt' ? 'اختر المسوق — المبيع يُحسب له' : 'اختر المندوب العلمي — المبيع يُحسب له';
+    if (mode === 'liq' && !d.bot) { const p = dateProblem(d.date); if (p) return p; }
     if (mode === 'wh' && !d.warehouseId && !d.warehouseName.trim()) return 'اختر المذخر';
     if (!d.lines.some(l => l.itemName.trim() && l.quantity > 0)) return 'لا أصناف بكمية';
     const noQty = d.lines.find(l => l.itemName.trim() && !(l.quantity > 0));
@@ -827,7 +868,7 @@ export default function ViberImportPanel({ api, token, warehouses, reps, canSend
       repName: rep, scientificRep: rep,
       source: 'viber-order', // ضمن CONDITION_SOURCES — يظهر في عرض الملف كأي طلبية فايبر
       invoiceNumber: inv,
-      date: dayStr(new Date()),
+      date: d.date || dayStr(new Date()),
       item: l.itemName.trim(),
       itemId: l.itemId ?? undefined,
       company: l.companyName || undefined,
@@ -869,7 +910,8 @@ export default function ViberImportPanel({ api, token, warehouses, reps, canSend
 
   // فحص التكرار فور ظهور البطاقات في وضع اللكوديشن (لا عند الحفظ فقط) — المكررة بثقة تُلغى من التحديد
   const linesSig = (d: Draft) => d.lines.filter(l => l.itemName.trim() && l.quantity > 0)
-    .map(l => `${l.itemId ?? l.itemName.trim()}:${l.quantity}:${l.bonusQty || 0}`).sort().join('|');
+    .map(l => `${l.itemId ?? l.itemName.trim()}:${l.quantity}:${l.bonusQty || 0}`).sort().join('|')
+    + (d.bot ? '' : `@${d.date ?? ''}`); // تغيير التاريخ يعيد فحص التكرار
   useEffect(() => {
     if (mode !== 'liq') return;
     // بطاقة فُحصت ثم تغيّرت أسطرها (حُذف الصنف المكرر مثلاً) ← يُمسح التنبيه ويُعاد الفحص
@@ -1161,6 +1203,12 @@ export default function ViberImportPanel({ api, token, warehouses, reps, canSend
               </>}
             </div>
           </div>}
+          {!isBot && mode === 'liq' && (
+            <div className="vi-datebar">
+              <b>{drafts.length > 1 ? 'تاريخ كل الطلبيات' : 'تاريخ الطلبية'}</b>
+              <DateMonthField value={drafts.length === 1 ? drafts[0].date : allDate} disabled={busy} onChange={setAllDate} />
+            </div>
+          )}
           {isBot && !drafts.length && <div className="vi-reading"><i /> تجهيز الطلبيات…</div>}
 
           {err && <div className="vi-err">⚠️ {err}</div>}
@@ -1268,6 +1316,12 @@ export default function ViberImportPanel({ api, token, warehouses, reps, canSend
                         </select>
                         {repHint && <small className="vi-hint">{repHint}</small>}
                       </div>
+                      {/* بطاقة واحدة: شريط التاريخ أعلى اللوحة يكفيها؛ عدة بطاقات: لكلٍّ تاريخها */}
+                      {mode === 'liq' && !d.bot && drafts.length > 1 && (
+                        <div className="vi-f vi-f--date"><b>التاريخ</b>
+                          <DateMonthField value={d.date} disabled={locked} onChange={date => patch(d.key, { date })} />
+                        </div>
+                      )}
                     </div>
 
                     {/* اللكوديشن: المذخر نصّاً كما كُتب في الرسالة (الاختيار من الدليل في وضع «مذاخر» فقط) */}
