@@ -1614,7 +1614,9 @@ export async function getManagerSubReps(req, res, next) {
   try {
     const includeTeamLead = req.user.role === 'company_manager' && req.query.includeTeamLead === '1';
     const { reps, companies } = await resolveTeamReps(req.user, { includeTeamLead });
-    res.json({ reps, companies });
+    // تيم ليدر محافظة: الواجهة تعرض مندوبيه المباشرين وحدهم بلا فصل بغداد/محافظات
+    const isProvinceLeader = req.user.role === 'team_leader' && (await provinceLeaderIds()).has(req.user.id);
+    res.json({ reps, companies, isProvinceLeader });
   } catch (e) { next(e); }
 }
 

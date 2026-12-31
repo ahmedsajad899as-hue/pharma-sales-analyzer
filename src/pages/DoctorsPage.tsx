@@ -443,17 +443,21 @@ export default function DoctorsPage() {
   const [managerRepsAll, setManagerReps]    = useState<ManagerRep[]>([]);
   // بغداد افتراضياً؛ زر «مندوبي المحافظات» يعرضهم وحدهم. يُرسَل للخادم كـ
   // provinceScope فتُفصل أرقام «الكل» نفسها لا شرائح المندوبين فقط.
-  const [onlyProvince, setOnlyProvince] = useProvinceRepScope('calls-analysis', { persist: false }); // تفتح الصفحة على بغداد دائماً
+  const [provinceChoice, setOnlyProvince] = useProvinceRepScope('calls-analysis', { persist: false }); // تفتح الصفحة على بغداد دائماً
+  // تيم ليدر محافظة (من الخادم): مندوبوه المباشرون كلهم في قائمة واحدة — بلا بغداد/محافظات
+  // ولا طريقة عرض ولا زر استيراد.
+  const [isProvinceLeader, setIsProvinceLeader] = useState(false);
+  const onlyProvince = isProvinceLeader || provinceChoice;
   // علامة «مربوط بدوفايد» على شرائح المندوبين (D خضراء / حمراء مفرّغة)
   const dofiedLinks = useExternalRepLinks('userIds', useMemo(() => managerRepsAll.map(r => r.userId), [managerRepsAll]));
   const managerReps = useMemo(() => {
-    const list = filterByProvinceScope(managerRepsAll, onlyProvince);
+    const list = isProvinceLeader ? managerRepsAll : filterByProvinceScope(managerRepsAll, onlyProvince);
     return onlyProvince ? sortRepsByProvince(list) : list;
-  }, [managerRepsAll, onlyProvince]);
+  }, [managerRepsAll, onlyProvince, isProvinceLeader]);
   const provinceParam: 'baghdad' | 'province' | null = hasProvinceReps(managerRepsAll) ? (onlyProvince ? 'province' : 'baghdad') : null;
   // العرض الثاني لمندوبي المحافظات: محافظة ← مندوبوها وزياراتهم من كل الشركات
   const [provinceViewMode, setProvinceViewMode] = useProvinceViewMode('calls-analysis');
-  const byProvinceView = onlyProvince && provinceViewMode === 'province';
+  const byProvinceView = !isProvinceLeader && onlyProvince && provinceViewMode === 'province';
   const provinceGroups = useMemo(() => groupRepsByProvince(managerReps).filter(g => g.id !== null), [managerReps]);
   const [visitProvinceFilter, setVisitProvinceFilter] = useState<number | null>(null); // null = لم يُختر بعد ⇒ أول محافظة
   // عرض المحافظة يعرض محافظة واحدة دائماً: المختارة، وإلا أولى المحافظات بترتيب النظام
@@ -461,6 +465,8 @@ export default function DoctorsPage() {
     ? (provinceGroups.some(g => g.id === visitProvinceFilter) ? visitProvinceFilter : provinceGroups[0]?.id ?? null)
     : null;
   const provinceIdParam = activeProvinceId;
+  // وسم المحافظة على الشرائح يفيد فقط حين تختلف المحافظات بين المندوبين
+  const showProvinceTag = onlyProvince && new Set(managerReps.map(r => (r.provinces ?? []).map(p => p.id).join())).size > 1;
   const [managerCompanies, setManagerCompanies] = useState<ManagerCompany[]>([]);
   const [visitRepChoice, setVisitRepFilter] = useState<number | null>(null); // null = all
   // فلترة إضافية بـ«الشركة الرئيسية» — للأدوار المكتبية (مدير/HR/موظف المكتب) التي تشرف على أكثر من شركة.
@@ -1000,6 +1006,7 @@ export default function DoctorsPage() {
       const qs = user?.role === 'company_manager' ? '?includeTeamLead=1' : '';
       const r = await fetch(`${API}/api/doctors/sub-reps${qs}`, { headers: H() });
       const j = await r.json();
+      setIsProvinceLeader(!!j.isProvinceLeader);
       setManagerReps(Array.isArray(j.reps) ? j.reps : []);
       setManagerCompanies(Array.isArray(j.companies) ? j.companies : []);
     } catch (e) { console.error('[sub-reps] fetch error:', e); }
@@ -1013,7 +1020,8 @@ export default function DoctorsPage() {
     try {
       const ps = new URLSearchParams();
       if (repsSummaryCompanyFilter.size > 0) ps.set('companyIds', [...repsSummaryCompanyFilter].join(','));
-      if (provinceParam) ps.set('provinceScope', provinceParam);
+      // مندوب مباشر لتيم ليدر المحافظة لم يُضف لفريق المحافظة بعد لا يسقط من الملخص
+      if (provinceParam && !(isProvinceLeader && managerRepsAll.some(m => !m.isProvinceMember))) ps.set('provinceScope', provinceParam);
       if (provinceIdParam !== null) ps.set('provinceId', String(provinceIdParam));
       if (visitMonthFilter) { ps.set('month', String(visitMonthFilter.month)); ps.set('year', String(visitMonthFilter.year)); }
       const r = await fetch(`${API}/api/doctors/visits/all-reps-summary?${ps}`, { headers: H() });
@@ -2097,7 +2105,7 @@ export default function DoctorsPage() {
       {/* Header — التبويبات وأزرار التبويب الحالي في صف واحد مضغوط (كانا صفّين يأكلان أعلى الصفحة) */}
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 12, borderBottom: '2px solid var(--c-border)', flexWrap: 'wrap' }}>
       {/* Tab bar */}
-      <div style={{ display: 'flex', gap: 0, flex: '1 1 300px', minWidth: 0 }}>
+      <div style={{ display: 'flex', gap: 0, flex: '1 1 200px', minWidth: 0 }}>
         {([
           ...(showVisitAnalysis                    ? [{ tab: 'visits',     icon: 'location'      as const, label: 'الزيارات' }]  : []),
           ...(showDoctorsList                       ? [{ tab: 'list',       icon: 'navMasterSurvey' as const, label: 'الأطباء' }]  : []),
@@ -2127,15 +2135,15 @@ export default function DoctorsPage() {
           </div>
         )}
         {activeTab === 'visits' && visitAnalysisType === 'doctors' && (
-          <button onClick={() => loadVisits(true)} disabled={visitLoading}
-            style={{ ...btnStyle('var(--c-accent)'), padding: '4px 12px', fontSize: 12, opacity: visitLoading ? 0.7 : 1, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-            <Icon name="refresh" size={14} className={visitLoading ? 'icon-spin' : undefined} /> تحديث
+          <button onClick={() => loadVisits(true)} disabled={visitLoading} title="تحديث" aria-label="تحديث"
+            className="btn-icon btn-icon--blue" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: 0, opacity: visitLoading ? 0.7 : 1 }}>
+            <Icon name="refresh" size={14} className={visitLoading ? 'icon-spin' : undefined} />
           </button>
         )}
         {activeTab === 'visits' && visitAnalysisType === 'pharmacies' && (
-          <button onClick={() => loadPharmVisits(true)} disabled={pharmVisitLoading}
-            style={{ ...btnStyle('var(--c-accent)'), padding: '4px 12px', fontSize: 12, opacity: pharmVisitLoading ? 0.7 : 1, display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-            <Icon name="refresh" size={14} className={pharmVisitLoading ? 'icon-spin' : undefined} /> تحديث
+          <button onClick={() => loadPharmVisits(true)} disabled={pharmVisitLoading} title="تحديث" aria-label="تحديث"
+            className="btn-icon btn-icon--blue" style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', padding: 0, opacity: pharmVisitLoading ? 0.7 : 1 }}>
+            <Icon name="refresh" size={14} className={pharmVisitLoading ? 'icon-spin' : undefined} />
           </button>
         )}
         {activeTab === 'pharmacies' && (
@@ -2350,21 +2358,24 @@ export default function DoctorsPage() {
       {/* ── VISITS TAB ───────────────────────────────────── */}
       {activeTab === 'visits' && showVisitAnalysis && (
         <div>
-          {/* الشريط العلوي: نطاق المندوبين وملخصهم يميناً، والاستيراد زر صغير يساراً */}
-          {!isFieldRep && (
-            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 10, marginBottom: 14, paddingBottom: 12, borderBottom: '1px solid var(--c-border)' }}>
-              <ProvinceScopeSwitch reps={managerRepsAll} value={onlyProvince} onChange={v => { setOnlyProvince(v); setVisitRepFilter(null); setArchiveRepFilter(null); }} />
-              <button
-                className="reps-summary-pulse"
-                onClick={() => setShowRepsSummaryModal(true)}
-                title="ملخص زيارات كل المندوبين دفعة واحدة"
-                style={{
-                  display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 5,
-                  padding: '7px 14px', borderRadius: 999, fontSize: 12.5, fontWeight: 700, cursor: 'pointer',
-                  border: '1.5px solid var(--c-accent)', background: 'var(--c-accent-light)', color: 'var(--c-accent)',
-                }}
-              ><Icon name="menu" size={13} /> كل المندوبين</button>
-              {showVisitsImport && <button
+          {/* الشريط العلوي: نطاق المندوبين وطريقة العرض يميناً، والاستيراد زر صغير يساراً */}
+          {!isFieldRep && (!isProvinceLeader || (showDofiedPull && dofiedInfo?.enabled)) && (
+            <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 6, marginBottom: 10 }}>
+              {!isProvinceLeader && <ProvinceScopeSwitch compact reps={managerRepsAll} value={onlyProvince} onChange={v => { setOnlyProvince(v); setVisitRepFilter(null); setArchiveRepFilter(null); }} />}
+              {onlyProvince && !isProvinceLeader && managerReps.length > 0 && (
+                <div role="group" aria-label="طريقة العرض" style={{ display: 'inline-flex', gap: 2, padding: 1.5, borderRadius: 999, border: '1px solid var(--c-border)', background: 'var(--c-bg)' }}>
+                  {([['company', 'الشركة'], ['province', 'المحافظة']] as const).map(([mode, label]) => {
+                    const active = provinceViewMode === mode;
+                    return (
+                      <button key={mode} type="button" aria-pressed={active} title={`عرض المندوبين حسب ${label}`}
+                        onClick={() => { setProvinceViewMode(mode); if (mode === 'company') setVisitProvinceFilter(null); setVisitRepFilter(null); }}
+                        style={{ padding: '2px 9px', borderRadius: 999, border: 'none', cursor: 'pointer', fontSize: 11.5, fontWeight: 700, fontFamily: 'inherit',
+                          background: active ? 'var(--c-accent-light)' : 'transparent', color: active ? 'var(--c-accent)' : 'var(--c-text-secondary)' }}>{label}</button>
+                    );
+                  })}
+                </div>
+              )}
+              {showVisitsImport && !isProvinceLeader && <button
                 onClick={() => { setVisitsModalInitialData(null); setShowVisitsImportModal(true); }}
                 title="استيراد زيارات الأطباء بالجملة من ملف إكسل خارجي — بدل تسجيلها واحدة تلو الأخرى"
                 style={{
@@ -2381,7 +2392,7 @@ export default function DoctorsPage() {
                   : dofiedInfo?.window ? `سحب كولات مندوبيك من دوفايد: ${dofiedInfo.window.from} ← ${dofiedInfo.window.to}${dofiedInfo.window.lastPulled ? ` (آخر يوم مسحوب ${dofiedInfo.window.lastPulled})` : ''}`
                   : 'سحب كولات مندوبيك من دوفايد'}
                 style={{
-                  marginInlineStart: showVisitsImport ? 0 : 'auto', display: 'inline-flex', alignItems: 'center', gap: 4,
+                  marginInlineStart: showVisitsImport && !isProvinceLeader ? 0 : 'auto', display: 'inline-flex', alignItems: 'center', gap: 4,
                   padding: '4px 10px', borderRadius: 999, fontSize: 11, fontWeight: 700,
                   cursor: dofiedRunning ? 'progress' : 'pointer', opacity: dofiedInfo?.configured === false ? 0.5 : 1,
                   border: '1px solid var(--c-accent)', background: 'var(--c-accent-light)', color: 'var(--c-accent)',
@@ -2416,46 +2427,35 @@ export default function DoctorsPage() {
             </div>
           )}
 
-          {/* طريقة عرض مندوبي المحافظات: حسب الشركة أو حسب المحافظة */}
-          {!isFieldRep && onlyProvince && managerReps.length > 0 && (() => {
-            const pill = (active: boolean) => ({
-              padding: '5px 14px', borderRadius: 20, fontSize: 12, fontWeight: 600, cursor: 'pointer',
-              border: `1.5px solid ${active ? 'var(--c-accent)' : 'var(--c-border)'}`,
-              background: active ? 'var(--c-accent-light)' : 'var(--c-bg)',
-              color: active ? 'var(--c-accent)' : 'var(--c-text-secondary)',
-            });
-            const chooseProvince = (id: number | null) => { setVisitProvinceFilter(id); setVisitRepFilter(null); };
-            return (
-              <div style={{ marginBottom: 14 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                  <span style={{ fontSize: 11, fontWeight: 600, color: 'var(--c-text-muted)' }}>طريقة العرض</span>
-                  <button style={pill(!byProvinceView)} onClick={() => { setProvinceViewMode('company'); setVisitProvinceFilter(null); setVisitRepFilter(null); }}>حسب الشركة</button>
-                  <button style={pill(byProvinceView)} onClick={() => { setProvinceViewMode('province'); setVisitRepFilter(null); }}>حسب المحافظة</button>
-                </div>
-                {byProvinceView && (
-                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 10 }}>
-                    {provinceGroups.map(g => (
-                      <button key={g.id} style={pill(activeProvinceId === g.id)} onClick={() => chooseProvince(g.id)}>
-                        {g.name} <span style={{ opacity: .65, fontWeight: 700 }}>({g.reps.length})</span>
-                      </button>
-                    ))}
-                  </div>
-                )}
-              </div>
-            );
-          })()}
+          {/* عرض المحافظة: اختيار المحافظة */}
+          {!isFieldRep && byProvinceView && managerReps.length > 0 && (
+            <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap', marginBottom: 10 }}>
+              {provinceGroups.map(g => {
+                const active = activeProvinceId === g.id;
+                return (
+                  <button key={g.id} onClick={() => { setVisitProvinceFilter(g.id); setVisitRepFilter(null); }}
+                    style={{
+                      padding: '3px 10px', borderRadius: 20, fontSize: 11.5, fontWeight: 600, cursor: 'pointer',
+                      border: `1px solid ${active ? 'var(--c-accent)' : 'var(--c-border)'}`,
+                      background: active ? 'var(--c-accent-light)' : 'var(--c-bg)',
+                      color: active ? 'var(--c-accent)' : 'var(--c-text-secondary)',
+                    }}>
+                    {g.name} <span style={{ opacity: .65, fontWeight: 700 }}>({g.reps.length})</span>
+                  </button>
+                );
+              })}
+            </div>
+          )}
 
           {/* Company selector (office roles — oversee multiple main companies; server returns companies only for them) */}
           {!isFieldRep && managerCompanies.length > 0 && !byProvinceView && (
-            <div style={{ marginBottom: 14 }}>
-              <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--c-text-muted)', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 8 }}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Icon name="navOrgStructure" size={11} /> الشركة الرئيسية</span>
-              </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+            <div style={{ marginBottom: 10 }}>
+              <div style={{ display: 'flex', gap: 5, flexWrap: 'wrap' }}>
                 {!onlyProvince && <button
                   onClick={() => { setVisitCompanyFilter(null); setVisitRepFilter(null); }}
                   style={{
-                    padding: '5px 14px', borderRadius: 20, fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                    border: `1.5px solid ${visitCompanyFilter === null ? 'var(--c-accent)' : 'var(--c-border)'}`,
+                    padding: '3px 10px', borderRadius: 20, fontSize: 11.5, fontWeight: 600, cursor: 'pointer',
+                    border: `1px solid ${visitCompanyFilter === null ? 'var(--c-accent)' : 'var(--c-border)'}`,
                     background: visitCompanyFilter === null ? 'var(--c-accent-light)' : 'var(--c-bg)',
                     color: visitCompanyFilter === null ? 'var(--c-accent)' : 'var(--c-text-secondary)',
                   }}>الكل</button>}
@@ -2465,8 +2465,8 @@ export default function DoctorsPage() {
                     onClick={() => { setVisitCompanyFilter(c.id); setVisitRepFilter(null); }}
                     title="إظهار زيارات كل مندوبي هذه الشركة مجتمعة"
                     style={{
-                      padding: '5px 14px', borderRadius: 20, fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                      border: `1.5px solid ${visitCompanyFilter === c.id ? 'var(--c-accent)' : 'var(--c-border)'}`,
+                      padding: '3px 10px', borderRadius: 20, fontSize: 11.5, fontWeight: 600, cursor: 'pointer',
+                      border: `1px solid ${visitCompanyFilter === c.id ? 'var(--c-accent)' : 'var(--c-border)'}`,
                       background: visitCompanyFilter === c.id ? 'var(--c-accent-light)' : 'var(--c-bg)',
                       color: visitCompanyFilter === c.id ? 'var(--c-accent)' : 'var(--c-text-secondary)',
                     }}>{c.name}</button>
@@ -2479,9 +2479,7 @@ export default function DoctorsPage() {
           {!isFieldRep && managerRepsAll.length > 0 && (managerCompanies.length === 0 || visitCompanyFilter !== null || byProvinceView) && (() => {
             const visibleReps = visitRepCandidates;
             return (
-            <div style={{ marginBottom: 14 }}>
-              <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--c-text-muted)', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 8 }}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Icon name="person" size={11} /> المندوب</span>
-              </div>
+            <div style={{ marginBottom: 10 }}>
               {(() => {
                 // ترتيب الشرائح مجموعات: كل قائد فريق ثم مندوبوه في صف، والقائد التالي
                 // في الصف أسفله. حين لا يكون القائد نفسه ضمن القائمة (حسابات المدراء
@@ -2494,15 +2492,15 @@ export default function DoctorsPage() {
                       onClick={() => setVisitRepFilter(rep.userId)}
                       title={isLeader ? 'قائد الفريق' : undefined}
                       style={{
-                        padding: '5px 14px', borderRadius: 20, fontSize: 12, fontWeight: isLeader ? 800 : 600, cursor: 'pointer',
-                        border: `1.5px solid ${active ? 'var(--c-accent)' : isLeader ? 'var(--c-text-secondary)' : 'var(--c-border)'}`,
+                        padding: '3px 10px', borderRadius: 20, fontSize: 11.5, fontWeight: isLeader ? 800 : 600, cursor: 'pointer',
+                        border: `1px solid ${active ? 'var(--c-accent)' : isLeader ? 'var(--c-text-secondary)' : 'var(--c-border)'}`,
                         background: active ? 'var(--c-accent-light)' : 'var(--c-bg)',
                         color: active ? 'var(--c-accent)' : isLeader ? 'var(--c-text-primary)' : 'var(--c-text-secondary)',
                       }}>
                         {isLeader && '★ '}{rep.name}
                         <ExternalLinkMark source="dofied" info={dofiedLinks.byId[rep.userId]} known={dofiedLinks.known('dofied')} quiet />
                         {/* وسم خفيف بما لا يظهر في الشريحة أعلاها: شركته في عرض المحافظة، ومحافظته في عرض الشركة */}
-                        {onlyProvince && (byProvinceView ? rep.company?.name : rep.provinces?.map(p => p.name).join('، ')) && (
+                        {(byProvinceView ? rep.company?.name : showProvinceTag && rep.provinces?.map(p => p.name).join('، ')) && (
                           <span style={{ marginInlineStart: 6, fontSize: 10.5, fontWeight: 500, opacity: .6 }}>
                             {byProvinceView ? rep.company?.name : rep.provinces?.map(p => p.name).join('، ')}
                           </span>
@@ -2525,13 +2523,13 @@ export default function DoctorsPage() {
                   if (groups.has(rep.userId)) groups.get(rep.userId)!.leader = rep;
                   else if (!(rep.teamLeader && rep.teamLeader.userId !== rep.userId)) loose.push(rep);
                 }
-                const rowStyle = { display: 'flex', gap: 6, flexWrap: 'wrap' as const, alignItems: 'center' };
+                const rowStyle = { display: 'flex', gap: 5, flexWrap: 'wrap' as const, alignItems: 'center' };
                 const allBtn = (
                   <button
                     onClick={() => setVisitRepFilter(null)}
                     style={{
-                      padding: '5px 14px', borderRadius: 20, fontSize: 12, fontWeight: 600, cursor: 'pointer',
-                      border: `1.5px solid ${visitRepFilter === null ? 'var(--c-accent)' : 'var(--c-border)'}`,
+                      padding: '3px 10px', borderRadius: 20, fontSize: 11.5, fontWeight: 600, cursor: 'pointer',
+                      border: `1px solid ${visitRepFilter === null ? 'var(--c-accent)' : 'var(--c-border)'}`,
                       background: visitRepFilter === null ? 'var(--c-accent-light)' : 'var(--c-bg)',
                       color: visitRepFilter === null ? 'var(--c-accent)' : 'var(--c-text-secondary)',
                     }}>الكل</button>
@@ -2554,7 +2552,7 @@ export default function DoctorsPage() {
                   </div>
                 );
               })()}
-              {dofiedLinks.known('dofied') && <ExternalLinkLegend source="dofied" />}
+              {dofiedLinks.known('dofied') && visibleReps.some(r => dofiedLinks.byId[r.userId]?.dofied?.linked === false) && <ExternalLinkLegend source="dofied" />}
               {/* مندوب مختار غير مربوط بدوفايد ← تنبيه + ربطه من هنا (موظف المكتب) */}
               {visitRepFilter != null && dofiedLinks.known('dofied') && dofiedLinks.byId[visitRepFilter]?.dofied?.linked === false && (
                 <RepLinkPrompt key={visitRepFilter} source="dofied" userId={visitRepFilter} onLinked={dofiedLinks.reload} />
@@ -2563,30 +2561,34 @@ export default function DoctorsPage() {
             );
           })()}
 
-          {/* Analysis type toggle: doctors vs pharmacies */}
-          {!isMarketer && <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 16, flexWrap: 'wrap' }}>
-            <button
-              onClick={() => setVisitAnalysisType('doctors')}
-              style={{
-                display: 'inline-flex', alignItems: 'center', gap: 5,
-                padding: '6px 16px', borderRadius: 20, fontSize: 13, fontWeight: 600, cursor: 'pointer',
-                border: `1.5px solid ${visitAnalysisType === 'doctors' ? 'var(--c-accent)' : 'var(--c-border)'}`,
-                background: visitAnalysisType === 'doctors' ? 'var(--c-accent-light)' : 'var(--c-bg)',
-                color: visitAnalysisType === 'doctors' ? 'var(--c-accent)' : 'var(--c-text-secondary)',
-              }}><Icon name="doctor" size={14} /> الأطباء</button>
-            <button
-              onClick={() => setVisitAnalysisType('pharmacies')}
-              style={{
-                display: 'inline-flex', alignItems: 'center', gap: 5,
-                padding: '6px 16px', borderRadius: 20, fontSize: 13, fontWeight: 600, cursor: 'pointer',
-                border: `1.5px solid ${visitAnalysisType === 'pharmacies' ? 'var(--c-accent)' : 'var(--c-border)'}`,
-                background: visitAnalysisType === 'pharmacies' ? 'var(--c-accent-light)' : 'var(--c-bg)',
-                color: visitAnalysisType === 'pharmacies' ? 'var(--c-accent)' : 'var(--c-text-secondary)',
-              }}><Icon name="pharmacy" size={14} /> الصيدليات</button>
-
-            {/* ملخص كل المندوبين دفعة واحدة — زيارات الأطباء/الصيدليات + نسبة
-                التغطية + تفصيل كل منطقة، بدل فتح كل مندوب على حدة */}
-
+          {/* الأطباء / الصيدليات + ملخص كل المندوبين — سطر واحد */}
+          {(!isMarketer || !isFieldRep) && <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10, flexWrap: 'wrap' }}>
+            {!isMarketer && (
+              <div role="group" aria-label="نوع التحليل" style={{ display: 'inline-flex', gap: 2, padding: 1.5, borderRadius: 999, border: '1px solid var(--c-border)', background: 'var(--c-bg)' }}>
+                {([['doctors', 'doctor', 'الأطباء'], ['pharmacies', 'pharmacy', 'الصيدليات']] as const).map(([type, icon, label]) => {
+                  const active = visitAnalysisType === type;
+                  return (
+                    <button key={type} type="button" aria-pressed={active} onClick={() => setVisitAnalysisType(type)}
+                      style={{
+                        display: 'inline-flex', alignItems: 'center', gap: 4, padding: '3px 11px', borderRadius: 999, border: 'none',
+                        fontSize: 12, fontWeight: 700, fontFamily: 'inherit', cursor: 'pointer',
+                        background: active ? 'var(--c-accent)' : 'transparent', color: active ? '#fff' : 'var(--c-text-secondary)',
+                      }}><Icon name={icon} size={12} /> {label}</button>
+                  );
+                })}
+              </div>
+            )}
+            {!isFieldRep && (
+              <button
+                onClick={() => setShowRepsSummaryModal(true)}
+                title="ملخص زيارات كل المندوبين دفعة واحدة"
+                style={{
+                  marginInlineStart: 'auto', display: 'inline-flex', alignItems: 'center', gap: 4,
+                  padding: '4px 10px', borderRadius: 999, fontSize: 11.5, fontWeight: 700, cursor: 'pointer',
+                  border: '1px solid var(--c-accent)', background: 'var(--c-accent-light)', color: 'var(--c-accent)',
+                }}
+              ><Icon name="menu" size={12} /> كل المندوبين</button>
+            )}
           </div>}
 
           {/* ─── DOCTORS ANALYSIS ───────────────────────────── */}
@@ -2710,12 +2712,12 @@ export default function DoctorsPage() {
               return pb - pa;
             });
             return (
-              <div style={{ display: 'flex', gap: 12, marginBottom: 20, flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
                 {[
-                  { label: 'إجمالي الأطباء', value: total,   icon: 'doctor' as const,      accent: 'var(--c-accent)',  clickable: 'total',   sub: undefined as string | undefined },
-                  { label: 'تمت زيارتهم',    value: totalVisits, icon: 'checkCircle' as const, accent: 'var(--c-success)', clickable: 'visited', sub: totalVisits !== visited ? `${visited} طبيب` : undefined },
-                  { label: 'يكتبون الايتم',  value: writing, icon: 'edit' as const,        accent: 'var(--c-purple)',  clickable: 'writing', sub: undefined as string | undefined },
-                  { label: 'نسبة التغطية',   value: `${pct}%`, icon: 'navSalesData' as const, accent: 'var(--c-warning)', clickable: 'coverage', sub: undefined as string | undefined },
+                  { label: 'الأطباء', value: total,   icon: 'doctor' as const,      accent: 'var(--c-accent)',  clickable: 'total',   sub: undefined as string | undefined },
+                  { label: 'الزيارات',    value: totalVisits, icon: 'checkCircle' as const, accent: 'var(--c-success)', clickable: 'visited', sub: totalVisits !== visited ? `${visited} طبيب` : undefined },
+                  { label: 'يكتبون',  value: writing, icon: 'edit' as const,        accent: 'var(--c-purple)',  clickable: 'writing', sub: undefined as string | undefined },
+                  { label: 'التغطية',   value: `${pct}%`, icon: 'navSalesData' as const, accent: 'var(--c-warning)', clickable: 'coverage', sub: undefined as string | undefined },
                 ].map(s => {
                   const isActiveCard = s.clickable === 'coverage' ? showCoveragePopup : s.clickable === 'writing' ? showWritingPopup : s.clickable === 'visited' ? showVisitedPopup : s.clickable === 'total' ? showTotalPopup : false;
                   const borderColor  = isActiveCard ? s.accent : 'var(--c-border)';
@@ -2729,17 +2731,15 @@ export default function DoctorsPage() {
                     ref={s.clickable === 'coverage' ? coverageCardRef : s.clickable === 'writing' ? writingCardRef : s.clickable === 'visited' ? visitedCardRef : s.clickable === 'total' ? totalCardRef : undefined}
                     onClick={handleClick}
                     style={{
-                      flex: '1 1 120px', background: '#fff', borderRadius: 12, padding: '14px 18px',
-                      border: `1.5px solid ${borderColor}`,
+                      flex: '1 1 0', minWidth: 0, background: '#fff', borderRadius: 10, padding: '7px 4px',
+                      border: `1px solid ${borderColor}`,
                       textAlign: 'center', boxShadow: '0 1px 4px rgba(0,0,0,0.04)',
                       cursor: s.clickable ? 'pointer' : 'default',
                       position: 'relative', transition: 'border-color 0.15s',
                     }}>
-                    <div style={{ color: s.accent, display: 'flex', justifyContent: 'center' }}><Icon name={s.icon} size={22} /></div>
-                    <div style={{ fontSize: 22, fontWeight: 700, color: s.accent, lineHeight: 1.2 }}>{s.value}</div>
-                    <div style={{ fontSize: 12, color: 'var(--c-text-muted)', marginTop: 2 }}>{s.label}</div>
-                    {s.sub && <div style={{ fontSize: 11, color: 'var(--c-text-muted)', marginTop: 1 }}>({s.sub})</div>}
-                    {s.clickable && <div style={{ fontSize: 10, color: 'var(--c-accent)', marginTop: 3 }}>▾</div>}
+                    <div style={{ fontSize: 17, fontWeight: 700, color: s.accent, lineHeight: 1.2 }}>{s.value}</div>
+                    <div style={{ fontSize: 11, color: 'var(--c-text-muted)', marginTop: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 3 }}><Icon name={s.icon} size={11} /> {s.label}</div>
+                    {s.sub && <div style={{ fontSize: 10, color: 'var(--c-text-muted)' }}>({s.sub})</div>}
 
                     {/* Visited doctors popup */}
                     {s.clickable === 'total' && showTotalPopup && (() => {
@@ -3066,7 +3066,7 @@ export default function DoctorsPage() {
           )}
 
           {/* Search + filter */}
-          <div style={{ display: 'flex', gap: 10, marginBottom: 16, alignItems: 'center', flexWrap: 'wrap' }}>
+          <div style={{ display: 'flex', gap: 6, marginBottom: 16, alignItems: 'center', flexWrap: 'wrap' }}>
             <SmartSearch
               value={visitSearch}
               onChange={v => { setVisitSearch(v); sendSearchPingDebounced('doctors', 'doctors-visit'); }}
@@ -3077,21 +3077,21 @@ export default function DoctorsPage() {
             <select value={visitItemFilter} onChange={e => setVisitItemFilter(e.target.value)}
               title="اعرض فقط الأطباء الذين لهم زيارة تخص هذا الايتم"
               style={{
-                padding: '7px 10px', borderRadius: 8,
-                border: `1.5px solid ${visitItemFilter ? 'var(--c-accent)' : 'var(--c-border)'}`,
+                padding: '4px 8px', borderRadius: 8,
+                border: `1px solid ${visitItemFilter ? 'var(--c-accent)' : 'var(--c-border)'}`,
                 background: visitItemFilter ? 'var(--c-accent-light)' : '#fff',
                 color: visitItemFilter ? 'var(--c-accent)' : 'var(--c-text-secondary)',
-                fontSize: 13, fontWeight: 600, direction: 'rtl', outline: 'none', cursor: 'pointer', maxWidth: 180,
+                fontSize: 12, fontWeight: 600, direction: 'rtl', outline: 'none', cursor: 'pointer', maxWidth: 180,
               }}>
               <option value="">كل الايتمات</option>
               {[...items].sort((a, b) => a.name.localeCompare(b.name)).map(it => (
                 <option key={it.id} value={it.name}>{it.name}</option>
               ))}
             </select>
-            <button onClick={() => setShowOnlyVisited(v => !v)} style={{
-              padding: '7px 14px', borderRadius: 8, border: `1.5px solid ${showOnlyVisited ? 'var(--c-success)' : 'var(--c-border)'}`,
+            <button onClick={() => setShowOnlyVisited(v => !v)} style={{ display: 'inline-flex', alignItems: 'center', gap: 4, whiteSpace: 'nowrap',
+              padding: '4px 10px', borderRadius: 8, border: `1px solid ${showOnlyVisited ? 'var(--c-success)' : 'var(--c-border)'}`,
               background: showOnlyVisited ? 'var(--c-success-bg)' : '#fff', color: showOnlyVisited ? 'var(--c-success)' : 'var(--c-text-secondary)',
-              cursor: 'pointer', fontSize: 13, fontWeight: 600, transition: 'all 0.15s',
+              cursor: 'pointer', fontSize: 12, fontWeight: 600, transition: 'all 0.15s',
             }}>
               {showOnlyVisited ? <><Icon name="checkCircle" size={13} /> المُزارون فقط</> : <><Icon name="person" size={13} /> جميع الأطباء</>}
             </button>
@@ -3102,8 +3102,8 @@ export default function DoctorsPage() {
               setShowOnlyVisited(true);
               setExpandedAreas(new Set(visitAreas.filter(a => a.visitedCount > 0).map(a => String(a.id))));
             }} style={{
-              padding: '7px 14px', borderRadius: 8, border: '1.5px solid var(--c-border)',
-              background: '#fff', color: 'var(--c-text-secondary)', cursor: 'pointer', fontSize: 13, fontWeight: 600,
+              padding: '4px 10px', borderRadius: 8, border: '1px solid var(--c-border)',
+              background: '#fff', color: 'var(--c-text-secondary)', cursor: 'pointer', fontSize: 12, fontWeight: 600,
             }}>
               {expandedAreas.size > 0 ? '▲ طي الكل' : '▼ فتح الكل'}
             </button>
@@ -3476,7 +3476,7 @@ export default function DoctorsPage() {
                 {/* Area header */}
                 <button onClick={() => toggleArea(key)} style={{
                   width: '100%', display: 'flex', alignItems: 'center', gap: 14,
-                  padding: '14px 18px', background: 'none', border: 'none', cursor: 'pointer',
+                  padding: '9px 12px', background: 'none', border: 'none', cursor: 'pointer',
                   textAlign: 'right', direction: 'rtl',
                 }}>
                   <div style={{
@@ -3802,20 +3802,19 @@ export default function DoctorsPage() {
                 const totalPharma = pharmVisitAreas.reduce((s, a) => s + a.totalPharmacies, 0);
                 const totalVisits = pharmVisitAreas.reduce((s, a) => s + a.totalVisits, 0);
                 return (
-                  <div style={{ display: 'flex', gap: 12, marginBottom: 16, flexWrap: 'wrap' }}>
+                  <div style={{ display: 'flex', gap: 6, marginBottom: 12 }}>
                     {[
-                      { label: 'إجمالي الصيدليات', value: totalPharma, icon: 'pharmacy' as const, accent: 'var(--c-accent)' },
-                      { label: 'إجمالي الزيارات',  value: totalVisits, icon: 'location' as const, accent: 'var(--c-accent)' },
-                      { label: 'عدد المناطق',       value: pharmVisitAreas.length, icon: 'navOrgStructure' as const, accent: 'var(--c-accent)' },
+                      { label: 'الصيدليات', value: totalPharma, icon: 'pharmacy' as const, accent: 'var(--c-accent)' },
+                      { label: 'الزيارات',  value: totalVisits, icon: 'location' as const, accent: 'var(--c-accent)' },
+                      { label: 'المناطق',       value: pharmVisitAreas.length, icon: 'navOrgStructure' as const, accent: 'var(--c-accent)' },
                     ].map(s => (
                       <div key={s.label} style={{
-                        flex: '1 1 110px', background: '#fff', borderRadius: 12,
-                        padding: '12px 16px', border: `1.5px solid var(--c-border)`,
+                        flex: '1 1 0', minWidth: 0, background: '#fff', borderRadius: 10,
+                        padding: '7px 4px', border: `1px solid var(--c-border)`,
                         textAlign: 'center', boxShadow: '0 1px 4px rgba(0,0,0,0.04)',
                       }}>
-                        <div style={{ fontSize: 20, display: 'flex', justifyContent: 'center', color: s.accent }}><Icon name={s.icon} size={20} /></div>
-                        <div style={{ fontSize: 20, fontWeight: 700, color: s.accent, lineHeight: 1.2 }}>{s.value}</div>
-                        <div style={{ fontSize: 11, color: 'var(--c-text-muted)', marginTop: 2 }}>{s.label}</div>
+                        <div style={{ fontSize: 17, fontWeight: 700, color: s.accent, lineHeight: 1.2 }}>{s.value}</div>
+                        <div style={{ fontSize: 11, color: 'var(--c-text-muted)', marginTop: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 3 }}><Icon name={s.icon} size={11} /> {s.label}</div>
                       </div>
                     ))}
                   </div>
@@ -3823,7 +3822,7 @@ export default function DoctorsPage() {
               })()}
 
               {/* Search + expand/collapse */}
-              <div style={{ display: 'flex', gap: 10, marginBottom: 14, alignItems: 'center', flexWrap: 'wrap' }}>
+              <div style={{ display: 'flex', gap: 6, marginBottom: 14, alignItems: 'center', flexWrap: 'wrap' }}>
                 <SmartSearch
                   value={pharmSearch}
                   onChange={v => { setPharmSearch(v); sendSearchPingDebounced('doctors', 'doctors-pharm'); }}
@@ -3834,8 +3833,8 @@ export default function DoctorsPage() {
                 <button onClick={() => setPharmExpandedAreas(
                   pharmExpandedAreas.size > 0 ? new Set() : new Set(pharmVisitAreas.map((a, i) => a.id != null ? String(a.id) : `name-${i}-${a.name}`))
                 )} style={{
-                  padding: '7px 14px', borderRadius: 8, border: '1.5px solid var(--c-border)',
-                  background: '#fff', color: 'var(--c-text-secondary)', cursor: 'pointer', fontSize: 13, fontWeight: 600,
+                  padding: '4px 10px', borderRadius: 8, border: '1px solid var(--c-border)',
+                  background: '#fff', color: 'var(--c-text-secondary)', cursor: 'pointer', fontSize: 12, fontWeight: 600,
                 }}>
                   {pharmExpandedAreas.size > 0 ? '▲ طي الكل' : '▼ فتح الكل'}
                 </button>
@@ -3879,7 +3878,7 @@ export default function DoctorsPage() {
                       return next;
                     })} style={{
                       width: '100%', display: 'flex', alignItems: 'center', gap: 14,
-                      padding: '14px 18px', background: 'none', border: 'none', cursor: 'pointer',
+                      padding: '9px 12px', background: 'none', border: 'none', cursor: 'pointer',
                       textAlign: 'right', direction: 'rtl',
                     }}>
                       <div style={{
@@ -4181,13 +4180,13 @@ export default function DoctorsPage() {
             {!isFieldRep && managerRepsAll.length > 0 && (
               <div style={{ marginBottom: 14, direction: 'rtl' }}>
                 <div style={{ fontSize: 11, fontWeight: 600, color: 'var(--c-text-muted)', marginBottom: 6, display: 'flex', alignItems: 'center', gap: 8 }}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}><Icon name="person" size={11} /> المندوب</span>
-                  <ProvinceScopeSwitch reps={managerRepsAll} value={onlyProvince} onChange={v => { setOnlyProvince(v); setVisitRepFilter(null); setArchiveRepFilter(null); setArchiveAreaFilter('all'); }} />
+                  {!isProvinceLeader && <ProvinceScopeSwitch compact reps={managerRepsAll} value={onlyProvince} onChange={v => { setOnlyProvince(v); setVisitRepFilter(null); setArchiveRepFilter(null); setArchiveAreaFilter('all'); }} />}
                 </div>
                 <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                   {!onlyProvince && <button
                     onClick={() => { setArchiveRepFilter(null); setArchiveAreaFilter('all'); }}
                     style={{
-                      padding: '5px 14px', borderRadius: 20, fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                      padding: '3px 10px', borderRadius: 20, fontSize: 11.5, fontWeight: 600, cursor: 'pointer',
                       border: `1.5px solid ${archiveRepFilter === null ? 'var(--c-accent)' : 'var(--c-border)'}`,
                       background: archiveRepFilter === null ? 'var(--c-accent-light)' : 'var(--c-bg)',
                       color: archiveRepFilter === null ? 'var(--c-accent)' : 'var(--c-text-secondary)',
@@ -4197,13 +4196,13 @@ export default function DoctorsPage() {
                       key={rep.userId}
                       onClick={() => { setArchiveRepFilter(rep.userId); setArchiveAreaFilter('all'); }}
                       style={{
-                        padding: '5px 14px', borderRadius: 20, fontSize: 12, fontWeight: 600, cursor: 'pointer',
+                        padding: '3px 10px', borderRadius: 20, fontSize: 11.5, fontWeight: 600, cursor: 'pointer',
                         border: `1.5px solid ${archiveRepFilter === rep.userId ? 'var(--c-accent)' : 'var(--c-border)'}`,
                         background: archiveRepFilter === rep.userId ? 'var(--c-accent-light)' : 'var(--c-bg)',
                         color: archiveRepFilter === rep.userId ? 'var(--c-accent)' : 'var(--c-text-secondary)',
                       }}>
                         {rep.name}
-                        {onlyProvince && !!rep.provinces?.length && (
+                        {showProvinceTag && !!rep.provinces?.length && (
                           <span style={{ marginInlineStart: 6, fontSize: 10.5, fontWeight: 700, opacity: .65 }}>{rep.provinces.map(p => p.name).join('، ')}</span>
                         )}
                       </button>
