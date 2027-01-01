@@ -115,6 +115,7 @@ import { removeBaselineForDeletedStockFile } from './modules/stock-ledger/stock-
 import stockFlowRoutes           from './modules/stock-flow/stock-flow.routes.js';
 import officeStockRoutes         from './modules/office-stock/office-stock.routes.js';
 import installHelpRoutes        from './modules/install-help/install-help.routes.js';
+import { aiReportRoutes, aiReportSaRoutes } from './modules/ai-reports/ai-reports.routes.js';
 import smartAskRoutes           from './modules/smart-ask/smart-ask.routes.js';
 import telegramRoutes            from './modules/telegram/telegram.routes.js';
 import telegramLinksRoutes       from './modules/telegram/telegram-links.routes.js';
@@ -309,6 +310,7 @@ app.post('/api/diag/geo', (req, res) => {
 // ── Auth routes (PUBLIC — no token required) ─────────────────
 app.use('/api/auth', authRoutes);
 app.use('/api/install-help', installHelpRoutes); // عام: يعمل قبل الدخول
+app.use('/api/ai-reports', aiReportRoutes); // بلاغ عن جواب ذكاء: بالتوكن، أو بدونه لمساعد التثبيت وحده
 app.use('/api/pharmacy-portal', pharmacyPortalRoutes); // أصحاب الصيدليات: توكن مستقل (/pharmacy)
 
 // ── Super Admin routes (own JWT — no requireAuth middleware) ──
@@ -320,6 +322,7 @@ app.use('/api/sa/telegram-links', telegramLinksRoutes);
 app.use('/api/sa/app-usage',      appUsageSaRoutes);
 app.use('/api/sa/pharmacy-accounts', pharmacyAccountsSaRoutes);
 app.use('/api/sa/ai-usage',       aiUsageRoutes);
+app.use('/api/sa/ai-reports',     aiReportSaRoutes);
 app.use('/api/sa/viber-links',    viberLinksRoutes);
 app.use('/api/sa/whatsapp-links', whatsappLinksRoutes);
 app.use('/api/sa/wa-campaigns',   waCampaignsSaRoutes);

@@ -1,3 +1,4 @@
+import { visibleSurveys } from '../../lib/surveyVisibility.js';
 import prisma from '../../lib/prisma.js';
 import { resolveEffectiveAreaIds } from '../../lib/areaScope.js';
 import XLSX from 'xlsx';
@@ -285,9 +286,7 @@ export async function renameVisitPharmacy(req, res, next) {
     if (!surveyId) {
       const survey = await prisma.masterSurvey.findFirst({
         where: {
-          surveyType: 'general', isActive: true,
-          hiddenUsers:   { none: { userId: req.user.id } },
-          hiddenOffices: req.user.officeId ? { none: { officeId: req.user.officeId } } : undefined,
+          surveyType: 'general', ...visibleSurveys(req.user.id),
         },
         select: { id: true },
       });
@@ -619,7 +618,7 @@ export async function list(req, res, next) {
             const repAreaNormNames = [...repAreaNameToId.keys()];
 
             const activeSurvey = await prisma.masterSurvey.findFirst({
-              where: { isActive: true }, select: { id: true }, orderBy: { createdAt: 'desc' },
+              where: visibleSurveys(req.user.id), select: { id: true }, orderBy: { createdAt: 'desc' },
             });
             if (activeSurvey && repAreaNormNames.length > 0) {
               // كل أطباء السيرفي في مناطق المندوب
@@ -706,7 +705,7 @@ export async function list(req, res, next) {
       }
 
       const activeSurvey = await prisma.masterSurvey.findFirst({
-        where: { isActive: true }, select: { id: true }, orderBy: { createdAt: 'desc' },
+        where: visibleSurveys(req.user.id), select: { id: true }, orderBy: { createdAt: 'desc' },
       });
       if (activeSurvey) {
         const surveyMatches = await prisma.masterSurveyDoctor.findMany({
@@ -803,7 +802,7 @@ export async function list(req, res, next) {
       const noAreaDocs = doctors.filter(d => !d.area);
       if (noAreaDocs.length > 0) {
         const activeSurveyForArea = await prisma.masterSurvey.findFirst({
-          where: { isActive: true }, select: { id: true }, orderBy: { createdAt: 'desc' },
+          where: visibleSurveys(req.user.id), select: { id: true }, orderBy: { createdAt: 'desc' },
         });
         if (activeSurveyForArea) {
           const surveyRows = await prisma.masterSurveyDoctor.findMany({
@@ -845,7 +844,7 @@ export async function list(req, res, next) {
     let finalDoctors = doctors;
     if (filterSurveyOnly && isSearch) {
       const activeSurvey = await prisma.masterSurvey.findFirst({
-        where: { isActive: true }, select: { id: true }, orderBy: { createdAt: 'desc' },
+        where: visibleSurveys(req.user.id), select: { id: true }, orderBy: { createdAt: 'desc' },
       });
       if (activeSurvey) {
         const surveyDocs = await prisma.masterSurveyDoctor.findMany({
@@ -920,7 +919,7 @@ export async function create(req, res, next) {
     let masterSurveyDoctorId = null;
     try {
       const activeSurvey = await prisma.masterSurvey.findFirst({
-        where: { isActive: true }, select: { id: true }, orderBy: { createdAt: 'desc' },
+        where: visibleSurveys(req.user.id), select: { id: true }, orderBy: { createdAt: 'desc' },
       });
       if (activeSurvey) {
         // Resolve area name from areaId
@@ -1038,7 +1037,7 @@ export async function update(req, res, next) {
         include: { area: { select: { name: true } } },
       });
       const activeSurvey = await prisma.masterSurvey.findFirst({
-        where: { isActive: true }, select: { id: true }, orderBy: { createdAt: 'desc' },
+        where: visibleSurveys(req.user.id), select: { id: true }, orderBy: { createdAt: 'desc' },
       });
       if (activeSurvey && updatedDoc) {
         const surveyUpdateData = {};
@@ -1687,7 +1686,7 @@ export async function computeRepsVisitsSummary(user, {
       r.normAreaNames = names;
     });
 
-    const surveys = await prisma.masterSurvey.findMany({ where: { isActive: true }, select: { id: true } });
+    const surveys = await prisma.masterSurvey.findMany({ where: visibleSurveys(user.id), select: { id: true } });
     const unionScope = { surveyIds: surveys.map(s => s.id), normAreaNames: [...normToArea.keys()] };
 
     const [scopedDocs, scopedPharms] = await Promise.all([

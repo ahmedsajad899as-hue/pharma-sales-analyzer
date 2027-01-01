@@ -6,6 +6,7 @@ import { useAuth } from '../context/AuthContext';
 import { OPEN_GUIDE_EVENT, detectDevice, isStandalone, promptInstall, useInstallState } from '../lib/pwaInstall';
 import type { Device } from '../lib/pwaInstall';
 import { outboxList } from '../lib/surveyOutbox';
+import ReportAiButton from './ReportAiButton';
 import './InstallGuide.css';
 
 const SHOWN_KEY = 'install_guide_shown';   // مرة لكل فتح (sessionStorage)
@@ -135,7 +136,7 @@ function Picture({ p }: { p: Pic }) {
   );
 }
 
-interface Msg { me: boolean; text: string }
+interface Msg { me: boolean; text: string; /** السؤال، لجواب ولّده الذكاء لا لجواب جاهز */ ai?: string }
 
 function Help({ device, step }: { device: Device; step: string }) {
   const fixes = useMemo(() => fixesFor(device), [device]);
@@ -152,6 +153,7 @@ function Help({ device, step }: { device: Device; step: string }) {
     setMsgs(m => [...m, { me: true, text: q }]);
     setText(''); setBusy(true);
     let answer = 'تعذّر الجواب الآن. تأكد من الإنترنت وجرّب مرة أخرى، أو اختر من المشاكل الجاهزة أعلاه.';
+    let ai: string | undefined;
     try {
       const r = await fetch('/api/install-help', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -159,8 +161,9 @@ function Help({ device, step }: { device: Device; step: string }) {
       });
       const d = await r.json();
       answer = d.answer || d.error || answer;
+      if (d.answer) ai = q;
     } catch { /* تبقى الرسالة أعلاه */ }
-    setMsgs(m => [...m, { me: false, text: answer }]);
+    setMsgs(m => [...m, { me: false, text: answer, ai }]);
     setBusy(false);
   };
 
@@ -170,7 +173,7 @@ function Help({ device, step }: { device: Device; step: string }) {
         {fixes.map(([q, a]) => <button key={q} type="button" disabled={busy} onClick={() => setMsgs(m => [...m, { me: true, text: q }, { me: false, text: a }])}>{q}</button>)}
       </div>
       <div className="ig-chat" aria-live="polite">
-        {msgs.map((m, i) => <div key={i} className={m.me ? 'is-me' : undefined}>{m.text}</div>)}
+        {msgs.map((m, i) => <div key={i} className={m.me ? 'is-me' : undefined}>{m.text}{m.ai && <ReportAiButton feature="install-help" question={m.ai} content={m.text} />}</div>)}
         {busy && <div>جارٍ كتابة الجواب…</div>}
         <div ref={end} className="ig-end" />
       </div>

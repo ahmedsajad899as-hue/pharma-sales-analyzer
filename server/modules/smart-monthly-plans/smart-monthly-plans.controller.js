@@ -5,6 +5,7 @@
  * وsmart-plan-name-ai.js/smart-plan-curator-ai.js لطبقتي Gemini.
  */
 
+import { visibleSurveys } from '../../lib/surveyVisibility.js';
 import fs from 'fs';
 import prisma from '../../lib/prisma.js';
 import { parseSmartPlanExcel } from './smart-plan-excel.js';
@@ -233,7 +234,7 @@ export async function registerPharmacyInSurvey(req, res) {
     if (!areaName) return fail(res, 400, 'منطقة الصيدلية مطلوبة');
 
     const survey = await prisma.masterSurvey.findFirst({
-      where: { isActive: true }, orderBy: { id: 'desc' }, select: { id: true },
+      where: visibleSurveys(req.user.id), orderBy: { id: 'desc' }, select: { id: true },
     });
     if (!survey) return fail(res, 400, 'لا يوجد سيرفي نشط لتسجيل الصيدلية فيه');
 

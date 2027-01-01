@@ -3,6 +3,7 @@ import { useBackHandler } from '../hooks/useBackHandler';
 import { useIsMobile } from '../hooks/useIsMobile';
 import FileRowsEditor from '../components/FileRowsEditor';
 import AnalysisRenderer from '../components/AnalysisRenderer';
+import ReportAiButton from '../components/ReportAiButton';
 import ManualSalesModal, { type PendingOrderDetail } from '../components/ManualSalesModal';
 import ViberImportPanel from '../components/rep-orders/ViberImportPanel';
 import WarehouseGapImportModal from '../components/WarehouseGapImportModal';
@@ -2231,7 +2232,10 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
               {t.upload.analyzingText}
             </div>
           ) : (
-            <AnalysisRenderer text={analysisText} />
+            <>
+              <AnalysisRenderer text={analysisText} />
+              {analysisText && <ReportAiButton feature="file-analysis" question={analyzeFile.originalName} content={analysisText} />}
+            </>
           )}
         </div>
       )}

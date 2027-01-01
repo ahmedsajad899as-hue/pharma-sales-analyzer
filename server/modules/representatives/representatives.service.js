@@ -58,7 +58,15 @@ export async function listRepresentatives(filters = {}, fileIds = null, userId =
       ? fileIds.filter(id => accessibleIds.includes(id))
       : accessibleIds;
   }
-  const reps = await repRepo.listRepresentatives(filters, effectiveFileIds);
+  let reps = await repRepo.listRepresentatives(filters, effectiveFileIds);
+  // بلا ملفات تعود القائمة كلها، فلا يرى مكتب أسماء مكتب آخر (حساب المراجعة التجريبي).
+  if (userId != null && !effectiveFileIds.length) {
+    const me = await prisma.user.findUnique({ where: { id: userId }, select: { officeId: true } });
+    const foreign = me?.officeId == null ? null : new Set((await prisma.medicalRepresentative.findMany({
+      where: { user: { AND: [{ officeId: { not: null } }, { officeId: { not: me.officeId } }] } }, select: { id: true },
+    })).map(r => r.id));
+    if (foreign) reps = reps.filter(r => !foreign.has(r.id));
+  }
   return reps.map(r => ({
     ...r,
     areasCount: r._count?.areas ?? 0,

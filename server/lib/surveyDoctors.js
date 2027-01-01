@@ -12,6 +12,7 @@
 //   cascade لصفوف Doctor المرتبطة + تسجيل MasterSurveyEditLog (سجل الإشعارات).
 // ════════════════════════════════════════════════════════════════════════════
 
+import { visibleSurveys } from './surveyVisibility.js';
 import prisma from './prisma.js';
 import { findOrCreateArea } from '../modules/sales/sales.repository.js';
 import { resolveAreaByName, requireKnownArea } from './areaResolver.js';
@@ -562,7 +563,7 @@ export async function resolveAreaScope(user, { repUserId = null, companyId = nul
     : [];
   const normToArea = await buildAreaNameIndex(areaRecords);
 
-  const surveys = await prisma.masterSurvey.findMany({ where: { isActive: true }, select: { id: true } });
+  const surveys = await prisma.masterSurvey.findMany({ where: visibleSurveys(user.id), select: { id: true } });
   const surveyIds = surveys.map(s => s.id);
 
   // زيارة عضو في محافظة أخرى (مندوب بمحافظتين، أو زار خارج محافظته) ليست من هذا العرض.

@@ -8,6 +8,7 @@
 // أبداً — فقط "الأفضل" ضمن عدد ثابت، عبر smart-plan-curator-ai.js).
 // ════════════════════════════════════════════════════════════════════════════
 
+import { visibleSurveysOfRep } from './surveyVisibility.js';
 import prisma from './prisma.js';
 import { buildAreaNameIndex, getScopedSurveyDoctors, doctorLinkKey, cleanDoctorName } from './surveyDoctors.js';
 import { resolveAreaByName } from './areaResolver.js';
@@ -37,7 +38,7 @@ export async function buildRepAreaScope(scientificRepId) {
   });
   const areaRecords = areaRows.map(r => r.area);
   const normToArea = await buildAreaNameIndex(areaRecords);
-  const surveys = await prisma.masterSurvey.findMany({ where: { isActive: true }, select: { id: true } });
+  const surveys = await prisma.masterSurvey.findMany({ where: visibleSurveysOfRep(scientificRepId), select: { id: true } });
   return {
     areaIds: areaRecords.map(a => a.id),
     areaRecords,
@@ -933,7 +934,7 @@ export async function lookupPharmacyEverywhere(plan, rawName) {
  */
 export async function registerOpenPharmaciesInSurvey(plan, editedById) {
   const survey = await prisma.masterSurvey.findFirst({
-    where: { isActive: true }, orderBy: { id: 'desc' }, select: { id: true },
+    where: visibleSurveysOfRep(plan.scientificRepId), orderBy: { id: 'desc' }, select: { id: true },
   });
   if (!survey) throw new Error('لا يوجد سيرفي نشط لتسجيل الصيدليات فيه');
 

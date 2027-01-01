@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useAuth } from '../context/AuthContext';
+import ReportAiButton from '../components/ReportAiButton';
 import { exportExcel, renderImages, downloadImages, fmtCell, type AskSection } from '../lib/askExport';
 import './SmartAskPage.css';
 
@@ -67,7 +68,7 @@ function SectionTable({ s }: { s: AskSection }) {
   );
 }
 
-function Result({ a, onAsk }: { a: Answer; onAsk: (q: string) => void }) {
+function Result({ a, q, onAsk }: { a: Answer; q: string; onAsk: (q: string) => void }) {
   const [view, setView] = useState<Format>(a.format ?? 'text');
   const [copied, setCopied] = useState(false);
   if (a.status !== 'ok') {
@@ -75,6 +76,7 @@ function Result({ a, onAsk }: { a: Answer; onAsk: (q: string) => void }) {
       <div className="ask-card">
         <p className="ask-msg">{a.message}</p>
         {!!a.options?.length && <div className="ask-chips">{a.options.map(o => <button key={o} className="ask-chip" onClick={() => onAsk(o)}>{o}</button>)}</div>}
+        {a.message && <ReportAiButton feature="smart-ask" question={q} content={a.message} />}
       </div>
     );
   }
@@ -108,6 +110,7 @@ function Result({ a, onAsk }: { a: Answer; onAsk: (q: string) => void }) {
           <ul className="ask-basis">{s.basis.map(b => <li key={b} className={b.startsWith('⚠️') ? 'warn' : ''}>{b}</li>)}</ul>
         </section>
       ))}
+      <ReportAiButton feature="smart-ask" question={q} content={[title, ...(a.notes ?? []), ...sections.map(s => `${s.title}\n${s.basis.join('\n')}\n${s.text}`)].join('\n\n')} />
     </div>
   );
 }
@@ -171,7 +174,7 @@ export default function SmartAskPage() {
       {turns.map(t => (
         <div key={t.id} className="ask-turn">
           <div className="ask-q">{t.q}</div>
-          {t.answer && <Result a={t.answer} onAsk={ask} />}
+          {t.answer && <Result a={t.answer} q={t.q} onAsk={ask} />}
           {t.error && <div className="ask-card error" role="alert">{t.error}</div>}
           {!t.answer && !t.error && <div className="ask-card ask-wait" role="status">{secs < 8 ? 'أفهم الطلب' : 'أجمع البيانات من الملفات'} … {secs} ث</div>}
         </div>

@@ -4729,3 +4729,21 @@ model PharmacyRepCode {
 
   @@map("pharmacy_rep_codes")
 }
+
+// بلاغ مستخدم عن جواب ولّده الذكاء الاصطناعي (تشترطه سياسة Google Play). يُحذف بعد 365 يوماً (tracking/retention.js).
+model AiContentReport {
+  id         Int       @id @default(autoincrement())
+  userId     Int? // فارغ = قبل الدخول (مساعد التثبيت فقط)
+  feature    String // smart-ask | roleplay-chat | roleplay-eval | lecture-ask | item-analysis | file-analysis | install-help
+  refId      Int? // معرّف الزيارة أو سؤال المحاضرة إن وُجد
+  reason     String // offensive | harmful | wrong | privacy | other
+  question   String?
+  content    String
+  note       String?
+  createdAt  DateTime  @default(now())
+  resolvedAt DateTime?
+
+  @@index([resolvedAt, createdAt])
+  @@index([userId, createdAt])
+  @@map("ai_content_reports")
+}

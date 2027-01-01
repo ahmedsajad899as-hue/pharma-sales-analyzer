@@ -72,10 +72,11 @@ import WarehouseRegistrySaPage from './pages/super-admin/WarehouseRegistrySaPage
 import ClientRegistrySaPage from './pages/super-admin/ClientRegistrySaPage';
 import RepExternalLinksPage from './pages/super-admin/RepExternalLinksPage';
 import OrderLearningPage from './pages/super-admin/OrderLearningPage';
+import AiReportsPage from './pages/super-admin/AiReportsPage';
 import PharmacyAccountsPage from './pages/super-admin/PharmacyAccountsPage';
 import MotionsGalleryPage from './pages/super-admin/MotionsGalleryPage';
 
-type Page = 'app-usage' | 'pharmacy-accounts' | 'offices' | 'companies' | 'items' | 'areas' | 'users' | 'super-admins' | 'visits' | 'surveys' | 'doctor-changes' | 'area-changes' | 'telegram-links' | 'viber-links' | 'whatsapp-links' | 'wa-chats' | 'wa-campaigns' | 'wa-groups' | 'warehouses-bot' | 'warehouse-registry' | 'client-registry' | 'dofied' | 'rep-external-links' | 'ai-usage' | 'order-learning' | 'motions';
+type Page = 'app-usage' | 'pharmacy-accounts' | 'offices' | 'companies' | 'items' | 'areas' | 'users' | 'super-admins' | 'visits' | 'surveys' | 'doctor-changes' | 'area-changes' | 'telegram-links' | 'viber-links' | 'whatsapp-links' | 'wa-chats' | 'wa-campaigns' | 'wa-groups' | 'warehouses-bot' | 'warehouse-registry' | 'client-registry' | 'dofied' | 'rep-external-links' | 'ai-usage' | 'ai-reports' | 'order-learning' | 'motions';
 
 // لون تمييز واحد فقط للحالة النشطة (بدل لون مختلف لكل عنصر) — يهدّئ الشريط الجانبي
 // ويجعل العين تتبع "أين أنا" بدل التوهان بين تدرّجات ملوّنة متعددة.
@@ -104,6 +105,7 @@ const NAV: { id: Page; label: string; icon: string; masterOnly?: boolean }[] = [
   { id: 'dofied',       label: 'ربط دوفايد',    icon: '🔗', masterOnly: true },
   { id: 'rep-external-links', label: 'ربط دوفايد وميركاتو', icon: '🪪', masterOnly: true },
   { id: 'ai-usage',     label: 'استهلاك الذكاء', icon: '📈', masterOnly: true },
+  { id: 'ai-reports',   label: 'بلاغات ردود الذكاء', icon: '🚩', masterOnly: true },
   { id: 'order-learning', label: 'ذاكرة التصحيحات', icon: '🧠', masterOnly: true },
   { id: 'motions',      label: 'معرض الحركات',  icon: '🎬', masterOnly: true },
 ];
@@ -422,6 +424,7 @@ function SuperAdminShell() {
         {page === 'pharmacy-accounts' && <PharmacyAccountsPage />}
         {page === 'dofied' && <DofiedPage />}
         {page === 'rep-external-links' && <RepExternalLinksPage />}
+        {page === 'ai-reports' && <AiReportsPage />}
         {page === 'order-learning' && <OrderLearningPage />}
         {page === 'motions' && <MotionsGalleryPage />}
             {page === 'ai-usage' && <AiUsagePage />}

@@ -1,3 +1,4 @@
+import { visibleSurveys } from '../../lib/surveyVisibility.js';
 import prisma from '../../lib/prisma.js';
 import { resolveEffectiveAreaNames } from '../../lib/areaScope.js';
 import { normalizeAreaName } from '../../lib/itemResolver.js';
@@ -15,13 +16,7 @@ const FIELD_ROLES = new Set(['user', 'scientific_rep', 'supervisor', 'team_leade
 // ── Visibility helper ────────────────────────────────────────
 // Returns a Prisma `where` clause that filters surveys visible to this user
 function visibleWhere(user) {
-  return {
-    isActive: true,
-    hiddenUsers:   { none: { userId: user.id } },
-    hiddenOffices: user.officeId
-      ? { none: { officeId: user.officeId } }
-      : undefined,
-  };
+  return visibleSurveys(user.id);
 }
 
 // ── Area filter helper ──────────────────────────────────────

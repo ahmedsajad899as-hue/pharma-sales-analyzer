@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useBackHandler } from '../../hooks/useBackHandler';
 import { LiveVisit, type Turn, type VisitResult } from '../../lib/liveVisit';
+import ReportAiButton from '../ReportAiButton';
 import { ErrorNote, fmtTime, type Difficulty, type Persona, type SessionFull, type Started, type Call } from './shared';
 
 /** وجه الطبيب مع حلقتين تكبران مع صوته (وحلقة المندوب حين يتكلم). levels يُقرأ كل إطار. */
@@ -151,7 +152,7 @@ export default function VisitStage({ visit, live, persona, difficulty, call, onD
         </div>
       ) : (showText || !voice) && (
         <div className="rp-log" ref={logRef}>
-          {turns.map((t, i) => <div key={i} className={`rp-msg rp-msg--${t.role}`}>{t.text}</div>)}
+          {turns.map((t, i) => <div key={i} className={`rp-msg rp-msg--${t.role}`}>{t.text}{t.role === 'doctor' && t.text && <ReportAiButton feature="roleplay-chat" refId={visit.id} question={turns[i - 1]?.text} content={t.text} />}</div>)}
           {thinking && <div className="rp-msg rp-msg--doctor rp-msg--typing">يكتب…</div>}
           {ended && <div className="rp-log__end">أنهى الطبيب الزيارة. اضغط «إنهاء وعرض التقييم».</div>}
         </div>

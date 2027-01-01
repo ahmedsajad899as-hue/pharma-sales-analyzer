@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { usePopupBack } from '../hooks/useBackHandler';
 import { useAuth } from '../context/AuthContext';
 import AnalysisRenderer from '../components/AnalysisRenderer';
+import ReportAiButton from '../components/ReportAiButton';
 import { usePharmacyNetFiles, type UpFile } from '../hooks/usePharmacyNetFiles';
 
 const API = import.meta.env.VITE_API_URL || '';
@@ -689,6 +690,7 @@ export default function ItemAnalysisPage() {
                     <p style={{ margin: 0 }}>💊 الملف العلمي، الأطباء المستهدفون، وتحليل المنافسة متوفّرون في تبويب <b>المعلومات العلمية</b></p>
                   </div>
                   <AnalysisRenderer text={aiInsight} skipSecNums={[1, 2, 3]} />
+                  <ReportAiButton feature="item-analysis" content={aiInsight} />
                 </div>
               )}
             </div>
@@ -1236,6 +1238,7 @@ function ScienceTab({ data, aiInsight, marketLoading, marketPrices, onEdit }: {
           <div className="section-title" style={{ margin: '0 0 8px', fontSize: 12, textTransform: 'uppercase', letterSpacing: '0.05em' }}>
             الملف العلمي <span style={{ color: 'var(--c-text-muted)', fontWeight: 400, textTransform: 'none' }}>(مُولَّد بالذكاء الاصطناعي)</span>
           </div>
+          <ReportAiButton feature="item-analysis" content={aiInsight} />
           {sec1Rows.length === 0 ? <AnalysisRenderer text={aiInsight} onlySecNum={1} /> : (
             <div className="table-wrapper" style={{ marginBottom: 0 }}>
               <table className="data-table">

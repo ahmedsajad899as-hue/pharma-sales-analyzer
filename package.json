@@ -55,6 +55,7 @@
     "test:province-teams": "node scripts/test-province-teams.mjs",
     "test:province-survey": "node scripts/test-province-visit-survey.mjs",
     "test:new-user-features": "node scripts/test-new-user-features.mjs",
+    "test:ai-reports": "node scripts/test-ai-reports.mjs",
     "test:location-consent": "node scripts/test-location-consent.mjs",
     "test:rep-location": "node scripts/test-rep-location.mjs",
     "test:rep-sales-province": "node scripts/test-rep-sales-province.mjs",

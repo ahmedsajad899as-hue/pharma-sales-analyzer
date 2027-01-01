@@ -4,6 +4,7 @@ import { Hand, Pause, Play, RotateCcw, X } from 'lucide-react';
 import { useBackHandler } from '../../../hooks/useBackHandler';
 import { captionAt, mouthTrack, mulawDecode, spokenAt, stateAt, wavBlob, type Faq, type Lecture, type Pose, type Quiz, type View } from '../../../lib/lecture';
 import type { Call } from '../shared';
+import ReportAiButton from '../../ReportAiButton';
 import DotField from './DotField';
 import QuizPanel, { MicButton, type PitchResult } from './QuizPanel';
 import Scene, { SCENE_IMAGES } from './Scenes';
@@ -32,7 +33,7 @@ export interface LectureInfo {
   resume: { runId: number; chapter: number; answers: Record<string, unknown> } | null;
 }
 interface RunResult { score: number | null; quizScore: number; pitch: PitchResult | null; weak: string[]; pitchWeight: number }
-interface Answer { heard: string; answer: string; known: boolean; view: View | null }
+interface Answer { /** لجواب الذكاء، لا للأسئلة الجاهزة */ id?: number; heard: string; answer: string; known: boolean; view: View | null }
 type Phase = { k: 'cover' } | { k: 'load'; i: number } | { k: 'chapter'; i: number } | { k: 'quiz'; i: number; pre: boolean } | { k: 'result' } | { k: 'fail'; i: number; msg: string };
 type Ask = { s: 'ready' } | { s: 'wait' } | { s: 'answer'; a: Answer };
 
@@ -244,7 +245,7 @@ export default function LectureStage({ info, isManager, call, onClose, onPractic
   };
   useEffect(() => {
     if (!auto) return;
-    const t = setTimeout(() => { if (!document.hidden) lower(); else setAuto(false); }, AFTER_ANSWER * 1000);
+    const t = setTimeout(() => { if (!document.hidden && !document.querySelector('dialog[open]')) lower(); else setAuto(false); }, AFTER_ANSWER * 1000);
     return () => clearTimeout(t);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [auto]);
@@ -472,6 +473,7 @@ export default function LectureStage({ info, isManager, call, onClose, onPractic
           {ask ? <>
             {error && ask.s === 'answer' && <span className="lx-err">{error}</span>}
             {ask.s === 'answer' && <button className="lx-btn" onClick={() => { askTurn.current++; hush(); setAuto(false); setError(''); setAsk({ s: 'ready' }); }}>سؤال ثاني</button>}
+            {ask.s === 'answer' && ask.a.id && <ReportAiButton feature="lecture-ask" refId={ask.a.id} question={ask.a.heard} content={ask.a.answer} className="lx-btn" />}
             <button className={`lx-btn lx-btn--main ${auto ? 'lx-auto' : ''}`} style={{ ['--auto' as string]: `${AFTER_ANSWER}s` }} onClick={lower}>{phase.k === 'quiz' ? 'ارجع للسؤال' : 'كمّل المحاضرة'}</button>
           </> : <>
             <button className="lx-icon lx-icon--play" disabled={phase.k !== 'chapter'} onClick={toggle} aria-label={playing ? 'إيقاف' : 'تشغيل'}>{playing ? <Pause /> : <Play />}</button>

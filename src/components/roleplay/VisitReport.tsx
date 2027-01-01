@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import ReportAiButton from '../ReportAiButton';
 import { ErrorNote, OUTCOME_LABEL, ScoreBadge, fmtDate, fmtTime, scoreTone, useRoleplayApi, type Boot, type SessionFull } from './shared';
 
 /** تقرير زيارة واحدة: الدرجة، المحاور، الأخطاء مع الصحيح، والمحادثة والتسجيل. */
@@ -87,6 +88,9 @@ export default function VisitReport({ id, initial, boot, onBack }: { id: number;
           </section>}
         </div>
       </>}
+
+      {(e || !!s.transcript?.length) && <ReportAiButton feature="roleplay-eval" refId={s.id} question={`${s.itemName} · ${s.specialty}`}
+        content={[e && JSON.stringify(e), ...(s.transcript ?? []).map(t => `${t.role}: ${t.text}`)].filter(Boolean).join('\n')} />}
 
       {!!s.transcript?.length && <details className="rp-panel" open={!e}>
         <summary>المحادثة كاملة{s.hasAudio && ' مع التسجيل'}</summary>

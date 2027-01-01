@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react';
 import { usePopupBack } from '../hooks/useBackHandler';
 import type { PageId } from '../App';
 import AnalysisRenderer from '../components/AnalysisRenderer';
+import ReportAiButton from '../components/ReportAiButton';
 import LocationSharing from '../components/LocationSharing';
 import DailyCallsMap, { type VisitPoint } from '../components/DailyCallsMap';
 const RepTrackingMap = lazy(() => import('../components/RepTrackingMap'));
@@ -4040,6 +4041,7 @@ export default function DashboardPage({ onNavigate, activeFileIds, onFileActivat
                 ) : analysisText ? (
                   <div style={{ maxHeight: 360, overflowY: 'auto', border: '1px solid #e5e7eb', borderRadius: 8, padding: '0.75rem' }}>
                     <AnalysisRenderer text={analysisText} />
+                    <ReportAiButton feature="file-analysis" question={analyzeFile.originalName} content={analysisText} />
                   </div>
                 ) : null}
               </div>

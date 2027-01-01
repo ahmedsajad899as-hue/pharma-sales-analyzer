@@ -1,3 +1,4 @@
+import { visibleSurveys } from '../../lib/surveyVisibility.js';
 import prisma from '../../lib/prisma.js';
 import { resolveEffectiveAreaIds, resolveEffectiveAreaNames } from '../../lib/areaScope.js';
 import { normalizeArabic, normalizeAreaName } from '../../lib/itemResolver.js';
@@ -15,11 +16,7 @@ const FIELD_ROLES = new Set(['user', 'scientific_rep', 'supervisor', 'commercial
 
 // Visible surveys for this user (same logic as master-survey module)
 function visibleWhere(user) {
-  return {
-    isActive: true,
-    hiddenUsers:   { none: { userId: user.id } },
-    hiddenOffices: user.officeId ? { none: { officeId: user.officeId } } : undefined,
-  };
+  return visibleSurveys(user.id);
 }
 
 // أسماء مناطق المستخدم — تشمل مناطق محافظاته المعيّنة (areaScope.js)
@@ -265,11 +262,7 @@ export async function addCustomDoctor(req, res, next) {
 
     // Find first visible survey for this user to host the doctor
     const survey = await prisma.masterSurvey.findFirst({
-      where: {
-        isActive: true,
-        hiddenUsers:   { none: { userId } },
-        ...(req.user.officeId ? { hiddenOffices: { none: { officeId: req.user.officeId } } } : {}),
-      },
+      where: visibleSurveys(userId),
       orderBy: { id: 'asc' },
     });
     if (!survey) return res.status(400).json({ success: false, error: 'لا توجد قائمة سيرفي متاحة لإضافة الطبيب' });
@@ -360,7 +353,7 @@ export async function importFromVisits(req, res, next) {
         // alias-aware — يشمل أي تهجئة سبق ربطها بإحدى هذه المناطق (راجع buildAreaNameIndex)
         const normAreaNames = new Set((await buildAreaNameIndex(areaRecords)).keys());
 
-        const surveys = await prisma.masterSurvey.findMany({ where: { isActive: true }, select: { id: true } });
+        const surveys = await prisma.masterSurvey.findMany({ where: visibleSurveys(userId), select: { id: true } });
         const surveyIds = surveys.map(s => s.id);
         if (surveyIds.length > 0) {
           const allDocs = await prisma.masterSurveyDoctor.findMany({

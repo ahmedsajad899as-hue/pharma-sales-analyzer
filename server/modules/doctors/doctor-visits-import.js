@@ -21,6 +21,7 @@
  * يؤكّده المستخدم هنا يُطبَّق تلقائياً لاحقاً في ميركاتو أو أي استيراد آخر.
  */
 
+import { visibleSurveys } from '../../lib/surveyVisibility.js';
 import prisma from '../../lib/prisma.js';
 import XLSX from 'xlsx';
 import fs from 'fs';
@@ -1145,7 +1146,7 @@ export async function classifyDoctorRows(doctorRows, ownerUserId, { excludeProvi
       where: { userId: ownerUserId },
       select: { id: true, name: true, specialty: true, pharmacyName: true, areaId: true, masterSurveyDoctorId: true, area: { select: { name: true, province: { select: { name: true } } } } },
     }),
-    prisma.masterSurvey.findMany({ where: { isActive: true, hiddenUsers: { none: { userId: ownerUserId } } }, select: { id: true } }),
+    prisma.masterSurvey.findMany({ where: visibleSurveys(ownerUserId), select: { id: true } }),
   ]);
   // سميّو أطباء المحافظات لا يُعرضون مرشّحين لزيارات بغداد: سيرفي المحافظات يكبر مع كل
   // رفعة، فبدون هذا تتكاثر أسئلة «هل هو نفس الطبيب؟» في ملفات بغداد. الفلترة هنا لا في
@@ -1919,11 +1920,7 @@ async function commitDoctorRows(rows, ownerUserId, user, importFileId, importBat
 
   // نفس السيرفي المضيف الذي تستعمله addCustomDoctor — أول سيرفي نشط ظاهر لهذا المالك.
   const hostSurvey = await prisma.masterSurvey.findFirst({
-    where: {
-      isActive: true,
-      hiddenUsers: { none: { userId: ownerUserId } },
-      ...(user?.officeId ? { hiddenOffices: { none: { officeId: user.officeId } } } : {}),
-    },
+    where: visibleSurveys(ownerUserId),
     orderBy: { id: 'asc' },
     select: { id: true },
   });
@@ -1931,7 +1928,7 @@ async function commitDoctorRows(rows, ownerUserId, user, importFileId, importBat
   // أطباء السيرفي المتاحون لهذا المالك — لمطابقة طبيب موجود أصلاً بدل تكراره
   // كسجل سيرفي جديد منفصل بنفس الاسم.
   const visibleSurveys = await prisma.masterSurvey.findMany({
-    where: { isActive: true, hiddenUsers: { none: { userId: ownerUserId } } },
+    where: visibleSurveys(ownerUserId),
     select: { id: true },
   });
   const surveyDoctorsAll = visibleSurveys.length

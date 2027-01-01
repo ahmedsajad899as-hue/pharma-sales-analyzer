@@ -42,10 +42,20 @@
 
 اختر: All or some functionality is restricted. التطبيق لا يعمل بلا حساب، فيجب إعطاء المراجع حساباً.
 
-> Username: [حساب المراجعة] — Password: [كلمة المرور]
-> Open the app, stay on the first login tab («بكلمة المرور»), enter the username and password, then tap the blue button. The account contains fictional demo data only. Location sharing consent appears on the daily visits page («الكولات اليومية»); both choices work.
+أضف الحسابين كتعليمتين منفصلتين (Add instructions). كلمة المرور لا تُكتب هنا لأن الملف على GitHub: هي في السوبر أدمن ← المستخدمون.
 
-حساب المراجعة **لم يُنشأ بعد** على الموقع. شروطه: مكتب وهمي معزول، رقم هاتف محفوظ سلفاً (وإلا توقف المراجع عند طلب الهاتف)، ولا يُعطَّل بعد القبول.
+**1. Field rep**
+> Username: review.rep
+> Open the app, enter the username and password, then tap the blue button. The account contains fictional demo data only. The location-sharing consent dialog appears on the first screen (daily visits, «الكولات اليومية»); both choices work. AI feature: tap «محاكاة الزيارة», choose Ordimag, then «زيارة كتابةً» to chat with an AI doctor. «إبلاغ عن الرد» under each AI reply reports it from inside the app.
+
+**2. Manager**
+> Username: review.manager
+> Same login steps. To see sales reports: tap the menu, open «تحليل المبيعات», then tap «تفعيل» on the file demo-sales.xlsx. AI feature: «اسأل بياناتك»; «إبلاغ عن الرد» under each answer reports it from inside the app.
+
+- المكتب «مكتب المراجعة التجريبي» وهمي ومعزول. لا تحذفه ولا توقف حسابيه بعد القبول: Google تعيد المراجعة مع التحديثات.
+- قبل كل إرسال للمراجعة شغّل `scripts/seed-review-account.mjs` كي تكون الزيارات والمبيعات حديثة.
+- «سيرفي المندوب» و«طلبيات المذاخر» مطفأتان عمداً في الحسابين. لا تُشغّل السيرفي لهما: أسماؤه مشتركة بين كل المكاتب، فيرى المراجع أسماء أطباء حقيقيين.
+- أي سيرفي جديد في السوبر أدمن: أخفه عن هذا المكتب، أو أعد تشغيل السكربت فيخفيه.
 
 ## 3. بقية النماذج
 
@@ -64,7 +74,7 @@
 | Advertising ID | No |
 
 ## 4. ما ينقص قبل الإرسال للمراجعة
-- [ ] حساب المراجعة ببيانات وهمية.
-- [ ] زر إبلاغ داخل التطبيق عن ردود الذكاء الاصطناعي: سياسة Google تشترطه على تطبيقات المحادثة الذكية، وعندنا «اسأل بياناتك» والمساعد ومحاكاة الزيارة.
+- [x] حسابا المراجعة ببيانات وهمية (القسم 2).
+- [x] زر «إبلاغ عن الرد» تحت ردود الذكاء الاصطناعي، والمراجعة من السوبر أدمن ← «بلاغات ردود الذكاء». راجعها بانتظام: Google تطلب الاستفادة من البلاغات.
 - [ ] تأكيد أن مفتاح Gemini على خطة مدفوعة.
 - [ ] بعد أول رفع: إضافة بصمة App signing key إلى `ANDROID_CERT_SHA256` في `server/index.js`.

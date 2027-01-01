@@ -1,6 +1,7 @@
 // الحذف التلقائي المعلَن في سياسة الخصوصية (public/privacy.html): نقاط موقع المندوبين
-// بعد 90 يوماً، وتسجيلات محاكاة الزيارة بعد 30 يوماً. أي تغيير للمدة هنا يُغيَّر هناك.
+// بعد 90 يوماً، وتسجيلات محاكاة الزيارة بعد 30 يوماً، وبلاغات ردود الذكاء بعد سنة. أي تغيير للمدة هنا يُغيَّر هناك.
 import prisma from '../../lib/prisma.js';
+import { pruneReports } from '../ai-reports/ai-reports.routes.js';
 import { pruneAudio } from '../roleplay/roleplay.service.js';
 
 export const LOCATION_DAYS = 90;
@@ -18,6 +19,7 @@ async function run() {
     const n = await pruneLocationPoints();
     if (n) console.log(`✓ حُذفت ${n} نقطة موقع أقدم من ${LOCATION_DAYS} يوماً`);
   } catch (e) { console.error('[retention] location:', e?.message); }
+  try { await pruneReports(); } catch (e) { console.error('[retention] ai-reports:', e?.message); }
   try { await pruneAudio(); } catch (e) { console.error('[retention] audio:', e?.message); }
 }
 

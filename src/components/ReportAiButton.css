@@ -1,0 +1,18 @@
+.air-open { display: flex; width: fit-content; align-items: center; gap: 5px; margin-top: 4px; min-height: 32px; padding: 4px 0; background: none; border: 0; font: inherit; font-size: 12px; font-weight: 400; color: inherit; opacity: .7; cursor: pointer; }
+.air-open:hover { opacity: 1; text-decoration: underline; }
+.air-open:disabled { cursor: default; text-decoration: none; }
+.air { width: min(400px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); margin: auto; padding: 0; border: 0; border-radius: 16px; background: #fff; color: #0f172a; text-align: start; white-space: normal; font-size: 15px; font-weight: 400; line-height: 1.6; }
+.air::backdrop { background: rgba(15, 23, 42, .5); }
+.air-body { display: flex; flex-direction: column; gap: 12px; padding: 20px; }
+.air h3 { margin: 0; font-size: 17px; color: inherit; }
+.air p { margin: 0; font-size: 13px; color: #475569; }
+.air .air-err { color: #b91c1c; }
+.air fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
+.air fieldset label { display: flex; align-items: center; gap: 10px; min-height: 44px; cursor: pointer; }
+.air fieldset input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: #1d4ed8; }
+.air-note { display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: #475569; }
+.air textarea { width: 100%; box-sizing: border-box; resize: none; padding: 10px; border: 1px solid #94a3b8; border-radius: 10px; background: #fff; color: #0f172a; font: inherit; font-size: 16px; }
+.air-foot { display: flex; gap: 8px; }
+.air-foot button { min-height: 44px; padding: 0 16px; border: 0; border-radius: 10px; background: #f1f5f9; color: #0f172a; font: inherit; font-weight: 600; cursor: pointer; }
+.air-foot .air-main { flex: 1; background: #1d4ed8; color: #fff; }
+.air-foot button:disabled { opacity: .5; cursor: default; }
