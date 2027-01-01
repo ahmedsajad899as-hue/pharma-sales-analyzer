@@ -370,6 +370,7 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
     if ((m = line.match(PHARMACIST_TYPO_RE)) && !line.match(WAREHOUSE_LINE_RE)) line = `ص ${tidy(m[1])}`; // [1206]
     // [1216] «20pcs صيدلية السدرة» (كربلاء): كمية الصنف أعلاه ثم الترويسة في سطر واحد.
     if ((m = line.match(QTY_THEN_HEADER_RE)) && matchQtyOnly(m[1])) { handle(tidy(m[1]), idx); handle(tidy(m[2]), idx); return; }
+    if ((m = line.match(PHARMACY_QTY_BRAND_RE))) { handle(tidy(m[1]), idx); handle(tidy(m[2]), idx); return; } // [1229]
     if ((m = line.match(TO_PHARMACY_RE))) { toPharmacy ??= { name: tidy(m[1]), idx }; return; } // [1216]
     line = line.replace(ITEM_LEAD_WORD_RE, ''); // [1216]
     lastContentIdx = idx;
@@ -726,14 +727,27 @@ export function splitMultiPharmacyText(text, opts = {}) {
     const t = tidy(toLatinDigits(l));
     if (!t || MENTION_LINE_RE.test(t) || matchQtyOnly(t)) return 'other';
     const p = parseOrderText(t, opts);
+    // [1229] «١٠ قطع Monodoks صيدلية شط العرب» (ذي قار 2026-12-30): الصنف وصيدليته في سطر واحد.
+    if (p.header.pharmacy && p.itemLines.length && HAS_LATIN.test(t)) return PHARMACY_LINE_RE.test(t) ? 'phItem' : 'itemPh';
     if (p.header.pharmacyLines > 0 || PHARMACY_LABEL_ONLY_RE.test(t)) return 'ph';
     return p.itemLines.length && HAS_LATIN.test(t) ? 'item' : 'other';
   };
   const segs = [];
   let cur = [], hasPh = false, hasItem = false, phAfterItem = false;
+  let afterItemPh = false, unsure = false; // [1229]
   const cut = () => { if (cur.some(l => tidy(l))) segs.push(cur.join('\n')); cur = []; hasPh = hasItem = phAfterItem = false; };
   for (const line of String(text).split(/\r?\n/)) {
     const k = kindOf(line);
+    if (k === 'phItem' || k === 'itemPh') { // [1229]
+      if (unsure) return null; // صنف وحده بين سطرين كهذين: لأي صيدلية؟ لا نحسم
+      if (hasPh && hasItem) cut();
+      hasPh = hasItem = true;
+      afterItemPh = k === 'itemPh';
+      cur.push(line);
+      continue;
+    }
+    if (k === 'item' && afterItemPh) unsure = true;
+    if (k === 'ph') { afterItemPh = unsure = false; }
     if (k === 'ph') {
       if (hasPh && hasItem && !phAfterItem) cut();
       if (hasItem) phAfterItem = true;
@@ -791,6 +805,8 @@ const TASHKEEL_RE = /[\u064B-\u065F]/g; // [1221] «20 قً» (البصرة)
 const QTY_THOUSANDS_RE = new RegExp(String.raw`^(\(?\s*(?:${COUNT_UNIT}\s*[.:،]*\s*)?)(\d{1,3})[,،'](\d{3})(?!\d)`, 'i');
 const joinQtyThousands = (s) => (new RegExp(String.raw`(?:^|[^a-z؀-ۿ])${COUNT_UNIT}(?![a-z؀-ۿ])`, 'i').test(s) ? s.replace(QTY_THOUSANDS_RE, '$1$2$3') : s);
 const matchQtyOnly = (l) => stripBonusWord(tidy(joinQtyThousands(tidy(wordQty(l))).replace(TASHKEEL_RE, '').replace(INLINE_PAREN_NOTE_RE, ' ').replace(/(?<=[؀-ۿa-z])\s*[.:،]+\s*(?=\d)/gi, ' '))).match(QTY_ONLY_RE);
+// [1229] «صيدلية النور 10 قطع Monodoks»: الصيدلية ثم الكمية بوحدتها ثم الصنف، في سطر واحد.
+const PHARMACY_QTY_BRAND_RE = new RegExp(String.raw`^(${PH_WORD}${PH_TAIL}[؀-ۿ][؀-ۿ\s]*?)\s+(\d+\s*${COUNT_UNIT}\s+[a-z]{3}.*)$`, 'i');
 const QTY_THEN_HEADER_RE = /^(.*?\d.*?)\s+((?:ال)?(?:صيدلي[ةه]|ص|مذخر|م)(?:\s*[.:：\-/]\s*|\s+)[؀-ۿ].*)$/; // [1216]
 // «السراي 10 قطع» — كمية بوحدتها (إلزامية) في ذيل اسم الصيدلية.
 const PHARMACY_QTY_TAIL_RE = new RegExp(String.raw`^(.*?[؀-ۿ].*?)\s+(\(?\s*\d+\s*(?:\+\s*\d+\s*)?${COUNT_UNIT}\s*\)?)$`, 'i');

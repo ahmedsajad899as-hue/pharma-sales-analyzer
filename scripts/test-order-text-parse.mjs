@@ -991,5 +991,19 @@ check('منطقة الموديل غير المذكورة في سطر المذخ�
 }
 // [/1228]
 
+// [1229] ذي قار 2026-12-30: صنف وصيدليته في كل سطر = طلبية لكل صيدلية.
+{
+  const { splitMultiPharmacyText } = await import('../server/modules/orders/order-text-parse.js');
+  const segs = (s) => splitMultiPharmacyText(s)?.map(x => { const r = parseOrderText(x); return [r.header.pharmacy, r.itemLines.map(l => { const p = parseItemLine(l); return p ? `${p.name}=${p.quantity}` : `✗ ${l}`; })]; }) ?? null;
+  check('1229 صيدليتان', segs('١٠ قطع Monodoks صيدلية شط العرب\n\n١٠ قطع Monodoks صيدلية المجتبى\n\nتم السحب'),
+    [['شط العرب', ['Monodoks=10']], ['المجتبى', ['Monodoks=10']]]);
+  check('1229 ثلاث صيدليات', segs('10 قطع Monodoks صيدلية شط العرب\n5 قطع Ziver صيدلية المجتبى\n3 قطع Ziver صيدلية النور')?.map(x => x[0]), ['شط العرب', 'المجتبى', 'النور']);
+  check('1229 الصيدلية أول السطر وصنف ثانٍ تحتها', segs('صيدلية النور 10 قطع Monodoks\nZiver 5p\nصيدلية الامل 3 قطع Ziver'),
+    [['النور', ['Monodoks=10', 'Ziver=5']], ['الامل', ['Ziver=3']]]);
+  check('1229 صنف بلا صيدلية بين سطرين لا يُحسم', segs('10 قطع Monodoks صيدلية شط العرب\nZiver 5p\n3 قطع Ziver صيدلية النور'), null);
+  check('1229 الصيدلية نفسها تبقى باسم واحد (بطاقة واحدة)', [...new Set(segs('10 قطع Monodoks صيدلية النور\n5 قطع Ziver صيدلية النور').map(x => x[0]))], ['النور']);
+}
+// [/1229]
+
 console.log(failed ? `\n✗ ${failed} فشل` : '\n✓ كلها ناجحة');
 process.exit(failed ? 1 : 0);

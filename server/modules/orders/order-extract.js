@@ -541,7 +541,8 @@ export async function extractOrderRowsByMode(text, { mode = 'both', todayISO, th
 //     «مكتب X عن طريق مذخر Y» الزبون X، «10dydrofem»، «Daytrix I V» = IV.
 // 38 (2026-12-26): «Dydrofem 10» الرقم كمية — لهذا الصنف وحده.
 // 39 (2027-01-01): «GynoEllez 20»/«Gyno Ellez 20» = gynoelleze والرقم كمية، «دايركت ⬅️ ص. X».
-export const TEXT_PARSE_VERSION = 39;
+// 40 (2027-01-01): «10 قطع Brand صيدلية X ⏎ 10 قطع Brand صيدلية Y» طلبيتان.
+export const TEXT_PARSE_VERSION = 40;
 
 /**
  * القراءة الحتمية للنصّ تغلب اجتهاد الموديل حيث يحسم الشكل: ترويسة متعدّدة الأسطر

@@ -1825,7 +1825,8 @@ async function routeQueuedOrders(userId) {
 // ⇒ صفوفه تحلّ محلّها. reconcileRowsWithText يُصلح الترويسة فقط ولا يعيد بناء الأصناف
 // (كروب الديوانية 2026-11-23: علامة RLM أول «10 قطعة» جعلت الكميات أصنافاً «10 قطعة»).
 async function reparseBrokenRows(live, sourceText, payload) {
-  const broken = payload?.readBy === 'review' || live.some(r => !(Number(r?.quantity) > 0));
+  const broken = payload?.readBy === 'review' || live.some(r => !(Number(r?.quantity) > 0))
+    || live.some(r => !String(r?.pharmacy ?? '').trim()); // [1229] صيدليتان في رسالة قُرئت بلا صيدلية
   if (!broken) return false;
   let parsed = null;
   try { parsed = await parseOrderRowsWithoutAi(sourceText, { todayISO: live.find(r => r?.date)?.date }); }
