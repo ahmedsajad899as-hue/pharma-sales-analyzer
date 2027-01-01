@@ -1208,7 +1208,7 @@ export default function UsersPage() {
         {/* ── Areas Modal ── */}
         {areasModalMember && (
           <div className="modal-overlay" onClick={() => setAreasModalMember(null)}>
-            <div className="modal" style={{ maxWidth: 600, width: '95vw' }} onClick={e => e.stopPropagation()}>
+            <div className="modal ua-modal" style={{ maxWidth: 600, width: '95vw' }} onClick={e => e.stopPropagation()}>
               <div className="modal-header">
                 <h2>📍 مناطق عمل {areasModalMember.displayName || areasModalMember.username}</h2>
                 <button className="modal-close" onClick={() => setAreasModalMember(null)}>✕</button>
@@ -1250,6 +1250,7 @@ export default function UsersPage() {
                     value={areaSearch}
                     onChange={e => setAreaSearch(e.target.value)}
                     placeholder="🔍 بحث عن منطقة..."
+                    className="ua-area-search"
                     style={{ width: '100%', padding: '7px 10px', marginBottom: 8, border: '1px solid #e2e8f0', borderRadius: 8, fontSize: 13, boxSizing: 'border-box' }}
                   />
                 )}
@@ -1259,7 +1260,7 @@ export default function UsersPage() {
                 ) : scopeIsEmpty ? (
                   <div style={{ textAlign: 'center', padding: 20, color: '#b45309' }}>لم تُحدَّد لحسابك مناطق بعد — اطلب من السوبر أدمن تحديد مناطقك أولاً.</div>
                 ) : (
-                  <div style={{ maxHeight: 380, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
                     {groupByProvince(allAreas.filter(a => !areaSearch.trim() || a.name.includes(areaSearch.trim()))).map(g => {
                       const ids = g.areas.map(a => a.id);
                       const selCount = ids.filter(id => selectedAreaIds.has(id)).length;
