@@ -25,6 +25,10 @@
         document.documentElement.style.setProperty('--sb', '#1e2333');
         var _t = document.querySelector('meta[name="apple-mobile-web-app-title"]'); if (_t) _t.setAttribute('content', 'Ordine Admin');
       }
+      if (/^\/pharmacy\/?$/.test(location.pathname)) {
+        document.querySelector('link[rel="manifest"]').setAttribute('href', '/manifest-pharmacy.json');
+        document.title = 'Ordine صيدلية';
+      }
     </script>
     <link rel="apple-touch-icon" href="/icon-192.png">
     <link rel="preconnect" href="https://fonts.googleapis.com">

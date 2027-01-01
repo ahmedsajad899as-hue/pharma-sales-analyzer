@@ -81,6 +81,7 @@ const _importWarehouseDispatch   = () => import('./pages/WarehouseDispatchPage')
 const _importWaChats             = () => import('./pages/WaChatsPage');
 const _importWaCampaigns         = () => import('./pages/WaCampaignsPage');
 const _importItemsCatalog        = () => import('./pages/ItemsCatalogManagePage');
+const _importPharmacyLinks       = () => import('./pages/PharmacyLinksPage');
 const _importRoleplay            = () => import('./pages/RoleplayPage');
 
 const DashboardPage       = lazyWithRetry(_importDashboard);
@@ -129,6 +130,7 @@ const WarehouseDispatchPage   = lazyWithRetry(_importWarehouseDispatch);
 const WaChatsPage             = lazyWithRetry(_importWaChats);
 const WaCampaignsPage         = lazyWithRetry(_importWaCampaigns);
 const ItemsCatalogManagePage  = lazyWithRetry(_importItemsCatalog);
+const PharmacyLinksPage       = lazyWithRetry(_importPharmacyLinks);
 const RoleplayPage            = lazyWithRetry(_importRoleplay);
 
 // Minimal spinner shown while a page chunk is loading
@@ -176,6 +178,7 @@ export type PageId =
   | 'office-stock'
   | 'warehouse-registry'
   | 'client-registry'
+  | 'pharmacy-links'
   | 'distributor-sales'
   | 'file-filter'
   | 'pharmacy-analysis'
@@ -360,6 +363,7 @@ function AppInner() {
       const target = sessionStorage.getItem(UPDATE_TARGET_KEY) as PageId | null;
       if (target) { sessionStorage.removeItem(UPDATE_TARGET_KEY); return target; }
     } catch {}
+    try { if (sessionStorage.getItem('pharmacy-code')) return 'pharmacy-links'; } catch {}
     // صورة مُشارَكة من واتساب (share_target في manifest.json) ← صفحة «طلبيات المذاخر» لربطها بطلبية
     try { if (sessionStorage.getItem('ro-share') === '1') return 'rep-orders'; } catch {}
     try {
@@ -797,6 +801,7 @@ function AppInner() {
     { id: 'office-stock',    node: <OfficeStockPage /> },
     { id: 'warehouse-registry', node: <WarehouseRegistryPage /> },
     { id: 'client-registry',    node: <ClientRegistryPage /> },
+    { id: 'pharmacy-links',     node: <PharmacyLinksPage /> },
     { id: 'distributor-sales', node: <DistributorSalesPage /> },
     { id: 'file-filter',        node: <FileFilterPage /> },
     { id: 'pharmacy-analysis',  node: <PharmacyAnalysisPage /> },

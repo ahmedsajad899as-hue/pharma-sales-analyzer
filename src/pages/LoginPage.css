@@ -72,3 +72,4 @@
   .lg-echo{width:1150px;height:1150px}
 }
 @media (prefers-reduced-motion:reduce){.lg-sheet{animation:none}.lg-tabs::before{transition:none}}
+.lg-pharmacy{display:flex;align-items:center;justify-content:center;margin-top:10px;text-decoration:none}

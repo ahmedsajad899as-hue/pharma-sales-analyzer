@@ -28,6 +28,7 @@ export const PAGE_HEADERS: Partial<Record<PageId, PageHeader>> = {
   'sales-data':         { title: 'ستوك المذاخر', subtitle: 'تحليل ملفات Excel مع البحث المتعدد' },
   'stock-ledger':       { title: 'رصيد المذاخر', subtitle: 'المتبقّي فعلاً في كل مذخر ومتى يحتاج طلبية جديدة' },
   'warehouse-registry': { title: 'قاعدة المذاخر', subtitle: 'اسم المذخر ومحافظته وأسماؤه البديلة ومندوبه التجاري — توحيد الاسم في كل الملفات' },
+  'pharmacy-links':    { title: 'صيدلياتي والبونص', subtitle: 'الصيدليات المرتبطة بك: فواتير ايتماتك والبونص المطلوب' },
   'client-registry':   { title: 'قاعدة الزبائن', subtitle: 'قاعدة موحدة لكل المكاتب — الصيدليات وأطباؤها ومواقعها، مع مبيعاتك وزياراتك' },
   'app-usage':          { title: 'سجل الدخول', subtitle: 'من دخل للتطبيق، متى، وماذا استخدم' },
   'ai-costs':           { title: 'مصاريف الذكاء', subtitle: 'ما ينفّذه الذكاء الاصطناعي في البرنامج وما يكلّفه تشغيله' },

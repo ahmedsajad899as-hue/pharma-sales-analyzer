@@ -30,6 +30,8 @@ const IGNORED = new Set([
   'RoleplayLecture', 'RoleplayLectureRun', 'RoleplayLectureQuestion',
   // حالة السحب اليومي من Dofied (آخر تشغيل/رسالة): كانت تُكتب كل 10 دقائق فتُبطل كل التقارير بلا أي تغيّر
   'DofiedSync',
+  // أرشيف الصيدليات: لا يدخل أي تقرير مبيعات
+  'PharmacyAccount', 'PharmacyInvoice', 'PharmacyInvoiceLine', 'PharmacyRepLink', 'PharmacyRepCode',
   'SurveyAIAnalysis', 'SurveyExport', 'FilterPreset', 'YazenMatchRun', 'AiModelSetting', 'AiBillingSetting',
 ]);
 // جداول يقرأها التقرير لكن بعض حقولها عدّادات/حالة فقط: تحديث لا يمسّ غير هذه الحقول لا يُبطل.

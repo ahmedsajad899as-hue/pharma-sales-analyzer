@@ -136,6 +136,11 @@ model User {
   surveyEditLogs       MasterSurveyEditLog[]    @relation("SurveyEditLogUser")
   surveyHiddenFor      MasterSurveyHiddenUser[] @relation("SurveyHiddenUser")
   activityLogs         ActivityLog[]
+
+  // ربط الصيدليات (pharmacy-portal)
+  pharmacyRepLinks PharmacyRepLink[] @relation("PharmacyRepLinks")
+  pharmacyRepCode  PharmacyRepCode?  @relation("PharmacyRepCode")
+
   doctorArchiveEntries DoctorArchiveEntry[]
   doctorWishlists      DoctorWishlist[]
   bonusSalesUploads    BonusSalesUpload[]
@@ -4582,4 +4587,108 @@ model DuplicateDeletion {
   @@index([fileId, saleDate])
   @@index([otherId])
   @@map("duplicate_deletions")
+}
+
+// ═══ حسابات أصحاب الصيدليات (server/modules/pharmacy-portal) ═══
+// منفصلة عن User عمداً: تُنشأ ذاتياً من /pharmacy، فلا تدخل قوائم المكاتب ولا صلاحياتها،
+// وتوكنها موقّع بمفتاح آخر لا تقبله بقية مسارات التطبيق.
+model PharmacyAccount {
+  id           Int       @id @default(autoincrement())
+  code         String    @unique // رقم الصيدلية للربط مع المندوب (6 أرقام)
+  name         String
+  ownerName    String?
+  phone        String    @unique
+  passwordHash String
+  province     String?
+  area         String? // نص حر — لا ينشئ منطقة في التطبيق
+  isActive     Boolean   @default(true)
+  tokenVersion Int       @default(0) // تزيد عند تغيير كلمة المرور فتنتهي الجلسات القديمة
+  failedLogins Int       @default(0)
+  lockedUntil  DateTime?
+  lastSeenAt   DateTime?
+  createdAt    DateTime  @default(now())
+
+  invoices PharmacyInvoice[]
+  links    PharmacyRepLink[]
+
+  @@map("pharmacy_accounts")
+}
+
+model PharmacyInvoice {
+  id            Int       @id @default(autoincrement())
+  accountId     Int
+  imageFile     String // داخل private/pharmacy-invoices — لا تُخدم إلا بمصادقة
+  imageHash     String
+  status        String    @default("reading") // reading | ready | failed
+  error         String?
+  attempts      Int       @default(0)
+  warehouse     String?
+  invoiceNumber String?
+  date          DateTime  @default(now()) // تاريخ الفاتورة، أو يوم الرفع إن لم يُقرأ
+  dateKnown     Boolean   @default(false)
+  note          String?
+  createdAt     DateTime  @default(now())
+
+  account PharmacyAccount       @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  lines   PharmacyInvoiceLine[]
+
+  @@unique([accountId, imageHash])
+  @@index([accountId, date])
+  @@index([status])
+  @@map("pharmacy_invoices")
+}
+
+model PharmacyInvoiceLine {
+  id               Int       @id @default(autoincrement())
+  invoiceId        Int
+  rawName          String // كما قُرئ من الصورة
+  itemName         String // الاسم الموحّد إن عُرف
+  itemKey          String
+  itemId           Int? // ايتم الكتالوج إن حُسم (بلا علاقة: دمج الايتمات لا يمسّ الأرشيف)
+  company          String?
+  quantity         Float     @default(0)
+  bonusQty         Float     @default(0) // البونص المطبوع في الفاتورة
+  unitPrice        Float?
+  total            Float?
+  manualLinkId     Int? // null = تلقائي حسب ايتمات المندوب، 0 = لا أحد، غيره = PharmacyRepLink.id
+  // البونص المطلوب من الشركة/المندوب على هذا السطر
+  bonusDue         Float?
+  bonusNote        String?
+  bonusDueAt       DateTime?
+  bonusRemindedAt  DateTime?
+  bonusDeliveredAt DateTime? // يؤشرها المندوب
+  bonusReceivedAt  DateTime? // يؤشرها الصيدلاني — هي الحاسمة
+
+  invoice PharmacyInvoice @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
+
+  @@index([invoiceId])
+  @@index([itemKey])
+  @@map("pharmacy_invoice_lines")
+}
+
+model PharmacyRepLink {
+  id          Int       @id @default(autoincrement())
+  accountId   Int
+  userId      Int
+  status      String    @default("pending") // pending (طلب من المندوب) | active | rejected
+  shareImage  Boolean   @default(true) // يرى صورة الفاتورة كاملة أم أسطره فقط
+  createdAt   DateTime  @default(now())
+  acceptedAt  DateTime?
+
+  account PharmacyAccount @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  user    User            @relation("PharmacyRepLinks", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([accountId, userId])
+  @@index([userId, status])
+  @@map("pharmacy_rep_links")
+}
+
+model PharmacyRepCode {
+  userId    Int      @id
+  code      String   @unique // رقم المندوب (6 أرقام)
+  createdAt DateTime @default(now())
+
+  user User @relation("PharmacyRepCode", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("pharmacy_rep_codes")
 }

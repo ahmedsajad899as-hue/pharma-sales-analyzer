@@ -27,7 +27,7 @@ interface ListResp { rows: ReadLog[]; total: number; page: number; pageSize: num
 
 const SOURCE: Record<string, string> = {
   telegram: '✈️ تلكرام', whatsapp: '🟢 واتساب', 'wa-groups': '👥 كروب واتساب', viber: '🟣 فايبر',
-  site: '🌐 الموقع', 'rep-orders': '📦 طلبيات المذاخر', 'warehouse-group': '🚚 كروب مذخر',
+  site: '🌐 الموقع', pharmacy: '🏪 حساب صيدلية', 'rep-orders': '📦 طلبيات المذاخر', 'warehouse-group': '🚚 كروب مذخر',
 };
 // «telegram (مبيعي)» ← «✈️ تلكرام (مبيعي)»
 const sourceLabel = (s: string) => { const base = s.split(' ')[0]; return (SOURCE[base] || base) + s.slice(base.length); };

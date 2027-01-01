@@ -72,6 +72,7 @@ export async function saveInvoiceReadLog({ ctx = {}, calls = [], image = null, r
         } : undefined,
       },
     });
+    if (ctx.noImage) return; // uploads يُخدم بلا مصادقة — فواتير الصيدليات لا تُنسخ إليه
     if (image && isJpeg(image)) {
       let thumb = image;
       try { thumb = downscaleJpeg(image, 1280); } catch { /* الأصل كما هو */ }

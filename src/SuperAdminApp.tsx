@@ -72,9 +72,10 @@ import WarehouseRegistrySaPage from './pages/super-admin/WarehouseRegistrySaPage
 import ClientRegistrySaPage from './pages/super-admin/ClientRegistrySaPage';
 import RepExternalLinksPage from './pages/super-admin/RepExternalLinksPage';
 import OrderLearningPage from './pages/super-admin/OrderLearningPage';
+import PharmacyAccountsPage from './pages/super-admin/PharmacyAccountsPage';
 import MotionsGalleryPage from './pages/super-admin/MotionsGalleryPage';
 
-type Page = 'app-usage' | 'offices' | 'companies' | 'items' | 'areas' | 'users' | 'super-admins' | 'visits' | 'surveys' | 'doctor-changes' | 'area-changes' | 'telegram-links' | 'viber-links' | 'whatsapp-links' | 'wa-chats' | 'wa-campaigns' | 'wa-groups' | 'warehouses-bot' | 'warehouse-registry' | 'client-registry' | 'dofied' | 'rep-external-links' | 'ai-usage' | 'order-learning' | 'motions';
+type Page = 'app-usage' | 'pharmacy-accounts' | 'offices' | 'companies' | 'items' | 'areas' | 'users' | 'super-admins' | 'visits' | 'surveys' | 'doctor-changes' | 'area-changes' | 'telegram-links' | 'viber-links' | 'whatsapp-links' | 'wa-chats' | 'wa-campaigns' | 'wa-groups' | 'warehouses-bot' | 'warehouse-registry' | 'client-registry' | 'dofied' | 'rep-external-links' | 'ai-usage' | 'order-learning' | 'motions';
 
 // لون تمييز واحد فقط للحالة النشطة (بدل لون مختلف لكل عنصر) — يهدّئ الشريط الجانبي
 // ويجعل العين تتبع "أين أنا" بدل التوهان بين تدرّجات ملوّنة متعددة.
@@ -99,6 +100,7 @@ const NAV: { id: Page; label: string; icon: string; masterOnly?: boolean }[] = [
   { id: 'warehouses-bot', label: 'المذاخر والبوت', icon: '🏭', masterOnly: true },
   { id: 'warehouse-registry', label: 'قاعدة المذاخر', icon: '🏪', masterOnly: true },
   { id: 'client-registry', label: 'قاعدة الزبائن', icon: '📇', masterOnly: true },
+  { id: 'pharmacy-accounts', label: 'حسابات الصيدليات', icon: '🧾', masterOnly: true },
   { id: 'dofied',       label: 'ربط دوفايد',    icon: '🔗', masterOnly: true },
   { id: 'rep-external-links', label: 'ربط دوفايد وميركاتو', icon: '🪪', masterOnly: true },
   { id: 'ai-usage',     label: 'استهلاك الذكاء', icon: '📈', masterOnly: true },
@@ -417,6 +419,7 @@ function SuperAdminShell() {
         {page === 'warehouses-bot' && <WarehousesBotPage />}
         {page === 'warehouse-registry' && <WarehouseRegistrySaPage />}
         {page === 'client-registry' && <ClientRegistrySaPage />}
+        {page === 'pharmacy-accounts' && <PharmacyAccountsPage />}
         {page === 'dofied' && <DofiedPage />}
         {page === 'rep-external-links' && <RepExternalLinksPage />}
         {page === 'order-learning' && <OrderLearningPage />}

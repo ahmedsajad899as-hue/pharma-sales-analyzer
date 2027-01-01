@@ -67,6 +67,7 @@ export const NAV_ITEMS: NavItemDef[] = [
   { id: 'wa-campaigns',      labelAr: 'حملات واتساب',               icon: '📣', roles: ['office_employee','office_manager','office_hr','admin'] },
   { id: 'items-catalog',     labelAr: 'الايتمات والأسعار',         icon: '💊', roles: ['company_manager','office_manager','office_hr','office_employee','product_manager','admin','manager'] },
   { id: 'roleplay',          labelAr: 'محاكاة الزيارة',            icon: '🎭', roles: ['scientific_rep','team_leader','supervisor','company_manager','product_manager','office_manager','office_hr','office_employee','admin','manager'] },
+  { id: 'pharmacy-links',    labelAr: 'صيدلياتي والبونص',          icon: '🎁', roles: ['scientific_rep','commercial_rep','team_leader','supervisor','company_manager','product_manager','commercial_team_leader','commercial_supervisor','office_manager','office_hr','office_employee'] },
   { id: 'app-usage',         labelAr: 'سجل الدخول',                icon: '🕓', roles: ['office_employee'] },
   { id: 'ai-costs',          labelAr: 'مصاريف الذكاء',             icon: '🧾', roles: [] },
   { id: 'motivation',       labelAr: 'التحفيز',                    icon: '🏆', roles: ['admin','manager','company_manager','team_leader','supervisor','office_manager','product_manager','commercial_supervisor','commercial_team_leader','office_employee','office_hr','scientific_rep'] },
@@ -93,6 +94,7 @@ export const FEATURE_PAGE_MAP: Record<string, string> = {
   smart_ask:          'smart-ask',
   warehouse_registry: 'warehouse-registry',
   client_registry:    'client-registry',
+  pharmacy_links:     'pharmacy-links',
   file_filter:        'file-filter',
   bonus_sales:        'bonus-sales',
   doctors_page:       'doctors',
@@ -132,6 +134,7 @@ export const PAGE_DESCRIPTIONS: Record<string, string> = {
   'sales-data':        'صفحة تحليل ستوكات المخازن — رفع ملفات Excel وعرض الجداول والتحليل',
   'stock-ledger':      'صفحة رصيد المذاخر — متابعة ما تبقّى فعلاً في كل مذخر: الستوك الافتتاحي + التعزيزات − المبيع، مع تنبيه إعادة الطلبية',
   'warehouse-registry': 'قاعدة المذاخر — كل مذخر بمحافظته وأسمائه البديلة (العناية = العناية الطبية = العناية المتميزة) ومندوبه التجاري؛ تُستعمل لتوحيد اسم المذخر في ملفات ميركاتو واللكوديشن ومبيع المكتب والستوك وطلبيات الكروبات، مع اقتراح الأسماء غير المعروفة لربطها بضغطة',
+  'pharmacy-links':    'صيدلياتي والبونص — الصيدليات التي ربطت حسابها بالمندوب: فواتير ايتماته والبونص المطلوب منه وتأشير تسليمه. المدير يرى ما يخص فريقه.',
   'client-registry':   'قاعدة الزبائن — قاعدة واحدة لكل المكاتب: سجل باسم ثابت لكل صيدلية وأطبائها (المنطقة والمحافظة والموقع والملاحظات)، يضيف عليها المكتب أو مدير الشركة، وتُجمع تحته مبيعات وإرجاع المكتب وميركاتو واللكوديشن والزيارات والطلبيات، مع نسب التغطية حسب المحافظة والمنطقة، وخريطة، وربط الأسماء غير المعروفة',
   'smart-ask':         'اسأل بياناتك — يكتب المستخدم المعلومة أو الإكسل الذي يريده بكلامه، فتُجمع من ملفات المبيعات ورصيد المذاخر والزيارات وتُعرض نصاً أو جدول إكسل أو صورة، ضمن صلاحيات الحساب نفسها',
   'office-stock':      'صفحة ستوك المكتب — رفع جرد مخزن المكتب (كل ايتم ووجباته وكمياته وتواريخ انتهائها) وحساب الرصيد الحالي تلقائياً: يُطرح كل ما خرج في ملفات مبيع المكتب (مبيع + بونص/فري + تعويض) ويُضاف الإرجاع، مع تنبيه النافد والمنخفض وقريب الانتهاء وبحث حسب الايتم أو الشركة أو الوجبة',
@@ -382,6 +385,8 @@ export const OPT_IN_FEATURES: ReadonlySet<string> = new Set([
   'app_usage',
   // قاعدة المذاخر (2026-12-12)
   'warehouse_registry',
+  // فواتير الصيدليات المرتبطة والبونص (2027-01-01)
+  'pharmacy_links',
   // قاعدة الزبائن (2026-12-17)
   'client_registry',
   'wa_order_form',

@@ -146,6 +146,7 @@ export default function LoginPage() {
               </button>
             </form>
           )}
+          <a className="lg-link lg-pharmacy" href="/pharmacy">{t.login.pharmacyOwner}</a>
           {!saved && savedAccounts.length > 0 && (
             <button type="button" className="lg-link lg-back" onClick={() => { setShowSaved(true); setError(''); }}>{t.login.savedBack}</button>
           )}

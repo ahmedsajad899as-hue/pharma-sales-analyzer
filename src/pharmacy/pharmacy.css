@@ -1,0 +1,96 @@
+/* تطبيق الصيدلية + صفحة المندوب «صيدلياتي والبونص». كل شيء تحت .ph / .ph-overlay */
+.ph,.ph-overlay{--ink:#0f172a;--mut:#52627f;--line:#e1e7f1;--blue:#1a56db;--soft:#f4f7fc;color:var(--ink);font-family:inherit;direction:rtl}
+.ph{min-height:100vh;min-height:100dvh;background:var(--soft)}
+.ph button,.ph-overlay button{font-family:inherit}
+.ph button:hover,.ph-overlay button:hover{transform:none;box-shadow:none}
+.ph button:focus-visible,.ph-overlay button:focus-visible,.ph a:focus-visible{outline:3px solid #8fb0ff;outline-offset:2px}
+.ph h2,.ph h3,.ph p,.ph-overlay h2,.ph-overlay h3,.ph-overlay p{margin:0}
+
+.ph-top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:10px;padding:calc(10px + env(safe-area-inset-top)) 16px 10px;background:#0f1e35;color:#fff}
+.ph-top h1{flex:1;min-width:0;margin:0;font-size:18px;font-weight:800;color:#fff;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ph-top button{min-height:44px;padding:0 12px;border:0;border-radius:10px;background:none;color:#d3def2;font-size:14px;font-weight:600;cursor:pointer}
+.ph-main{max-width:760px;margin:0 auto;padding:14px 14px calc(150px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px}
+.ph-tabs{position:fixed;inset-inline:0;bottom:0;z-index:6;display:grid;grid-template-columns:repeat(4,1fr);background:#fff;border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+.ph-tabs button{position:relative;min-height:58px;border:0;background:none;color:var(--mut);font-size:14px;font-weight:600;cursor:pointer}
+.ph-tabs button[aria-current=page]{color:var(--blue);font-weight:800;box-shadow:inset 0 3px 0 var(--blue)}
+.ph-count{display:inline-block;min-width:20px;margin-inline-start:5px;padding:0 6px;border-radius:10px;background:#b45309;color:#fff;font-size:12px;font-weight:700;line-height:20px}
+.ph-add{position:fixed;z-index:6;inset-inline:0;bottom:calc(70px + env(safe-area-inset-bottom));display:flex;justify-content:center;pointer-events:none}
+.ph-add button{pointer-events:auto;min-height:54px;padding:0 28px;border:0;border-radius:27px;background:var(--blue);color:#fff;font-size:16.5px;font-weight:700;cursor:pointer;box-shadow:0 6px 20px rgba(15,30,53,.28)}
+.ph-add button:hover{box-shadow:0 6px 20px rgba(15,30,53,.28)}
+
+.ph-btn{min-height:44px;padding:0 16px;border:1.5px solid #cfd9ea;border-radius:11px;background:#fff;color:#1f2d47;font-size:14.5px;font-weight:600;cursor:pointer}
+.ph-btn.is-main{border-color:var(--blue);background:var(--blue);color:#fff}
+.ph-btn.is-ok{border-color:#15803d;background:#15803d;color:#fff}
+.ph-btn.is-bad{border-color:#f0c6c6;color:#a51d1d}
+.ph-btn:disabled{opacity:.55;cursor:default}
+.ph-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ph-grow{flex:1;min-width:0}
+.ph-error{padding:10px 13px;border-radius:11px;background:#fdecec;color:#a51d1d;font-size:14px;line-height:1.6}
+.ph-note{padding:10px 13px;border-radius:11px;background:#eaf1ff;color:#1f3f86;font-size:14px;line-height:1.7}
+.ph-empty{padding:34px 12px;text-align:center;color:var(--mut);font-size:15px;line-height:1.8}
+.ph-mut{color:var(--mut);font-size:13.5px;line-height:1.7}
+
+.ph-field{display:flex;flex-direction:column;gap:5px;font-size:14px;font-weight:600;color:#3c4b66}
+.ph input:not([type=checkbox]),.ph select,.ph-overlay input:not([type=checkbox]),.ph-overlay select,.ph-overlay textarea{width:100%;min-height:46px;padding:0 12px;border:1.5px solid #d5ddea;border-radius:11px;background:#fff;color:var(--ink);font:inherit;font-size:16px;font-weight:500;box-sizing:border-box}
+.ph-overlay textarea{min-height:70px;padding:10px 12px}
+.ph-check{display:flex;align-items:center;gap:10px;min-height:44px;font-size:14.5px;cursor:pointer}
+.ph-check input{width:20px;height:20px;flex:none}
+.ph-two{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.ph-form{display:flex;flex-direction:column;gap:12px}
+
+.ph-card{display:block;width:100%;padding:13px 14px;border:1px solid var(--line);border-radius:14px;background:#fff;text-align:start;box-sizing:border-box;color:inherit}
+button.ph-card{cursor:pointer}
+button.ph-card:hover{border-color:#b9c9e6}
+.ph-card h3{font-size:16px;font-weight:700;line-height:1.5;overflow-wrap:anywhere}
+.ph-card-head{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.ph-card time{flex:none;color:var(--mut);font-size:13.5px}
+.ph-lines{margin:6px 0 0;padding:0;list-style:none;font-size:14.5px;line-height:1.9;color:#2b3a55}
+.ph-lines li{display:flex;justify-content:space-between;gap:12px}
+.ph-lines li>span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ph-lines b{flex:none}
+.ph-tag{display:inline-block;padding:2px 9px;border-radius:8px;background:#edf1f8;color:#3c4b66;font-size:12.5px;font-weight:700;line-height:1.7}
+.ph-tag.due{background:#fff1da;color:#8a4406}
+.ph-tag.delivered{background:#e6eeff;color:#1c479f}
+.ph-tag.received{background:#e3f6e9;color:#14632f}
+.ph-tag.bad{background:#fdecec;color:#a51d1d}
+.ph-nums{display:flex;flex-wrap:wrap;gap:4px 18px;margin-top:6px;font-size:14.5px;color:var(--mut)}
+.ph-nums b{color:var(--ink);font-size:16px}
+.ph-wait{height:4px;margin-top:10px;border-radius:2px;background:linear-gradient(90deg,#dbe6fb 25%,var(--blue) 50%,#dbe6fb 75%);background-size:200% 100%;animation:phWait 1.4s linear infinite}
+@keyframes phWait{from{background-position:200% 0}to{background-position:0 0}}
+
+.ph-overlay{position:fixed;inset:0;z-index:1200;display:flex;align-items:flex-end;justify-content:center;background:rgba(15,23,42,.55)}
+.ph-sheet{display:flex;flex-direction:column;width:100%;max-width:560px;max-height:94dvh;border-radius:20px 20px 0 0;background:#fff;overflow:hidden}
+.ph-sheet.is-wide{max-width:760px;height:96dvh}
+.ph-sheet>header{display:flex;align-items:center;gap:8px;padding:10px 16px;border-bottom:1px solid var(--line)}
+.ph-sheet>header h2{flex:1;min-width:0;font-size:17.5px;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ph-x{width:44px;height:44px;border:0;border-radius:10px;background:none;color:#3c4b66;font-size:26px;line-height:1;cursor:pointer}
+.ph-sheet-body{flex:1;min-height:0;overflow-y:auto;padding:14px 16px calc(20px + env(safe-area-inset-bottom));display:flex;flex-direction:column;gap:12px}
+@media (min-width:700px){.ph-overlay{align-items:center}.ph-sheet,.ph-sheet.is-wide{border-radius:20px;max-height:92dvh}}
+
+.ph-sheet-body>*{flex-shrink:0}
+.ph-img{overflow:auto;max-height:46dvh;border-radius:12px;background:#0f1e35}
+.ph-img button{display:block;width:100%;padding:0;border:0;background:none;cursor:zoom-in}
+.ph-img img{display:block;width:100%;max-height:46dvh;object-fit:contain}
+.ph-img.is-zoom{max-height:74dvh}
+.ph-img.is-zoom button{width:240%;cursor:zoom-out}
+.ph-img.is-zoom img{max-height:none}
+.ph-img-wait{height:180px;border-radius:12px;background:#e8edf6}
+
+.ph-code{display:flex;align-items:center;gap:16px;padding:14px;border-radius:14px;background:#fff;border:1px solid var(--line)}
+.ph-code p{font-size:14px;line-height:1.7;color:var(--mut)}
+.ph-code strong{display:block;margin:4px 0 8px;font-size:30px;font-weight:800;letter-spacing:4px;text-align:right}
+.ph-qr{flex:none;width:132px;height:132px}
+.ph-qr svg{display:block;width:100%;height:100%}
+.ph-codein{display:flex;flex-direction:column;gap:9px;padding:14px;border-radius:14px;background:#fff;border:1px solid var(--line)}
+.ph-codein label{font-size:15px;font-weight:700}
+.ph-codein>div{display:flex;gap:8px}
+.ph-codein input{flex:1;min-width:0;text-align:center;font-size:21px!important;letter-spacing:5px}
+.ph-scan{border-radius:14px;overflow:hidden;background:#0f1e35;aspect-ratio:1}
+.ph-scan video{display:block;width:100%;height:100%;object-fit:cover}
+
+/* الدخول يستعمل تنسيق شاشة الدخول (.lg) */
+.lg select.form-input{appearance:auto}
+/* داخل تطبيق المندوب: بلا خلفية كاملة الارتفاع */
+.ph.is-page{min-height:0;background:none}
+.ph.is-page .ph-main{padding:10px 10px 40px;max-width:900px}
+@media (prefers-reduced-motion:reduce){.ph-wait{animation:none}}

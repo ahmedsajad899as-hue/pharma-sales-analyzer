@@ -119,6 +119,8 @@ import telegramRoutes            from './modules/telegram/telegram.routes.js';
 import telegramLinksRoutes       from './modules/telegram/telegram-links.routes.js';
 import { resumeInterruptedOrders } from './modules/telegram/telegram.service.js';
 import { appUsageRoutes, appUsageSaRoutes } from './modules/app-usage/app-usage.routes.js';
+import { portalRoutes as pharmacyPortalRoutes, repRoutes as pharmacyLinksRoutes, saRoutes as pharmacyAccountsSaRoutes } from './modules/pharmacy-portal/pharmacy-portal.routes.js';
+import { resumePharmacyReads } from './modules/pharmacy-portal/pharmacy-portal.reader.js';
 import aiCostsRoutes             from './modules/ai-costs/ai-costs.routes.js';
 import aiUsageRoutes             from './modules/telegram/ai-usage.routes.js';
 import ordersRoutes              from './modules/orders/orders.routes.js';
@@ -288,6 +290,7 @@ app.post('/api/diag/geo', (req, res) => {
 // ── Auth routes (PUBLIC — no token required) ─────────────────
 app.use('/api/auth', authRoutes);
 app.use('/api/install-help', installHelpRoutes); // عام: يعمل قبل الدخول
+app.use('/api/pharmacy-portal', pharmacyPortalRoutes); // أصحاب الصيدليات: توكن مستقل (/pharmacy)
 
 // ── Super Admin routes (own JWT — no requireAuth middleware) ──
 app.use('/api/super-admin',         superAdminRoutes);
@@ -296,6 +299,7 @@ app.use('/api/super-admin/rep-field-survey', repFieldSurveyAdminRoutes);
 app.use('/api/sa/offices',        officesRoutes);
 app.use('/api/sa/telegram-links', telegramLinksRoutes);
 app.use('/api/sa/app-usage',      appUsageSaRoutes);
+app.use('/api/sa/pharmacy-accounts', pharmacyAccountsSaRoutes);
 app.use('/api/sa/ai-usage',       aiUsageRoutes);
 app.use('/api/sa/viber-links',    viberLinksRoutes);
 app.use('/api/sa/whatsapp-links', whatsappLinksRoutes);
@@ -1727,6 +1731,7 @@ app.use('/api/stock-flow',        stockFlowRoutes);
 app.use('/api/office-stock',      officeStockRoutes);
 app.use('/api/smart-ask',         smartAskRoutes);
 app.use('/api/app-usage',         appUsageRoutes);
+app.use('/api/pharmacy-links',    pharmacyLinksRoutes);
 app.use('/api/ai-costs',          aiCostsRoutes);
 app.use('/api/telegram',          telegramRoutes);
 app.use('/api/orders',            ordersRoutes);
@@ -5656,6 +5661,8 @@ if (process.env.VERCEL) {
     // بطاقات المذاخر التلقائية: صور كروبات المذاخر المقروءة سابقاً ← عيّنات (مرة لكل مذخر)،
     // بعد دقيقتين كي لا تزاحم الإقلاع
     setTimeout(() => { backfillCardSamples().catch(e => console.error('[backfillCardSamples]', e?.message)); }, 120_000).unref?.();
+    // فواتير صيدليات قطعتها إعادة التشغيل أثناء القراءة ← تُعاد
+    resumePharmacyReads().catch(e => console.error('[resumePharmacyReads]', e.message));
     // حملات واتساب كانت قيد الإرسال لحظة إعادة التشغيل ← تُتابع
     resumeCampaigns()
       .then(n => { if (n) console.log(`✓ استؤنفت ${n} حملة واتساب`); })
