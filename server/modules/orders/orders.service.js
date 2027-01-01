@@ -23,6 +23,7 @@ import { isPharmacyRep } from '../../lib/pharmacyRep.js';
 import { isManagementRepRecord, candidateOwnsItem, candidateHoldsItem, provinceIdByNameKey, rowCoverage, candidateCoversRow, pickRepOrLeader, areaProvinceResolver, boundRowScope } from '../../lib/repGuessRules.js';
 import { similarity, routesOf, hasDifferentRoutes, truncatedDose, differentAdrenaline } from '../../lib/fuzzyMatch.js';
 import { arabicBrandWord, crossScriptFamily } from '../../lib/drugSkeleton.js';
+import { longBrandMatch } from '../../lib/longBrandMatch.js';
 import { applyTextParse, TEXT_PARSE_VERSION, parseOrderRowsWithoutAi } from './order-extract.js';
 import { fillRepFromSenderName, fillAreaFromGroup, fillAreaFromRep } from './group-context.js';
 import { canonicalizeOrderHeader } from './canonical-header.js';
@@ -198,6 +199,11 @@ export function brandDoseFallback(name, catalog) {
     const b = brandWord(c.name);
     return b === brand || (b.length >= 4 && similarity(b, brand) >= 0.75) || oneSwap(b, brand);
   });
+  // [1228] «Gyno Ellez» = gynoelleze: العلامة كُتبت كلمتين. الكلمة الأولى القصيرة وحدها لا تغلبها («Gyno Pevaryl»).
+  if (!family.length || (!synFamily.length && brand.length < 8)) {
+    const lb = longBrandMatch(name, catalog.map(c => brandWord(c.name)));
+    if (lb) family = catalog.filter(c => brandWord(c.name) === lb);
+  }
   // [vowel-skel] Senral ← Sineral — فقط إن كُتبت جرعة: الجرعة تؤكّد الصنف أدناه.
   // [1208] «Glutathione» = «GLUTHION 600mg» (الديوانية 2026-12-08): هيكل ≥5 حروف (GLTHN) يكفي بلا جرعة —
   // ما زال يشترط علامة واحدة في الكتالوج كله، وأكثر من صنف لها = اقتراحات بلا ربط.

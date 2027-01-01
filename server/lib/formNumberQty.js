@@ -9,6 +9,7 @@
 // ════════════════════════════════════════════════════════════════════════════
 
 import prisma from './prisma.js';
+import { longBrandMatch } from './longBrandMatch.js';
 
 // أعداد العبوة («10TAB»، «1VIAL»، «30 caps») ليست جرعة.
 const PACK_RE = /\b\d+\s*(?:x\s*\d+\s*)?(?:tabs?|tablets?|caps?|capsules?|amps?|ampoules?|vials?|sachets?|pcs?|strips?|supp|film)\b/gi;
@@ -49,7 +50,10 @@ export function makeFormNumberQty(names) {
   }
   const dosesOfBrand = (name) => {
     const b0 = brandOf(name);
-    return doses.get(b0) ?? (b0.length >= 5 ? doses.get(bySkel.get(skeleton(b0))) : undefined);
+    const split = b0.length < 8 ? longBrandMatch(name, doses.keys()) : null; // [1228] «Gyno Ellez 20»
+    if (split) return doses.get(split);
+    return doses.get(b0) ?? (b0.length >= 5 ? doses.get(bySkel.get(skeleton(b0))) : undefined)
+      ?? doses.get(longBrandMatch(name, doses.keys())); // [1228] «GynoEllez 20»
   };
   const fn = (name, n) => {
     if (!Number.isFinite(n) || n <= 0 || n > 999) return false;

@@ -245,6 +245,8 @@ const SUPPLY_VERB_RE = /^(?:تم\s+)?(?:ال)?(?:توفير|تجهيز|سحب|ا
 const CLINIC_REF_RE = /^(?:ال)?(?:مركز|عياد[ةه]|مجمع|مستشفى|مستوصف|دكتور[ةه]?|د)(?:\s|[.:]|$)/;
 // [/sentence-order]
 // سهم يفصل حقلين في سطر واحد: «م. الضامن ⬅️ ص. علاء عبد الحسن».
+// [1228] «دايركت ⬅️ ص. تسكين» (ديوانية مكتب النسق 2026-12-24): بيع مباشر — تُكتب في خانة المذخر كما هي، لا منطقة.
+const DIRECT_LINE_RE = /^داي?ر[يا]?كت$/;
 const ARROW_SPLIT_RE = /\s*(?:[←-⇿➡➔➘-➯⬅-⬇⭠-⭯]️?|<-+|-+>|=>)\s*/u;
 // «اضافة» وحدها في سطر: المندوب يردّ على طلبية سابقة ويضيف أصنافاً (كربلاء 2026-11-23).
 // الصيدلية والمذخر تؤخذ من الرسالة المقتبسة (bot-order-flow) — السطر نفسه ليس ترويسة.
@@ -333,11 +335,13 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
   // [/1201]
   let held = null; // [1221] { target, idx }
   let heldNameIdx = -1;
+  let direct = false; // [1228]
   const hasPharmacyLine = lines.some(l => PHARMACY_LINE_RE.test(l) || PHARMACY_LABEL_ONLY_RE.test(l));
   const handle = (line, idx) => {
     let m;
     // «@244168991453375» — إشارة واتساب لعضو، ليست صنفاً ولا ترويسة.
     if (MENTION_LINE_RE.test(line)) return;
+    if (DIRECT_LINE_RE.test(line)) { direct = true; return; } // [1228]
     if (ADDITION_LINE_RE.test(line)) return;
     if (isPhoneLine(line) || CONTACT_WORD_RE.test(line)) return; // [1201b]
     if ((EXPIRY_NOTE_RE.test(line) && !HAS_COUNT_WORD_RE.test(line)) || APPROVAL_NOTE_RE.test(line)) return; // [1226]
@@ -668,6 +672,9 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
   if (mHospital && header.pharmacy == null && header.pharmacyLines === 0) {
     header.pharmacy = mHospital.name; header.pharmacyLines = 1; header.warehouse = null;
   }
+
+  // [1228] مذخر مكتوب صراحةً يغلب «دايركت».
+  if (direct) header.warehouse ??= 'دايركت';
 
   // المنطقة باسمها القانوني في السوبر أدمن (والمدموجة باسم ما دُمجت تحته).
   if (header.area) header.area = areaOf(header.area) || header.area;

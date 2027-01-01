@@ -540,7 +540,8 @@ export async function extractOrderRowsByMode(text, { mode = 'both', todayISO, th
 // 37 (2026-12-26): «العدد 1,000» فاصل آلاف، «اكسباير …» و«تم اخذ موافقة …» ملاحظة، «م X او Y..10» كمية بعد المذخر،
 //     «مكتب X عن طريق مذخر Y» الزبون X، «10dydrofem»، «Daytrix I V» = IV.
 // 38 (2026-12-26): «Dydrofem 10» الرقم كمية — لهذا الصنف وحده.
-export const TEXT_PARSE_VERSION = 38;
+// 39 (2027-01-01): «GynoEllez 20»/«Gyno Ellez 20» = gynoelleze والرقم كمية، «دايركت ⬅️ ص. X».
+export const TEXT_PARSE_VERSION = 39;
 
 /**
  * القراءة الحتمية للنصّ تغلب اجتهاد الموديل حيث يحسم الشكل: ترويسة متعدّدة الأسطر

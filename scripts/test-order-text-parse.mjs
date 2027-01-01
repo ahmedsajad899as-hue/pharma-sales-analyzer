@@ -970,5 +970,26 @@ check('منطقة الموديل غير المذكورة في سطر المذخ�
 }
 // [/1226]
 
+// [1228] ديوانية مكتب النسق 2026-12-24: «GynoEllez 20» = gynoelleze inimate wash 200ml.
+{
+  const { makeFormNumberQty } = await import('../server/lib/formNumberQty.js');
+  const names = ['gynoelleze inimate wash 200ml', 'Gynoprogest 200mg', 'Gynoprogest 400mg', 'Gyno Pevaryl 150mg'];
+  const fnq = makeFormNumberQty(names);
+  const link = (n, list = names) => brandDoseFallback(n, list.map((name, id) => ({ id, name })))?.canonicalItem?.name ?? null;
+  const r = parseOrderText('GynoEllez 20\nدايركت ⬅️ ص. تسكين');
+  check('1228 الترويسة', [r.header.pharmacy, r.header.area, r.header.warehouse], ['تسكين', null, 'دايركت']);
+  for (const l of ['GynoEllez 20', 'Gyno Ellez 20', 'Gynoelleze 20']) {
+    const p = parseItemLine(l, { formNumberQty: fnq });
+    check(`1228 «${l}» كمية`, p?.quantity ?? null, 20);
+    check(`1228 «${l}» يُربط`, link(p?.name ?? ''), names[0]);
+  }
+  check('1228 «Gynoprogest 200» تبقى جرعة', parseItemLine('Gynoprogest 200', { formNumberQty: fnq }), null);
+  check('1228 «Gyno Pevaryl» يبقى لصنفه', link('Gyno Pevaryl'), names[3]);
+  check('1228 «Gynoprogest» لا يُربط بغيره', link('Gynoprogest'), null);
+  check('1228 «دايركت» لا تغلب مذخراً مكتوباً', parseOrderText('ص النور\nZiver 10p\nدايركت\nمذخر الناقوس').header.warehouse, 'الناقوس');
+  check('1228 «دايركت» قبل الصنف ليست منطقة', parseOrderText('ص النور\nدايركت\nZiver 10p').header.area, null);
+}
+// [/1228]
+
 console.log(failed ? `\n✗ ${failed} فشل` : '\n✓ كلها ناجحة');
 process.exit(failed ? 1 : 0);
