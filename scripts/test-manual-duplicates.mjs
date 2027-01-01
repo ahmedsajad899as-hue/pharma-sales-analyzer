@@ -1,7 +1,7 @@
 // اختبار منطق «هل الفاتورة محفوظة سابقاً؟» (server/lib/manualDuplicateCheck.js) بلا قاعدة بيانات.
 // npm run test:manual-duplicates
 import { __test, flagConditionTransitDups, flagConditionSelfDups } from '../server/lib/manualDuplicateCheck.js';
-import { botOrderIdOf, compareOrigins, originsFromLogs } from '../server/lib/orderOrigin.js';
+import { addedByTargets, botOrderIdOf, compareOrigins, originsFromLogs } from '../server/lib/orderOrigin.js';
 import { buildDuplicateReview, pruneReview } from '../server/lib/duplicateReview.js';
 import { parseDeleteLogLine, pickLostToTransit } from '../server/lib/duplicateDeletions.js';
 import { repKindOf, repKindsByName, transitNoRepReason } from '../server/lib/conditionFile.js';
@@ -149,7 +149,7 @@ check('ترانزيت: كل نسخة ترى صف اللكوديشن', transitCop
 check('ترانزيت: بونص الطرف الآخر', transitCopies[1].transitMatch?.other?.bonus, 2);
 
 // ── قرار «ليست مكررة — إبقاء» وقائمة «الطلبيات المكررة» ──
-const mk = (o) => ({ ...baseRow, date: '2026-10-12', rep: 'علي', source: 'بوت فايبر', ...o });
+const mk = (o) => ({ ...baseRow, date: '2026-10-12', rep: 'علي', source: 'إضافة يدوية من التطبيق', ...o });
 const run = (rows) => { for (const r of rows) { delete r.transitMatch; delete r.selfDup; } flagConditionTransitDups([{ rows }]); flagConditionSelfDups([{ rows }]); return buildDuplicateReview({ sheets: [{ rows }], companySheet: { rows: rows.map(r => ({ ...r, transitMatch: undefined })) } }); };
 const c1 = mk({ id: 11 }), c2 = mk({ id: 12, item: 'Osetron 8mg 4ml 5 amp', quantity: 50 }), c3 = mk({ id: 13, item: 'Toinex amp', quantity: 20 });
 const t1 = mk({ id: 21, date: '2026-10-11', source: 'ترانزيت', transit: true, invoice: 'SAL1' }), t2 = mk({ id: 22, date: '2026-10-11', source: 'ترانزيت', transit: true, invoice: 'SAL1', item: 'Osetron 8mg 4ml 5 amp', quantity: 50 });
@@ -266,6 +266,16 @@ check('له نظيرة باقية في اللكوديشن ⇒ محسوب بها'
   ] }];
   check('قبل القرار: يظهر في المكررة', flagConditionSelfDups(sheet(false)), 1);
   check('بعد القرار: لا يعود', flagConditionSelfDups(sheet(true)), 0);
+}
+
+// «من أضافها» للإضافة اليدوية وحدها: لا لطلبية الكروب، ولا لنظير من ملف ميركاتو
+{
+  const side = (id, o = {}) => ({ deletable: true, ...o, id });
+  const cs = (kind, a, b) => ({ kind, a, b, lines: [{ a: { id: a.id }, b: { id: b.id } }] });
+  const t = (c) => addedByTargets([c]).map(([, s]) => s).join('');
+  check('إضافتان يدويتان: الاثنتان', t(cs('self', side(1), side(2))), 'ab');
+  check('كروب مقابل يدوية: اليدوية فقط', t(cs('self', side(1, { origin: {} }), side(2))), 'b');
+  check('مقابل ميركاتو: طرف اللكوديشن فقط', t(cs('mercato', side(1), side(2, { deletable: false }))), 'a');
 }
 
 if (fail) { console.error(`\n${fail} اختبار فشل`); process.exit(1); }

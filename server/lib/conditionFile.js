@@ -37,7 +37,7 @@ export const isConditionFile = (file) => fileVariant(file) === CONDITION_VARIANT
 const CONDITION_SOURCES = ['telegram-order', 'viber-order', 'whatsapp-order', 'warehouse-gap-template'];
 const SOURCE_LABEL = {
   'telegram-order':         'بوت تلكرام',
-  'viber-order':            'بوت فايبر',
+  'viber-order':            'إضافة يدوية من التطبيق',
   'whatsapp-order':         'بوت واتساب',
   'wa_group-order':         'كروب واتساب',
   'warehouse-gap-template': 'إكسل اللكوديشن',

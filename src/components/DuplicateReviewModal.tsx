@@ -15,7 +15,7 @@ export type DupPair = { saleId: number; kind: Kind; otherId: number; sig?: strin
 type RepKind = 'sci' | 'marketer' | 'commercial' | 'leader' | 'marketer_leader' | 'none';
 type Line = { id: number; item: string; company: string; quantity: number; bonus: number; unitPrice: number; total: number };
 type Origin = { orderId: number; chat: string; sender: string; at: string; text: string; photo: boolean };
-type Order = { orderId?: number | null; origin?: Origin; source: string; date: string; invoice: string; pharmacy: string; area: string; province: string; warehouse: string; rep: string; reps?: { name: string; kind: RepKind | null }[]; deletable: boolean; currency: string | null; noRepReason?: string };
+type Order = { orderId?: number | null; origin?: Origin; addedBy?: { name: string; at: string }; source: string; date: string; invoice: string; pharmacy: string; area: string; province: string; warehouse: string; rep: string; reps?: { name: string; kind: RepKind | null }[]; deletable: boolean; currency: string | null; noRepReason?: string };
 type CaseLine = { a: Line; b: Line; level: string; reasons: string[]; keep: DupPair };
 type DupCase = { key: string; kind: Kind; level: 'duplicate' | 'possible'; reasons: string[]; a: Order; b: Order; lines: CaseLine[]; aRest: Line[]; bRest: Line[]; originNote?: string; total: number; aPrior?: Deleted[]; bPrior?: Deleted[] };
 type Kept = { saleId: number; kind: Kind; otherId: number; at: string; by: string; shared?: boolean; date: string; pharmacy: string; item: string; quantity: number; source: string };
@@ -115,7 +115,14 @@ const ORIGIN_NOTE: Record<string, string> = {
 const originTime = (at: string) => new Date(at).toLocaleString('en-GB', { timeZone: 'Asia/Baghdad', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 function OriginCell({ o }: { o: Order }) {
   const g = o.origin;
-  if (!g) return <span style={MUTED}>غير معروف</span>;
+  if (!g && o.addedBy) return (
+    <span style={{ fontSize: 12, lineHeight: 1.7 }}>
+      <span style={{ display: 'block' }}>{o.source}</span>
+      {o.addedBy.name && <span style={{ display: 'block', fontWeight: 700 }}>أضافها: {o.addedBy.name}</span>}
+      <span style={{ display: 'block' }} dir="ltr">{originTime(o.addedBy.at)}</span>
+    </span>
+  );
+  if (!g) return <span style={MUTED}>{o.orderId ? 'غير معروف' : o.source}</span>;
   return (
     <span style={{ fontSize: 12, lineHeight: 1.7 }}>
       {g.chat && <span style={{ display: 'block', fontWeight: 700 }}>{g.chat}</span>}
@@ -173,9 +180,9 @@ function CompareTable({ c, canEdit, busy, onDelete }: { c: DupCase; canEdit: boo
         {row('المنطقة', place(c.a), place(c.b))}
         {row('المذخر', c.a.warehouse, c.b.warehouse)}
         {row('رقم الفاتورة', c.a.invoice, c.b.invoice)}
-        {(c.a.origin || c.b.origin) && <tr>
+        {(c.a.origin || c.b.origin || c.a.addedBy || c.b.addedBy) && <tr>
           <th scope="row" style={label}>وصلت من</th>
-          {[c.a, c.b].map((o, i) => <td key={i} style={{ ...cell, verticalAlign: 'top' }}>{o.orderId ? <OriginCell o={o} /> : <span style={MUTED}>{o.source}</span>}</td>)}
+          {[c.a, c.b].map((o, i) => <td key={i} style={{ ...cell, verticalAlign: 'top' }}><OriginCell o={o} /></td>)}
         </tr>}
         {c.originNote && ORIGIN_NOTE[c.originNote] && <tr><td colSpan={3} style={{ padding: '7px 8px', borderTop: line, fontSize: 12, color: '#92400e', textAlign: 'center' }}>{ORIGIN_NOTE[c.originNote]}</td></tr>}
         {section(n === 1 ? 'الايتم المكرر' : `الايتمات المكررة (${n})`)}

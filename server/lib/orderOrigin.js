@@ -63,3 +63,35 @@ export async function attachOrigins(cases) {
     return { ...c, a: a ? { ...c.a, origin: a } : c.a, b: b ? { ...c.b, origin: b } : c.b, ...(note ? { originNote: note } : {}) };
   });
 }
+
+/** نقيّ: الصفوف التي يُعرض لها «من أضافها»: جانب من ملف اللكوديشن لا أصل له في الكروب. */
+export const addedByTargets = (cases) => cases.flatMap(c => [
+  [c, 'a'], ...(c.kind === 'self' ? [[c, 'b']] : []), // نظير الترانزيت/ميركاتو صف من ملف مرفوع
+]).filter(([c, side]) => c[side].deletable && !c[side].origin && c.lines[0]?.[side]?.id);
+
+/**
+ * يضيف addedBy {name, at} لطلبية أُدخلت من التطبيق (لصق أو كتابة يدوية): صاحب الحفظة ووقتها من
+ * FileMergeBatch. طلبية الكروب لها «وصلت من» أصلاً. (طلب 2027-01-01: الخضر المركزي)
+ */
+export async function attachAddedBy(cases) {
+  const targets = addedByTargets(cases);
+  if (!targets.length) return cases;
+  const sales = await prisma.sale.findMany({
+    where: { id: { in: [...new Set(targets.map(([c, s]) => c.lines[0][s].id))] }, mergeBatchId: { not: null } },
+    select: { id: true, mergeBatchId: true },
+  });
+  const batches = await prisma.fileMergeBatch.findMany({
+    where: { id: { in: [...new Set(sales.map(s => s.mergeBatchId))] } }, select: { id: true, uploadedBy: true, uploadedAt: true },
+  });
+  const users = await prisma.user.findMany({
+    where: { username: { in: [...new Set(batches.map(b => b.uploadedBy).filter(Boolean))] } }, select: { username: true, displayName: true },
+  });
+  const nameOf = new Map(users.map(u => [u.username, u.displayName?.trim() || u.username]));
+  const batchOf = new Map(batches.map(b => [b.id, { name: nameOf.get(b.uploadedBy) || b.uploadedBy || '', at: b.uploadedAt }]));
+  const bySale = new Map(sales.map(s => [s.id, batchOf.get(s.mergeBatchId)]));
+  const withBy = (c, side) => {
+    const by = targets.some(([t, s]) => t === c && s === side) ? bySale.get(c.lines[0][side].id) : null;
+    return by ? { ...c[side], addedBy: by } : c[side];
+  };
+  return cases.map(c => ({ ...c, a: withBy(c, 'a'), b: withBy(c, 'b') }));
+}

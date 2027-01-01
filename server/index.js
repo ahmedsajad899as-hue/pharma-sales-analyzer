@@ -28,7 +28,7 @@ import { updateConditionRow, deleteConditionRow, canEditConditionFile } from './
 import { loadConditionSheets, attachMarketerReportRows, scopeSheetsToRoster, buildCompanySheet, buildConditionWorkbook, migrateRowsToConditionFiles, transitSourceFiles, filterSheetsByProvince, renameConditionFiles, attachConditionTeams, filterConditionByTeam } from './lib/conditionFile.js';
 import { buildDuplicateReview, refreshReview, deleteDuplicateRows, setDuplicateKeep } from './lib/duplicateReview.js';
 import { listProvinceMismatches, resolveProvinceMismatch } from './modules/orders/province-check.js';
-import { attachOrigins } from './lib/orderOrigin.js';
+import { attachOrigins, attachAddedBy } from './lib/orderOrigin.js';
 import { listDeletions, markLostToTransit, restoreDeletions, attachPriorDeletions, restoreDeletion, importDeletionsFromLog } from './lib/duplicateDeletions.js';
 import { listTransitInYazen } from './lib/yazenTransit.js';
 import { flagConditionRowsInMercato, flagConditionTransitDups, flagConditionSelfDups } from './lib/manualDuplicateCheck.js';
@@ -2847,7 +2847,7 @@ app.get('/api/files/:id/duplicates', requireAuth, async (req, res) => {
     const stale = tag === 'stale';
     const built = buildDuplicateReview(data);
     const review = stale ? await refreshReview(built) : built;
-    const [cases, deleted] = data.canEdit ? await Promise.all([attachPriorDeletions(review.cases).then(cs => attachOrigins(cs).catch(e => { console.error('[dup-review] origins:', e?.message); return cs; })), listLostDeletions(id, data, req.user)])
+    const [cases, deleted] = data.canEdit ? await Promise.all([attachPriorDeletions(review.cases).then(cs => attachOrigins(cs).catch(e => { console.error('[dup-review] origins:', e?.message); return cs; })).then(cs => attachAddedBy(cs).catch(e => { console.error('[dup-review] addedBy:', e?.message); return cs; })), listLostDeletions(id, data, req.user)])
       .catch(e => { console.error('[dup-review] deletions:', e?.message); return [review.cases, []]; }) : [review.cases, []];
     const yazenTransit = data.canEdit ? await transitSourceFiles(req.user?.id ?? null).then(t => listTransitInYazen(t.lookupFileIds, data.month))
       .catch(e => { console.error('[dup-review] yazen transit:', e?.message); return []; }) : [];

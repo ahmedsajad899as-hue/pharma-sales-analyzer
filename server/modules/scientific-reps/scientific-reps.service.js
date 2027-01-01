@@ -3315,7 +3315,7 @@ const ML_WAREHOUSE_NOT_RE = /رقم|حال|طلبي|number|status|no\b/i;
 const ML_COMPANY_RE = /^(ال)?صنف$|^company$/i;
 const ML_BONUS_RE = /بونص|bonus/i;
 const ML_SOURCE_LABEL = {
-  'telegram-order': 'بوت تلكرام', 'viber-order': 'بوت فايبر', 'whatsapp-order': 'بوت واتساب',
+  'telegram-order': 'بوت تلكرام', 'viber-order': 'إضافة يدوية من التطبيق', 'whatsapp-order': 'بوت واتساب',
   'warehouse-gap-template': 'ملف المسوقين', 'manual-invoice': 'فاتورة يدوية',
 };
 const mlCol = (raw, re, notRe = null) => {

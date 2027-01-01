@@ -110,7 +110,7 @@ const rawCol = (raw, re, notRe = null) => {
   return k ? raw[k] : null;
 };
 const LIQ_SOURCE_LABEL = {
-  'telegram-order': 'بوت تلكرام', 'viber-order': 'بوت فايبر', 'whatsapp-order': 'بوت واتساب',
+  'telegram-order': 'بوت تلكرام', 'viber-order': 'إضافة يدوية من التطبيق', 'whatsapp-order': 'بوت واتساب',
   'warehouse-gap-template': 'إكسل اللكوديشن', 'manual-invoice': 'فاتورة يدوية',
 };
 
