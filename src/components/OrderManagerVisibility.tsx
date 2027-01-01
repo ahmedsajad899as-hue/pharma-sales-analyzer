@@ -6,8 +6,8 @@ import { usePopupBack } from '../hooks/useBackHandler';
 type Manager = { id: number; name: string; company: string | null; visible: boolean; pending: number; isHelper: boolean };
 type Info = { receiver: boolean; managers: Manager[] };
 
-export default function OrderManagerVisibility({ api, token, onSaved, standalone = false }: {
-  api: string; token: string | null; onSaved: () => void; standalone?: boolean;
+export default function OrderManagerVisibility({ api, token, onSaved }: {
+  api: string; token: string | null; onSaved: () => void;
 }) {
   const [info, setInfo] = useState<Info | null>(null);
   const [open, setOpen] = useState(false);
@@ -23,7 +23,14 @@ export default function OrderManagerVisibility({ api, token, onSaved, standalone
     setInfo(j.data);
     return j.data;
   };
-  useEffect(() => { if (token) load(); }, [token]); // eslint-disable-line react-hooks/exhaustive-deps
+  const [tries, setTries] = useState(0);
+  useEffect(() => {
+    if (!token) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    // فشل عابر (السيرفر يُعاد تشغيله) لا يخفي الزر حتى تحديث الصفحة
+    load().then(d => { if (!d && tries < 5) timer = setTimeout(() => setTries(n => n + 1), 5000); });
+    return () => clearTimeout(timer);
+  }, [token, tries]); // eslint-disable-line react-hooks/exhaustive-deps
 
   if (!info?.receiver || !info.managers.length) return null;
 
@@ -51,7 +58,7 @@ export default function OrderManagerVisibility({ api, token, onSaved, standalone
   const small = { padding: '5px 10px', background: '#fff', border: '1px solid #e2e8f0', borderRadius: 8, fontSize: 12, fontWeight: 700, cursor: 'pointer' } as const;
 
   return (
-    <div style={standalone ? { display: 'flex', justifyContent: 'flex-end', marginBottom: 10 } : { display: 'contents' }}>
+    <>
       <button ref={btnRef} onClick={openModal}
         title="وافق على ظهور الطلبيات المحلَّلة عند كل مدير شركة، أو أبقِها عندك"
         style={{ padding: '7px 12px', background: '#fff', color: '#0f766e', border: '1px solid #99f6e4', borderRadius: 8, fontWeight: 800, fontSize: 12.5, cursor: 'pointer', whiteSpace: 'nowrap' }}>
@@ -94,6 +101,6 @@ export default function OrderManagerVisibility({ api, token, onSaved, standalone
           </div>
         </div>
       )}
-    </div>
+    </>
   );
 }
