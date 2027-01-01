@@ -488,14 +488,14 @@ async function selfScope(userId) {
   const u = await prisma.user.findUnique({
     where: { id: userId },
     select: {
-      id: true, username: true, displayName: true, officeId: true,
+      id: true, username: true, displayName: true, officeId: true, autoBroadcastScope: true,
       companyAssignments: { select: { isPrimary: true, company: { select: { id: true, name: true } } } },
       _count: { select: { itemAssignments: true } },
     },
   });
   if (!u?.officeId) return null;
   return {
-    id: u.id, username: u.username, displayName: u.displayName, itemCount: u._count.itemAssignments,
+    id: u.id, username: u.username, displayName: u.displayName, itemCount: u._count.itemAssignments, autoBroadcast: u.autoBroadcastScope,
     companies: u.companyAssignments.map(a => ({ ...a.company, isPrimary: a.isPrimary })),
   };
 }
@@ -545,6 +545,7 @@ export async function listCompanyMembers(req, res, next) {
         role: true,
         isActive: true,
         linkedRepId: true,
+        autoBroadcastScope: true,
         dofiedRepId: true, dofiedName: true, mercatoName: true,
         linkedRep: { select: { id: true, name: true, repKind: true } },
         areaAssignments: {
@@ -582,6 +583,7 @@ export async function listCompanyMembers(req, res, next) {
       companies: m.companyAssignments.map(a => ({ ...a.company, isPrimary: a.isPrimary })),
       // 0 = بلا تحديد (كل ايتمات شركاته / ايتمات مديره)
       itemCount: m._count.itemAssignments,
+      ...(m.role === 'company_manager' ? { autoBroadcast: m.autoBroadcastScope } : {}),
       ...(req.user.role === 'company_manager' ? { phone: m.phone } : {}),
       ...(isTeamLeader ? {
         phone: m.phone,

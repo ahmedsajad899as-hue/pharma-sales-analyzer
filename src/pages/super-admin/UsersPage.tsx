@@ -2,7 +2,7 @@ import ExternalIdentityFields, { externalIdentityDiff, fillFromAuto } from '../.
 import { useState, useEffect, useRef } from 'react';
 import { useSuperAdmin } from '../../context/SuperAdminContext';
 import { areaTreeInfo, expandAreaIds, toggleAreaIds } from '../../lib/areaTree';
-import { FoldArrow, foldedMark, useAreaFold } from '../../components/AreaFold';
+import { FoldArrow, SUB_AREA_BG, foldedMark, useAreaFold } from '../../components/AreaFold';
 import { AlsoHeld, AreaCoverageBar, uncoveredAreaIds, uncoveredStyle, useAreaCoverage } from '../../components/AreaCoverage';
 import { Spinner, ErrBox, Modal, Field, btnStyle } from './OfficesPage';
 import { getVisiblePageNodes, STANDALONE_FEATURES, FEATURE_PAGE_MAP, effectiveDisabledFeatures, enabledOptInFeatures } from '../../config/featureConfig';
@@ -2061,7 +2061,7 @@ export default function UsersPage({ jumpUserId, onJumpClear }: { jumpUserId?: nu
                             const parentName = tree.parentName(a);
                             const pickerOpen = openProvincePicker === a.id;
                             return (
-                              <div key={a.id} className="sa-area-chip" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '2px 4px', padding: '4px 6px 4px 4px', background: implied ? '#f0fdf4' : checked ? '#eef2ff' : 'transparent', border: `1px solid ${implied ? '#bbf7d0' : checked ? '#c7d2fe' : 'transparent'}`, borderRadius: 8, fontSize: 13.5, ...uncoveredStyle(foldedMark(row, uncoveredAreas)) }}>
+                              <div key={a.id} className="sa-area-chip" style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '2px 4px', padding: '4px 6px 4px 4px', background: implied ? '#f0fdf4' : checked ? '#eef2ff' : parentName ? SUB_AREA_BG : 'transparent', border: `1px solid ${implied ? '#bbf7d0' : checked ? '#c7d2fe' : 'transparent'}`, borderRadius: 8, fontSize: 13.5, ...uncoveredStyle(foldedMark(row, uncoveredAreas)) }}>
                                 {editingAreaId === a.id ? (
                                   <>
                                     <input

@@ -32,6 +32,9 @@ export function useAreaFold(resetKey: unknown) {
 export const foldedMark = (row: FoldRow<TreeArea>, marked: Set<number>): boolean =>
   marked.has(row.area.id) || (!row.open && row.kids.some(id => marked.has(id)));
 
+/** خلفية المنطقة الفرعية غير المؤشَّرة: رمادي خفيف يميّزها عن الرئيسية (المؤشَّرة تبقى بلون التأشير). */
+export const SUB_AREA_BG = '#eceff3';
+
 /** سهم الرئيسية. داخل <label>: الضغط عليه لا يغيّر التأشير. */
 export function FoldArrow({ row, onToggle }: { row: FoldRow<TreeArea>; onToggle: (id: number) => void }) {
   if (!row.kids.length) return null;

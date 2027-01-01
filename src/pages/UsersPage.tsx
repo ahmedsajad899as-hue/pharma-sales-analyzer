@@ -2,7 +2,7 @@ import { useState, useEffect, useCallback, useMemo, useRef, lazy, Suspense } fro
 import { useBackHandler } from '../hooks/useBackHandler';
 import { useIsMobile } from '../hooks/useIsMobile';
 import { areaTreeInfo, expandAreaIds, toggleAreaIds } from '../lib/areaTree';
-import { FoldArrow, foldedMark, useAreaFold } from '../components/AreaFold';
+import { FoldArrow, SUB_AREA_BG, foldedMark, useAreaFold } from '../components/AreaFold';
 import { AlsoHeld, AreaCoverageBar, uncoveredAreaIds, uncoveredStyle, useAreaCoverage } from '../components/AreaCoverage';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
@@ -16,6 +16,7 @@ import ExternalIdentityFields, { externalIdentityDiff, fillFromAuto, type AutoId
 // «إضافة مستخدم» لإدارة المكتب — تُحمَّل عند الفتح فقط (تسحب مكوّنات نموذج السوبر أدمن)
 const OfficeNewUserModal = lazy(() => import('../components/OfficeNewUserModal'));
 const MarketerWorkModal = lazy(() => import('../components/MarketerWorkModal'));
+import type { AutoResult } from '../components/MemberScopeModal';
 const MemberScopeModal = lazy(() => import('../components/MemberScopeModal'));
 const ScopeBroadcastModal = lazy(() => import('../components/ScopeBroadcastModal'));
 
@@ -79,6 +80,8 @@ interface CompanyMember {
   companies: { id: number; name: string; isPrimary?: boolean }[];
   /** 0 = بلا تحديد: كل ايتمات شركاته (وللمندوب العلمي ايتمات مديره) */
   itemCount?: number;
+  /** مدير الشركة: التعميم التلقائي على تيمه مفعّل */
+  autoBroadcast?: boolean;
   managerIds?: number[];
   isProvinceMember?: boolean;
   isProvinceLeader?: boolean;
@@ -138,7 +141,7 @@ function MemberCompanies({ member }: { member: CompanyMember }) {
 }
 
 /** مدير شركة في صف «شركات وايتمات المدراء» أعلى الصفحة. */
-interface ManagerRow { id: number; username: string; displayName?: string | null; companies: CompanyMember['companies']; itemCount?: number }
+interface ManagerRow { id: number; username: string; displayName?: string | null; companies: CompanyMember['companies']; itemCount?: number; autoBroadcast?: boolean }
 
 const itemsLabel = (m: { role?: string; itemCount?: number; linkedRep?: ScientificRep | null }) => m.itemCount ? `${m.itemCount} ايتم`
   : m.role === 'scientific_rep' && !isMarketerMember(m) ? 'ايتمات مديره' : 'كل ايتمات شركاته';
@@ -351,10 +354,13 @@ export default function UsersPage() {
   const [canManageMarketers, setCanManageMarketers] = useState(false);
   const [workMember, setWorkMember] = useState<CompanyMember | null>(null);
   // شركات وايتمات أي حساب + تعميم شركات وايتمات المدير على تيمه
-  const [scopeUser, setScopeUser] = useState<{ id: number; name: string } | null>(null);
+  const [scopeUser, setScopeUser] = useState<{ id: number; name: string; auto?: boolean } | null>(null);
   const [broadcastId, setBroadcastId] = useState<number | null>(null);
   const [selfManager, setSelfManager] = useState<ManagerRow | null>(null);
   const [managersOpen, setManagersOpen] = useState(false);
+  // «تعميم تلقائي»: كل تعديل على شركات/ايتمات المدير ينتقل لتيمه حتى يُطفأ
+  const [autoBusyId, setAutoBusyId] = useState<number | null>(null);
+  const [autoNote, setAutoNote] = useState<{ id: number; text: string; bad?: boolean } | null>(null);
   const canCreateUsers = (isOfficeView && hasFeature('users_create')) || canManageMarketers;
   const [createOpen, setCreateOpen] = useState(false);
 
@@ -739,6 +745,39 @@ export default function UsersPage() {
         <button onClick={load} title="تحديث" aria-label="تحديث" style={{ fontSize: isMobile ? 11.5 : 11, padding: isMobile ? '4px 10px' : '2px 8px', background: '#f1f5f9', border: '1px solid #e2e8f0', borderRadius: 7, cursor: 'pointer' }}>{isMobile ? '🔄' : '🔄 تحديث'}</button>
       </>
     );
+    const patchManager = (id: number, v: Partial<ManagerRow>) => {
+      setCompanyMembers(prev => prev.map(m => m.id === id ? { ...m, ...v } : m));
+      setSelfManager(prev => prev && prev.id === id ? { ...prev, ...v } : prev);
+    };
+    const showAuto = (id: number, a: AutoResult) => setAutoNote(
+      a.error ? { id, bad: true, text: `لم يكتمل التعميم على التيم: ${a.error}` }
+        : a.failed.length ? { id, bad: true, text: `تعمّم على ${a.updated}، ولم يُحفظ لهؤلاء: ${a.failed.join('، ')}. اضغط «تعميم على التيم» لإعادة المحاولة.` }
+        : { id, text: a.updated ? `تعمّم على ${a.updated} من التيم.` : 'كل التيم مطابق لشركات وايتمات المدير.' });
+    const toggleAuto = async (m: ManagerRow) => {
+      const enabled = !m.autoBroadcast;
+      setAutoBusyId(m.id); setAutoNote(null);
+      try {
+        if (enabled) {
+          // التشغيل يكتب فوق شركات وايتمات التيم: نعرض كم واحداً سيتغيّر قبل التنفيذ
+          const p = await fetch(`/api/company-members/${m.id}/broadcast`, { headers: authH() });
+          const pj = await p.json().catch(() => ({}));
+          if (!p.ok) throw new Error(pj.error || 'تعذّر تحميل التيم');
+          const n = (pj.targets ?? []).filter((t: { changed: boolean }) => t.changed).length;
+          if (!confirm(`تشغيل التعميم التلقائي؟\n\n${n ? `سيأخذ ${n} من التيم شركات وايتمات المدير الآن بدل ما عندهم.` : 'كل التيم مطابق الآن.'}\nوبعدها ينتقل كل تعديل للتيم كله تلقائياً حتى تطفئه.`)) return;
+        }
+        const r = await fetch(`/api/company-members/${m.id}/auto-broadcast`, {
+          method: 'PUT', headers: { ...authH(), 'Content-Type': 'application/json' }, body: JSON.stringify({ enabled }),
+        });
+        const j = await r.json().catch(() => ({}));
+        if (!r.ok) throw new Error(j.error || 'تعذّر الحفظ');
+        patchManager(m.id, { autoBroadcast: j.enabled });
+        if (j.auto) {
+          showAuto(m.id, j.auto);
+          if (j.auto.updated) { window.dispatchEvent(new CustomEvent('report-data-changed')); load(); }
+        }
+      } catch (e: any) { setAutoNote({ id: m.id, bad: true, text: e.message || 'تعذّر الاتصال بالخادم' }); }
+      finally { setAutoBusyId(null); }
+    };
     // مدير الشركة: صفّه هو. المكتب: كل مدراء الشركات (قائمتهم مطوية، لا يظهرون بين المندوبين)
     const managerRows: ManagerRow[] = isOfficeView
       ? companyMembers.filter(m => m.role === 'company_manager' && m.isActive)
@@ -762,9 +801,17 @@ export default function UsersPage() {
                 <span>{itemsLabel(m)}</span>
               </div>
               <div className="umgr-acts">
-                <button type="button" onClick={() => setScopeUser({ id: m.id, name })}>تعديل</button>
-                <button type="button" className="is-main" onClick={() => setBroadcastId(m.id)}>تعميم على التيم</button>
+                <button type="button" onClick={() => setScopeUser({ id: m.id, name, auto: m.autoBroadcast })}>تعديل</button>
+                <div className={`umgr-cast${m.autoBroadcast ? ' is-on' : ''}`}>
+                  <button type="button" className="is-main" onClick={() => setBroadcastId(m.id)}>تعميم على التيم</button>
+                  <button type="button" className="umgr-switch" role="switch" aria-checked={!!m.autoBroadcast} aria-label="تعميم تلقائي مع كل تعديل"
+                    title={m.autoBroadcast ? 'التعميم التلقائي يعمل: كل تعديل ينتقل للتيم. اضغط لإطفائه' : 'تشغيل التعميم التلقائي مع كل تعديل'}
+                    disabled={autoBusyId !== null} onClick={() => toggleAuto(m)}>
+                    <span>{autoBusyId === m.id ? '...' : m.autoBroadcast ? 'تلقائي' : 'مطفأ'}</span><i aria-hidden="true" />
+                  </button>
+                </div>
               </div>
+              {autoNote?.id === m.id && <div className={`umgr-note${autoNote.bad ? ' is-bad' : ''}`} role="status">{autoNote.text}</div>}
             </div>
           );
         })}
@@ -790,10 +837,12 @@ export default function UsersPage() {
 
         {scopeUser && (
           <Suspense fallback={null}>
-            <MemberScopeModal token={token} userId={scopeUser.id} name={scopeUser.name} onClose={() => setScopeUser(null)}
-              onSaved={v => {
+            <MemberScopeModal token={token} userId={scopeUser.id} name={scopeUser.name} autoBroadcast={scopeUser.auto} onClose={() => setScopeUser(null)}
+              onSaved={(v, auto) => {
                 setCompanyMembers(prev => prev.map(m => m.id === scopeUser.id ? { ...m, ...v } : m));
                 setSelfManager(prev => prev && prev.id === scopeUser.id ? { ...prev, ...v } : prev);
+                setAutoNote(null);
+                if (auto) { showAuto(scopeUser.id, auto); if (auto.updated) load(); }
                 setScopeUser(null);
               }} />
           </Suspense>
@@ -1302,7 +1351,7 @@ export default function UsersPage() {
                                   return (
                                     <label key={area.id} style={{
                                       display: 'flex', alignItems: 'center', gap: 6, padding: '5px 8px', borderRadius: 6, cursor: 'pointer',
-                                      background: on ? '#eef2ff' : 'transparent', fontSize: 13, color: '#1e293b', ...uncoveredStyle(foldedMark(row, uncoveredAreas)),
+                                      background: on ? '#eef2ff' : parentName ? SUB_AREA_BG : 'transparent', fontSize: 13, color: '#1e293b', ...uncoveredStyle(foldedMark(row, uncoveredAreas)),
                                     }}>
                                       <input
                                         type="checkbox"

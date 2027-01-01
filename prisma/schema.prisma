@@ -44,6 +44,8 @@ model User {
   // المسوقون: كيف تُحسب ايتماتهم الثانوية (UserItemTier) — 'count' | 'separate' | 'hide'.
   // null = يرث من مديره (UserManagerAssignment)، والافتراضي 'count'. راجع lib/itemTiers.js.
   secondaryItemsMode String?
+  // مدير الشركة: «تعميم تلقائي» — كل تعديل على شركاته/ايتماته ينتقل لتيمه فوراً (company-members.scope.js)
+  autoBroadcastScope Boolean @default(false)
   // الدخول السريع للمندوب (اختيار الاسم من شاشة الدخول) — الجهاز الذي دخل أولاً يحجز
   // الحساب حتى quickLoginLockedUntil؛ quickLoginPinHash رمز اختياري يضعه المندوب؛
   // quickLoginDisabled يمنع الحساب من الدخول السريع (سوبر أدمن). راجع auth/quickLogin.js

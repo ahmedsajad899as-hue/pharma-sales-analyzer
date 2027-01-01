@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { areaTreeInfo, expandAreaIds, orderAreaTree, toggleAreaIds } from '../../lib/areaTree';
 import { AlsoHeld, AreaCoverageBar, uncoveredAreaIds, uncoveredStyle, useAreaCoverage } from '../../components/AreaCoverage';
-import { FoldArrow, foldedMark, useAreaFold } from '../../components/AreaFold';
+import { FoldArrow, SUB_AREA_BG, foldedMark, useAreaFold } from '../../components/AreaFold';
 import { TabPill, Note, PickerBar, GroupCard, ChipGrid, Chip, Empty, setMany, iconBtn, ACCENT } from './AssignUI';
 
 // تعيين المستخدم الجديد: تبويبات (الشركات، الايتمات، المناطق، المدراء، التابعون) بنفس
@@ -487,7 +487,7 @@ export default function NewUserAssignments({ form, setForm, role, companies, off
                     {areaFold.rows(g.shown, searching('areas')).map(row => { const a = row.area; return (
                       <Chip key={a.id} wrap disabled={provinceAreaIds.has(a.id)}
                         label={tree.parentName(a) ? `↳ ${a.name} (${tree.parentName(a)})` : tree.kidIds(a.id).length ? <>{a.name} <small style={{ fontSize: 11, color: '#15803d', whiteSpace: 'nowrap' }}>{allPicked.has(a.id) ? `كاملة (${tree.kidIds(a.id).length})` : `${tree.kidIds(a.id).filter(id => allPicked.has(id)).length}/${tree.kidIds(a.id).length} فرعية`}</small></> : a.name}
-                        checked={allPicked.has(a.id)} style={uncoveredStyle(foldedMark(row, uncovered))}
+                        checked={allPicked.has(a.id)} highlight={tree.parentName(a) && !allPicked.has(a.id) ? SUB_AREA_BG : undefined} style={uncoveredStyle(foldedMark(row, uncovered))}
                         sub={cov?.isRep && allPicked.has(a.id) && cov.holders[a.id] ? <AlsoHeld cov={cov} id={a.id} on /> : undefined}
                         onChange={on => {
                           toggleArea(a, on);

@@ -9,6 +9,7 @@
 import prisma from '../../lib/prisma.js';
 import { PHARMACY_KIND } from '../../lib/pharmacyRep.js';
 import { normalizeItemKey } from '../../lib/itemResolver.js';
+import { companyNamesFromRows } from '../../lib/rawCompany.js';
 import { provinceLeaderIds } from '../../lib/provinceScope.js';
 import { setUserCompanies, setUserItems } from '../admin-users/admin-users.controller.js';
 import { resolveSciRepItemIds } from '../scientific-reps/scientific-reps.service.js';
@@ -24,6 +25,7 @@ const isMarketer = (u) => u.linkedRep?.repKind === PHARMACY_KIND;
 
 const SCOPE_SELECT = {
   id: true, username: true, displayName: true, role: true, isActive: true, officeId: true, linkedRepId: true,
+  autoBroadcastScope: true,
   linkedRep: { select: { repKind: true } },
   companyAssignments: { select: { companyId: true, isPrimary: true, company: { select: { name: true } } } },
   itemAssignments: { select: { itemId: true } },
@@ -72,6 +74,42 @@ async function officeCatalog(officeId) {
   return { companies, items: rows.map(i => ({ id: i.id, name: i.name, companyId: i.scientificCompanyId })) };
 }
 
+/**
+ * ايتمات «طابور المراجعة» عند السوبر أدمن (isTemp): استُخرجت من ملفات مستخدمي المكتب ولم تُعيَّن
+ * لشركة ولم تُدمج بعد. من يختارها تبقى معه بعد القرار: التعيين لشركة يُبقي الصف نفسه، والدمج
+ * ينقل التعيين للايتم الهدف (mergeItemInto).
+ * كل مستخدم رفع الاسم له صفّه: تُجمع بالاسم المطبَّع، وما له مثيل في كتالوج المكتب لا يُعرض.
+ * @returns {Promise<Map<string, {id:number, name:string}[]>>} الاسم المطبَّع ← صفوفه
+ */
+async function pendingItems(officeId, catalog) {
+  const rows = await prisma.item.findMany({
+    where: { isTemp: true, user: { is: { OR: [{ officeId }, { companyAssignments: { some: { company: { officeId } } } }] } } },
+    select: { id: true, name: true }, orderBy: { id: 'asc' },
+  });
+  const known = new Set(catalog.map(i => normalizeItemKey(i.name || '')));
+  const byKey = new Map();
+  for (const r of rows) {
+    const key = normalizeItemKey(r.name || '');
+    if (!key || known.has(key)) continue;
+    if (!byKey.has(key)) byKey.set(key, []);
+    byKey.get(key).push(r);
+  }
+  return byKey;
+}
+
+/** اسم الشركة كما ورد في ملف كل ايتم (عيّنة صفوف) — يساعد المدير على معرفة ايتماته. للعرض فقط. */
+async function fileCompanies(ids) {
+  if (!ids.length) return new Map();
+  try {
+    const rows = await prisma.$queryRaw`
+      SELECT t.id AS "itemId", s."rawData" FROM unnest(${ids}::int[]) AS t(id)
+      CROSS JOIN LATERAL (SELECT "rawData" FROM sales WHERE "itemId" = t.id AND "rawData" IS NOT NULL LIMIT 5) s`;
+    const raw = new Map();
+    for (const r of rows) raw.set(r.itemId, [...(raw.get(r.itemId) ?? []), r.rawData]);
+    return new Map([...raw].map(([id, list]) => [id, companyNamesFromRows(list).join(' / ')]));
+  } catch (e) { console.warn('[member-scope] file companies:', e.message); return new Map(); }
+}
+
 /** هل لهذا الحساب شركة رئيسية (تحدد تيمه)؟ المسوّق ومدير المنتج وقائد المحافظة: لا. */
 async function usesPrimary(target) {
   return !isMarketer(target) && target.role !== 'product_manager' && !(await provinceLeaderIds()).has(target.id);
@@ -80,21 +118,29 @@ async function usesPrimary(target) {
 async function buildState({ me, target }) {
   const [{ companies, items }, primary] = await Promise.all([officeCatalog(me.officeId), usesPrimary(target)]);
   const cur = scopeOf(target);
-  const visible = new Set(items.map(i => i.id));
+  const waiting = await pendingItems(me.officeId, items);
   const officeIds = new Set(companies.map(c => c.id));
   let mode = 'list';
-  let shown = cur.itemIds.filter(id => visible.has(id));
+  let shown = cur.itemIds;
   if (!cur.itemIds.length) {
     mode = 'all';
     shown = items.filter(i => cur.companyIds.includes(i.companyId)).map(i => i.id);
     // مندوب علمي بلا تحديد = ايتمات مديره لا كل ايتمات شركاته
     if (target.role === 'scientific_rep' && target.linkedRepId && !isMarketer(target)) {
       const { itemIds } = await resolveSciRepItemIds(target.linkedRepId);
-      if (itemIds) { mode = 'manager'; shown = itemIds.filter(id => visible.has(id)); }
+      if (itemIds) { mode = 'manager'; shown = itemIds; }
     }
   }
+  // صف واحد لكل اسم منتظر: المعيَّن له إن وُجد، وإلا الأقدم
+  const has = new Set(shown);
+  const pending = [...waiting.values()].map(rows => rows.find(r => has.has(r.id)) ?? rows[0])
+    .sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  const listed = new Set([...items, ...pending].map(i => i.id));
+  shown = shown.filter(id => listed.has(id));
+  // كل صفوف الاسم المنتظر «مرئية»: إلغاء تأشيره يزيل نسخه أيضاً
+  const visible = new Set([...items, ...[...waiting.values()].flat()].map(i => i.id));
   return {
-    companies, items, visible, officeIds, mode, shown, cur, usesPrimary: primary,
+    companies, items, pending, visible, officeIds, mode, shown, cur, usesPrimary: primary,
     companyIds: cur.companyIds.filter(id => officeIds.has(id)),
     otherCompanies: target.companyAssignments.filter(c => !officeIds.has(c.companyId)),
   };
@@ -130,15 +176,20 @@ async function itemsOfOtherManagers(target, officeId, items) {
 export const getMemberScope = wrap(async (req, res) => {
   const t = await loadTarget(req);
   const s = await buildState(t);
+  const [itemManagers, inFile] = await Promise.all([
+    itemsOfOtherManagers(t.target, t.me.officeId, [...s.items, ...s.pending]), fileCompanies(s.pending.map(i => i.id)),
+  ]);
   res.json({
     success: true, self: t.self,
     companies: s.companies, items: s.items,
+    // بانتظار قرار السوبر أدمن (شركة أو دمج)
+    pending: s.pending.map(i => ({ id: i.id, name: i.name, fileCompany: inFile.get(i.id) || null })),
     companyIds: s.companyIds, itemIds: s.shown, mode: s.mode,
     usesPrimary: s.usesPrimary, primaryCompanyId: s.usesPrimary ? s.cur.primaryCompanyId : null,
     // الشركة الرئيسية تحدد مدير المندوب وتيمه: يغيّرها المكتب لا مدير الشركة
     canSetPrimary: s.usesPrimary && t.me.role !== 'company_manager',
     otherCompanies: s.otherCompanies.map(c => c.company.name),
-    itemManagers: await itemsOfOtherManagers(t.target, t.me.officeId, s.items),
+    itemManagers,
   });
 });
 
@@ -182,7 +233,7 @@ export const setMemberScope = wrap(async (req, res) => {
   const wanted = idList(b.itemIds);
   if (!picked.length) throw httpError(400, 'اختر شركة واحدة على الأقل.');
   if (picked.some(id => !s.officeIds.has(id))) throw httpError(400, 'بعض الشركات المختارة ليست من شركات مكتبك.');
-  if (wanted.some(id => !s.visible.has(id))) throw httpError(400, 'بعض الايتمات المختارة لم تعد في كتالوج المكتب — أعد فتح النافذة.');
+  if (wanted.some(id => !s.visible.has(id))) throw httpError(400, 'بعض الايتمات المختارة تغيّرت (دُمجت أو حُذفت) — أعد فتح النافذة.');
 
   const catalog = s.items.filter(i => picked.includes(i.companyId)).map(i => i.id);
   // قائمة فارغة تعني «كل الايتمات» لا «بلا ايتمات»، فلا تُحفظ من إلغاء التأشير
@@ -214,7 +265,9 @@ export const setMemberScope = wrap(async (req, res) => {
       before: s.cur,
     });
   }
-  res.json({ success: true, ...(await savedView(t.target.id)) });
+  // «التعميم التلقائي» مفعّل: التعديل ينتقل للتيم الآن. فشله لا يُلغي حفظ المدير
+  const auto = companiesChanged || itemIds ? await autoBroadcast(t.me.id, t.target) : null;
+  res.json({ success: true, ...(await savedView(t.target.id)), ...(auto ? { auto } : {}) });
 });
 
 // ── تعميم ───────────────────────────────────────────────────────────────────
@@ -283,10 +336,16 @@ export const previewBroadcast = wrap(async (req, res) => {
 export const runBroadcast = wrap(async (req, res) => {
   if (!Array.isArray(req.body?.userIds)) throw httpError(400, 'حدّد من يشملهم التعميم.');
   const wanted = new Set(idList(req.body.userIds));
-  const { me, manager, targets } = await buildBroadcast(req);
-  const todo = targets.filter(t => wanted.has(t.user.id) && (t.next.companiesChanged || t.next.itemsChanged));
-  if (!todo.length) throw httpError(400, 'لا يوجد من يحتاج تحديثاً ضمن المختارين.');
+  const r = await inTurn(Number(req.params.userId), () => applyBroadcast(req, wanted));
+  if (!r.updated && !r.failed.length) throw httpError(400, 'لا يوجد من يحتاج تحديثاً ضمن المختارين.');
+  if (!r.updated) return res.status(500).json({ error: 'تعذّر التعميم — لم يتغيّر شيء. حاول مرة أخرى.' });
+  res.json({ success: true, ...r });
+});
 
+/** ينفّذ التعميم على المختارين (wanted = null ⇒ كل التيم). */
+async function applyBroadcast(req, wanted = null, extra = {}) {
+  const { me, manager, targets } = await buildBroadcast(req);
+  const todo = targets.filter(t => (!wanted || wanted.has(t.user.id)) && (t.next.companiesChanged || t.next.itemsChanged));
   const failed = [];
   const done = [];
   for (const { user, next, cur } of todo) {
@@ -299,8 +358,43 @@ export const runBroadcast = wrap(async (req, res) => {
   }
   if (done.length) {
     // before = ما كان عند كل واحد، لإرجاعه عند الحاجة
-    await logChange(me.id, { targetUserId: manager.id, broadcast: done.map(d => d.name), before: done.map(({ id, before }) => ({ id, ...before })) });
+    await logChange(me.id, { targetUserId: manager.id, ...extra, broadcast: done.map(d => d.name), before: done.map(({ id, before }) => ({ id, ...before })) });
   }
-  if (!done.length) return res.status(500).json({ error: 'تعذّر التعميم — لم يتغيّر شيء. حاول مرة أخرى.' });
-  res.json({ success: true, updated: done.length, failed });
+  return { updated: done.length, failed };
+}
+
+// تعميمان متزامنان لنفس المدير: الأقدم كان قد يكتب قائمة قديمة فوق الأحدث — ينفَّذان بالدور،
+// وكل واحد يقرأ نطاق المدير لحظة بدئه.
+const turns = new Map();
+function inTurn(managerId, fn) {
+  const run = (turns.get(managerId) ?? Promise.resolve()).then(fn);
+  const tail = run.catch(() => {});
+  turns.set(managerId, tail);
+  tail.then(() => { if (turns.get(managerId) === tail) turns.delete(managerId); });
+  return run;
+}
+
+/**
+ * بعد أي تعديل على شركات/ايتمات مدير: تعميم على كل تيمه إن كان «التعميم التلقائي» مفعّلاً.
+ * لا يرمي أبداً. null = غير مفعّل.
+ */
+export async function autoBroadcast(editorId, manager) {
+  if (manager.role !== 'company_manager' || !manager.autoBroadcastScope) return null;
+  try {
+    return await inTurn(manager.id, () => applyBroadcast({ user: { id: editorId }, params: { userId: manager.id } }, null, { auto: true }));
+  } catch (e) {
+    console.error('[auto-broadcast]', manager.id, e.message);
+    return { updated: 0, failed: [], error: e.status ? e.message : 'تعذّر التعميم التلقائي على التيم.' };
+  }
+}
+
+/** PUT /api/company-members/:userId/auto-broadcast { enabled } — التشغيل يعمّم الوضع الحالي فوراً. */
+export const setAutoBroadcast = wrap(async (req, res) => {
+  if (typeof req.body?.enabled !== 'boolean') throw httpError(400, 'بيانات غير مكتملة — حدّث الصفحة وحاول مرة أخرى.');
+  const { me, target } = await loadTarget(req);
+  if (target.role !== 'company_manager') throw httpError(400, 'التعميم من حساب مدير شركة فقط.');
+  const { enabled } = req.body;
+  await prisma.user.update({ where: { id: target.id }, data: { autoBroadcastScope: enabled } });
+  const auto = enabled ? await autoBroadcast(me.id, { ...target, autoBroadcastScope: true }) : null;
+  res.json({ success: true, enabled, ...(auto ? { auto } : {}) });
 });

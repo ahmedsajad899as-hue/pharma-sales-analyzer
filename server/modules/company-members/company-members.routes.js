@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { listCompanyMembers, getMemberAreas, setMemberAreas, getRepAreas, setRepAreas, updateMember, setMemberTeamLeader, listMembersUsage } from './company-members.controller.js';
 import { newUserOptions, newUserCompanyItems, createMemberUser, getMemberWork, setMemberWork } from './company-members.create.js';
-import { getMemberScope, setMemberScope, previewBroadcast, runBroadcast } from './company-members.scope.js';
+import { getMemberScope, setMemberScope, previewBroadcast, runBroadcast, setAutoBroadcast } from './company-members.scope.js';
 import { getMemberAreaCoverage, newUserAreaCoverage } from './area-coverage.js';
 import { requireAuth } from '../../middleware/authMiddleware.js';
 
@@ -45,6 +45,7 @@ router.get('/:userId/scope',        getMemberScope);
 router.put('/:userId/scope',        setMemberScope);
 router.get('/:userId/broadcast',    previewBroadcast);
 router.post('/:userId/broadcast',   runBroadcast);
+router.put('/:userId/auto-broadcast', setAutoBroadcast); // تعميم تلقائي مع كل تعديل
 router.put('/:userId/team-leader',  setMemberTeamLeader);
 router.patch('/:userId',            updateMember);
 

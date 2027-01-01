@@ -8,9 +8,14 @@ import { TriCheck, ChipGrid, Chip, Empty, Note } from '../pages/super-admin/Assi
 // ════════════════════════════════════════════════════════════════════════════
 
 export interface ScopeCompany { id: number; name: string; isPrimary?: boolean }
+/** نتيجة التعميم التلقائي بعد الحفظ */
+export interface AutoResult { updated: number; failed: string[]; error?: string }
 interface Item { id: number; name: string; companyId: number }
+/** ايتم مستخرج من ملف ولم يقرر السوبر أدمن شركته أو دمجه بعد */
+interface PendingItem { id: number; name: string; fileCompany?: string | null }
+const PENDING = -1; // مفتاح قسم «بانتظار السوبر أدمن» في قائمة المفتوح
 interface Data {
-  self: boolean; companies: { id: number; name: string }[]; items: Item[];
+  self: boolean; companies: { id: number; name: string }[]; items: Item[]; pending?: PendingItem[];
   companyIds: number[]; itemIds: number[]; mode: 'list' | 'manager' | 'all';
   usesPrimary: boolean; canSetPrimary: boolean; primaryCompanyId: number | null; otherCompanies: string[];
   /** عند تعديل مدير شركة: ايتمات معيّنة لمدراء آخرين ← أسماؤهم */
@@ -20,9 +25,11 @@ interface Data {
 const norm = (s: string) => s.trim().toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي').replace(/\s+/g, ' ');
 const same = (a: Set<number>, b: number[]) => a.size === b.length && b.every(x => a.has(x));
 
-export default function MemberScopeModal({ token, userId, name, onClose, onSaved }: {
+export default function MemberScopeModal({ token, userId, name, autoBroadcast, onClose, onSaved }: {
   token: string | null; userId: number; name: string; onClose: () => void;
-  onSaved: (v: { companies: ScopeCompany[]; itemCount: number }) => void;
+  /** مدير مفعّل عنده «التعميم التلقائي»: الحفظ ينتقل لتيمه أيضاً */
+  autoBroadcast?: boolean;
+  onSaved: (v: { companies: ScopeCompany[]; itemCount: number }, auto?: AutoResult) => void;
 }) {
   const [data, setData] = useState<Data | null>(null);
   const [companyIds, setCompanyIds] = useState<Set<number>>(new Set());
@@ -83,7 +90,7 @@ export default function MemberScopeModal({ token, userId, name, onClose, onSaved
   // ايتمات أُضيفت الآن وهي معيّنة لمدير آخر — تنبيه لا منع (المشترك مسموح)
   const taken = useMemo(() => {
     const had = new Set(data?.itemIds ?? []);
-    return (data?.items ?? []).filter(i => itemIds.has(i.id) && !had.has(i.id) && data?.itemManagers?.[i.id])
+    return [...(data?.items ?? []), ...(data?.pending ?? [])].filter(i => itemIds.has(i.id) && !had.has(i.id) && data?.itemManagers?.[i.id])
       .map(i => ({ ...i, managers: data!.itemManagers![i.id].join('، ') }));
   }, [data, itemIds]);
 
@@ -97,7 +104,7 @@ export default function MemberScopeModal({ token, userId, name, onClose, onSaved
       const j = await r.json().catch(() => ({}));
       if (!r.ok) { setError(j.error || 'تعذّر الحفظ'); return; }
       window.dispatchEvent(new CustomEvent('report-data-changed'));
-      onSaved({ companies: j.companies, itemCount: j.itemCount });
+      onSaved({ companies: j.companies, itemCount: j.itemCount }, j.auto);
     } catch { setError('تعذّر الاتصال بالخادم'); }
     finally { setSaving(false); }
   };
@@ -107,6 +114,10 @@ export default function MemberScopeModal({ token, userId, name, onClose, onSaved
     .filter(g => !onlyPicked || companyIds.has(g.id) || g.items.some(i => itemIds.has(i.id)))
     .map(g => ({ g, items: !t || norm(g.name).includes(t) ? g.items : g.items.filter(i => norm(i.name).includes(t)), byName: !!t && norm(g.name).includes(t) }))
     .filter(x => !t || x.byName || x.items.length > 0);
+  const pending = data?.pending ?? [];
+  const pendingSel = pending.filter(i => itemIds.has(i.id)).length;
+  const pendingShown = onlyPicked && !pendingSel ? [] : t ? pending.filter(i => norm(i.name).includes(t) || norm(i.fileCompany ?? '').includes(t)) : pending;
+  const pendingOpen = open.has(PENDING) || !!t;
 
   return (
     <div className="modal-overlay rfs-modal-overlay" onClick={close}>
@@ -130,7 +141,7 @@ export default function MemberScopeModal({ token, userId, name, onClose, onSaved
               {data.mode === 'manager' && <Note style={{ marginBottom: 0 }}>لا تحديد خاص له الآن: يعمل على ايتمات مديره المؤشَّرة أدناه. أي تعديل على الايتمات يجعل له قائمة خاصة.</Note>}
               {data.mode === 'all' && <Note style={{ marginBottom: 0 }}>يعمل الآن على كل ايتمات شركاته. إلغاء أي ايتم يجعل له قائمة خاصة.</Note>}
               {data.otherCompanies.length > 0 && <Note style={{ marginBottom: 0 }}>شركات من خارج المكتب لا تتأثر بحفظك: {data.otherCompanies.join('، ')}</Note>}
-              {shown.length === 0 && <Empty>{t ? 'لا توجد نتائج مطابقة' : 'لا توجد شركات مختارة'}</Empty>}
+              {shown.length === 0 && pendingShown.length === 0 && <Empty>{t ? 'لا توجد نتائج مطابقة' : 'لا توجد شركات مختارة'}</Empty>}
               {shown.map(({ g, items, byName }) => {
                 const sel = g.items.filter(i => itemIds.has(i.id)).length;
                 const inCo = companyIds.has(g.id);
@@ -169,6 +180,31 @@ export default function MemberScopeModal({ token, userId, name, onClose, onSaved
                   </section>
                 );
               })}
+              {pendingShown.length > 0 && (
+                <section className="mscope-co is-pending">
+                  <div className="mscope-co-head">
+                    <button type="button" className="mscope-co-name" aria-expanded={pendingOpen}
+                      onClick={() => setOpen(s => patchSet(s, [PENDING], !s.has(PENDING)))}>
+                      <span>ايتمات جديدة بلا شركة</span>
+                      <em>بانتظار السوبر أدمن</em>
+                      <small>{pendingSel}/{pending.length} {pendingOpen ? '▴' : '▾'}</small>
+                    </button>
+                  </div>
+                  {pendingOpen && (
+                    <>
+                      <p className="mscope-pending-hint">اختر ما هو لك. يبقى معك بعد أن يعيّن السوبر أدمن شركته أو يدمجه مع ايتم آخر.</p>
+                      <ChipGrid min={150}>
+                        {pendingShown.map(i => {
+                          const managers = data.itemManagers?.[i.id]?.join('، ');
+                          const sub = [i.fileCompany ? `في الملف: ${i.fileCompany}` : '', managers ? `معيّن لـ ${managers}` : ''].filter(Boolean).join(' · ');
+                          return <Chip key={i.id} wrap checked={itemIds.has(i.id)} label={i.name} sub={sub || undefined} title={sub || undefined}
+                            onChange={on => setItemIds(s => patchSet(s, [i.id], on))} />;
+                        })}
+                      </ChipGrid>
+                    </>
+                  )}
+                </section>
+              )}
             </>
           )}
         </div>
@@ -182,7 +218,7 @@ export default function MemberScopeModal({ token, userId, name, onClose, onSaved
           {error && <div className="mscope-err" role="alert">{error}</div>}
           {data && <span className="mscope-sum">الشركات: {companyIds.size} · الايتمات: {itemIds.size}</span>}
           <button className="btn btn--secondary" onClick={close}>إلغاء</button>
-          <button className="btn btn--primary" onClick={save} disabled={!data || !dirty || saving}>{saving ? 'جاري الحفظ...' : taken.length ? 'حفظ مع ذلك' : 'حفظ'}</button>
+          <button className="btn btn--primary" onClick={save} disabled={!data || !dirty || saving}>{saving ? (autoBroadcast ? 'جاري الحفظ والتعميم...' : 'جاري الحفظ...') : `${taken.length ? 'حفظ مع ذلك' : 'حفظ'}${autoBroadcast ? ' وتعميم' : ''}`}</button>
         </div>
       </div>
     </div>

@@ -20,6 +20,7 @@ import prisma from '../../lib/prisma.js';
 import { normalizeItemKey } from '../../lib/itemResolver.js';
 import { userFeatureOn } from '../../lib/userFeatures.js';
 import { isOfficeWideRosterRole, autoAssignNewCatalogItems } from '../../lib/officeScope.js';
+import { autoBroadcast } from '../company-members/company-members.scope.js';
 
 export const FEATURE_KEY = 'items_catalog';
 export const EDIT_ROLES = new Set([
@@ -42,7 +43,7 @@ export const FIELD_LABELS = {
 async function loadEditor(req, res) {
   const u = await prisma.user.findUnique({
     where:  { id: req.user.id },
-    select: { id: true, role: true, officeId: true, permissions: true, isActive: true },
+    select: { id: true, role: true, officeId: true, permissions: true, isActive: true, autoBroadcastScope: true },
   });
   if (!u || !u.isActive || !EDIT_ROLES.has(u.role) || !userFeatureOn(u, FEATURE_KEY, { optIn: true })) {
     res.status(403).json({ error: 'صفحة الايتمات غير مفعّلة لحسابك.' });
@@ -284,6 +285,8 @@ export async function createItem(req, res, next) {
       await prisma.userItemAssignment.create({ data: { userId: u.id, itemId: item.id } }).catch(() => {});
     }
     await autoAssignNewCatalogItems([item.id]);
+    // «تعميم تلقائي» مفعّل: الايتم الجديد يصل لتيمه أيضاً (بالخلفية، لا يؤخّر الحفظ)
+    if (scope.itemIds) void autoBroadcast(u.id, u);
 
     await logChange(u.id, 'item_catalog_create', {
       itemId: item.id, itemName: item.name, companyId,
