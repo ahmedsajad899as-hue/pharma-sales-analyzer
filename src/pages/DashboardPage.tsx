@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react';
 import { usePopupBack } from '../hooks/useBackHandler';
 import type { PageId } from '../App';
 import AnalysisRenderer from '../components/AnalysisRenderer';
+import LocationSharing from '../components/LocationSharing';
 import DailyCallsMap, { type VisitPoint } from '../components/DailyCallsMap';
 const RepTrackingMap = lazy(() => import('../components/RepTrackingMap'));
 import { useAuth, isMarketerUser } from '../context/AuthContext';
@@ -165,6 +166,12 @@ export default function DashboardPage({ onNavigate, activeFileIds, onFileActivat
   const trackingActiveRef   = useRef(false);
   const trackingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const lastCallTimeRef     = useRef<number | null>(null); // ms timestamp of last saved call
+  // موافقة المندوب على إرسال موقعه: undefined = لم تُحمَّل أو لا تخصّ هذا الحساب
+  const [locConsent, setLocConsent] = useState<boolean | null | undefined>(undefined);
+  const [locAsking, setLocAsking]   = useState(false);
+  const [locBusy, setLocBusy]       = useState(false);
+  const [locError, setLocError]     = useState('');
+  const [locSharing, setLocSharing] = useState(false);
   const fabHoldTimerRef     = useRef<ReturnType<typeof setTimeout> | null>(null);
   const fabLongFiredRef     = useRef(false);
   // Tracking-map modal state
@@ -993,13 +1000,13 @@ export default function DashboardPage({ onNavigate, activeFileIds, onFileActivat
     if (v.notes) setClNotes(v.notes);
   };
 
-  // ─── Silent background tracking ──────────────────────────────
+  // ─── إرسال الموقع الدوري — بعد موافقة المندوب فقط ──────────────────────────────
   const captureLocation = () => {
     if (!trackingActiveRef.current) return;
     // Only capture if a call was made AND it was within the last 30 minutes
     if (lastCallTimeRef.current === null) return; // no call recorded yet — skip
     const elapsed = Date.now() - lastCallTimeRef.current;
-    if (elapsed > 30 * 60 * 1000) return; // more than 30 min since last call — skip
+    if (elapsed > 30 * 60 * 1000) { setLocSharing(false); return; } // more than 30 min since last call — skip
     navigator.geolocation.getCurrentPosition(
       pos => {
         fetch('/api/tracking/location', {
@@ -1028,11 +1035,26 @@ export default function DashboardPage({ onNavigate, activeFileIds, onFileActivat
   // eslint-disable-next-line react-hooks/exhaustive-deps
   function stopTracking() {
     trackingActiveRef.current = false;
+    setLocSharing(false);
     if (trackingIntervalRef.current) {
       clearInterval(trackingIntervalRef.current);
       trackingIntervalRef.current = null;
     }
   }
+
+  const decideLocation = async (granted: boolean) => {
+    if (!granted) stopTracking(); // الإيقاف فوري حتى لو تعذّر الحفظ
+    setLocBusy(true); setLocError('');
+    try {
+      const r = await fetch('/api/tracking/consent', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json', ...authH() }, body: JSON.stringify({ granted }),
+      });
+      if (!r.ok) throw new Error();
+      setLocConsent(granted); setLocAsking(false);
+      if (granted) startTracking();
+    } catch { setLocError('تعذّر حفظ اختيارك. تأكد من الإنترنت وحاول مرة أخرى.'); }
+    finally { setLocBusy(false); }
+  };
 
   const detectNotInPlan = () => {
     if (!clDoctor.trim() || clSelectedEntry || clOtherDocId) return;
@@ -1092,7 +1114,7 @@ export default function DashboardPage({ onNavigate, activeFileIds, onFileActivat
         setShowCallLog(false);
         setIsDoubleVisit(false);
         loadDailyCalls(callsDateFrom, callsDateTo, callsRepId);
-        if (canHavePlan) lastCallTimeRef.current = Date.now(); // extend 30-min window
+        if (canHavePlan) { lastCallTimeRef.current = Date.now(); setLocSharing(trackingActiveRef.current); } // extend 30-min window
       } catch (err: any) {
         setClError(err.message || 'حدث خطأ أثناء الحفظ');
       } finally {
@@ -1159,7 +1181,7 @@ export default function DashboardPage({ onNavigate, activeFileIds, onFileActivat
         clearInterval(clTimerRef.current);
         setShowCallLog(false); setIsDoubleVisit(false);
         loadDailyCalls(callsDateFrom, callsDateTo, callsRepId);
-        if (canHavePlan) lastCallTimeRef.current = Date.now();
+        if (canHavePlan) { lastCallTimeRef.current = Date.now(); setLocSharing(trackingActiveRef.current); }
       } catch (err: any) { setClError(err.message || 'حدث خطأ أثناء الحفظ'); }
       finally { setClSaving(false); }
       return;
@@ -1276,7 +1298,7 @@ export default function DashboardPage({ onNavigate, activeFileIds, onFileActivat
       setShowCallLog(false);
       setIsDoubleVisit(false);
       loadDailyCalls(callsDateFrom, callsDateTo, callsRepId);
-        if (canHavePlan) lastCallTimeRef.current = Date.now(); // extend 30-min window
+        if (canHavePlan) { lastCallTimeRef.current = Date.now(); setLocSharing(trackingActiveRef.current); } // extend 30-min window
         // Refresh plan entries
         fetch(`/api/monthly-plans`, { headers: authH() })
         .then(r => r.json())
@@ -1295,10 +1317,22 @@ export default function DashboardPage({ onNavigate, activeFileIds, onFileActivat
 
   // Start tracking on mount (for sci-reps) + cleanup on unmount
   useEffect(() => {
-    if (canHavePlan) startTracking();
+    let gone = false;
+    // الدخول نيابةً عن المندوب لا يقرّر عنه ولا يرسل موقع غيره
+    if (canHavePlan && sessionStorage.getItem('_is_impersonating') !== '1') {
+      fetch('/api/tracking/consent', { headers: authH() })
+        .then(r => (r.ok ? r.json() : null))
+        .then(j => {
+          if (gone || !j?.required) return;
+          setLocConsent(j.consent);
+          if (j.consent === true) startTracking();
+        })
+        .catch(() => {}); // بلا جواب من السيرفر ⇒ لا إرسال
+    }
     const onUnload = () => stopTracking();
     window.addEventListener('beforeunload', onUnload);
     return () => {
+      gone = true;
       window.removeEventListener('beforeunload', onUnload);
       stopTracking();
     };
@@ -3436,6 +3470,10 @@ export default function DashboardPage({ onNavigate, activeFileIds, onFileActivat
 
   return (
     <div className="page">
+      {locConsent !== undefined && (
+        <LocationSharing consent={locConsent} asking={locAsking} sharing={locSharing} busy={locBusy} error={locError}
+          onDecide={decideLocation} onAsk={() => { setLocError(''); setLocAsking(true); }} onCancel={() => setLocAsking(false)} />
+      )}
       {/* Stat Cards */}
       <div className="stats-grid">
         {statCards.map(card => {

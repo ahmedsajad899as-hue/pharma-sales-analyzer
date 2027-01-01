@@ -16,6 +16,32 @@ async function resolveRepId(userId) {
 
 const MANAGER_ROLES = ['admin', 'manager', 'office_manager', 'supervisor', 'scientific_supervisor', 'office_employee'];
 
+// ── GET/PUT /api/tracking/consent ─────────────────────────────
+// قرار صاحب الحساب نفسه بإرسال موقعه الدوري (Google Play: موافقة صريحة قبل الجمع).
+// required=false: الحساب بلا سجل مندوب فلا يُجمع منه موقع ولا يُسأل.
+export async function getConsent(req, res) {
+  try {
+    const repId = await resolveRepId(req.user.id);
+    const u = repId && await prisma.user.findUnique({ where: { id: req.user.id }, select: { locationConsent: true } });
+    res.json({ success: true, required: !!repId, consent: u ? u.locationConsent : null });
+  } catch (err) {
+    console.error('[tracking] getConsent error:', err);
+    res.status(500).json({ error: 'خطأ في الخادم' });
+  }
+}
+
+export async function setConsent(req, res) {
+  try {
+    const { granted } = req.body ?? {};
+    if (typeof granted !== 'boolean') return res.status(400).json({ error: 'القرار مطلوب' });
+    await prisma.user.update({ where: { id: req.user.id }, data: { locationConsent: granted, locationConsentAt: new Date() } });
+    res.json({ success: true, consent: granted });
+  } catch (err) {
+    console.error('[tracking] setConsent error:', err);
+    res.status(500).json({ error: 'خطأ في الخادم' });
+  }
+}
+
 // ── POST /api/tracking/location ───────────────────────────────
 // Body: { latitude, longitude, accuracy?, workDate? }
 export async function saveLocation(req, res) {
@@ -29,6 +55,9 @@ export async function saveLocation(req, res) {
 
     const repId = await resolveRepId(userId);
     if (!repId) return res.status(403).json({ error: 'حساب المندوب غير موجود' });
+
+    const me = await prisma.user.findUnique({ where: { id: userId }, select: { locationConsent: true } });
+    if (me?.locationConsent !== true) return res.status(403).json({ error: 'لم يوافق صاحب الحساب على إرسال موقعه' });
 
     const today = workDate || new Date().toISOString().slice(0, 10);
 

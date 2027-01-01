@@ -325,6 +325,7 @@ function Settings({ account, onClose, changed }: { account: Account; onClose: ()
         <button type="submit" className="ph-btn" disabled={busy}>تغيير كلمة المرور</button>
       </form>
       <button type="button" className="ph-btn is-bad" onClick={() => window.dispatchEvent(new Event('pharmacy-logout'))}>تسجيل الخروج</button>
+      <p className="ph-mut"><a href="/privacy">سياسة الخصوصية</a> · <a href="/delete-account">حذف الحساب</a></p>
     </Sheet>
   );
 }

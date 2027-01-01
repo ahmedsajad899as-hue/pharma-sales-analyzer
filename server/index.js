@@ -59,6 +59,7 @@ import {
   PROVINCE_COLUMN_ALIASES, buildProvinceLookup, matchProvinceName, extractRawColumnValue,
 } from './lib/provinces.js';
 import { startPharmacyAlertScheduler } from './modules/pharmacy-analysis/pharmacy-alerts.scheduler.js';
+import { startRetention } from './modules/tracking/retention.js';
 import { startRepFollowupScheduler } from './modules/rep-followup/rep-followup.scheduler.js';
 import { startDispatchTimers } from './modules/warehouse-dispatch/dispatch.core.js';
 import { backfillWarehouseWaIds } from './modules/warehouse-dispatch/dispatch.service.js';
@@ -216,7 +217,25 @@ app.use(express.json({
 }));
 app.use(activityMiddleware); // Log non-GET authenticated actions
 
+// ── إثبات ملكية الدومين لتطبيق أندرويد (TWA — مجلد android/) ─────
+// بدونه يفتح التطبيق بشريط عنوان المتصفح. express.static يتجاهل مجلدات النقطة فكان
+// المسار يعود بـindex.html. بعد أول رفع على Play تُضاف هنا بصمة «App signing key»
+// من Play Console (Google توقّع النسخة المنشورة بمفتاحها) مع إبقاء بصمة الرفع.
+const ANDROID_CERT_SHA256 = [
+  'E2:4A:A1:B9:D6:04:BC:6F:33:4E:FA:BD:FE:39:21:E0:52:2E:38:7C:B7:D6:5A:EB:79:BC:A1:B5:E1:36:52:01', // مفتاح الرفع
+];
+app.get('/.well-known/assetlinks.json', (_req, res) => {
+  res.json([{
+    relation: ['delegate_permission/common.handle_all_urls'],
+    target: { namespace: 'android_app', package_name: 'xyz.ordinesales.app', sha256_cert_fingerprints: ANDROID_CERT_SHA256 },
+  }]);
+});
+
 // ── Serve React frontend in production (BEFORE auth) ─────────
+
+// صفحتان عامتان يطلبهما متجر التطبيقات (بلا دخول)
+app.get('/privacy', (_req, res) => res.sendFile(path.join(distPath, 'privacy.html')));
+app.get('/delete-account', (_req, res) => res.sendFile(path.join(distPath, 'delete-account.html')));
 
 if (process.env.NODE_ENV === 'production') {
   app.use(express.static(distPath, {
@@ -5643,6 +5662,7 @@ if (process.env.VERCEL) {
     // محافظات العراق الـ18 — idempotent، لا يلمس أي تسمية عدّلها المدير
     startPharmacyAlertScheduler();
     startRepFollowupScheduler();
+    startRetention(); // حذف نقاط الموقع (90 يوماً) والتسجيلات الصوتية (30 يوماً)
     // إرسال الطلبيات للمذاخر: مهلة الرد ⇒ «لا رد» / تحويل للمذخر البديل
     startDispatchTimers();
     // ربط دوفايد: سحب يومي لتقارير الزيارات إلى طابور المراجعة

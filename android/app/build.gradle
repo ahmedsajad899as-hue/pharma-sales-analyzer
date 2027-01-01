@@ -1,0 +1,42 @@
+plugins { id 'com.android.application' }
+
+// مفتاح التوقيع خارج المستودع: مسار ملف الخصائص في ORDINE_KEYSTORE_PROPS
+def ksPath = System.getenv('ORDINE_KEYSTORE_PROPS')
+def ks = new Properties()
+if (ksPath) file(ksPath).withInputStream { ks.load(it) }
+
+android {
+    namespace 'xyz.ordinesales.app'
+    compileSdk 36
+    defaultConfig {
+        applicationId 'xyz.ordinesales.app'   // لا يتغيّر أبداً بعد أول رفع على Play
+        minSdk 24
+        targetSdk 36
+        versionCode 1                          // يزيد مع كل رفع
+        versionName '1.0.0'
+    }
+    signingConfigs {
+        release {
+            if (ksPath) {
+                storeFile file(ks['storeFile'])
+                storePassword ks['storePassword']
+                keyAlias ks['keyAlias']
+                keyPassword ks['storePassword']
+            }
+        }
+    }
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+            if (ksPath) signingConfig signingConfigs.release
+        }
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+dependencies { implementation 'com.google.androidbrowserhelper:androidbrowserhelper:2.8.0' }

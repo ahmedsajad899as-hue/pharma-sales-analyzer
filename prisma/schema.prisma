@@ -37,6 +37,9 @@ model User {
   isActive     Boolean  @default(true)
   displayName  String?
   phone        String?
+  // قرار المندوب بإرسال موقعه الدوري لمدرائه: null = لم يُسأل بعد
+  locationConsent   Boolean?
+  locationConsentAt DateTime?
   linkedRepId  Int?
   officeId     Int? // المكتب العلمي المرتبط به
   permissions  String? // JSON: { pages:[], hiddenFields:[], features:[] }

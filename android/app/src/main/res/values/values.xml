@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name" translatable="false">Ordine</string>
+    <string name="asset_statements" translatable="false">[{\"relation\":[\"delegate_permission/common.handle_all_urls\"],\"target\":{\"namespace\":\"web\",\"site\":\"https://ordinesales.xyz\"}}]</string>
+    <string name="share_target" translatable="false">{\"action\":\"https://ordinesales.xyz/share-target\",\"method\":\"POST\",\"enctype\":\"multipart/form-data\",\"params\":{\"title\":\"title\",\"text\":\"text\",\"files\":[{\"name\":\"images\",\"accept\":[\"image/*\"]}]}}</string>
+    <color name="brand">#8B1A1A</color>
+    <color name="status_bar">#0F1E35</color>
+    <color name="nav_bar">#FFFFFF</color>
+    <style name="Theme.Launcher" parent="@android:style/Theme.Translucent.NoTitleBar" />
+</resources>

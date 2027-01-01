@@ -287,7 +287,7 @@ export async function saveAudio(u, id, file) {
   pruneAudio().catch(e => console.warn('[roleplay] prune:', e?.message));
   return { ok: true };
 }
-async function pruneAudio() {
+export async function pruneAudio() {
   const old = await prisma.roleplaySession.findMany({
     where: { audioFile: { not: null }, createdAt: { lt: new Date(Date.now() - AUDIO_DAYS * 86400_000) } },
     select: { id: true, audioFile: true }, take: 200,
