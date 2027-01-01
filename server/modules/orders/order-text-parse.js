@@ -85,7 +85,7 @@ const WAREHOUSE_NOTE_RE = /\s+(?:او|أو|والا|وإلا|اذا|إذا|بس�
  * اسم المذخر من ذيل «مذخر …»: المعروف أولاً، وإلا ما قبل أول كلمة ملاحظة وبحدّ ثلاث كلمات.
  */
 export function cleanWarehouseName(tail) {
-  const t = tidy(tail).replace(/^ا\s+(?=[؀-ۿ]{3,})/, 'ا'); // [1221] «ا مزون» ← «امزون»
+  const t = tidy(tidy(tail).replace(ADDRESSED_PERSON_RE, '')).replace(/^ا\s+(?=[؀-ۿ]{3,})/, 'ا'); // [1221] «ا مزون» ← «امزون»
   if (!t) return null;
   const known = findKnownWarehouse(t);
   if (known) return known;
@@ -126,7 +126,8 @@ const fixHospital = (t) => t.replace(/^(ال)?مشتشف[ىي]/, '$1مستشفى
 const TO_HOSPITAL_RE = /(?:^|\s)(?:ل|الى\s+|إلى\s+)(م[سش]تشف[ىي](?:\s+[؀-ۿ]+){1,4})/;
 // [1217] «م الامام الحجة» (كربلاء، صاحب المشروع 2026-12-16): بلا أي صيدلية في الرسالة «م» هنا مستشفى —
 // فقط لأسماء المستشفيات الظاهرة («الامام …»، «… التعليمي/العام/الجراحي»)، وإلا تبقى «م» مذخراً.
-const M_HOSPITAL_RE = /^م(?:\s*[.:：\-/]\s*|\s+)((?:ال)?[اأإ]مام\s+[؀-ۿ\s]+|[؀-ۿ\s]+\s(?:التعليمي|العام|الجراحي|التخصصي|الخيري|للولادة|للاطفال))$/;
+// [1230] «م/القمة الاهلي» (ديالى 2026-12، بتصحيح المراجِع) = مستشفى القمة الاهلي — بهذا الاسم وحده («الرمادي الاهلي» مذخر).
+const M_HOSPITAL_RE = /^م(?:\s*[.:：\-/]\s*|\s+)((?:ال)?قم[ةه]\s+(?:ال)?[اأ]هلي[ةه]?|(?:ال)?[اأإ]مام\s+[؀-ۿ\s]+|[؀-ۿ\s]+\s(?:التعليمي|العام|الجراحي|التخصصي|الخيري|للولادة|للاطفال))$/;
 // [1217] «مذخر الصيدلي 200» — رقم بعد اسم المذخر (كمية المادة فيه).
 const WAREHOUSE_WITH_QTY_RE = new RegExp(String.raw`^(?:ال)?(?:مذخر|مثخر|مدخر|م)(?:\s*[.:：\-/]\s*|\s+)[؀-ۿ][؀-ۿ\s]*?\s*[:=\-–(]*\s*\d+\s*(?:قطع[ةه]?|علب[ةه]?|باكيت|ق|p|pcs|pc|pack)?\s*\)?$`, 'i');
 // «الى صيدلية دواء الكندي» (البصرة) أول السطر: الصيدلية — إن لم تُذكر صيدلية غيرها.
@@ -139,6 +140,7 @@ const ITEM_LEAD_WORD_RE = /^(?:(?:على|علي|ع|عن)\s+)?(?:ال)?(?:ماد[
 const PH_WORD = String.raw`(?:الصيدلي[ةه]|صيدلي[ةه]|ص)`;
 const PH_TAIL = String.raw`(?:\s*[.:：\-/]\s*|\s+)`;
 const PHARMACY_LINE_RE = new RegExp(String.raw`^${PH_WORD}${PH_TAIL}(\S.*)$`);
+const PHARMACY_THEN_BARE_ITEM_RE = new RegExp(String.raw`^(${PH_WORD}${PH_TAIL}(?:[؀-ۿ]+\s+){1,4})([a-z]{3}[a-z\s.\-]*)$`, 'i'); // [1230]
 // [1206] «صيدلي القند» (البصرة): «صيدلي» بلا تاء في أول السطر واسم عربي بعدها.
 const PHARMACIST_TYPO_RE = /^صيدلي\s+([؀-ۿ][؀-ۿ\s]*)$/;
 // [1206] «صيدلية افاق اليقين / مذخر الدواء الشافي» (الموصل): الصيدلية والمذخر في سطر واحد بفاصل.
@@ -244,6 +246,20 @@ const FOLLOWUP_LINE_RE = new RegExp(String.raw`^${FOLLOWUP_RE}`);
 const SUPPLY_VERB_RE = /^(?:تم\s+)?(?:ال)?(?:توفير|تجهيز|سحب|ارسال|إرسال|بيع)\s+(?=\d|[a-z]|(?:ال)?عدد\s*\d)/i;
 const CLINIC_REF_RE = /^(?:ال)?(?:مركز|عياد[ةه]|مجمع|مستشفى|مستوصف|دكتور[ةه]?|د)(?:\s|[.:]|$)/;
 // [/sentence-order]
+// [1230] دفعة 163–175 (2027-01-01).
+// «5 قطع تم التجهيز»، «وتم توفير 30 قطعه» (ذي قار): الكمية وحالة الطلبية في سطر واحد — تبقى الكمية.
+const QTY_STATUS_TAIL_RE = /^(.*\d.*?)\s+و?تم\s+(?:ال)?(?:تجهيز|سحب|توفير|ارسال|إرسال|استلام|توصيل|تسليم)(?:ها|ه)?\s*[.!]*$/;
+const QTY_STATUS_HEAD_RE = /^و?(?:تم\s+)?(?:ال)?(?:تجهيز|سحب|توفير|ارسال|إرسال|استلام|توصيل|تسليم)\s+(.*\d.*)$/;
+// «مذخر الثريا صيدلية النرجس»، «لمذخر الرواد ترانزيت الى صيدلية الشابندر»: المذخر ثم الصيدلية في سطر واحد.
+const WAREHOUSE_THEN_PHARMACY_RE = /^(?:ل|من\s+)?(?:ال)?(?:مذخر|مثخر|مدخر)(?:\s*[:：\-/]\s*|\s+)((?:[؀-ۿ]+\s+){0,2}?[؀-ۿ]+)\s*[-/–,]?\s*(?:\s(?:ترانزيت|ترنزيت)\s+)?(?:(?<=\s)(الى|إلى|الي)\s+)?(?<=[\s\-/–,])صيدلي[ةه]\s+((?:[؀-ۿ]+\s*){1,4})$/;
+// «وصيدلية تبارك نور طلبتة من مذخر دجلة …»: الصيدلية ثم فعل الطلب ثم المذخر.
+const PHARMACY_ORDERED_RE = /^و?(?:ال)?صيدلي[ةه]\s+((?:[؀-ۿ]+\s+){1,4}?)(?:طلبت|سحبت|اخذت|أخذت|استلمت)[؀-ۿ]*(?:\s+(.*))?$/;
+// «مجهز صيدليه راح يطلعها»: من سيُخرج الطلبية — ملاحظة لا صيدلية ثانية.
+const PHARMACY_WILL_NOTE_RE = /(?:^|\s)(?:ال)?صيدلي[ةه]\s+(?:راح|رح|سوف|سيتم|هسه|باجر)(?:\s|$)/;
+// «… مذخر دجلة ابو طيبة الغالي»: مخاطبة شخص بعد اسم المذخر.
+const ADDRESSED_PERSON_RE = /\s+(?:ابو|أبو|ام|أم)\s+[؀-ۿ]+\s+(?:ال)?(?:غالي|عزيز|ورد[ةه]?)(?:\s.*)?$/;
+// «تجهز من الرمادي الاهلي او التميز او …» (الأنبار): بدائل تجهيز بلا كلمة «مذخر» — الأول. «او» شرط.
+const SUPPLY_FROM_LIST_RE = /^(?:تجهز|يجهز|تجهيز)\s+(?:ترانزيت\s+)?من\s+(?!(?:ال)?(?:مذخر|مثخر|مدخر|م|صيدلي[ةه]|ص)[\s.:/])((?:[؀-ۿ]+\s+){1,3}?)(?:او|أو)\s+[؀-ۿ\s]+$/;
 // سهم يفصل حقلين في سطر واحد: «م. الضامن ⬅️ ص. علاء عبد الحسن».
 // [1228] «دايركت ⬅️ ص. تسكين» (ديوانية مكتب النسق 2026-12-24): بيع مباشر — تُكتب في خانة المذخر كما هي، لا منطقة.
 const DIRECT_LINE_RE = /^داي?ر[يا]?كت$/;
@@ -309,7 +325,10 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
   const isKnownWarehouse = (t) => warehouseOf(t) != null;
   const lines = stripParenNotes(toLatinDigits(text).split(/\r?\n/)
     .flatMap(l => l.split(ARROW_SPLIT_RE))
-    .map(l => tidy(l)).filter(Boolean));
+    .map(l => tidy(l)).filter(Boolean)).map(l => { // [1230]
+    const q = l.match(QTY_STATUS_TAIL_RE) || l.match(QTY_STATUS_HEAD_RE);
+    return q && matchQtyOnly(tidy(q[1])) ? tidy(q[1]) : l;
+  });
   // «طلبية» وحدها في سطر، أو ملتصقة بأول سطر الزبون.
   if (lines.length && hasTriggerWord(lines[0])) {
     const rest = tidy(stripTriggerPrefix(lines[0]));
@@ -360,6 +379,21 @@ export function parseOrderText(text, { isKnownWarehouse: isKnownInDb = () => fal
       if (qtyTarget >= 0 && (m = line.match(QTY_THEN_BONUS_RE)) && matchQtyOnly(m[1])) { handle(tidy(m[1]), idx); handle(tidy(m[2]), idx); return; }
     }
     // [/1221]
+    // [1230]
+    if (!HAS_LATIN.test(line) && !HAS_DIGIT.test(line)) {
+      if ((m = line.match(SUPPLY_FROM_LIST_RE))) { header.warehouse ??= cleanWarehouseName(m[1]); return; }
+      if ((m = line.match(PHARMACY_ORDERED_RE))) { handle(`ص ${tidy(m[1])}`, idx); if (m[2]) handle(tidy(m[2]), idx); return; }
+      if (PHARMACY_WILL_NOTE_RE.test(line) && !/مذخر/.test(line)) return;
+      if ((m = line.match(WAREHOUSE_THEN_PHARMACY_RE)) && !NOTE_BEFORE_PHARMACY_RE.test(tidy(m[1])) && !TAIL_NOT_WAREHOUSE_RE.test(` ${m[3]} `)) {
+        header.warehouse ??= cleanWarehouseName(m[1]);
+        if (m[2]) toPharmacy ??= { name: tidy(m[3]), idx }; else handle(`ص ${tidy(m[3])}`, idx);
+        return;
+      }
+    } else if (!HAS_DIGIT.test(line) && lines[idx + 1] && matchQtyOnly(lines[idx + 1]) && (m = line.match(PHARMACY_THEN_BARE_ITEM_RE))) {
+      // «صيدلية القلب candexil plus ⏎ 5 قطع»: الصنف بلا جرعة في سطر الصيدلية — سطر الكمية تحته يؤكّده.
+      handle(tidy(m[1]), idx); handle(tidy(m[2]), idx); return;
+    }
+    // [/1230]
     if (PULLED_BY_PHARMACY_RE.test(line)) { pulledByPharmacy = true; return; } // [1206]
     if (!HAS_LATIN.test(line) && (m = line.match(PHARMACY_THEN_WAREHOUSE_RE))) { // [1206]
       header.pharmacyLines++;
