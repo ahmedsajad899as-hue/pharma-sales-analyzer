@@ -5,6 +5,7 @@ import { mergeItems } from '../sales/sales.repository.js';
 import { areSimilar, similarity } from '../../lib/fuzzyMatch.js';
 import { syncOfficeScopedUsersForOffice, autoAssignNewCatalogItems } from '../../lib/officeScope.js';
 import { companyNamesFromRows } from '../../lib/rawCompany.js';
+import { itemNameSources } from '../../lib/itemNameSource.js';
 import { syncProvinceLeadersForOffice } from '../../lib/provinceScope.js';
 
 // ── List companies (optionally filtered by officeId) ──────────────────────
@@ -277,10 +278,16 @@ export async function getReviewQueue(req, res) {
     // اسم الشركة كما ورد في الملف المرفوع — عيّنة صفوف تكفي، والاحتياطي هو
     // الشركة التي ربطها الرفع بالايتم (Item.company)
     const rows = await prisma.sale.findMany({
-      where: { itemId: t.id, rawData: { not: null } }, select: { rawData: true }, take: 20,
+      where: { itemId: t.id, rawData: { not: null } }, take: 20, orderBy: { id: 'desc' },
+      select: { rawData: true, mergeBatchId: true, uploadedFile: { select: { originalName: true } } },
     });
+    const batchIds = [...new Set(rows.map(x => x.mergeBatchId).filter(Boolean))];
+    const batches = new Map((batchIds.length
+      ? await prisma.fileMergeBatch.findMany({ where: { id: { in: batchIds } }, select: { id: true, originalName: true, uploadedAt: true } })
+      : []).map(b => [b.id, b]));
     const fileCompanies = companyNamesFromRows(rows.map(x => x.rawData));
     return {
+      sources: itemNameSources(rows.map(x => ({ rawData: x.rawData, fileName: x.uploadedFile?.originalName, batch: batches.get(x.mergeBatchId) }))),
       fileCompany: fileCompanies.join(' / ') || t.company?.name || null,
       id: t.id, name: t.name, userId: t.userId,
       userName: t.user?.displayName || t.user?.username || null,

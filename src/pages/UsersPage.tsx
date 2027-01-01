@@ -717,6 +717,10 @@ export default function UsersPage() {
     } catch (err: any) { alert(err.message || 'فشل تعيين التيم ليدر'); }
     finally { setTlSavingId(null); }
   };
+  // زر «تعيين تيم ليدر» لمندوبي بغداد فقط: مندوب المحافظة يأخذ تيم ليدر محافظته من السوبر أدمن.
+  // مندوب جديد بلا مناطق بعد يبقى له الزر ما لم يكن في فريق محافظة.
+  const needsTL = (m: CompanyMember) => canAssignTL(m) && !m.teamLeader
+    && (m.areas.length ? m.areas.some(a => a.province === 'بغداد') : !m.isProvinceMember);
   const canAssignTL = (m: CompanyMember) => currentUser?.role === 'company_manager' && canEditMembers
     && (m.role === 'scientific_rep' || m.role === 'commercial_rep') && !isMarketerMember(m);
 
@@ -913,7 +917,7 @@ export default function UsersPage() {
                 // «مندوب علمي» هو الأصل عند التيم ليدر ومدير الشركة: لا نكرره في كل سطر
                 const place = member.isActive ? null : <span className="um-place">{workPlace(member)}</span>;
                 const plainRep = denseRows && member.role === 'scientific_rep' && !isMarketerMember(member) && !isLead;
-                const noLeader = canAssignTL(member) && !member.teamLeader && !teamLeaders.some(t => member.managerIds?.includes(t.id));
+                const noLeader = needsTL(member) && !teamLeaders.some(t => member.managerIds?.includes(t.id));
                 // ملخّص: عدد المناطق + توزيعها على المحافظات
                 const summary = (
                       <div style={{ flex: 1, minWidth: 0, display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
@@ -962,7 +966,7 @@ export default function UsersPage() {
                 );
                 const actions = (
                       <div className="um-acts">
-                        {canAssignTL(member) && !member.teamLeader && (() => {
+                        {needsTL(member) && (() => {
                           const current = teamLeaders.find(t => member.managerIds?.includes(t.id));
                           return (
                             <select value={current?.id ?? ''} disabled={tlSavingId === member.id || teamLeaders.length === 0}

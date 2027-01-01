@@ -1,0 +1,12 @@
+import assert from 'node:assert/strict';
+import { itemNameSources, rowSource } from '../server/lib/itemNameSource.js';
+const uploadedAt = new Date('2026-12-14T09:00:00Z');
+const src = (raw, batch = { originalName: 'إدخال يدوي — 14/12/2026', uploadedAt }) => rowSource({ rawData: JSON.stringify(raw), fileName: 'تراكمي', batch });
+assert.equal(src({ 'الصنف': 'Haver' }, { originalName: 'ميركاتو 12.xlsx', uploadedAt }), 'ميركاتو 12.xlsx');
+assert.equal(src({ 'الصنف': 'Haver' }, null), 'تراكمي');
+assert.equal(src({ source: 'warehouse-gap-template', channel: 'province' }), 'ملف مسوقي المحافظات (14/12/2026)');
+assert.equal(src({ source: 'manual-invoice', _botOrderId: 5 }), 'طلبية واتساب (14/12/2026)');
+assert.equal(src({ source: 'manual-invoice' }), 'إدخال يدوي (14/12/2026)');
+assert.equal(rowSource({ rawData: '{تالف', fileName: null, batch: null }), null);
+assert.deepEqual(itemNameSources([{ fileName: 'a' }, { fileName: 'a' }, { fileName: 'b' }]), ['a', 'b']);
+console.log('item name source: OK');

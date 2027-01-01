@@ -12,7 +12,7 @@ interface DupPair {
   a: { id: number; name: string; price: number | null; sales: number };
   b: { id: number; name: string; price: number | null; sales: number };
 }
-interface ReviewItem { id: number; name: string; fileCompany?: string | null; userName: string | null; salesCount: number; confidence: string; suggestions: { id: number; name: string; sim: number }[]; companyId?: number; companyName?: string }
+interface ReviewItem { id: number; name: string; fileCompany?: string | null; sources?: string[]; userName: string | null; salesCount: number; confidence: string; suggestions: { id: number; name: string; sim: number }[]; companyId?: number; companyName?: string }
 interface CompanyAliasRow { id: number; fromKey?: string; fromName: string; companyId: number; officeId?: number; createdAt?: string }
 
 interface LinkTarget { id: number; name: string; companyId: number; companyName: string }
@@ -858,8 +858,11 @@ export default function ItemsCatalogPage({ defaultAll = false }: { defaultAll?: 
                       {r.salesCount > 0 && <span style={{ fontSize: 11, color: '#64748b' }}>📊 {r.salesCount} مبيعة</span>}
                       {r.userName && <span style={{ fontSize: 11, color: '#94a3b8' }}>👤 {r.userName}</span>}
                     </div>
-                    <div style={{ fontSize: 12.5, fontWeight: 700, color: r.fileCompany ? '#4338ca' : '#94a3b8', marginBottom: 10 }}>
+                    <div style={{ fontSize: 12.5, fontWeight: 700, color: r.fileCompany ? '#4338ca' : '#94a3b8', marginBottom: 4 }}>
                       🏢 {r.fileCompany ? <>الشركة في الملف: <bdi>{r.fileCompany}</bdi></> : 'الشركة غير مذكورة في الملف'}
+                    </div>
+                    <div style={{ fontSize: 12, color: '#64748b', marginBottom: 10, overflowWrap: 'anywhere' }}>
+                      📄 مصدر الاسم: {r.sources?.length ? r.sources.map((s, i) => <span key={s}>{i > 0 && '، '}<bdi>{s}</bdi></span>) : 'غير معروف'}
                     </div>
                     <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
                       {/* اقتراحات الربط */}
