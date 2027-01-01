@@ -96,7 +96,7 @@ type DupGroup = {
   match: { inBatch: boolean; group?: string; fileName?: string; invoiceNumber?: string; date?: string; savedAt?: string;
     pharmacy?: string; area?: string; warehouse?: string; source?: string; itemCount?: number;
     /** المطابِق في إكسل ميركاتو — طلبية جهّزها ميركاتو ثم صُوّرت فاتورتها */
-    mercato?: boolean; rep?: string };
+    mercato?: boolean; rep?: string; saleIds?: number[] };
 };
 type DupRow = { index: number; level: 'duplicate' | 'possible'; group: string; sameQty: boolean; existingQty: number; existingItem: string | null; mercato?: boolean };
 type DupResult = { sig: string; groups: DupGroup[]; rows: DupRow[] };
@@ -587,6 +587,8 @@ export default function ManualSalesModal({ token, files, onClose, onSaved, initi
    * الحفظ الفعلي. يُستدعى مباشرةً حين لا يوجد اسم ملتبس، أو بعد أن يبتّ
    * المستخدم في نافذة التأكيد.
    */
+  /** صفوف محفوظة أكّد المراجِع الحفظ رغم تكرارها (dupConfirmOnSave.js). */
+  const confirmedDup = useRef<number[]>([]);
   const doSave = async (payloadRows: any[], rememberItems: { from: string; toItemId: number }[]) => {
     if (destMode === 'existing' && !destFileId) { setError('اختر ملفاً للدمج فيه.'); return; }
     if (destMode === 'new' && !newFileName.trim()) { setError('اكتب اسماً للملف الجديد.'); return; }
@@ -600,7 +602,7 @@ export default function ManualSalesModal({ token, files, onClose, onSaved, initi
       const res = await fetch(`${API}/api/sales/manual`, {
         method: 'POST',
         headers: { ...authH, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ rows: payloadRows, target, rememberItems, pendingOrderIds: orderList.map(o => o.id) }),
+        body: JSON.stringify({ rows: payloadRows, target, rememberItems, pendingOrderIds: orderList.map(o => o.id), confirmedDupSaleIds: confirmedDup.current }),
       });
       const j = await res.json();
       if (!res.ok) throw new Error(j.message || j.error || 'فشل الحفظ');
@@ -620,6 +622,7 @@ export default function ManualSalesModal({ token, files, onClose, onSaved, initi
 
   const onSave = async () => {
     setError(''); setInfo('');
+    confirmedDup.current = [];
     const payloadRows = rows
       .filter(r => r.item.trim() && Number(r.quantity) > 0)
       .map(r => ({
@@ -721,6 +724,8 @@ export default function ManualSalesModal({ token, files, onClose, onSaved, initi
         `⚠️ ${stillDup.length} صف (في ${invs} فاتورة) محفوظ سابقاً${stillDup.some(r => r.mercato) ? ' (منها محسوب أصلاً في مبيع ميركاتو)' : ' في الملف'} — حفظه مرة ثانية يضاعف المبيع.\n\n`
         + 'موافق = احفظ كل الصفوف رغم ذلك\nإلغاء = ارجع للجدول (يمكنك «استبعاد المكرر»)');
       if (!ok) return;
+      const sure = new Set(stillDup.map(r => r.group));
+      confirmedDup.current = (dupRes?.groups ?? []).filter(g => sure.has(g.group)).flatMap(g => g.match.saleIds ?? []);
     }
 
     // كل الايتمات محسومة من قوائم المندوبين (وشركاتها معها) — لا أسماء تحتاج توحيداً.

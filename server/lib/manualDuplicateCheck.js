@@ -367,7 +367,9 @@ export async function checkManualDuplicates({ rows, target = {}, userId, receive
       reasons: c.reasons,
       matchedCount: c.pairs.size,
       itemCount: inc.items.length,
-      match: inBatch ? { inBatch: true, group: ex.group } : describeMatch(ex),
+      match: inBatch ? { inBatch: true, group: ex.group }
+        // saleIds: ما يؤكده المراجِع عند «احفظ رغم ذلك» (dupConfirmOnSave.js).
+        : { ...describeMatch(ex), ...(ex.mercato ? {} : { saleIds: ex.items.map(it => it.saleId) }) },
     });
     const rowLevel = c.level === 'possible' ? 'possible' : 'duplicate';
     for (const [i, p] of c.pairs) {

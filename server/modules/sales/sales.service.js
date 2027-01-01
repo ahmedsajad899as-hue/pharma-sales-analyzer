@@ -3249,6 +3249,7 @@ export async function insertManualSales({ rows, target = {}, userId = null, uplo
   // وpharmacy بمفاتيح إنجليزية، وهي ضمن أسماء البصمة البديلة أصلاً.
   let manualAdded = built.length;
   let manualSkipped = 0;
+  let manualBatchId = null;
   if (uploadedFile.isCumulative) {
     const batch = await openMergeBatch({
       fileId:       uploadedFile.id,
@@ -3260,6 +3261,7 @@ export async function insertManualSales({ rows, target = {}, userId = null, uplo
     await closeMergeBatch(batch.id, { rowsAdded: res.added, rowsSkipped: res.skipped, monthsLabel: res.monthsLabel });
     await refreshCumulativeFile(uploadedFile.id);
     manualAdded = res.added;
+    manualBatchId = batch.id;
     manualSkipped = res.skipped;
   } else {
     await bulkCreateSales(built, uploadedFile.id, userId, 'sale');
@@ -3319,6 +3321,7 @@ export async function insertManualSales({ rows, target = {}, userId = null, uplo
   return {
     addedCount:   manualAdded,
     skippedCount: manualSkipped,
+    batchId: manualBatchId,
     merged,
     unknownItems,
     newAreaCount,

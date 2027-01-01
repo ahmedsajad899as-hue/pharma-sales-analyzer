@@ -21,6 +21,7 @@ import prisma from '../../lib/prisma.js';
 import { listSalesMonths, monthToRange, UNDATED_CUTOFF } from '../../lib/salesMonths.js';
 import { resolveFileScope } from '../../lib/fileScope.js';
 import { checkManualDuplicates } from '../../lib/manualDuplicateCheck.js';
+import { settleConfirmedDuplicates } from '../../lib/dupConfirmOnSave.js';
 import { parseSupersedeKinds } from '../../lib/cumulativeSupersede.js';
 import { autoUploadBlockers, autoSupersedePlan, nothingToUpload } from '../../lib/uploadPreview.js';
 
@@ -274,7 +275,7 @@ export async function extractInvoice(req, res, next) {
  */
 export async function addManualSales(req, res, next) {
   try {
-    const { rows, target, rememberItems, pendingOrderId, pendingOrderIds } = req.body || {};
+    const { rows, target, rememberItems, pendingOrderId, pendingOrderIds, confirmedDupSaleIds } = req.body || {};
     if (!Array.isArray(rows) || rows.length === 0) {
       throw new AppError('لا توجد صفوف للحفظ.', 400, 'NO_ROWS');
     }
@@ -363,6 +364,13 @@ export async function addManualSales(req, res, next) {
       });
       firstPart = false;
       tm.insert = (tm.insert || 0) + (Date.now() - tIns);
+      // أكّد المراجِع حفظ طلبية مكررة مع مسوق ⇒ قرار محسوم لا يعود لـ«الطلبيات المكررة». الفشل لا يُسقط الحفظ.
+      if (tgt.condition && result?.batchId && Array.isArray(confirmedDupSaleIds) && confirmedDupSaleIds.length) {
+        try {
+          const n = await settleConfirmedDuplicates({ fileId: result.uploadedFile?.id, batchId: result.batchId, confirmedIds: confirmedDupSaleIds, ownerId, user: req.user });
+          console.log(`[dup-confirm] file=${result.uploadedFile?.id} batch=${result.batchId} user=${reviewerId} settled=${n}`);
+        } catch (e) { console.error('[dup-confirm]', e?.message); }
+      }
       const tPost = Date.now();
       const owner = ownerId === reviewerId
         ? req.user

@@ -98,6 +98,7 @@ type DupMatch = {
   inBatch?: boolean; date?: string; savedAt?: string; pharmacy?: string; area?: string; warehouse?: string;
   rep?: string; source?: string; fileName?: string; mercato?: boolean; invoiceNumber?: string;
   items?: { name: string; qty: number; bonus?: number }[];
+  saleIds?: number[];
 };
 
 /** شريط أفقي مختصر بتفاصيل الطلبية المحفوظة المكررة — تحت تنبيه التكرار. */
@@ -999,6 +1000,8 @@ export default function ViberImportPanel({ api, token, warehouses, reps, canSend
   /** «لكوديشن»: فحص التكرار مع الملف وميركاتو (تنبيه فقط كمراجعة البوت) ثم حفظ كل طلبية وحدها. */
   const createLiq = async (todo: Draft[]) => {
     const target = { condition: true, sourceCurrency: 'IQD' };
+    // ما أكّد المراجِع حفظه رغم التكرار ← الخادم يحسمه فلا يعود لـ«الطلبيات المكررة» (مع مسوق)
+    const confirmedDup = new Map<string, number[]>();
     try {
       const dup = await salesPost<{ groups: DupGroup[] }>('check-duplicates', dupBody(todo));
       // «ربما» تُعرض أيضاً (كانت تُهمَل فمرّ تكرار «زينة الحارثية» بلا تنبيه)
@@ -1012,6 +1015,7 @@ export default function ViberImportPanel({ api, token, warehouses, reps, canSend
           for (const g of hits) patch(g.group, { state: 'error', result: 'محفوظة سابقاً — ألغِ تحديدها أو احفظ رغم التكرار', liqDup: { level: g.level, text: dupText(g), match: g.match } });
           return;
         }
+        for (const g of hits) if (g.match?.saleIds?.length) confirmedDup.set(g.group, g.match.saleIds);
       }
     } catch { /* تعذّر الفحص لا يمنع الحفظ */ }
 
@@ -1036,10 +1040,12 @@ export default function ViberImportPanel({ api, token, warehouses, reps, canSend
       const rememberItems = batch.flatMap(d => d.lines
         .filter(l => (d.bot || l.picked) && l.itemId && l.quantity > 0 && l.writtenAs.trim() && sKey(l.writtenAs) !== sKey(l.itemName) && l.itemId !== l.origItemId)
         .map(l => ({ from: l.writtenAs.trim(), toItemId: l.itemId as number })));
+      const confirmedDupSaleIds = batch.flatMap(d => confirmedDup.get(d.key) ?? []);
       try {
         const r = await salesPost<{ addedCount?: number; skippedCount?: number; uploadedFile?: { id: number } }>('manual', {
           rows: batch.flatMap(d => liqRows(d) as any[]), target, ...(orderId ? { pendingOrderIds: [orderId] } : {}),
           ...(rememberItems.length ? { rememberItems } : {}),
+          ...(confirmedDupSaleIds.length ? { confirmedDupSaleIds } : {}),
         });
         const added = r?.addedCount ?? 0, skipped = r?.skippedCount ?? 0;
         fileId = fileId ?? r?.uploadedFile?.id;

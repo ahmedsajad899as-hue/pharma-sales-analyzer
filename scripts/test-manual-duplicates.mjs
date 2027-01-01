@@ -245,5 +245,28 @@ check('له نظيرة باقية في اللكوديشن ⇒ محسوب بها'
   check('إكسل مقابل فاتورة مصوّرة برقم مختلف ⇒ مشتبه بها', flagged({ invoice: '5341818' }, { invoice: '99', source: 'فاتورة يدوية' }), 1);
 }
 
+// ── «احفظ رغم ذلك» مع مسوق = محسومة (2027-01-01، صيدلية النسور / ذي قار) ──
+{
+  const { confirmedPairs, marketerLookup } = await import('../server/lib/dupConfirmOnSave.js');
+  const isM = marketerLookup([
+    { id: 1, name: 'حسين فاضل', marketer: false }, { id: 2, name: 'كرار حيدر / فارمسي / الناصرية', marketer: true }, { id: 3, name: 'علي صباح', marketer: false },
+  ]);
+  const row = (id, rep, over = {}) => ({ id, itemId: 7, item: 'Monodoks 100mg', pharmacy: 'النسور', qty: 20, rep, ...over });
+  const old = [row(10, 'كرار حيدر / فارمسي / الناصرية', { pharmacy: 'صيدلية النسور' }), row(11, 'كرار حيدر / فارمسي / الناصرية', { itemId: 8, item: 'DEVIT 3 300.000IU 1AMP', qty: 300 })];
+  const n = (a, b) => JSON.stringify(confirmedPairs(a, b, isM).map(p => [p.saleId, p.otherId]));
+  check('تأكيد مع مسوق: الصنف المكرر وحده يُحسم', n([row(20, 'حسين فاضل')], old), '[[20,10]]');
+  check('مع مندوب علمي آخر: يبقى للمراجعة', n([row(20, 'حسين فاضل')], [row(12, 'علي صباح')]), '[]');
+  check('المندوب نفسه: يبقى للمراجعة', n([row(20, 'حسين فاضل')], [row(13, 'حسين فاضل')]), '[]');
+  check('مندوب غير معروف: يبقى للمراجعة', n([row(20, 'حسين فاضل')], [row(14, 'سيف نزار')]), '[]');
+  check('كمية مختلفة: لا حسم', n([row(20, 'حسين فاضل')], [row(15, 'كرار حيدر / فارمسي / الناصرية', { qty: 30 })]), '[]');
+  // القرار المحفوظ يُخفي الزوج من الكاشف نفسه
+  const sheet = (keep) => [{ rows: [
+    { id: 10, itemId: 7, item: 'Monodoks 100mg', quantity: 20, pharmacy: 'صيدلية النسور', warehouse: 'سما الفرات', date: '2026-12-29', rep: 'كرار حيدر' },
+    { id: 20, itemId: 7, item: 'Monodoks 100mg', quantity: 20, pharmacy: 'النسور', warehouse: '', date: '2026-12-28', rep: 'حسين فاضل', ...(keep ? { dupKeep: addKeep(null, { kind: 'self', id: 10, sig: '', mode: 'shared' }) } : {}) },
+  ] }];
+  check('قبل القرار: يظهر في المكررة', flagConditionSelfDups(sheet(false)), 1);
+  check('بعد القرار: لا يعود', flagConditionSelfDups(sheet(true)), 0);
+}
+
 if (fail) { console.error(`\n${fail} اختبار فشل`); process.exit(1); }
 console.log('\nكل الاختبارات نجحت');
