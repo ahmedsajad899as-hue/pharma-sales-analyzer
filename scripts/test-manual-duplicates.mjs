@@ -278,5 +278,20 @@ check('له نظيرة باقية في اللكوديشن ⇒ محسوب بها'
   check('مقابل ميركاتو: طرف اللكوديشن فقط', t(cs('mercato', side(1), side(2, { deletable: false }))), 'a');
 }
 
+// المندوب حذف رسالته بعد الحفظ
+{
+  const { orderIdsOfMessage, pickRevokedRows } = await import('../server/lib/revokedSavedOrders.js');
+  const ids = orderIdsOfMessage([{ routedTo: [{ orderId: 12, messageId: 'M1' }, { orderId: 13, messageId: 'M2' }] }, { routedTo: [{ orderId: 14, messageId: 'M1' }] }, { routedTo: null }], 'M1');
+  check('طلبيات الرسالة وحدها', [...ids].join(), '12,14');
+  const sales = [{ id: 1, raw: { _botOrderId: 12, invoiceNumber: '5531' } }, { id: 2, raw: { invoiceNumber: 'BOT-14' } }, { id: 3, raw: { invoiceNumber: 'BOT-123' } }, { id: 4, raw: { invoiceNumber: 'BOT-VB12' } }];
+  const go = (priors) => { const r = pickRevokedRows(sales, priors, ids); return [r.remove.map(x => x.id).join(), r.kept.map(x => x.id).join()].join('|'); };
+  check('صفوف الطلبية فقط (لا BOT-123 ولا لصق)', go([]), '1,2|');
+  check('طلبية أخرى مُسحت مقابله: يبقى', go([{ otherId: 1, raw: { invoiceNumber: 'BOT-99' } }]), '2|1');
+  check('الممسوح مقابله من نفس الرسالة: يُمسح', go([{ otherId: 1, raw: { invoiceNumber: 'BOT-14' } }]), '1,2|');
+  const o = (orderId, at, sender = 'محمد') => ({ orderId, at, sender, chat: 'ديوانية', text: 'ص. الياسر' });
+  check('نفس اللحظة: رسالة قُرئت مرتين', compareOrigins(o(1143, '2026-12-06T17:49:36.100Z'), o(1144, '2026-12-06T17:49:36.900Z')), 'same_moment');
+  check('بعد دقيقة: نفس النص فقط', compareOrigins(o(1, '2026-12-06T17:49:36Z'), o(2, '2026-12-06T17:50:36Z')), 'same_text');
+}
+
 if (fail) { console.error(`\n${fail} اختبار فشل`); process.exit(1); }
 console.log('\nكل الاختبارات نجحت');

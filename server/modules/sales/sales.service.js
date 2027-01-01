@@ -3085,6 +3085,7 @@ export async function insertManualSales({ rows, target = {}, userId = null, uplo
       source:        r.source || 'manual-invoice',
       // 'province' = نافذة لكوديشن مسوقي المحافظات — يميّزها للمسح (provinceConditionPurge.js).
       ...(r.channel === 'province' ? { channel: 'province' } : {}),
+      ...(r.botOrderId ? { _botOrderId: r.botOrderId } : {}),
     });
 
     const areaNorm = normalizeAr(r.area);

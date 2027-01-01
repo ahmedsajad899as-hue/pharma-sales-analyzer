@@ -21,7 +21,7 @@ type DupCase = { key: string; kind: Kind; level: 'duplicate' | 'possible'; reaso
 type Kept = { saleId: number; kind: Kind; otherId: number; at: string; by: string; shared?: boolean; date: string; pharmacy: string; item: string; quantity: number; source: string };
 type Brief = { pharmacy: string; item: string; rep: string; warehouse: string; invoice: string; date: string; quantity: number };
 /** lost: مُسح لأن الترانزيت كان يحسبه، وترانزيت العلميين لم يعد يُحسب. صف مُسح — kind فارغ وother غائبة لما نُقل من سجل الخادم القديم. */
-type Deleted = { id: number; saleId: number; kind: Kind | ''; otherId: number; at: string; by: string; date: string; pharmacy: string; item: string; quantity: number; rep: string; other: Brief | null; lost?: boolean };
+type Deleted = { id: number; saleId: number; kind: Kind | 'revoked' | ''; otherId: number; at: string; by: string; date: string; pharmacy: string; item: string; quantity: number; rep: string; other: Brief | null; lost?: boolean };
 /** ترانزيت مسوّق موجود في مبيع اليزن: يُحسب مرة واحدة (اليزن) تلقائياً — للعرض فقط. */
 type YazenSide = { id: number; date: string; pharmacy: string; area: string; item: string; quantity: number; rep?: string; warehouse?: string };
 type Data = { cases: DupCase[]; kept: Kept[]; deleted?: Deleted[]; yazenTransit?: { transit: YazenSide; yazen: YazenSide }[]; month: string; months: { ym: string; label: string }[]; canEdit: boolean; stale?: boolean };
@@ -52,8 +52,8 @@ export async function resolveDuplicates(fileId: number, token: string | null, ac
 // ألوان النافذة: رمادي رسمي، والتظليل الخفيف للمعلومة المختلفة وحدها.
 const INK = '#1e293b', LINE = '1px solid #e2e8f0', HEAD = '#f8fafc', DIFF = '#faf6ea';
 const SMALL: CSSProperties = { borderRadius: 6, padding: '5px 10px', fontSize: 12, fontWeight: 600, cursor: 'pointer', border: '1px solid #cbd5e1', background: '#fff', color: INK, lineHeight: 1.35 };
-/** يُعرض أول 5 فوراً ثم تُضاف البقية على دفعات كي لا تتجمد الشاشة. */
-const FIRST_CARDS = 5, MORE_CARDS = 10;
+/** يُعرض أول 6 فوراً ثم تُضاف البقية على دفعات كي لا تتجمد الشاشة. */
+const FIRST_CARDS = 6, MORE_CARDS = 10;
 const BTN: CSSProperties = { borderRadius: 8, padding: '7px 14px', fontSize: 12.5, fontWeight: 700, cursor: 'pointer', whiteSpace: 'nowrap' };
 const chip = (on: boolean, mobile: boolean): CSSProperties => ({ ...SMALL, padding: mobile ? '4px 7px' : '5px 11px', fontSize: mobile ? 11 : 12, whiteSpace: 'nowrap', flex: mobile ? '1 0 auto' : undefined, ...(on ? { background: '#334155', borderColor: '#334155', color: '#fff' } : {}) });
 
@@ -110,102 +110,105 @@ const ORIGIN_NOTE: Record<string, string> = {
   other_chat: 'وصلت من كروبين مختلفين.',
   two_messages: 'رسالتان منفصلتان في الكروب.',
   same_text: 'قراءتان لنفس النص في نفس الكروب. قارن وقت الوصول.',
+  same_moment: 'نفس النص والمرسل ووصلتا بنفس اللحظة: الأرجح رسالة واحدة قُرئت مرتين. امسح إحداهما.',
   other_text: 'قراءتان بنصين مختلفين في نفس الكروب. قارن النصين.',
 };
 const originTime = (at: string) => new Date(at).toLocaleString('en-GB', { timeZone: 'Asia/Baghdad', day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' });
 function OriginCell({ o }: { o: Order }) {
   const g = o.origin;
+  const small: CSSProperties = { fontSize: 11.5, lineHeight: 1.55 };
   if (!g && o.addedBy) return (
-    <span style={{ fontSize: 12, lineHeight: 1.7 }}>
-      <span style={{ display: 'block' }}>{o.source}</span>
-      {o.addedBy.name && <span style={{ display: 'block', fontWeight: 700 }}>أضافها: {o.addedBy.name}</span>}
+    <span style={small}>
+      {o.addedBy.name && <span style={{ display: 'block' }}>أضافها <b>{o.addedBy.name}</b></span>}
       <span style={{ display: 'block' }} dir="ltr">{originTime(o.addedBy.at)}</span>
     </span>
   );
-  if (!g) return <span style={MUTED}>{o.orderId ? 'غير معروف' : o.source}</span>;
+  if (!g) return <span style={{ ...MUTED, fontSize: 11.5 }}>{o.orderId ? 'غير معروف' : o.source}</span>;
   return (
-    <span style={{ fontSize: 12, lineHeight: 1.7 }}>
-      {g.chat && <span style={{ display: 'block', fontWeight: 700 }}>{g.chat}</span>}
-      {g.sender && <span style={{ display: 'block' }}>{g.sender}</span>}
-      <span style={{ display: 'block' }} dir="ltr">{originTime(g.at)}</span>
-      <span style={{ ...MUTED, display: 'block' }}>طلبية رقم {g.orderId}{g.photo ? '، من صورة' : ''}</span>
-      {g.text && <details><summary style={{ cursor: 'pointer', padding: '4px 0', color: '#475569' }}>نص الرسالة</summary><span style={{ display: 'block', whiteSpace: 'pre-wrap', textAlign: 'start' }} dir="auto">{g.text}</span></details>}
+    <span style={small}>
+      {g.chat && <b style={{ display: 'block' }}>{g.chat}</b>}
+      <span style={{ display: 'block' }}>{g.sender && <>{g.sender} · </>}<bdi dir="ltr">{originTime(g.at)}</bdi></span>
+      <span style={MUTED}>طلبية {g.orderId}{g.photo ? '، من صورة' : ''}</span>
+      {g.text && <details><summary style={{ cursor: 'pointer', color: '#475569' }}>نص الرسالة</summary><span style={{ display: 'block', whiteSpace: 'pre-wrap', textAlign: 'start' }} dir="auto">{g.text}</span></details>}
     </span>
   );
 }
 
-/** الطلبيتان في جدول واحد: المتشابه يُكتب مرة واحدة بالوسط، والمختلف يُظلَّل. */
+/** المتشابه في سطر واحد فوق، والجدول للمختلف والايتمات فقط: البطاقة كاملة تظهر بلا تمرير. */
 function CompareTable({ c, canEdit, busy, onDelete }: { c: DupCase; canEdit: boolean; busy: boolean; onDelete: (side: 'a' | 'b') => void }) {
   const line = LINE;
-  const label: CSSProperties = { padding: '7px 8px', borderTop: line, color: '#64748b', fontSize: 12, textAlign: 'right', fontWeight: 600, overflowWrap: 'anywhere' };
-  const cell: CSSProperties = { padding: '7px 8px', borderTop: line, borderInlineStart: line, textAlign: 'center', overflowWrap: 'anywhere' };
+  const label: CSSProperties = { padding: '3px 8px', borderTop: line, color: '#64748b', fontSize: 11, textAlign: 'right', fontWeight: 600, overflowWrap: 'anywhere', verticalAlign: 'top' };
+  const cell: CSSProperties = { padding: '3px 8px', borderTop: line, borderInlineStart: line, textAlign: 'center', overflowWrap: 'anywhere', verticalAlign: 'top' };
   const diff: CSSProperties = { ...cell, background: DIFF };
-  const row = (name: string, a: string, b: string) => {
-    if (!a && !b) return null;
-    if (a && b && norm(a) === norm(b)) {
-      return <tr key={name}><th scope="row" style={label}>{name}</th><td colSpan={2} style={cell}>{a.length >= b.length ? a : b}</td></tr>;
-    }
-    const st = a && b ? diff : cell;
-    return <tr key={name}><th scope="row" style={label}>{name}</th>{[a, b].map((v, i) => <td key={i} style={st}>{v || <span style={MUTED}>غير مذكور</span>}</td>)}</tr>;
-  };
-  const lineCell = (l: Line, other?: Line) => (
-    <span style={other && !near(l.quantity, other.quantity) ? { background: DIFF, padding: '1px 6px' } : undefined}><b>{fmt(l.quantity)}</b>{l.bonus > 0 && <> + {fmt(l.bonus)} بونص</>}</span>
-  );
-  const section = (text: string) => <tr><td colSpan={3} style={{ padding: '6px 8px', borderTop: line, background: HEAD, color: '#475569', fontWeight: 700, fontSize: 12 }}>{text}</td></tr>;
   const repsSame = !!c.a.rep && norm(c.a.rep) === norm(c.b.rep);
-  const rest = [...c.aRest.map(l => ({ l, side: 'a' as const })), ...c.bRest.map(l => ({ l, side: 'b' as const }))];
+  const fields: [string, string, string][] = [
+    ['التاريخ', c.a.date, c.b.date], ['الصيدلية', c.a.pharmacy, c.b.pharmacy], ['المنطقة', place(c.a), place(c.b)],
+    ['المذخر', c.a.warehouse, c.b.warehouse], ['رقم الفاتورة', c.a.invoice, c.b.invoice],
+  ];
+  const isSame = ([, a, b]: [string, string, string]) => !!a && !!b && norm(a) === norm(b);
+  // اسم الصيدلية المتشابه مكتوب في عنوان البطاقة.
+  const same = fields.filter(f => isSame(f) && f[0] !== 'الصيدلية');
+  const differ = fields.filter(f => (f[1] || f[2]) && !isSame(f));
+  const lineCell = (l: Line, other?: Line) => (
+    <span style={other && !near(l.quantity, other.quantity) ? { background: DIFF, padding: '0 6px' } : undefined}><b>{fmt(l.quantity)}</b>{l.bonus > 0 && <> + {fmt(l.bonus)} بونص</>}</span>
+  );
   const n = c.lines.length;
+  const restCell = (list: Line[]) => list.length
+    ? list.map(l => <span key={l.id} style={{ display: 'block' }}>{l.item} <b>{fmt(l.quantity)}</b>{l.bonus > 0 && ` + ${fmt(l.bonus)}`}</span>)
+    : <span style={MUTED}>—</span>;
   const del = (side: 'a' | 'b') => c[side].deletable
-    ? <button disabled={busy} onClick={() => onDelete(side)} style={{ ...SMALL, color: '#b42318', opacity: busy ? 0.6 : 1 }}>{(side === 'a' ? c.aRest : c.bRest).length ? `مسح المكرر فقط (${n})` : 'مسح هذه'}</button>
-    : <span style={{ ...MUTED, fontSize: 11.5 }}>{c.kind === 'transit' ? 'من ملف المكتب، لا تُمسح من هنا' : c.kind === 'mercato' ? 'من ملف ميركاتو، لا تُمسح من هنا' : 'من ملف آخر، لا تُمسح من هنا'}</span>;
+    ? <button disabled={busy} onClick={() => onDelete(side)} style={{ ...SMALL, fontSize: 11.5, padding: '3px 10px', color: '#b42318', borderColor: '#f0c4be', opacity: busy ? 0.6 : 1 }}>{(side === 'a' ? c.aRest : c.bRest).length ? `مسح المكرر فقط (${n})` : 'مسح هذه'}</button>
+    : <span style={{ ...MUTED, fontSize: 11 }}>{c.kind === 'transit' ? 'من ملف المكتب، لا تُمسح من هنا' : c.kind === 'mercato' ? 'من ملف ميركاتو، لا تُمسح من هنا' : 'من ملف آخر، لا تُمسح من هنا'}</span>;
   return (
-    <table style={{ width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed', fontSize: 13 }}>
-      <colgroup><col style={{ width: '22%' }} /><col style={{ width: '39%' }} /><col style={{ width: '39%' }} /></colgroup>
-      <thead>
-        <tr style={{ background: HEAD }}>
-          <td style={{ borderTop: line }} />
-          {([['الطلبية الأولى', c.a], ['الطلبية الثانية', c.b]] as [string, Order][]).map(([t, o]) => (
-            <th key={t} scope="col" style={{ ...cell, fontWeight: 800 }}>{t}<span style={{ display: 'block', fontWeight: 600, fontSize: 11.5, color: '#64748b', marginTop: 2 }}>{o.source}</span></th>
+    <>
+      {(repsSame || same.length > 0) && (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '2px 16px', padding: '4px 10px', borderTop: line, fontSize: 12, lineHeight: 1.7 }}>
+          {repsSame && <span><span style={{ color: '#64748b', fontSize: 11 }}>المندوب: </span><RepNames o={c.a} /></span>}
+          {same.map(([name, a, b]) => <span key={name}><span style={{ color: '#64748b', fontSize: 11 }}>{name}: </span><bdi dir={name === 'التاريخ' ? 'ltr' : undefined}>{a.length >= b.length ? a : b}</bdi></span>)}
+        </div>
+      )}
+      <table style={{ width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed', fontSize: 12, lineHeight: 1.55 }}>
+        <colgroup><col style={{ width: '24%' }} /><col style={{ width: '38%' }} /><col style={{ width: '38%' }} /></colgroup>
+        <thead>
+          <tr style={{ background: HEAD }}>
+            <td style={{ borderTop: line }} />
+            {([['الأولى', c.a], ['الثانية', c.b]] as [string, Order][]).map(([t, o]) => (
+              <th key={t} scope="col" style={{ ...cell, fontWeight: 800 }}>{t} <span style={{ fontWeight: 600, fontSize: 11, color: '#64748b' }}>({o.source})</span></th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          {!repsSame && <tr>
+            <th scope="row" style={label}>المندوب</th>
+            {[c.a, c.b].map((o, i) => <td key={i} style={c.a.rep && c.b.rep ? diff : cell}><RepNames o={o} /></td>)}
+          </tr>}
+          {differ.map(([name, a, b]) => (
+            <tr key={name}><th scope="row" style={label}>{name}</th>{[a, b].map((v, i) => <td key={i} style={a && b ? diff : cell}>{v || <span style={MUTED}>غير مذكور</span>}</td>)}</tr>
           ))}
-        </tr>
-      </thead>
-      <tbody>
-        <tr>
-          <th scope="row" style={label}>المندوب</th>
-          {repsSame ? <td colSpan={2} style={cell}><RepNames o={c.a} /></td>
-            : [c.a, c.b].map((o, i) => <td key={i} style={c.a.rep && c.b.rep ? diff : cell}><RepNames o={o} /></td>)}
-        </tr>
-        {row('التاريخ', c.a.date, c.b.date)}
-        {row('الصيدلية', c.a.pharmacy, c.b.pharmacy)}
-        {row('المنطقة', place(c.a), place(c.b))}
-        {row('المذخر', c.a.warehouse, c.b.warehouse)}
-        {row('رقم الفاتورة', c.a.invoice, c.b.invoice)}
-        {(c.a.origin || c.b.origin || c.a.addedBy || c.b.addedBy) && <tr>
-          <th scope="row" style={label}>وصلت من</th>
-          {[c.a, c.b].map((o, i) => <td key={i} style={{ ...cell, verticalAlign: 'top' }}><OriginCell o={o} /></td>)}
-        </tr>}
-        {c.originNote && ORIGIN_NOTE[c.originNote] && <tr><td colSpan={3} style={{ padding: '7px 8px', borderTop: line, fontSize: 12, color: '#92400e', textAlign: 'center' }}>{ORIGIN_NOTE[c.originNote]}</td></tr>}
-        {section(n === 1 ? 'الايتم المكرر' : `الايتمات المكررة (${n})`)}
-        {c.lines.map((l, i) => (
-          <tr key={`${l.a.id}-${l.b.id}-${i}`}>
-            <th scope="row" style={{ ...label, color: '#1a2332' }}>{l.a.item}{norm(l.a.item) !== norm(l.b.item) && <span style={{ ...MUTED, display: 'block', fontSize: 11 }}>الثانية: {l.b.item}</span>}</th>
-            <td style={cell}>{lineCell(l.a, l.b)}</td>
-            <td style={cell}>{lineCell(l.b, l.a)}</td>
-          </tr>
-        ))}
-        {rest.length > 0 && section(`ايتمات أخرى في نفس الطلبية (${rest.length}) — تبقى ولا تُمسح`)}
-        {rest.map(({ l, side }) => (
-          <tr key={`r${side}${l.id}`} style={{ color: '#64748b' }}>
-            <th scope="row" style={label}>{l.item}</th>
-            {(['a', 'b'] as const).map(k => <td key={k} style={cell}>{k === side ? lineCell(l) : <span style={MUTED}>—</span>}</td>)}
-          </tr>
-        ))}
-        {canEdit && <tr><td style={{ borderTop: line }} />{(['a', 'b'] as const).map(side => (
-          <td key={side} style={{ ...cell, verticalAlign: 'top' }}>{del(side)}
-            {c[side].deletable && deleteWarnings(c, side).map(w => <span key={w} style={{ display: 'block', marginTop: 5, fontSize: 11.5, lineHeight: 1.6, color: '#92400e' }}>تنبيه: {w}</span>)}
-          </td>))}</tr>}
-      </tbody>
-    </table>
+          {(c.a.origin || c.b.origin || c.a.addedBy || c.b.addedBy) && <tr>
+            <th scope="row" style={label}>وصلت من</th>
+            {[c.a, c.b].map((o, i) => <td key={i} style={cell}><OriginCell o={o} /></td>)}
+          </tr>}
+          {c.originNote && ORIGIN_NOTE[c.originNote] && <tr><td colSpan={3} style={{ padding: '3px 8px', borderTop: line, fontSize: 11.5, color: '#92400e', textAlign: 'center' }}>{ORIGIN_NOTE[c.originNote]}</td></tr>}
+          {c.lines.map((l, i) => (
+            <tr key={`${l.a.id}-${l.b.id}-${i}`}>
+              <th scope="row" style={{ ...label, color: '#1a2332', fontSize: 11.5 }}>{l.a.item}{norm(l.a.item) !== norm(l.b.item) && <span style={{ ...MUTED, display: 'block', fontSize: 10.5 }}>الثانية: {l.b.item}</span>}</th>
+              <td style={cell}>{lineCell(l.a, l.b)}</td>
+              <td style={cell}>{lineCell(l.b, l.a)}</td>
+            </tr>
+          ))}
+          {(c.aRest.length > 0 || c.bRest.length > 0) && <tr style={{ color: '#64748b', fontSize: 11 }}>
+            <th scope="row" style={label}>ايتمات أخرى (تبقى ولا تُمسح)</th>
+            <td style={cell}>{restCell(c.aRest)}</td>
+            <td style={cell}>{restCell(c.bRest)}</td>
+          </tr>}
+          {canEdit && <tr><td style={{ borderTop: line }} />{(['a', 'b'] as const).map(side => (
+            <td key={side} style={{ ...cell, padding: '5px 8px' }}>{del(side)}
+              {c[side].deletable && deleteWarnings(c, side).map(w => <span key={w} style={{ display: 'block', marginTop: 3, fontSize: 11, lineHeight: 1.5, color: '#92400e' }}>تنبيه: {w}</span>)}
+            </td>))}</tr>}
+        </tbody>
+      </table>
+    </>
   );
 }
 
@@ -354,16 +357,16 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
   }, [limit, shown.length]);
 
   return createPortal(
-    <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,.5)', zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: mobile ? 0 : 12 }}>
+    <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(15,23,42,.5)', zIndex: 1100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 0 }}>
       <div onClick={e => e.stopPropagation()} dir="rtl" role="dialog" aria-label="الطلبيات المكررة"
         onScroll={mobile ? e => { const t = e.currentTarget.scrollTop; if (Math.abs(t - lastTop.current) > 6) { setFloatClose(t > 150 && t < lastTop.current); lastTop.current = t; } } : undefined}
         style={mobile
         // الهاتف: ملء الشاشة، والعنوان والأزرار تتحرك مع التمرير فتبقى الشاشة كلها للطلبيات.
         ? { background: '#fff', width: '100%', height: '100dvh', overflowY: 'auto', overscrollBehavior: 'contain', padding: 'calc(10px + env(safe-area-inset-top)) 8px calc(16px + env(safe-area-inset-bottom))' }
-        : { background: '#fff', borderRadius: 14, width: 'min(1080px, 100%)', maxHeight: '92vh', display: 'flex', flexDirection: 'column', padding: 16, boxShadow: '0 20px 50px rgba(0,0,0,.25)' }}>
+        : { background: '#fff', width: '100%', height: '100dvh', display: 'flex', flexDirection: 'column', padding: '10px 14px 12px' }}>
         {/* يظهر عند التمرير للأعلى فقط كي لا يغطي أزرار البطاقات. */}
         {mobile && floatClose && <button onClick={onClose} aria-label="إغلاق النافذة" style={{ position: 'fixed', zIndex: 1, insetInlineEnd: 10, top: 'calc(10px + env(safe-area-inset-top))', width: 34, height: 34, borderRadius: 999, border: 'none', background: 'rgba(30,41,59,.85)', color: '#fff', fontSize: 14, cursor: 'pointer' }}>✕</button>}
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: mobile && files.length < 2 ? 'nowrap' : 'wrap', marginBottom: mobile ? 8 : 10 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: mobile && files.length < 2 ? 'nowrap' : 'wrap', marginBottom: 8 }}>
           <h3 style={{ margin: 0, fontSize: mobile ? 14 : 16, color: INK, flex: mobile ? '1 1 120px' : '1 1 200px' }}>{mobile ? 'الطلبيات المكررة' : 'الطلبيات المكررة والمشتبه بها'}{updating && <span style={{ fontSize: 11, fontWeight: 500, color: '#64748b' }}> · يجري التحديث…</span>}</h3>
           {files.length > 1 && (
             <select value={file.id} disabled={!!busy} onChange={e => { setFileId(Number(e.target.value)); setMonth('latest'); }} style={{ border: '1px solid #cbd5e1', borderRadius: 8, padding: '5px 8px', fontSize: 12, maxWidth: 240 }}>
@@ -388,20 +391,17 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
             {canEdit && <button style={chip(kind === 'province', mobile)} onClick={() => setKind('province')}>محافظة مختلفة {prov ? prov.orders.length : provErr ? '!' : '…'}</button>}
           </div>
         )}
-        {!mobile && counts.all > 0 && kind !== 'kept' && kind !== 'province' && kind !== 'yazen' && (
-          <p style={{ margin: '0 0 10px', fontSize: 12, color: '#64748b' }}>كل بطاقة طلبيتان متشابهتان، والمظلل معلومة مختلفة بينهما.</p>
-        )}
         {error && <div style={{ color: 'var(--c-danger)', background: 'var(--c-danger-bg)', borderRadius: 8, padding: '7px 10px', fontSize: 12.5, marginBottom: 8 }}>{error}</div>}
         {doneMsg && !error && <div style={{ color: 'var(--c-success)', background: 'var(--c-success-bg)', borderRadius: 8, padding: '7px 10px', fontSize: 12.5, marginBottom: 8 }}>{doneMsg}</div>}
 
         {canEdit && lost.length > 0 && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', background: '#fff7ed', border: '1px solid #fdba74', color: '#9a3412', borderRadius: 8, padding: '8px 10px', fontSize: 12.5, marginBottom: 8, flexShrink: 0 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', background: '#fff7ed', border: '1px solid #fdba74', color: '#9a3412', borderRadius: 8, padding: mobile ? '8px 10px' : '4px 10px', fontSize: 12, marginBottom: 8, flexShrink: 0 }}>
             <span style={{ flex: '1 1 260px' }}><b>{lost.length} صف غير محسوب لأي مندوب:</b> مُسح لأن الترانزيت كان يحسبه، والترانزيت لم يعد يُحسب للعلميين.</span>
             {kind !== 'kept' && <button disabled={!!busy} onClick={() => setKind('kept')} style={SMALL}>عرضها</button>}
             <button disabled={!!busy} onClick={() => void restoreLost()} style={{ ...SMALL, borderColor: '#ea580c', color: '#9a3412', opacity: busy ? 0.6 : 1 }}>{busy === 'lost' ? 'جاري الاسترجاع…' : 'استرجاعها كلها'}</button>
           </div>
         )}
-        <div style={{ ...(mobile ? { zoom: 0.86 } : { overflow: 'auto', flex: 1, minHeight: 0 }), background: kind === 'kept' ? undefined : '#f1f5f9', borderRadius: 8, padding: kind === 'kept' ? 0 : mobile ? 6 : 12 }}>
+        <div style={{ ...(mobile ? { zoom: 0.86 } : { overflow: 'auto', flex: 1, minHeight: 0 }), background: kind === 'kept' ? undefined : '#f1f5f9', borderRadius: 8, padding: kind === 'kept' ? 0 : mobile ? 6 : 10 }}>
           {loading ? <div style={{ color: '#64748b', fontSize: 13, padding: 20, textAlign: 'center' }}>جاري فحص الطلبيات…</div>
             : !data ? null
             : kind === 'province' ? <ProvinceCheckPanel fileId={file.id} token={token} data={prov} error={provErr} onReload={loadProv}
@@ -428,7 +428,7 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
                       <div key={`d${d.id}`} style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', borderBottom: '1px solid #eef2f7', padding: '8px 4px', fontSize: 12.5 }}>
                         <span style={{ flex: '1 1 260px' }}>
                           <b>{d.pharmacy || 'صيدلية غير مذكورة'}</b> · {d.item} · الكمية {fmt(d.quantity)} · {d.date || 'بلا تاريخ'}{d.rep ? ` · ${d.rep}` : ''}
-                          <span style={{ display: 'block', color: '#94a3b8', fontSize: 11.5 }}><b style={{ color: '#b42318' }}>مُسحت</b>{d.kind ? ` · ${KIND_LABEL[d.kind]}` : ''}{d.by ? ` — مسحها ${d.by}` : ''}{d.at ? ` في ${d.at.slice(0, 10)}` : ''}</span>
+                          <span style={{ display: 'block', color: '#94a3b8', fontSize: 11.5 }}><b style={{ color: '#b42318' }}>{d.kind === 'revoked' ? 'مُسحت تلقائياً: المندوب مسح رسالته في الكروب' : 'مُسحت'}</b>{d.kind && d.kind !== 'revoked' ? ` · ${KIND_LABEL[d.kind]}` : ''}{d.by && d.kind !== 'revoked' ? ` — مسحها ${d.by}` : ''}{d.at ? ` في ${d.at.slice(0, 10)}` : ''}</span>
                           {d.lost && <span style={{ display: 'block', color: '#9a3412', fontSize: 11.5, fontWeight: 700 }}>غير محسوبة لأي مندوب الآن: كان الترانزيت يحسبها</span>}
                           {o && <span style={{ display: 'block', color: '#64748b', fontSize: 11.5 }}>بقيت مقابلها: {[o.date, `الكمية ${fmt(o.quantity)}`, o.rep, o.invoice && `رقم ${o.invoice}`].filter(Boolean).join(' · ')}</span>}
                         </span>
@@ -450,33 +450,33 @@ export default function DuplicateReviewModal({ files, token, initialFileId, init
                 })
             )
             : shown.length === 0 ? <div style={{ color: 'var(--c-success)', fontSize: 14, fontWeight: 700, padding: 30, textAlign: 'center' }}>✓ لا توجد طلبيات مكررة أو مشتبه بها{kind === 'all' ? '' : ' من هذا النوع'}.</div>
-            : shown.slice(0, limit).map((c, i) => {
+            : <div style={{ display: 'grid', gridTemplateColumns: mobile ? '1fr' : 'repeat(auto-fill, minmax(min(560px, 100%), 1fr))', gap: mobile ? 14 : 10 }}>{shown.slice(0, limit).map((c, i) => {
               const sure = c.level === 'duplicate';
               return (
-                <section key={c.key} aria-label={`${i + 1} — ${c.a.pharmacy}`} style={{ background: '#fff', border: '1px solid #cbd5e1', borderRadius: 8, overflow: 'hidden', marginBottom: i === shown.length - 1 ? 0 : 22, opacity: busy === c.key ? 0.55 : 1 }}>
-                  <header style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '9px 12px', color: INK }}>
-                    <span style={{ color: '#64748b', fontSize: 13, fontWeight: 700 }}>{i + 1}.</span>
-                    <b style={{ fontSize: 14.5, flex: '1 1 0', minWidth: 0 }}>{c.a.pharmacy || c.b.pharmacy || 'صيدلية غير مذكورة'}</b>
-                    <span style={{ color: '#64748b', fontSize: 12, whiteSpace: 'nowrap' }}>{KIND_LABEL[c.kind]} · <b style={{ color: sure ? '#b42318' : '#475569' }}>{sure ? 'مكررة غالباً' : 'مشتبه بها'}</b></span>
+                <section key={c.key} aria-label={`${i + 1} — ${c.a.pharmacy}`} style={{ background: '#fff', border: '1px solid #cbd5e1', borderRadius: 8, overflow: 'hidden', display: 'flex', flexDirection: 'column', minWidth: 0, opacity: busy === c.key ? 0.55 : 1 }}>
+                  <header style={{ display: 'flex', gap: 10, alignItems: 'center', padding: '5px 10px', color: INK }}>
+                    <span style={{ color: '#64748b', fontSize: 12, fontWeight: 700 }}>{i + 1}.</span>
+                    <b style={{ fontSize: 13, flex: '1 1 0', minWidth: 0 }}>{c.a.pharmacy || c.b.pharmacy || 'صيدلية غير مذكورة'}</b>
+                    <span style={{ color: '#64748b', fontSize: 11.5, whiteSpace: 'nowrap' }}>{KIND_LABEL[c.kind]} · <b style={{ color: sure ? '#b42318' : '#475569' }}>{sure ? 'مكررة غالباً' : 'مشتبه بها'}</b></span>
                   </header>
                   <CompareTable c={c} canEdit={canEdit} busy={!!busy} onDelete={side => removeSide(c, side)} />
                   {canEdit && (
-                    <div style={{ borderTop: LINE, background: HEAD, padding: 8, display: 'flex', gap: 8, justifyContent: 'center' }}>
+                    <div style={{ borderTop: LINE, background: HEAD, padding: 6, marginTop: 'auto', display: 'flex', gap: 6, justifyContent: 'center' }}>
                       {canShare(c.a.rep, c.b.rep) && (
-                        <button disabled={!!busy} onClick={() => run(c.key, 'shared', c.lines.map(l => l.keep), 'حُفظ القرار: طلبية واحدة محسوبة للمندوبين، والستوك مرة واحدة')} style={{ ...SMALL, flex: '1 1 0', maxWidth: 280, opacity: busy ? 0.6 : 1 }}>
+                        <button disabled={!!busy} onClick={() => run(c.key, 'shared', c.lines.map(l => l.keep), 'حُفظ القرار: طلبية واحدة محسوبة للمندوبين، والستوك مرة واحدة')} style={{ ...SMALL, fontSize: 11.5, padding: '3px 8px', flex: '1 1 0', maxWidth: 300, opacity: busy ? 0.6 : 1 }}>
                           مكررة — احسبها للمندوبين
-                          <span style={{ display: 'block', fontWeight: 400, fontSize: 11, color: '#64748b' }}>الستوك مرة واحدة</span>
+                          <span style={{ display: 'block', fontWeight: 400, fontSize: 10.5, color: '#64748b' }}>الستوك مرة واحدة</span>
                         </button>
                       )}
-                      <button disabled={!!busy} onClick={() => run(c.key, 'keep', c.lines.map(l => l.keep), 'حُفظ القرار: ليست مكررة، ولن تظهر هنا مرة أخرى')} style={{ ...SMALL, flex: '1 1 0', maxWidth: 280, opacity: busy ? 0.6 : 1 }}>
+                      <button disabled={!!busy} onClick={() => run(c.key, 'keep', c.lines.map(l => l.keep), 'حُفظ القرار: ليست مكررة، ولن تظهر هنا مرة أخرى')} style={{ ...SMALL, fontSize: 11.5, padding: '3px 8px', flex: '1 1 0', maxWidth: 300, opacity: busy ? 0.6 : 1 }}>
                         ليست مكررة — احسب الاثنتين
-                        <span style={{ display: 'block', fontWeight: 400, fontSize: 11, color: '#64748b' }}>{c.kind === 'transit' ? 'كل طلبية وحدها' : c.a.warehouse && c.b.warehouse ? 'الستوك مرتين' : 'بلا مذخر لا تُخصم من الستوك'}</span>
+                        <span style={{ display: 'block', fontWeight: 400, fontSize: 10.5, color: '#64748b' }}>{c.kind === 'transit' ? 'كل طلبية وحدها' : c.a.warehouse && c.b.warehouse ? 'الستوك مرتين' : 'بلا مذخر لا تُخصم من الستوك'}</span>
                       </button>
                     </div>
                   )}
                 </section>
               );
-            })}
+            })}</div>}
         </div>
       </div>
     </div>,

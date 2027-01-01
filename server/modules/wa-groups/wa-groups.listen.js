@@ -19,6 +19,7 @@ import { fileURLToPath } from 'url';
 import prisma from '../../lib/prisma.js';
 import { normalizeWaId } from '../../lib/waId.js';
 import { handleIncomingOrderMessage } from '../orders/bot-order-flow.js';
+import { deleteSavedOrdersOfMessage } from '../../lib/revokedSavedOrders.js';
 import { countPendingOrders, MAX_PENDING_SILENT_PER_USER, findPendingByMessage, dropSupersededPending } from '../orders/orders.service.js';
 import { retryable, shouldDeferForFullQueue, QUEUE_FULL_CODE } from './listen-retry.js';
 import { effectiveImageMode } from '../orders/order-extract.js';
@@ -171,7 +172,8 @@ function markQueued(msgId) {
 const wasQueued = (msgId) => Boolean(msgId && loadQueued()[msgId]);
 
 // ─── رسائل حذفها المندوب «للجميع» ────────────────────────────────────────────
-// (طلب 2026-12-27: زمزم، كربلاء) الطلبية غير المؤكدة تُحذف كأنها لم تكن؛ المؤكدة لا تُمسّ.
+// (طلب 2026-12-27: زمزم، كربلاء) الطلبية غير المؤكدة تُحذف كأنها لم تكن. والمحفوظة في اللكوديشن
+// تُمسح تلقائياً وتُسترجع من «المحسومة» (قرار 2027-01-01، lib/revokedSavedOrders.js).
 // على القرص: الحذف قد يسبق قراءة الرسالة (صورة تنتظر الإعادة)، أو يصل والمراجِع يحفظها الآن
 // (open) فيُعاد مع المؤقّت: إن فشل الحفظ حُذفت، وإن نجح فلم تعد معلَّقة أصلاً.
 const REVOKED_FILE = path.join(INBOX_DIR, '..', 'wa-group-revoked.json');
@@ -191,13 +193,18 @@ function saveRevoked() {
 }
 const wasRevoked = (msgId) => Boolean(msgId && loadRevoked()[msgId]);
 
-/** يحذف طلبيات الرسالة غير المؤكدة (كل أجزائها عند المدراء). */
+/** يحذف طلبيات الرسالة: غير المؤكدة (كل أجزائها عند المدراء) والمحفوظة في اللكوديشن. */
 async function dropRevoked(jid, msgId, name = null) {
   const list = await findPendingByMessage(jid, msgId);
   const n = await dropSupersededPending(list);
   if (n) console.log(`[orders] المندوب حذف رسالته في ${name || jid}: أُلغيت ${n} طلبية غير مؤكدة (${list.map(p => `#${p.id}`).join('، ')})`);
+  let failed = false;
+  try {
+    const s = await deleteSavedOrdersOfMessage(msgId);
+    if (s.removed || s.kept) console.log(`[orders] المندوب حذف رسالته في ${name || jid}: مُسح ${s.removed} صف محفوظ (${s.orders.map(id => `#${id}`).join('، ')})${s.kept ? `، وبقي ${s.kept} لأن طلبية أخرى مُسحت مقابله` : ''}`);
+  } catch (e) { failed = true; console.error('[wa-groups] مسح المحفوظ لرسالة محذوفة:', e?.message); }
   const entry = loadRevoked()[msgId];
-  const open = n < list.length;
+  const open = failed || n < list.length;
   if (entry && entry.open !== open) { entry.open = open; saveRevoked(); }
 }
 

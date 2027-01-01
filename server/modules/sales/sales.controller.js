@@ -343,7 +343,10 @@ export async function addManualSales(req, res, next) {
       return ownerCache.get(uid);
     };
     for (const r of rows) {
-      const { pendingOrderId: rowOrderId, ...clean } = r || {};
+      const { pendingOrderId: rowOrderId, botOrderId: _ignored, ...clean } = r || {};
+      // رقم الطلبية يبقى مع الصف: حذف المندوب لرسالته لاحقاً يجد صفوفها به (revokedSavedOrders.js)
+      const botOrderId = orderIds.length === 1 ? orderIds[0] : Number(rowOrderId);
+      if (orderIds.includes(botOrderId)) clean.botOrderId = botOrderId;
       const owner = await condOwnerOf(origins.get(Number(rowOrderId)) ?? reviewerId);
       if (!partitions.has(owner)) partitions.set(owner, []);
       partitions.get(owner).push(clean);

@@ -21,7 +21,10 @@ export function compareOrigins(a, b) {
   if (a.messageId != null && b.messageId != null && String(a.messageId) === String(b.messageId)) return 'same_message';
   if (a.chat && b.chat && textKey(a.chat) !== textKey(b.chat)) return 'other_chat';
   if (a.messageId != null && b.messageId != null) return 'two_messages';
-  return textKey(a.text) && textKey(a.text) === textKey(b.text) ? 'same_text' : 'other_text';
+  if (!textKey(a.text) || textKey(a.text) !== textKey(b.text)) return 'other_text';
+  // نفس النص والمرسل في نفس اللحظة: لا أحد يكتب طلبيتين خلال 3 ثوان ⇒ الأرجح رسالة واحدة (الياسر 06-12)
+  const gap = Math.abs(new Date(a.at).getTime() - new Date(b.at).getTime());
+  return textKey(a.sender) === textKey(b.sender) && gap <= 3000 ? 'same_moment' : 'same_text';
 }
 
 /** نقيّ: سجلات القراءة ← أصل كل طلبية. القراءة الأحدث لنفس الطلبية تفوز. */
