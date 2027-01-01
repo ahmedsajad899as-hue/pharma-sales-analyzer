@@ -1028,5 +1028,19 @@ check('منطقة الموديل غير المذكورة في سطر المذخ�
 }
 // [/1230]
 
+// [1231] «Liv-ellez» = Ellezen 40000 IU (صاحب المشروع 2027-01-01) + قائمة «اختر الايتم» لا تبقى فارغة.
+{
+  const cat = ['Ellezen 40000 IU', 'Elle digest cap', 'gynoelleze inimate wash 200ml', 'Ziver 40mg', 'Daytrix 1g IM'].map((name, id) => ({ id, name }));
+  for (const n of ['liv_ellez tab', 'Liv -ellez', 'Liv-ellez cap', 'livellez']) check(`1231 «${n}»`, brandDoseFallback(n, cat)?.canonicalItem?.name ?? null, 'Ellezen 40000 IU');
+  check('1231 «GynoEllez» لا يتأثر', brandDoseFallback('GynoEllez', cat)?.canonicalItem?.name ?? null, 'gynoelleze inimate wash 200ml');
+  const { suggestSimilar } = await import('../src/utils/itemSuggest.ts');
+  const top = (q) => suggestSimilar(cat, q)[0]?.name ?? null;
+  check('1231 اقتراح «liv_ellez tab»', top('liv_ellez tab'), 'Ellezen 40000 IU');
+  check('1231 اقتراح «Gyno Ellez 20»', top('Gyno Ellez 20'), 'gynoelleze inimate wash 200ml');
+  check('1231 اقتراح «datrix»', top('datrix'), 'Daytrix 1g IM');
+  check('1231 «tab» وحدها لا تقترح', suggestSimilar(cat, 'tab').length, 0);
+}
+// [/1231]
+
 console.log(failed ? `\n✗ ${failed} فشل` : '\n✓ كلها ناجحة');
 process.exit(failed ? 1 : 0);

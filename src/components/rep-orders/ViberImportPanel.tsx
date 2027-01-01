@@ -13,6 +13,7 @@
 // ════════════════════════════════════════════════════════════════════════════
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { suggestSimilar } from '../../utils/itemSuggest';
 import { usePopupBack } from '../../hooks/useBackHandler';
 import { createPortal } from 'react-dom';
 import { X, ClipboardPaste, Image as ImageIcon, Trash2, Plus, Check, Send, Pencil, Users, Images, LayoutGrid, MessageSquareText, Clock3 } from 'lucide-react';
@@ -350,15 +351,23 @@ function ItemSearch({ catalog, value, autoFocus, onText, onPick }: {
 }) {
   const [open, setOpen] = useState(Boolean(autoFocus));
   const box = useRef<HTMLDivElement>(null);
-  const results = useMemo(() => searchCatalog(catalog, value), [catalog, value]);
+  // المطابق أولاً ثم المشابه؛ وإن لم يشبهه شيء فكل القائمة — لا تبقى الخانة بلا اختيارات (2027-01-01)
+  const { results, note } = useMemo(() => {
+    const exact = searchCatalog(catalog, value);
+    if (exact.length >= 3) return { results: exact, note: '' };
+    const near = suggestSimilar(catalog, value).filter(n => !exact.some(e => e.id === n.id));
+    if (exact.length || near.length) return { results: [...exact, ...near].slice(0, 8), note: exact.length ? '' : 'ايتمات تشبه المكتوب' };
+    return { results: [...catalog].sort((a, b) => a.name.localeCompare(b.name)).slice(0, 200), note: value.trim() ? 'لا يوجد اسم مشابه — كل الايتمات' : '' };
+  }, [catalog, value]);
   usePopupBack(open && results.length > 0, () => setOpen(false), box);
   return (
     <div className="vi-isearch" ref={box}>
       <input className="form-input vi-line__input" value={value} autoFocus={autoFocus} placeholder="اكتب اسم الصنف…"
         onChange={e => { onText(e.target.value); setOpen(true); }}
-        onFocus={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} />
+        onFocus={() => setOpen(true)} onClick={() => setOpen(true)} onBlur={() => setTimeout(() => setOpen(false), 150)} />
       {open && results.length > 0 && (
         <SuggestList anchor={box}>
+          {note && <small style={{ display: 'block', padding: '6px 10px', color: '#64748b' }}>{note}</small>}
           {results.map(it => (
             <button key={it.id} type="button" onMouseDown={e => e.preventDefault()} onClick={() => { onPick(it); setOpen(false); }}>
               <b>{it.name}</b>

@@ -135,6 +135,8 @@ function vowelSkeletonFamily(brand, catalog) {
 // [1209] أسماء علمية/شائعة يكتبها المندوب بدل الاسم التجاري: [ما يُكتب، ما في الكتالوج].
 const GENERIC_SYNONYMS = [
   [/\bvit(?:amin)?\.?\s*-?\s*k\s*1?\b/i, /phyt\w*men\w*d|vitamin\s*-?\s*k\b|\bvit\.?\s*k\b/i],
+  // [1231] قرار صاحب المشروع 2027-01-01: «Liv-ellez»/«liv_ellez tab» = Ellezen 40000 IU.
+  [/\bliv[\s_.\-]*ell?e[zs]e?\b/i, /\bellezen\b.*\b40[.,\s]?000/i],
   [/\btonix\b/i, /\btoinex\b/i], // [1216] بتصحيح المراجِع (الموصل)
 ];
 // حرفان متجاوران مقلوبان فقط («osteron» = «osetron»، ذي قار 2026-11-23). ليفنشتاين يعدّها
