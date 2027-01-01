@@ -394,6 +394,45 @@ function detectCrmFormat(headers) {
   return CRM_SIGNATURE.every(c => lower.includes(c));
 }
 
+// تصدير «Reports» من دوفايد (reports_export_*.xlsx): نفس بيانات تصدير المهام بعناوين
+// أخرى، وسطر لكل منتج بدل سطر لكل مهمة. عمود الأصل ← اسمه في صيغة المهام:
+const REPORTS_SIGNATURE = ['task_id', 'rep_name', 'client', 'client_cat'];
+const REPORTS_COLUMNS = {
+  task_id: 'id', rep_name: 'task-to', rep_id: 'rep-id', client: 'client', client_cat: 'client-category',
+  client_subcat: 'client-subcategory', client_address: 'client-address', client_city: 'client-city',
+  associated_client: 'associated-client', status: 'status', created: 'created', general_notes: 'note',
+};
+
+/**
+ * يحوّل صفوف تصدير Reports إلى صيغة المهام كي تمرّ بنفس المسار كاملاً: تُجمع أسطر
+ * المهمة الواحدة (منتج لكل سطر) في صف واحد، ومنتجاتها تُبنى كعمود report-details.
+ * صيغة أخرى → null.
+ */
+export function reportsExportToTaskRows(rows) {
+  if (!rows?.length) return null;
+  const byLower = new Map(Object.keys(rows[0]).map(h => [h.trim().toLowerCase(), h]));
+  if (!REPORTS_SIGNATURE.every(c => byLower.has(c))) return null;
+  const get = (row, c) => (byLower.has(c) ? row[byLower.get(c)] : '');
+  const text = (row, c) => String(get(row, c) ?? '').replace(/\s+/g, ' ').trim();
+
+  const byTask = new Map();
+  rows.forEach((row, i) => {
+    const key = text(row, 'task_id') || `row-${i}`;
+    let out = byTask.get(key);
+    if (!out) {
+      out = { 'report-details': '' };
+      for (const [from, to] of Object.entries(REPORTS_COLUMNS)) if (byLower.has(from)) out[to] = get(row, from);
+      byTask.set(key, out);
+    }
+    const product = text(row, 'product_name');
+    if (!product) return;
+    const outcome = text(row, 'outcome');
+    const block = `*** ${text(row, 'reason') || 'Report'} ***\n${product}${outcome ? `\n(${outcome})` : ''}`;
+    out['report-details'] += (out['report-details'] ? '\n\n' : '') + block;
+  });
+  return [...byTask.values()];
+}
+
 /**
  * بعض أعمدة CRM تخلط الاسم بمعلومات إضافية بفاصل ("الاسم - المدينة" أو
  * "الاسم / الشركة / المنطقة") — نأخذ المقطع الأول فقط قبل أول فاصل.
@@ -1674,6 +1713,7 @@ async function extractVisitsFromExcelRaw(file, user) {
     format: 'template', columnsDetected: {},
   };
   if (rows.length === 0) return EMPTY;
+  rows = reportsExportToTaskRows(rows) ?? rows;
 
   const headers = Object.keys(rows[0]);
   const isCrm = detectCrmFormat(headers);
