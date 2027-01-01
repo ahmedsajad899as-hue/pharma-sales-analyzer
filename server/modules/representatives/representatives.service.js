@@ -62,8 +62,10 @@ export async function listRepresentatives(filters = {}, fileIds = null, userId =
   // بلا ملفات تعود القائمة كلها، فلا يرى مكتب أسماء مكتب آخر (حساب المراجعة التجريبي).
   if (userId != null && !effectiveFileIds.length) {
     const me = await prisma.user.findUnique({ where: { id: userId }, select: { officeId: true } });
+    const other = { AND: [{ officeId: { not: null } }, { officeId: { not: me?.officeId ?? 0 } }] };
     const foreign = me?.officeId == null ? null : new Set((await prisma.medicalRepresentative.findMany({
-      where: { user: { AND: [{ officeId: { not: null } }, { officeId: { not: me.officeId } }] } }, select: { id: true },
+      // مالك السجل قد يكون بلا مكتب، فيُحسم حينها بمكتب صاحب الملف الذي فيه مبيعاته
+      where: { OR: [{ user: other }, { sales: { some: { uploadedFile: { user: other } } } }] }, select: { id: true },
     })).map(r => r.id));
     if (foreign) reps = reps.filter(r => !foreign.has(r.id));
   }

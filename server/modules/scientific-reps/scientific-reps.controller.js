@@ -691,9 +691,14 @@ export async function getUserPeriod(req, res, next) {
 
 export async function getRepPeriods(req, res, next) {
   try {
-    const map = await loadRepPeriods(null);
+    const [map, me] = await Promise.all([loadRepPeriods(null), prisma.user.findUnique({ where: { id: req.user.id }, select: { officeId: true } })]);
+    // أسماء مندوبي مكتب آخر لا تخرج لهذا المكتب
+    const foreign = me?.officeId == null ? new Set() : new Set((await prisma.scientificRepresentative.findMany({
+      where: { linkedUsers: { some: { AND: [{ officeId: { not: null } }, { officeId: { not: me.officeId } }] }, none: { officeId: me.officeId } } },
+      select: { id: true },
+    })).map(r => r.id));
     const reps = {};
-    for (const [id, p] of map) if (p.start || p.history.length) reps[id] = periodJson(p);
+    for (const [id, p] of map) if (foreign.has(id)) continue; else if (p.start || p.history.length) reps[id] = periodJson(p);
     res.json({ success: true, data: { reps } });
   } catch (err) { next(err); }
 }
