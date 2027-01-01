@@ -49,6 +49,8 @@ const MANUAL_REFS = [
   ['TelegramChatMember', 'linkedUserId', 'user'],
   ['WaSenderName', 'updatedById', 'user'],
   ['OrderReviewHelper', 'ownerId', 'user'],
+  ['OrderManagerHidden', 'originId', 'user'],
+  ['OrderManagerHidden', 'managerId', 'user'],
   ['PendingBotOrder', 'repId', 'user'],
   ['DailyPlan', 'repUserId', 'user'],
   ['PharmacyAlertLog', 'ownerUserId', 'user'],

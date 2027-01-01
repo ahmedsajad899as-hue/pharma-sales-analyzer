@@ -823,6 +823,19 @@ model PendingVisitsImport {
   @@map("pending_visits_imports")
 }
 
+// موافقة مستلم الطلبيات (originId = حساب الكروب) على ظهورها عند مدير الشركة (2027-01-01):
+// وجود الصف = مخفية عن هذا المدير ويراجعها المستلم. لا صف = تظهر للمدير.
+model OrderManagerHidden {
+  id        Int      @id @default(autoincrement())
+  originId  Int
+  managerId Int
+  createdAt DateTime @default(now())
+
+  @@unique([originId, managerId])
+  @@index([managerId])
+  @@map("order_manager_hidden")
+}
+
 // مساعدو مراجعة طلبيات البوت (2026-12-01): helper يرى طابور owner كاملاً (ما يراه owner)
 // ويعدّل/يحفظ/يلغي. الحجز payload.claim يمنع الحفظ مرتين. يختارهم owner من مكتبه.
 model OrderReviewHelper {

@@ -29,6 +29,7 @@ import { fillRepFromSenderName, fillAreaFromGroup, fillAreaFromRep } from './gro
 import { canonicalizeOrderHeader } from './canonical-header.js';
 import { groupProvinceOf, reviewProvince, BAGHDAD } from './group-province.js';
 import { loadItemOwnerManagers } from '../../lib/itemOwnerManager.js';
+import { visibilityConds, managersHiddenBy } from './manager-visibility.js';
 import { loadSeatManagers } from '../../lib/provinceSeats.js';
 import { repTeamCompany } from '../province-teams/province-teams.rules.js';
 import { applyFieldLessons, applyRepLessons } from '../../lib/orderLearning.js';
@@ -1252,12 +1253,13 @@ export async function countPendingOrders(userId) {
 // و claimPendingOrders يمنع حفظه مرتين حين يضغطان «حفظ» معاً.
 const OFFICE_REVIEW_ROLES = new Set(['office_employee']);
 
-/** ما يراه المستخدم بنفسه: طلبياته + (موظف المكتب) المحوَّلة لمدراء مكتبه. */
+/** ما يراه المستخدم بنفسه: طلبياته (عدا ما أخفاه مستلمها عنه) + (موظف المكتب) المحوَّلة لمدراء مكتبه. */
 async function ownVisibleConds(userId) {
   const me = await prisma.user.findUnique({ where: { id: userId }, select: { role: true, officeId: true } });
-  if (!me?.officeId || !OFFICE_REVIEW_ROLES.has(me.role)) return [{ userId }];
+  const own = await visibilityConds(userId);
+  if (!me?.officeId || !OFFICE_REVIEW_ROLES.has(me.role)) return own;
   return [
-    { userId },
+    ...own,
     { user: { officeId: me.officeId }, payload: { path: ['originUserId'], gt: 0 } },
   ];
 }
@@ -1731,6 +1733,7 @@ export async function ingestBotOrder({
     // ردّ مختصر بطلب صاحب المشروع: الكروب كروب عمل، والتفاصيل مكانها التطبيق.
     lines.push(r.replaced ? `🔄 أُعيدت قراءة الطلبية #${r.id}` : `تم الاستلام والتحليل #${r.id}`);
   }
+  const hiddenFrom = forwards.length ? new Set(await managersHiddenBy(user.id).catch(() => [])) : new Set();
   for (const f of forwards) {
     const r = await createOrReplacePending({
       ownerId: f.managerId, data, rows: f.rows,
@@ -1738,9 +1741,11 @@ export async function ingestBotOrder({
       imageFiles: await saveImages(imageBuffers),
     });
     pendingIds.push(r.id);
-    lines.push(`${r.replaced ? '🔄' : '↪️'} #${r.id} حُوِّلت لمدير ${f.companyName || 'الشركة'} (${f.managerName}) — ${f.rows.length} صنف`);
+    // مخفية عن المدير: تبقى عند المستلم، فلا يقول الردّ إنها حُوِّلت.
+    if (hiddenFrom.has(f.managerId)) lines.push(r.replaced ? `🔄 أُعيدت قراءة الطلبية #${r.id}` : `تم الاستلام والتحليل #${r.id}`);
+    else lines.push(`${r.replaced ? '🔄' : '↪️'} #${r.id} حُوِّلت لمدير ${f.companyName || 'الشركة'} (${f.managerName}) — ${f.rows.length} صنف`);
   }
-  if (forwards.length && !keep.length) lines.unshift('تم الاستلام والتحليل');
+  if (forwards.some(f => !hiddenFrom.has(f.managerId)) && !keep.length) lines.unshift('تم الاستلام والتحليل');
   if (Array.isArray(idsOut)) idsOut.push(...pendingIds);
   // سجلّ الصور المحلَّلة (لوحة الماستر): لمن ذهبت الطلبية ومن حُوِّلت له.
   linkInvoiceReadLogs([
@@ -1950,12 +1955,19 @@ export async function listPendingOrders(userId) {
     },
   });
 
+  const hiddenByOrigin = new Map();
+  for (const o of new Set(rows.map(r => Number(r.payload?.originUserId)).filter(Boolean))) {
+    hiddenByOrigin.set(o, new Set(await managersHiddenBy(o)));
+  }
+
   return rows.map(r => ({
     ...r,
     payload: undefined,
     user: undefined,
     // طلبية مدير يراها موظف المكتب: عند من هي.
     ownerName: r.userId !== userId ? displayNameOf(r.user) : null,
+    // المستلم لم يوافق على ظهورها عند المدير — يراجعها المستلم.
+    hiddenFromOwner: !!hiddenByOrigin.get(Number(r.payload?.originUserId))?.has(r.userId),
     // يحفظها الآن شخص آخر (حجز حيّ).
     claimedBy: claimFresh(r.payload?.claim) && r.payload.claim.by !== userId ? (r.payload.claim.name || 'شخص آخر') : null,
     originName: r.payload?.originUserId ? (r.payload.originName || null) : null,
@@ -2107,7 +2119,11 @@ export async function deletePendingOrder(userId, id) {
 export async function consumePendingOrder(userId, id) {
   if (!id) return;
   try {
-    const row = await findVisiblePending(userId, id, { id: true, imageFiles: true });
+    // الحاجز يستهلك ما حفظه ولو أُخفيت عنه الطلبية أثناء الحفظ — وإلا بقيت وحُفظت مرتين.
+    const row = await findVisiblePending(userId, id, { id: true, imageFiles: true })
+      ?? await prisma.pendingBotOrder.findFirst({
+        where: { id: Number(id), payload: { path: ['claim', 'by'], equals: userId } }, select: { id: true, imageFiles: true },
+      });
     if (!row) return;
     await prisma.pendingBotOrder.delete({ where: { id: row.id } });
     await unlinkImages(row.imageFiles);

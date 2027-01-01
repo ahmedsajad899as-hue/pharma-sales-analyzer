@@ -11,6 +11,7 @@ import {
   countVisiblePendingOrders, getPendingOrderImagePath, listOfficeScientificReps,
   refreshReviewRow, catalogSuggestions, listReviewHelpers, setReviewHelpers,
 } from './orders.service.js';
+import { listManagerVisibility, setManagerVisibility } from './manager-visibility.js';
 
 // ── GET/PUT /api/orders/helpers — مساعدو مراجعة الطلبيات (2026-12-01) ─────────
 export async function getHelpers(req, res, next) {
@@ -18,6 +19,17 @@ export async function getHelpers(req, res, next) {
 }
 export async function putHelpers(req, res, next) {
   try { res.json({ success: true, data: await setReviewHelpers(req.user.id, req.body?.helperIds) }); } catch (e) { next(e); }
+}
+
+// ── GET/PUT /api/orders/manager-visibility — ظهور الطلبيات عند المدراء (2027-01-01) ──
+export async function getManagerVisibility(req, res, next) {
+  try { res.json({ success: true, data: await listManagerVisibility(req.user.id) }); } catch (e) { next(e); }
+}
+export async function putManagerVisibility(req, res, next) {
+  try {
+    if (!Array.isArray(req.body?.hiddenIds)) return res.status(400).json({ success: false, error: 'قائمة المدراء مطلوبة.' });
+    res.json({ success: true, data: await setManagerVisibility(req.user.id, req.body.hiddenIds) });
+  } catch (e) { next(e); }
 }
 
 // ── POST /api/orders/refresh-row — إعادة تخمين صفّ بعد تغيير مادته/منطقته ────

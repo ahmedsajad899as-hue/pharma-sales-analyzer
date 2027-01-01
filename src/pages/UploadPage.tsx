@@ -14,6 +14,7 @@ import ConditionFileModal from '../components/ConditionFileModal';
 import { DuplicateReviewCard } from '../components/DuplicateReviewModal';
 import SmartUploadModal, { type SmartUploadResult } from '../components/SmartUploadModal';
 import SalesFolderPanel from '../components/SalesFolderPanel';
+import OrderManagerVisibility from '../components/OrderManagerVisibility';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { Icon } from '../config/icons';
@@ -1259,6 +1260,11 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
         <SmartUploadModal token={token} initialFiles={smartFiles} onClose={() => setSmartFiles(null)} onUploaded={onSmartUploaded} />
       )}
 
+      {/* لا طلبيات معلَّقة: الشريط مخفيّ، فيبقى زر ظهورها عند المدراء متاحاً وحده */}
+      {ownOrdersFeature && pendingOrders.length === 0 && (
+        <OrderManagerVisibility api={API} token={token} onSaved={loadPendingOrders} standalone />
+      )}
+
       {/* ── الهاتف: طلبيات البوت بسطرين لكل طلبية (المحتوى + المرسل/الوقت) ── */}
       {ordersFeature && pendingOrders.length > 0 && isMobile && (
         <div style={{ ...CARD, padding: '10px', background: 'var(--c-warning-bg, #fffbeb)', borderColor: 'var(--c-warning-border, #fde68a)' }}>
@@ -1287,6 +1293,7 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
                 {cancellingAll ? '⏳' : '🗑️ إلغاء الكل'}
               </button>
             )}
+            {ownOrdersFeature && <OrderManagerVisibility api={API} token={token} onSaved={loadPendingOrders} />}
           </div>
           <button onClick={() => setPendingListOpen(v => !v)}
             style={{ width: '100%', padding: '7px', background: '#fff', color: '#92400e', border: '1px dashed #fbbf24', borderRadius: 8, fontWeight: 800, fontSize: 12.5, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 6 }}>
@@ -1302,7 +1309,7 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
                   <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 3, fontSize: 11, color: '#64748b', whiteSpace: 'nowrap', overflow: 'hidden' }}>
                     {o.rowCount > 1 && <span style={{ fontWeight: 700, color: '#334155' }}>{o.rowCount} صنف</span>}
                     {o.senderName && <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{o.senderName}</span>}
-                    {o.ownerName && <span style={{ color: '#0f766e', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>👤 {o.ownerName}</span>}
+                    {o.ownerName && <span style={{ color: o.hiddenFromOwner ? '#b45309' : '#0f766e', fontWeight: 700, overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 }}>{o.hiddenFromOwner ? '🚫' : '👤'} {o.ownerName}</span>}
                     {o.readBy === 'parser' && <span title="قُرئت بلا ذكاء" style={{ color: '#0891b2' }}>⚡</span>}
                     {o.readBy === 'review' && <span title="لم تُقرأ كاملة — أكمل الكميات/الخانات الناقصة" style={{ color: '#b45309', fontWeight: 700 }}>⚠️ تدقيق</span>}
                     <span style={{ marginInlineStart: 'auto', color: '#94a3b8', flexShrink: 0 }}>
@@ -1364,6 +1371,7 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
                 👥 مساعدون{helpInfo!.helperIds.length ? ` (${helpInfo!.helperIds.length})` : ''}
               </button>
             )}
+            {ownOrdersFeature && <OrderManagerVisibility api={API} token={token} onSaved={loadPendingOrders} />}
           </div>
           {(helpInfo?.helpingFor.length ?? 0) > 0 && (
             <div style={{ fontSize: 11.5, color: '#4338ca', marginTop: -4, marginBottom: 8 }}>
@@ -1409,7 +1417,12 @@ export default function UploadPage({ activeFileIds, onFileActivated, onSwitchToI
                     ↪️ محوَّلة من {o.originName}
                   </span>
                 )}
-                {o.ownerName && (
+                {o.hiddenFromOwner ? (
+                  <span title="لم توافق على ظهورها عند المدير — أنت من يراجعها ويحفظها"
+                    style={{ fontSize: 11, fontWeight: 700, color: '#b45309', background: '#fffbeb', border: '1px solid #fcd34d', borderRadius: 999, padding: '1px 8px' }}>
+                    🚫 لا تظهر عند {o.ownerName || 'المدير'}
+                  </span>
+                ) : o.ownerName && (
                   <span title="طلبية عند مدير الشركة صاحب الايتم — تظهر لك أيضاً، ومن يحفظها أولاً تختفي عند الآخر"
                     style={{ fontSize: 11, fontWeight: 700, color: '#0f766e', background: '#f0fdfa', border: '1px solid #99f6e4', borderRadius: 999, padding: '1px 8px' }}>
                     👤 عند {o.ownerName}
