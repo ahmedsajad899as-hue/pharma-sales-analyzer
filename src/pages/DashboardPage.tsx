@@ -1559,6 +1559,12 @@ export default function DashboardPage({ onNavigate, activeFileIds, onFileActivat
     return true;
   });
 
+  // شاشة الموافقة وشريطها: تُعرض في كل صور هذه الصفحة (المندوب / المدير / التجاري)
+  const locationSharing = locConsent !== undefined && (
+    <LocationSharing consent={locConsent} asking={locAsking} sharing={locSharing} busy={locBusy} error={locError}
+      onDecide={decideLocation} onAsk={() => { setLocError(''); setLocAsking(true); }} onCancel={() => setLocAsking(false)} />
+  );
+
   // ── Commercial Rep dashboard: monthly invoices stats ──────
   if (isCommercialRep) {
     const fmtNum = (n: number) => n.toLocaleString('ar-IQ-u-nu-latn', { minimumFractionDigits: 0, maximumFractionDigits: 0 });
@@ -1614,6 +1620,7 @@ export default function DashboardPage({ onNavigate, activeFileIds, onFileActivat
 
     return (
       <div className="page">
+        {locationSharing}
         {/* Month selector */}
         <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 20, flexWrap: 'wrap', direction: 'rtl' }}>
           <span style={{ fontSize: 12, color: '#64748b', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: 4 }}><Icon name="calendar" size={12} /> الشهر:</span>
@@ -1814,6 +1821,7 @@ export default function DashboardPage({ onNavigate, activeFileIds, onFileActivat
   if (isScientificRep || isCompanyManager) {
     return (
       <div className="page">
+        {locationSharing}
         <div className="page-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'nowrap', gap: '10px' }}>
           <h1 className="page-title" style={{ margin: 0, fontSize: '16px', display: 'flex', alignItems: 'center', gap: 6 }}><Icon name="call" size={16} /> {(t.dashboard as any).dailyCalls}</h1>
           <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexShrink: 0 }}>
@@ -3470,10 +3478,7 @@ export default function DashboardPage({ onNavigate, activeFileIds, onFileActivat
 
   return (
     <div className="page">
-      {locConsent !== undefined && (
-        <LocationSharing consent={locConsent} asking={locAsking} sharing={locSharing} busy={locBusy} error={locError}
-          onDecide={decideLocation} onAsk={() => { setLocError(''); setLocAsking(true); }} onCancel={() => setLocAsking(false)} />
-      )}
+      {locationSharing}
       {/* Stat Cards */}
       <div className="stats-grid">
         {statCards.map(card => {
