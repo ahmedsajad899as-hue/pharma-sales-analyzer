@@ -22,6 +22,7 @@ import { listSalesMonths, monthToRange, UNDATED_CUTOFF } from '../../lib/salesMo
 import { resolveFileScope } from '../../lib/fileScope.js';
 import { checkManualDuplicates } from '../../lib/manualDuplicateCheck.js';
 import { settleConfirmedDuplicates } from '../../lib/dupConfirmOnSave.js';
+import { restoreAfterSave } from '../../lib/dupDecisionMemory.js';
 import { parseSupersedeKinds } from '../../lib/cumulativeSupersede.js';
 import { autoUploadBlockers, autoSupersedePlan, nothingToUpload } from '../../lib/uploadPreview.js';
 
@@ -373,6 +374,15 @@ export async function addManualSales(req, res, next) {
           const n = await settleConfirmedDuplicates({ fileId: result.uploadedFile?.id, batchId: result.batchId, confirmedIds: confirmedDupSaleIds, ownerId, user: req.user });
           console.log(`[dup-confirm] file=${result.uploadedFile?.id} batch=${result.batchId} user=${reviewerId} settled=${n}`);
         } catch (e) { console.error('[dup-confirm]', e?.message); }
+      }
+      // ملف مسوقي محافظات أُعيد رفعه بعد مسحه ⇒ تعود قرارات التكرار السابقة. الفشل لا يُسقط الحفظ.
+      if (tgt.condition && result?.batchId && ownerRows.some(r => r.channel === 'province')) {
+        try {
+          const d = await restoreAfterSave({ fileId: result.uploadedFile?.id, batchId: result.batchId, user: req.user });
+          result.dupRestored = d.restored;
+          result.dupRedeleted = d.redeleted;
+          if (d.restored || d.redeleted) console.log(`[dup-memory] file=${result.uploadedFile?.id} batch=${result.batchId} restored=${d.restored} redeleted=${d.redeleted}`);
+        } catch (e) { console.error('[dup-memory]', e?.message); }
       }
       const tPost = Date.now();
       const owner = ownerId === reviewerId

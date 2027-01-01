@@ -31,7 +31,7 @@ export default function ProvinceUploadsPanel({ token, onChanged }: { token: stri
   useEffect(() => { load(); }, []);
 
   const purge = async (body: { all?: boolean; batchIds?: (number | null)[] }, label: string, rows: number) => {
-    if (!window.confirm(`سيتم مسح ${fmt(rows)} صف من ${label} نهائياً من ملف اللكوديشن.\nلا يمكن التراجع. متأكد؟`)) return;
+    if (!window.confirm(`سيتم مسح ${fmt(rows)} صف من ${label} نهائياً من ملف اللكوديشن.\nلا يمكن التراجع. قرارات «الطلبيات المكررة» تُحفظ وتعود عند إعادة رفع الطلبيات نفسها. متأكد؟`)) return;
     if (body.all && !window.confirm('تأكيد أخير: مسح كل مبيعات مسوقي المحافظات المرفوعة؟')) return;
     setBusy(body.all ? 'all' : String(body.batchIds?.[0] ?? 'null')); setError(''); setMsg('');
     try {

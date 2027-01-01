@@ -96,6 +96,9 @@ export async function purgeProvinceUploads(userId, { all = false, batchIds = [] 
   const pick = all ? rows : rows.filter(r => want.has(r.mergeBatchId ?? null));
   if (!pick.length) return { deleted: 0, batchesRemoved: 0 };
   const ids = pick.map(r => r.id);
+  // قرارات التكرار تعود لصفوفها عند إعادة الرفع. فشل حفظها يوقف المسح قبل أن يضيع شيء.
+  const { rememberBeforePurge } = await import('./dupDecisionMemory.js');
+  const remembered = await rememberBeforePurge(ids, await officeConditionFileIds(userId));
   for (let i = 0; i < ids.length; i += 2000) {
     await prisma.sale.deleteMany({ where: { id: { in: ids.slice(i, i + 2000) } } });
   }
@@ -108,6 +111,6 @@ export async function purgeProvinceUploads(userId, { all = false, batchIds = [] 
     else await prisma.fileMergeBatch.update({ where: { id: bid }, data: { rowsAdded: left } }).catch(() => {});
   }
   for (const fid of fileIds) await refreshCumulativeFile(fid);
-  console.log(`[province-purge] user ${userId}: deleted=${ids.length} batchesRemoved=${batchesRemoved} files=${fileIds.join(',')} all=${all}`);
-  return { deleted: ids.length, batchesRemoved };
+  console.log(`[province-purge] user ${userId}: deleted=${ids.length} batchesRemoved=${batchesRemoved} files=${fileIds.join(',')} all=${all} remembered=${remembered}`);
+  return { deleted: ids.length, batchesRemoved, remembered };
 }

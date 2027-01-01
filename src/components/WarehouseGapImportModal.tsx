@@ -404,7 +404,7 @@ export default function WarehouseGapImportModal({ token, onClose, onSaved, onPro
       ...(provinceMode ? { channel: 'province' } : {}),
     }));
 
-  const doSave = async (payloadRows: any[], rememberItems: Remember[] = []): Promise<{ added: number; skipped: number; fileId?: number } | null> => {
+  const doSave = async (payloadRows: any[], rememberItems: Remember[] = []): Promise<{ added: number; skipped: number; fileId?: number; dupRestored?: number; dupRedeleted?: number } | null> => {
     setSaving(true); setError('');
     try {
       const res = await fetch(`${API}/api/sales/manual`, {
@@ -419,7 +419,7 @@ export default function WarehouseGapImportModal({ token, onClose, onSaved, onPro
       });
       const j = await res.json();
       if (!res.ok) throw new Error(j.message || j.error || 'فشل الحفظ');
-      return { added: j.data?.addedCount ?? payloadRows.length, skipped: j.data?.skippedCount ?? 0, fileId: j.data?.uploadedFile?.id };
+      return { added: j.data?.addedCount ?? payloadRows.length, skipped: j.data?.skippedCount ?? 0, fileId: j.data?.uploadedFile?.id, dupRestored: j.data?.dupRestored, dupRedeleted: j.data?.dupRedeleted };
     } catch (e: any) {
       setError(e.message || 'تعذّر الحفظ');
       return null;
@@ -429,9 +429,11 @@ export default function WarehouseGapImportModal({ token, onClose, onSaved, onPro
     }
   };
 
-  const savedMsg = (r: { added: number; skipped: number }) =>
+  const savedMsg = (r: { added: number; skipped: number; dupRestored?: number; dupRedeleted?: number }) =>
     `تمت إضافة ${r.added} عملية بيع إلى ملف اللكوديشن${r.skipped ? ` (أُسقط ${r.skipped} مكرر)` : ''}`
-    + (skippedDup ? ` — ولم تُحفظ ${skippedDup} صف لطلبيات محفوظة سابقاً` : '');
+    + (skippedDup ? ` — ولم تُحفظ ${skippedDup} صف لطلبيات محفوظة سابقاً` : '')
+    + (r.dupRestored ? ` — وعادت قرارات التكرار السابقة إلى ${r.dupRestored} صف` : '')
+    + (r.dupRedeleted ? ` — ومُسح منها ${r.dupRedeleted} صف سبق أن مسحتها كمكررة (تجدها في «المحسومة»)` : '');
   const saveAndClose = async (payloadRows: any[]) => {
     const r = await doSave(payloadRows);
     if (r) onSaved(savedMsg(r) + '.', r.fileId);

@@ -4589,6 +4589,25 @@ model DuplicateDeletion {
   @@map("duplicate_deletions")
 }
 
+// قرارات «الطلبيات المكررة» لصفوف مسوقي المحافظات التي مُسح ملفها، بانتظار إعادة رفعه
+// (server/lib/dupDecisionMemory.js). saleId = معرّف الصف الممسوح.
+model DuplicateMemory {
+  id        Int      @id @default(autoincrement())
+  saleId    Int      @unique
+  fileId    Int
+  orderNo   String
+  itemId    Int?
+  itemKey   String   @default("")
+  qty       Float    @default(0)
+  pharmacy  String   @default("")
+  day       String   @default("")
+  dupKeep   String   @default("[]")
+  createdAt DateTime @default(now())
+
+  @@index([fileId])
+  @@map("duplicate_memories")
+}
+
 // ═══ حسابات أصحاب الصيدليات (server/modules/pharmacy-portal) ═══
 // منفصلة عن User عمداً: تُنشأ ذاتياً من /pharmacy، فلا تدخل قوائم المكاتب ولا صلاحياتها،
 // وتوكنها موقّع بمفتاح آخر لا تقبله بقية مسارات التطبيق.
